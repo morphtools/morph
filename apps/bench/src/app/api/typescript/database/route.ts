@@ -25,7 +25,11 @@ export async function GET(request: Request) {
 	const connectionString = process.env.MORPH_BENCH_DATABASE_URL;
 	if (!connectionString) return new Response(null, { status: 500 });
 	pool ??= new Pool({ connectionString, max: 16 });
-	const { rows } = await pool.query<Product>(mode === "lookup" ? lookupSQL : mixedSQL, [id]);
+	const { rows } = await pool.query<Product>({
+		name: mode === "lookup" ? "bench-product-by-id" : "bench-products-from-id",
+		text: mode === "lookup" ? lookupSQL : mixedSQL,
+		values: [id],
+	});
 	if (mode === "lookup") {
 		if (rows.length !== 1) return new Response(null, { status: 500 });
 		return Response.json(rows[0]);

@@ -2,6 +2,7 @@
 	"$schema": "./node_modules/turbo/schema.json",
 	"ui": "stream-with-experimental-timestamps",
 	"agentGuidance": false,
+	"globalDependencies": ["go.mod", "go.sum", "*.go", "cmd/**", "internal/**"],
 	"tasks": {
 		"build": {
 			"dependsOn": ["^build"],
