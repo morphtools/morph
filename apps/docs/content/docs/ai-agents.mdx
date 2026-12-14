@@ -1,0 +1,131 @@
+---
+title: AI agents
+description: How a coding agent finds, creates and checks Morph routes, with a ready-to-copy AGENTS.md section.
+---
+
+This page shows how a coding agent works in a project with Morph, and gives you instructions to copy into your `AGENTS.md`.
+
+The Morph CLI works without a running app, prints JSON with `--json` and never asks questions. Exit code 0 means success.
+
+## Find a route
+
+```bash
+go tool morph routes --json
+```
+
+The output lists each route with its TypeScript name, URL, Go file and line, and the types of its input and output. This is one entry, shortened:
+
+```json
+{
+  "source": "src/app/api/posts/[id]/rename.go",
+  "line": 15,
+  "name": "posts.rename",
+  "method": "PATCH",
+  "path": "/api/posts/[id]",
+  "symbol": "rename"
+}
+```
+
+`posts.rename` is `api.posts.rename` in TypeScript. To go from a TypeScript call to the Go code, find the `name` and open `source` at `line`. The generated functions in `src/morph/operations.ts` also have a comment with the Go file.
+
+## Create a route
+
+```bash
+go tool morph add PATCH '/posts/[id]' --name rename --body title:string --json
+```
+
+```json title="Output, formatted"
+{
+  "version": 1,
+  "operations": [],
+  "diagnostics": [],
+  "changes": [
+    "src/app/api/posts/[id]/rename.go",
+    "src/app/api/posts/[id]/route.go",
+    "src/morph/operations.ts"
+  ],
+  "add": {
+    "method": "PATCH",
+    "name": "posts.rename",
+    "path": "/api/posts/[id]",
+    "source": "src/app/api/posts/[id]/rename.go",
+    "example": "await api.posts.rename({ id: \"example\", title: \"example\" })",
+    "existing": false,
+    "dryRun": false
+  }
+}
+```
+
+Then edit the file in `add.source`. The new function returns status 501 until it has real code. It is safe to run the same `add` command twice. The second time, `existing` is `true` and the Go file does not change.
+
+## Update and check
+
+After each change to a Go route:
+
+```bash
+go tool morph generate --json
+npx tsc --noEmit
+```
+
+If the Go code has a problem, `diagnostics` has the place and the fix, and the exit code is 1:
+
+```json title="Output, formatted"
+{
+  "version": 1,
+  "operations": [],
+  "diagnostics": [
+    {
+      "source": "src/app/api/posts/[id]/byId.go",
+      "line": 13,
+      "column": 2,
+      "code": "MORPH201",
+      "message": "Post.Views: unsupported scalar int.",
+      "fix": "Use a supported fixed-width scalar."
+    }
+  ]
+}
+```
+
+`tsc` then finds the TypeScript code that uses a field or a route that changed. `go tool morph check --json` does the same check as `generate` but writes nothing.
+
+## Instructions for your AGENTS.md
+
+Copy this section into the `AGENTS.md` or `CLAUDE.md` of your project:
+
+```md title="AGENTS.md"
+## API routes with Morph
+
+The API routes in `src/app/api` are Go functions. Morph generates the Next.js
+route files and the typed TypeScript client in `src/morph`.
+Docs: https://morphtools.dev/llms.txt
+
+- List all routes: `go tool morph routes --json`. Each entry has the TypeScript name, the Go file and the line.
+- Create a route: `go tool morph add METHOD '/path/[id]' --name NAME --body key:type --query 'key?:type' --json`. Then edit the Go file that it creates.
+- After each change to a Go route, run `go tool morph generate --json`. If `diagnostics` is not empty, apply `fix` and run it again. Then run `npx tsc --noEmit`.
+- Never edit `route.go`, `params.go` or files in `src/morph`. Never format `src/morph`. If a command reports "unowned or modified file", delete that file and run `go tool morph generate`.
+- One route function per file. The file name is the function name. Rename a route by renaming its file.
+- Do not use `int`, `map`, `any` or pointers as return values. Use `int32`, structs and slices. An `int64` field needs `json:"name,string"`.
+- Return errors with `morph.Fail(status, "CODE", "message")`. Return field errors with `morph.Invalid("field", "message")`.
+- Check the user in Go, in `Middleware` or in the route. Every route is a public URL.
+- Put structs and code that more than one route folder uses in `internal/`. Do not define the same struct in two folders.
+- In client components import `api` from `@/morph`. In server code use `createServerApi` from `@/morph/server`.
+- `go test ./...`, `go build ./...` and `go mod tidy` fail in the app, because Go does not accept folder names such as `[id]`. Use `go test ./internal/...` and `go get`.
+```
+
+If your app has its own helper for `createServerApi`, or uses TanStack Query or SWR, change the line about imports.
+
+## Read these docs as Markdown
+
+| Address | Content |
+| --- | --- |
+| `https://morphtools.dev/llms.txt` | A list of all pages with a short description |
+| `https://morphtools.dev/llms-full.txt` | All pages in one file |
+| Any page address with `.md` at the end, such as `https://morphtools.dev/docs/cli.md` | One page |
+
+You can also request the normal page address with the header `Accept: text/markdown`:
+
+```bash
+curl -H 'Accept: text/markdown' https://morphtools.dev/docs/cli
+```
+
+The [CLI](/docs/cli) page has the complete JSON format. The [Diagnostics](/docs/diagnostics) page lists all error codes.

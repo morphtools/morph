@@ -1,0 +1,236 @@
+---
+title: Quick start
+description: Create a GET and a PATCH route in Go and call them from a React component.
+---
+
+In about five minutes you create two Go routes, `GET /api/posts/[id]` and `PATCH /api/posts/[id]`, and call them from a React component. Complete the [installation](/docs/installation) first.
+
+<Steps>
+
+<Step>
+
+### Create the GET route
+
+```bash
+go tool morph add GET '/posts/[id]'
+```
+
+```text title="Output"
+/api/posts/[id] api.posts.byId  src/app/api/posts/[id]/byId.go
+await api.posts.byId({ id: "example" })
+src/app/api/posts/[id]/byId.go
+src/app/api/posts/[id]/params.go
+src/app/api/posts/[id]/route.go
+src/morph/index.ts
+src/morph/operations.ts
+src/morph/server.ts
+```
+
+The first two lines show the URL, the TypeScript name and how to call it. The other lines are the files that Morph wrote. You edit only `byId.go`:
+
+```go title="src/app/api/posts/[id]/byId.go"
+package route
+
+import (
+	"net/http"
+
+	"github.com/morphtools/morph"
+)
+
+type ByIdInput struct {
+	PathParams
+}
+
+type ByIdResult struct{}
+
+// morph:GET
+func byId(r *http.Request, in ByIdInput) (ByIdResult, error) {
+	return ByIdResult{}, morph.Fail(501, "NOT_IMPLEMENTED", "Not implemented")
+}
+```
+
+The route already works. Start the app:
+
+```bash
+npm run dev
+```
+
+In a second terminal, call it:
+
+```bash
+curl http://localhost:3000/api/posts/p1
+```
+
+```json title="Response, status 501"
+{"error":{"code":"NOT_IMPLEMENTED","message":"Not implemented"}}
+```
+
+</Step>
+
+<Step>
+
+### Write the function
+
+Replace the content of `byId.go`:
+
+```go title="src/app/api/posts/[id]/byId.go"
+package route
+
+import (
+	"net/http"
+	"sync"
+
+	"github.com/morphtools/morph"
+)
+
+type Post struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+// A map keeps this example short. Use a database in a real app.
+var mu sync.Mutex
+var posts = map[string]Post{"p1": {ID: "p1", Title: "First"}}
+
+type ByIdInput struct {
+	PathParams
+}
+
+// morph:GET
+func byId(r *http.Request, in ByIdInput) (Post, error) {
+	mu.Lock()
+	defer mu.Unlock()
+	post, ok := posts[in.ID]
+	if !ok {
+		return Post{}, morph.Fail(http.StatusNotFound, "NOT_FOUND", "Post not found")
+	}
+	return post, nil
+}
+```
+
+`PathParams` comes from `params.go` and holds the `[id]` part of the URL as `in.ID`. The `json` tags set the field names in JSON and in TypeScript.
+
+Save the file and call the route again:
+
+```json title="Response, status 200"
+{"id":"p1","title":"First"}
+```
+
+</Step>
+
+<Step>
+
+### Add the PATCH route
+
+```bash
+go tool morph add PATCH '/posts/[id]' --name rename --body title:string
+```
+
+```text title="Output"
+/api/posts/[id] api.posts.rename  src/app/api/posts/[id]/rename.go
+await api.posts.rename({ id: "example", title: "example" })
+src/app/api/posts/[id]/rename.go
+src/app/api/posts/[id]/route.go
+src/morph/operations.ts
+```
+
+Replace the content of `rename.go`:
+
+```go title="src/app/api/posts/[id]/rename.go"
+package route
+
+import (
+	"net/http"
+
+	"github.com/morphtools/morph"
+)
+
+type RenameInput struct {
+	PathParams
+	Title string `json:"title"`
+}
+
+// morph:PATCH
+func rename(r *http.Request, in RenameInput) (Post, error) {
+	mu.Lock()
+	defer mu.Unlock()
+	post, ok := posts[in.ID]
+	if !ok {
+		return Post{}, morph.Fail(http.StatusNotFound, "NOT_FOUND", "Post not found")
+	}
+	post.Title = in.Title
+	posts[in.ID] = post
+	return post, nil
+}
+```
+
+`Post`, `mu` and `posts` come from `byId.go`. Files in the same folder share one Go package.
+
+</Step>
+
+<Step>
+
+### Call the routes from React
+
+```tsx title="src/app/post-editor.tsx"
+"use client";
+
+import { useState } from "react";
+import { api, type Post } from "@/morph";
+
+export function PostEditor() {
+  const [post, setPost] = useState<Post>();
+
+  async function load() {
+    setPost(await api.posts.byId({ id: "p1" }));
+  }
+
+  async function rename() {
+    setPost(await api.posts.rename({ id: "p1", title: "Second" }));
+  }
+
+  return (
+    <main>
+      <h1>{post?.title ?? "No post loaded"}</h1>
+      <button onClick={load}>Load</button>
+      <button onClick={rename}>Rename</button>
+    </main>
+  );
+}
+```
+
+```tsx title="src/app/page.tsx"
+import { PostEditor } from "./post-editor";
+
+export default function Page() {
+  return <PostEditor />;
+}
+```
+
+Open `http://localhost:3000`. **Load** shows "First" and **Rename** changes it to "Second".
+
+</Step>
+
+<Step>
+
+### Change a field
+
+In `byId.go`, change the JSON name of the title:
+
+```go
+Title string `json:"heading"`
+```
+
+Save the file. In less than a second Morph updates the TypeScript types, and your editor marks the line that uses the old name. You see the same error with `npx tsc --noEmit`:
+
+```text
+src/app/post-editor.tsx(19,18): error TS2339: Property 'title' does not exist on type 'Post'.
+```
+
+Change the name back to `title` and the error disappears.
+
+</Step>
+
+</Steps>
+
+Read [How it works](/docs/how-it-works) to learn what happened in these steps, or continue with [Writing routes](/docs/writing-routes).

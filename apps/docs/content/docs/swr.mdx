@@ -1,0 +1,83 @@
+---
+title: SWR
+description: Use your Go routes with useSWR and useSWRMutation, and update the cache after a write.
+---
+
+Morph can write the SWR key and fetch function for each route, so that you pass them directly to `useSWR`.
+
+## Enable it
+
+Install the packages:
+
+```package-install
+npm install @morphtools/swr swr
+```
+
+Add the new Morph package to the Next.js config:
+
+```ts title="next.config.ts"
+transpilePackages: ["@morphtools/core", "@morphtools/swr"],
+```
+
+Add the adapter to `morph.json`:
+
+```json title="morph.json"
+{
+  "basePath": "",
+  "adapters": ["swr"]
+}
+```
+
+```bash
+go tool morph generate
+```
+
+```text title="Output"
+src/morph/swr.ts
+```
+
+## Read and write
+
+Import `api` from `@/morph/swr`. `GET` routes have `swr`. All other routes have `swrMutation`. Both return an array, so put `...` before the call.
+
+```tsx title="src/app/post-title.tsx"
+"use client";
+
+import useSWR from "swr";
+import useSWRMutation from "swr/mutation";
+import { api } from "@/morph/swr";
+
+export function PostTitle({ id }: { id: string }) {
+  const post = useSWR(...api.posts.byId.swr({ id }));
+  const rename = useSWRMutation(...api.posts.rename.swrMutation());
+
+  async function save() {
+    const saved = await rename.trigger({ id, title: "Second" });
+    await post.mutate(saved, { revalidate: false });
+  }
+
+  if (post.error) return <p>{post.error.message}</p>;
+  if (!post.data) return <p>Loading</p>;
+
+  return (
+    <>
+      <h1>{post.data.title}</h1>
+      <button disabled={rename.isMutating} onClick={save}>
+        Rename
+      </button>
+    </>
+  );
+}
+```
+
+`rename` returns the full post, so `post.mutate(saved, { revalidate: false })` puts it directly in the cache. If a write does not return the full data, call `post.mutate()` to load it again.
+
+Pass SWR options after the Morph arguments:
+
+```ts
+useSWR(...api.posts.byId.swr({ id }), { refreshInterval: 30_000 });
+```
+
+You can still call `api.posts.byId({ id })` directly from this import.
+
+To show a validation message when a write fails, see [Validation and errors](/docs/validation-and-errors).

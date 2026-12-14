@@ -1,0 +1,104 @@
+---
+title: Authentication
+description: Check who calls a Go route with middleware, and check what they can do in the route.
+---
+
+This page shows how to require a signed-in user for your Go routes.
+
+Each Go route is a public URL. Anyone can call it with `curl`, without your React app. A check in a page, a layout or a Server Action does not protect it. Check every caller in Go.
+
+## Check the user in one place
+
+Write the check once in a normal Go package:
+
+```go title="internal/session/session.go"
+package session
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/morphtools/morph"
+)
+
+type userKey struct{}
+
+// Require lets a request through only when it has a valid session cookie.
+func Require(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cookie, err := r.Cookie("session")
+		if err != nil {
+			morph.WriteError(w, morph.Fail(http.StatusUnauthorized, "UNAUTHENTICATED", "Sign in required"))
+			return
+		}
+		userID, err := findUser(r.Context(), cookie.Value)
+		if err != nil {
+			morph.WriteError(w, morph.Fail(http.StatusUnauthorized, "UNAUTHENTICATED", "Sign in required"))
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey{}, userID)))
+	})
+}
+
+// UserID returns the user that Require stored in the request context.
+func UserID(ctx context.Context) string {
+	id, _ := ctx.Value(userKey{}).(string)
+	return id
+}
+```
+
+You supply `findUser(ctx context.Context, token string) (string, error)`. It looks up the session in your database or checks a signed token.
+
+`morph.WriteError` sends the same JSON as an error from a route:
+
+```json title="Response, status 401"
+{"error":{"code":"UNAUTHENTICATED","message":"Sign in required"}}
+```
+
+Return 401 and not a redirect to a sign-in page. The TypeScript client does not follow redirects.
+
+## Use it in a route folder
+
+Add a function named `Middleware` to the folder:
+
+```go title="src/app/api/posts/[id]/middleware.go"
+package route
+
+import (
+	"net/http"
+
+	"example.com/app/internal/session"
+)
+
+func Middleware(next http.Handler) http.Handler {
+	return session.Require(next)
+}
+```
+
+Morph runs it before every route in this folder, here `byId` and `rename`. It does not apply to subfolders or other folders. Add a `middleware.go` file to each folder that needs it.
+
+`Middleware` is a normal Go HTTP middleware, so you can also use it for logging or response headers.
+
+## Check what the user can do
+
+Middleware tells you who the user is. Check in the route if that user can do this action:
+
+```go title="src/app/api/posts/[id]/rename.go"
+// morph:PATCH
+func rename(r *http.Request, in RenameInput) (posts.Post, error) {
+	if !posts.CanEdit(r.Context(), session.UserID(r.Context()), in.ID) {
+		return posts.Post{}, morph.Fail(http.StatusForbidden, "FORBIDDEN", "You cannot edit this post")
+	}
+	return posts.Rename(r.Context(), in.ID, in.Title)
+}
+```
+
+`posts.CanEdit` and `posts.Rename` are your own functions.
+
+## Calls from the server
+
+The browser sends its cookies to your routes automatically. Calls from a Server Component or a Server Action do not. Pass the session cookie to `createServerApi`, as shown in [Calling routes](/docs/calling-routes#from-the-server).
+
+Morph does not add protection against cross-site requests. If you use cookies, set `SameSite` on the session cookie or check the `Origin` header in your middleware.
+
+Next, see which Go types you can use in [Types](/docs/types).
