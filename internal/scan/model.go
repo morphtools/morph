@@ -1,0 +1,203 @@
+package scan
+
+import (
+	"fmt"
+	"go/ast"
+	"go/constant"
+	"go/token"
+	"go/types"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/morphtools/morph/internal/contract"
+)
+
+func (s *scanState) readEnums(pkg *types.Package, d *ast.GenDecl) {
+	ds, _ := directives(d.Doc)
+	for _, spec := range d.Specs {
+		ts := spec.(*ast.TypeSpec)
+		local, _ := directives(ts.Doc)
+		all := slices.Concat(ds, local)
+		if len(all) == 0 {
+			continue
+		}
+		obj := s.info.Defs[ts.Name].(*types.TypeName)
+		if d.Lparen.IsValid() || len(all) != 1 || all[0] != "enum" || obj.IsAlias() || !types.Identical(obj.Type().Underlying(), types.Typ[types.String]) {
+			s.report(s.at(ts.Pos()), "MORPH202", "Invalid Morph type directive.", "Put // morph:enum on a standalone named string declaration.")
+			continue
+		}
+		values := map[string]bool{}
+		for _, name := range pkg.Scope().Names() {
+			c, ok := pkg.Scope().Lookup(name).(*types.Const)
+			if ok && types.Identical(c.Type(), obj.Type()) {
+				values[constant.StringVal(c.Val())] = true
+			}
+		}
+		if len(values) == 0 {
+			s.report(s.at(ts.Pos()), "MORPH202", "Empty enum "+obj.Name()+".", "Declare typed string constants in this package.")
+		}
+		s.enums[obj] = slices.Sorted(maps.Keys(values))
+	}
+}
+
+type fieldOptions struct {
+	input, result    bool
+	source, codec    string
+	quoted, optional bool
+}
+
+func customCodec(t types.Type) bool {
+	for _, name := range []string{"MarshalJSON", "UnmarshalJSON", "MarshalText", "UnmarshalText"} {
+		obj, _, _ := types.LookupFieldOrMethod(t, true, nil, name)
+		fn, ok := obj.(*types.Func)
+		if !ok {
+			continue
+		}
+		sig := fn.Signature()
+		in, out := sig.Params(), sig.Results()
+		buf := types.NewSlice(types.Typ[types.Byte])
+		if strings.HasPrefix(name, "Marshal") {
+			if in.Len() == 0 && out.Len() == 2 && types.Identical(out.At(0).Type(), buf) && isError(out.At(1).Type()) {
+				return true
+			}
+		} else if !sig.Variadic() && in.Len() == 1 && out.Len() == 1 && types.Identical(in.At(0).Type(), buf) && isError(out.At(0).Type()) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *scanState) model(t types.Type, pos token.Pos, path string, opt fieldOptions, stack map[types.Type]bool) contract.Type {
+	var m contract.Type
+	fail := func(reason, fix string) contract.Type {
+		s.report(s.at(pos), "MORPH201", path+": "+reason, fix)
+		return contract.Type{}
+	}
+	t = types.Unalias(t)
+	if p, ok := t.(*types.Pointer); ok {
+		if opt.result || opt.source == "path" {
+			return fail("pointer not permitted here.", "Use a non-pointer value.")
+		}
+		t = types.Unalias(p.Elem())
+		m.Nullable = !opt.optional
+		if _, ok := t.Underlying().(*types.Slice); ok {
+			return fail("pointer to slice.", "Use a slice directly.")
+		}
+	} else if opt.optional {
+		return fail("omitempty requires a pointer.", "Use a single pointer or remove omitempty.")
+	}
+	if stack[t] {
+		return fail("recursive model.", "Replace the recursive field with a scalar ID.")
+	}
+	stack[t] = true
+	defer delete(stack, t)
+
+	if exact(t, "time", "Time") {
+		m.Kind = "time"
+	} else {
+		if customCodec(t) {
+			return fail("custom JSON or text codec.", "Use the default wire encoding.")
+		}
+		if n, ok := t.(*types.Named); ok {
+			if n.TypeArgs().Len() != 0 {
+				return fail("generic model.", "Use a concrete non-generic model.")
+			}
+			if pkg := n.Obj().Pkg(); pkg != nil {
+				m.Name = n.Obj().Name()
+				m.Identity = pkg.Path() + "." + m.Name
+			}
+			if values, ok := s.enums[n.Obj()]; ok {
+				m.Kind = "enum"
+				m.Values = values
+			}
+		}
+		switch u := t.Underlying().(type) {
+		case *types.Basic:
+			switch u.Kind() {
+			case types.String, types.Bool, types.Int8, types.Int16, types.Int32, types.Uint8, types.Uint16, types.Uint32, types.Int64, types.Uint64, types.Float64:
+				if m.Kind == "" {
+					m.Kind = types.Typ[u.Kind()].Name()
+				}
+			default:
+				return fail("unsupported scalar "+u.Name()+".", "Use a supported fixed-width scalar.")
+			}
+		case *types.Struct:
+			m.Kind = "struct"
+			m.Fields = s.fields(u, path, opt.input, stack)
+		case *types.Slice:
+			if types.Identical(u.Elem().Underlying(), types.Typ[types.Uint8]) {
+				return fail("byte slices encode as base64.", "Use a string or a fixed byte array.")
+			}
+			m.Kind = "slice"
+			m.Nullable = true
+			elem := s.model(u.Elem(), pos, path+"[]", fieldOptions{}, stack)
+			m.Elem = &elem
+		case *types.Array:
+			if u.Len() > 32 {
+				return fail("array exceeds 32 entries.", "Use a slice or a shorter array.")
+			}
+			m.Kind = "array"
+			m.Length = int(u.Len())
+			elem := s.model(u.Elem(), pos, path+"[]", fieldOptions{}, stack)
+			m.Elem = &elem
+		default:
+			return fail("unsupported type "+t.String()+".", "Use a supported scalar, struct, slice or array.")
+		}
+	}
+	wide := m.Kind == "int64" || m.Kind == "uint64"
+	if opt.source == "path" || opt.source == "query" {
+		if opt.source == "path" && !wide && m.Kind != "string" && m.Kind != "enum" {
+			return fail("invalid path type.", "Use string, int64 or uint64.")
+		}
+		if m.Kind == "time" || m.Kind == "struct" || m.Kind == "slice" || m.Kind == "array" {
+			return fail("invalid query type.", "Use a supported scalar.")
+		}
+	} else if wide != opt.quoted {
+		if wide {
+			return fail(m.Kind+" requires a lossless JSON representation.", `Use a JSON field with the string option, such as json:"id,string".`)
+		}
+		return fail("unexpected JSON string option.", "Use string only for int64 and uint64.")
+	}
+	if opt.codec != "" && !(opt.codec == "bigint" && wide || opt.codec == "date" && m.Kind == "time" && opt.source == "json") {
+		return fail("incompatible conversion "+opt.codec+".", "Use bigint for 64-bit integers or date for JSON time.Time.")
+	}
+	m.Codec = opt.codec
+	return m
+}
+
+func (s *scanState) fields(st *types.Struct, path string, input bool, stack map[types.Type]bool) []contract.Field {
+	var fields []contract.Field
+	seen := map[string]contract.Location{}
+	for i := 0; i < st.NumFields(); i++ {
+		f := st.Field(i)
+		loc := s.at(f.Pos())
+		fieldPath := path + "." + f.Name()
+		if f.Embedded() {
+			s.report(loc, "MORPH203", fieldPath+" is embedded.", "Use an explicit field.")
+			continue
+		}
+		if !f.Exported() {
+			continue
+		}
+		name, opt, err := tags(st.Tag(i), input)
+		if err != nil {
+			s.report(loc, "MORPH203", fieldPath+": "+err.Error(), "Use one explicit wire name and supported tag options. Use a pointer with omitempty for optional JSON fields.")
+			continue
+		}
+		if name == "" {
+			continue
+		}
+		if first, ok := seen[name]; ok {
+			s.report(loc, "MORPH203", fmt.Sprintf("%s duplicates %q at %s:%d:%d.", fieldPath, name, first.Source, first.Line, first.Column), "Choose a unique wire name.")
+			continue
+		}
+		seen[name] = loc
+		if opt.source == "query" {
+			_, opt.optional = types.Unalias(f.Type()).(*types.Pointer)
+		}
+		model := s.model(f.Type(), f.Pos(), fieldPath, opt, stack)
+		fields = append(fields, contract.Field{Name: name, Source: opt.source, Optional: opt.optional, Type: model})
+	}
+	return fields
+}
