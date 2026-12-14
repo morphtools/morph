@@ -116,7 +116,7 @@ export function RenameForm({ id }: { id: string }) {
 }
 ```
 
-- `api.posts.rename.isValidationError(error)` is true when that route returns `morph.Invalid`. `error.field` then has the type `"id" | "title"`.
+- `isValidationError(error)` is on every route. It is true when that route returned `morph.Invalid`. `error.field` then has the type `"id" | "title"`.
 - `isMorphError(error)` is true for every error that Morph creates. It has `kind`, `message` and, when they exist, `status`, `code`, `field` and `issues`.
 
 | `error.kind` | Meaning |
@@ -130,7 +130,7 @@ In a Server Action, catch the error and return a plain object such as `{ field, 
 
 ## Check data without a request
 
-Each route has an `inputSchema`. Use it to check data in the browser before you send it:
+Each route has an `inputSchema`. Use its `safeParse` method to check data in the browser before you send it:
 
 ```ts
 const result = api.posts.rename.inputSchema.safeParse({ id: "p1", title: 2 });
