@@ -14,7 +14,9 @@ async function save(id: string, title: string) {
 	},
 	{
 		name: "TanStack Query",
-		code: `import { useQuery } from "@tanstack/react-query";
+		code: `"use client";
+
+import { useQuery } from "@tanstack/react-query";
 import { api } from "@/morph/tanstack";
 
 export function PostTitle({ id }: { id: string }) {
@@ -24,7 +26,9 @@ export function PostTitle({ id }: { id: string }) {
 	},
 	{
 		name: "SWR",
-		code: `import useSWR from "swr";
+		code: `"use client";
+
+import useSWR from "swr";
 import { api } from "@/morph/swr";
 
 export function PostTitle({ id }: { id: string }) {
@@ -34,9 +38,11 @@ export function PostTitle({ id }: { id: string }) {
 	},
 	{
 		name: "Server Component",
-		code: `import { createServerApi } from "@/morph/server";
+		code: `import { connection } from "next/server";
+import { createServerApi } from "@/morph/server";
 
 export async function PostTitle({ id }: { id: string }) {
+  await connection();
   const api = createServerApi({ origin: process.env.MORPH_ORIGIN! });
   const post = await api.posts.byId({ id });
   return <h1>{post.title}</h1>;
@@ -65,7 +71,7 @@ export function Usage() {
 				</div>
 				{examples.map(({ name, code }) => (
 					<TabsContent key={name} value={name}>
-						<Pane kind="ts" className="min-h-56">
+						<Pane kind="ts" className="min-h-64">
 							<Code lang="tsx" code={code} />
 						</Pane>
 					</TabsContent>

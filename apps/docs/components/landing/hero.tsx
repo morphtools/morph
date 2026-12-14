@@ -25,7 +25,7 @@ post.`;
 const written = [
 	{ file: "api/posts/[id]/route.go", does: "Serves GET /api/posts/[id]" },
 	{ file: "src/morph/operations.ts", does: "Adds api.posts.byId" },
-	{ file: "api/posts/[id]/params.go", does: "Reads id from the URL" },
+	{ file: "api/posts/[id]/params.go", does: "Gives your function in.ID" },
 ];
 
 const columns = "grid lg:grid-cols-[1fr_8rem_1fr]";

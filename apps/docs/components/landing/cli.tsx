@@ -2,10 +2,10 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 const steps = [
-	{ title: "Find the function", detail: <code>morph routes --json</code> },
+	{ title: "Find the function", detail: <code>go tool morph routes --json</code> },
 	{ title: "Edit the Go file", detail: "Plain Go, one function per file." },
-	{ title: "Write the bindings", detail: <code>morph generate --json</code> },
-	{ title: "Prove it is done", detail: <code>morph check --json</code> },
+	{ title: "Write the bindings", detail: <code>go tool morph generate --json</code> },
+	{ title: "Prove it is done", detail: <code>go tool morph check --json</code> },
 ];
 
 export function Cli() {
@@ -17,8 +17,8 @@ export function Cli() {
 					and your agent.
 				</h2>
 				<p className="lede">
-					You read plain text. Your agent adds <code>--json</code> and reads data: every route, every error code, the
-					exact line and the fix. Both run the same commands, and no server has to run.
+					You read plain text. Your agent adds <code>--json</code> and reads data: every route with its types, and every
+					error with a code and a fix. Errors in your code also give the exact line. No server has to run.
 				</p>
 				<div className="mt-12 grid gap-5 sm:mt-14 lg:grid-cols-2">
 					<Transcript title="You" command="go tool morph routes" className="rounded-[2rem]">

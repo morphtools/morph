@@ -10,7 +10,7 @@ type Scenario = {
 	terminal: string;
 };
 
-// Transcripts come from a real session of `go tool morph dev`.
+// Transcripts come from a real session of `npm run dev`, which runs `go tool morph dev`.
 const scenarios: Scenario[] = [
 	{
 		title: "Add a field",
@@ -33,7 +33,7 @@ const scenarios: Scenario[] = [
 export type Post = { "id": string; "title": string; "likes": number; };`,
 			marks: { 1: "del", 2: "add" },
 		},
-		terminal: "$ go tool morph dev\nsrc/morph/operations.ts",
+		terminal: "$ npm run dev\nsrc/morph/operations.ts",
 	},
 	{
 		title: "Rename the file",
@@ -57,7 +57,7 @@ await api.posts.getPost({ id: "p1" });`,
 			marks: { 1: "del", 2: "add" },
 		},
 		terminal:
-			"$ go tool morph dev\nsrc/app/api/posts/[id]/getPost.go\nsrc/app/api/posts/[id]/route.go\nsrc/morph/operations.ts",
+			"$ npm run dev\nsrc/app/api/posts/[id]/getPost.go\nsrc/app/api/posts/[id]/route.go\nsrc/morph/operations.ts",
 	},
 	{
 		title: "Add an endpoint",
@@ -65,11 +65,15 @@ await api.posts.getPost({ id: "p1" });`,
 		go: {
 			title: "You create",
 			file: "api/ping/read.go",
-			code: `// morph:GET
+			code: `package route
+
+import "net/http"
+
+// morph:GET
 func read(r *http.Request) (string, error) {
 	return "pong", nil
 }`,
-			marks: { 1: "add", 2: "add", 3: "add", 4: "add" },
+			marks: { 5: "add" },
 		},
 		ts: {
 			title: "You call",
@@ -78,7 +82,7 @@ func read(r *http.Request) (string, error) {
 			code: "await api.ping.read();",
 			marks: { 1: "add" },
 		},
-		terminal: "$ go tool morph dev\nsrc/app/api/ping/route.go\nsrc/morph/operations.ts",
+		terminal: "$ npm run dev\nsrc/app/api/ping/route.go\nsrc/morph/operations.ts",
 	},
 	{
 		title: "Make a mistake",
@@ -99,7 +103,7 @@ func read(r *http.Request) (string, error) {
 			status: "Not changed",
 			code: `export type Post = { "id": string; "title": string; };`,
 		},
-		terminal: `$ go tool morph dev
+		terminal: `$ npm run dev
 src/app/api/posts/[id]/byId.go:11:2 MORPH201 Post.Count: int64 requires a lossless JSON representation.
 Use a JSON field with the string option, such as json:"id,string".
 Bindings may be stale. Fix errors and run morph generate.`,

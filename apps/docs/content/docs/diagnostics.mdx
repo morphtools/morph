@@ -33,7 +33,7 @@ The last line of the output, `Bindings may be stale`, means that Morph did not u
 | `MORPH102` | The path fields do not match the folder, or a `GET` route has a `json` field | Embed `PathParams` in the input. For `GET`, use `query` fields |
 | `MORPH103` | The folder has a `route.go` that Morph did not write, or your code uses a name that Morph needs, such as `GET` | Move one of the routes to another folder, or rename your declaration |
 | `MORPH104` | The folder name or file name cannot be used | Use folders such as `blog-posts`, `(group)` or `[id]`, and file names such as `getPost.go`. `[...slug]` is not supported |
-| `MORPH105` | A file has two routes, or two routes have the same URL or the same TypeScript name | Put each route in its own file, or rename one |
+| `MORPH105` | A file has two routes, or two routes have the same method and URL, or the same TypeScript name | Put each route in its own file, or rename one |
 | `MORPH106` | `Middleware` has the wrong signature | Use `func Middleware(next http.Handler) http.Handler` |
 | `MORPH107` | `Validate` has the wrong signature, or `morph.Invalid` uses a field that does not exist | Use `func (in Input) Validate() error`, and the JSON name of an input field |
 | `MORPH108` | Morph cannot rename a function after you renamed its file | Choose another file name, or rename the declaration that has the same name |

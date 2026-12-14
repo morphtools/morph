@@ -116,7 +116,7 @@ export function RenameForm({ id }: { id: string }) {
 }
 ```
 
-- `api.posts.rename.isValidationError(error)` is true for a 422 error from that route. `error.field` then has the type `"id" | "title"`.
+- `api.posts.rename.isValidationError(error)` is true when that route returns `morph.Invalid`. `error.field` then has the type `"id" | "title"`.
 - `isMorphError(error)` is true for every error that Morph creates. It has `kind`, `message` and, when they exist, `status`, `code`, `field` and `issues`.
 
 | `error.kind` | Meaning |

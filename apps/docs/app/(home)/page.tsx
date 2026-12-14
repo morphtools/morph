@@ -16,7 +16,7 @@ export const metadata: Metadata = { alternates: { canonical: "/" } };
 const facts = [
 	{
 		title: "Request parsing",
-		text: "The path, the query and the JSON body arrive in one Go struct. Bad input gets a 400 before your function runs.",
+		text: "The path, the query and the JSON body arrive in one Go struct. Bad input is rejected before your function runs.",
 	},
 	{
 		title: "Fetch wrappers",
@@ -65,7 +65,7 @@ export default function HomePage() {
 				<h2 className="display text-4xl sm:text-[3.25rem]">Start with one route.</h2>
 				<Terminal
 					className="mt-10 rounded-[2rem_5px_5px_2rem] px-7 py-6 sm:text-[0.9375rem]"
-					text={"$ go tool morph init\n$ go tool morph add GET '/posts/[id]'\n$ go tool morph dev"}
+					text={"$ go tool morph init\n$ go tool morph add GET '/posts/[id]'\n$ npm run dev"}
 				/>
 				<Link href="/docs/quick-start" className={cn(buttonVariants(), "mt-7 h-11 px-5 text-[0.9375rem]")}>
 					Read the quick start
