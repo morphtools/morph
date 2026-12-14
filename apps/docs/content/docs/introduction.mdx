@@ -1,0 +1,13 @@
+---
+title: Introduction
+description: What Morph does and when to use it.
+---
+
+Placeholder.
+
+```go title="byId.go"
+// morph:GET
+func byId(r *http.Request, in ByIdInput) (Post, error) {
+	return findPost(r.Context(), in.ID)
+}
+```
