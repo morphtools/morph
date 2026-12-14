@@ -1,4 +1,5 @@
 import { operation, isMorphError, type InputOf, type OutputOf, type Operation } from "@morphtools/core";
+import type { StandardSchemaV1 } from "@standard-schema/spec";
 
 type Input = { id: string; title?: string };
 type Post = { id: bigint; at: Date };
@@ -29,7 +30,15 @@ const hello = operation<void, string, "GET">({
 });
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 type Assert<T extends true> = T;
+update.inputSchema satisfies StandardSchemaV1<Input>;
+update.outputSchema satisfies StandardSchemaV1<Post>;
+hello.outputSchema satisfies StandardSchemaV1<string>;
+
 export type Checks = [
+	Assert<Equal<StandardSchemaV1.InferInput<typeof update.inputSchema>, Input>>,
+	Assert<Equal<StandardSchemaV1.InferOutput<typeof update.inputSchema>, Input>>,
+	Assert<Equal<StandardSchemaV1.InferInput<typeof update.outputSchema>, Post>>,
+	Assert<Equal<StandardSchemaV1.InferOutput<typeof update.outputSchema>, Post>>,
 	Assert<Equal<InputOf<typeof update>, Input>>,
 	Assert<Equal<OutputOf<typeof update>, Post>>,
 	Assert<Equal<InputOf<typeof hello>, void>>,

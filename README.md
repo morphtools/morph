@@ -60,6 +60,10 @@ Use the browser API for same-origin requests. In server code, import `createServ
 
 Use `@/morph/tanstack` or `@/morph/swr` with the application's own provider. Select adapters explicitly in `morph.json`. Core has no React dependency.
 
+## Validate application data
+
+Pass `api.articles.rename.inputSchema` or `api.articles.rename.outputSchema` to any library that accepts [Standard Schema v1](https://standardschema.dev/schema). You can also call `safeParse(value)` on either schema. Operations without input have only an output schema. See the [validation example](docs/type-system.md#client-validation).
+
 ## Rename an operation
 
 Use one annotated function per file. Rename `articles/[id]/byId.go` to `articles/[id]/getArticle.go`. The watcher or `go tool morph generate` updates the Go function, conventional `ByIdInput` and `ByIdResult` types and their references in active Go files in that package. Shared models keep their names. The method and URL stay the same.
