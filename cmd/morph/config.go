@@ -6,13 +6,16 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 
 	"github.com/morphtools/morph/internal/editor"
 )
 
+var supportedAdapters = []string{"tanstack", "swr"}
+
 type appConfig struct {
-	BasePath                      string
-	Dependencies, DevDependencies map[string]string
+	BasePath string
+	Adapters []string
 }
 
 func loadConfig(root string) (appConfig, error) {
@@ -29,7 +32,6 @@ func loadConfig(root string) (appConfig, error) {
 		if pkg.Morph != nil {
 			return cfg, fmt.Errorf("move the contents of the morph object from package.json to morph.json and remove the old key")
 		}
-		cfg.Dependencies, cfg.DevDependencies = pkg.Dependencies, pkg.DevDependencies
 	} else if !os.IsNotExist(err) {
 		return cfg, err
 	}
@@ -41,7 +43,7 @@ func loadConfig(root string) (appConfig, error) {
 	if err != nil {
 		return cfg, err
 	}
-	var fields map[string]*string
+	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return cfg, fmt.Errorf("morph.json: %w", err)
 	}
@@ -49,13 +51,30 @@ func loadConfig(root string) (appConfig, error) {
 		return cfg, fmt.Errorf("morph.json: expected a JSON object")
 	}
 	for key, value := range fields {
-		if key != "basePath" {
+		switch key {
+		case "basePath":
+			if string(value) == "null" || json.Unmarshal(value, &cfg.BasePath) != nil || !regexp.MustCompile(`^(/[a-zA-Z0-9_-]+)*$`).MatchString(cfg.BasePath) {
+				return cfg, fmt.Errorf("morph.json: basePath must be an empty string or a prefix such as /docs without a trailing slash")
+			}
+		case "adapters":
+			if json.Unmarshal(value, &cfg.Adapters) != nil || cfg.Adapters == nil {
+				return cfg, fmt.Errorf("morph.json: adapters must be an array of names")
+			}
+		default:
 			return cfg, fmt.Errorf("morph.json: unknown option %q", key)
 		}
-		if value == nil || !regexp.MustCompile(`^(/[a-zA-Z0-9_-]+)*$`).MatchString(*value) {
-			return cfg, fmt.Errorf("morph.json: basePath must be an empty string or a prefix such as /docs without a trailing slash")
+	}
+	for i, name := range cfg.Adapters {
+		if !slices.Contains(supportedAdapters, name) {
+			return cfg, fmt.Errorf("morph.json: unknown adapter %q, choose tanstack or swr", name)
 		}
-		cfg.BasePath = *value
+		if slices.Contains(cfg.Adapters[:i], name) {
+			return cfg, fmt.Errorf("morph.json: duplicate adapter %q", name)
+		}
+		dep := "@morphtools/" + name
+		if pkg.Dependencies[dep] == "" && pkg.DevDependencies[dep] == "" {
+			return cfg, fmt.Errorf("morph.json: adapter %q requires %s, install it in the app or remove %q from adapters", name, dep, name)
+		}
 	}
 	return cfg, nil
 }
@@ -74,7 +93,7 @@ func initApp(root, workspace string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := f.WriteString("{\n\t\"basePath\": \"\"\n}\n"); err != nil {
+	if _, err := f.WriteString("{\n\t\"basePath\": \"\",\n\t\"adapters\": []\n}\n"); err != nil {
 		f.Close()
 		return err
 	}

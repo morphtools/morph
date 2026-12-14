@@ -241,10 +241,9 @@ func run(root string, args []string, before []byte, r *report) error {
 	return output.Apply(root, changes)
 }
 
-func (pkg appConfig) filterAdapters(files map[string][]byte) {
-	for _, name := range []string{"tanstack", "swr"} {
-		dep := "@morphtools/" + name
-		if pkg.Dependencies[dep] != "" || pkg.DevDependencies[dep] != "" {
+func (cfg appConfig) filterAdapters(files map[string][]byte) {
+	for _, name := range supportedAdapters {
+		if slices.Contains(cfg.Adapters, name) {
 			continue
 		}
 		for path := range files {

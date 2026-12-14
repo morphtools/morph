@@ -400,3 +400,44 @@ func TestAppConfig(t *testing.T) {
 		t.Fatal("missing migration diagnostic", err)
 	}
 }
+
+func TestAdapterSelection(t *testing.T) {
+	root := app(t)
+	const pkg = `{"dependencies":{"@morphtools/tanstack":"1","@tanstack/react-query":"5","swr":"2"},"devDependencies":{"@morphtools/swr":"1"}}`
+	write(t, root, "package.json", pkg)
+	invoke(t, root, "add", "GET", "/books")
+	for _, tc := range []struct {
+		config        string
+		tanstack, swr bool
+	}{
+		{`{}`, false, false},
+		{`{"adapters":["tanstack"]}`, true, false},
+		{`{"adapters":["swr","tanstack"]}`, true, true},
+		{`{"adapters":["swr"]}`, false, true},
+		{`{"adapters":[]}`, false, false},
+	} {
+		write(t, root, "morph.json", tc.config)
+		invoke(t, root, "generate")
+		invoke(t, root, "check")
+		for path, want := range map[string]bool{"index.ts": true, "tanstack.ts": tc.tanstack, "tanstack/server.ts": tc.tanstack, "swr.ts": tc.swr} {
+			_, err := os.Stat(filepath.Join(root, "src/morph", path))
+			if (want && err != nil) || (!want && !os.IsNotExist(err)) {
+				t.Fatalf("%s: %s wanted=%t, err=%v", tc.config, path, want, err)
+			}
+		}
+	}
+	if read(t, root, "package.json") != pkg {
+		t.Fatal("generation changed dependencies")
+	}
+	for _, value := range []string{`null`, `"swr"`, `["other"]`, `["swr","swr"]`, `[null]`} {
+		write(t, root, "morph.json", `{"adapters":`+value+`}`)
+		if _, err := loadConfig(root); err == nil || !strings.Contains(err.Error(), "adapter") {
+			t.Errorf("expected adapter diagnostic for %s, got %v", value, err)
+		}
+	}
+	write(t, root, "package.json", `{"dependencies":{"swr":"2"}}`)
+	write(t, root, "morph.json", `{"adapters":["swr"]}`)
+	if _, err := loadConfig(root); err == nil || !strings.Contains(err.Error(), "@morphtools/swr") {
+		t.Fatal("missing dependency diagnostic", err)
+	}
+}

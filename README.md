@@ -46,7 +46,7 @@ The CLI embeds `PathParams` in dynamic route inputs. Morph generates one shared 
 
 Use the browser API for same-origin requests. In server code, import `createServerApi` from `@/morph/server` and supply a trusted origin. Select credentials for each request explicitly. Enforce access control in Go for every caller.
 
-Use `@/morph/tanstack` or `@/morph/swr` with the application's own provider. The CLI enables each adapter when the app declares the matching `@morphtools/tanstack` or `@morphtools/swr` dependency. Core has no React dependency.
+Use `@/morph/tanstack` or `@/morph/swr` with the application's own provider. Select adapters explicitly in `morph.json`. Core has no React dependency.
 
 ## Rename an operation
 
@@ -71,9 +71,18 @@ If Next uses a base path, set the same prefix without a trailing slash in `morph
 
 ```json
 {
-  "basePath": "/docs"
+  "basePath": "/docs",
+  "adapters": ["tanstack"]
 }
 ```
+
+Only the adapters listed in `morph.json` are generated. An empty or omitted list enables only the core client, even if both packages are installed. For existing projects, list the adapters you want to keep before regenerating.
+
+- Use `["tanstack"]` with `@morphtools/tanstack` and `@tanstack/react-query`.
+- Use `["swr"]` with `@morphtools/swr` and `swr`.
+- Use `["tanstack", "swr"]` while migrating between libraries.
+
+Run `go tool morph generate` after changing the list. Morph removes obsolete generated bindings and leaves dependencies and application imports unchanged. Update imports before disabling an adapter.
 
 To migrate, move the contents of the old `morph` object from `package.json` into `morph.json` and remove that object. Keep package scripts and adapter dependencies in `package.json`.
 
