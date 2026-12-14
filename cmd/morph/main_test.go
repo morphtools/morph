@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -60,11 +61,14 @@ func TestScaffoldAndCheck(t *testing.T) {
 	const dir = "src/app/api/posts/[id]/"
 	get := []string{"add", "GET", path}
 	patch := []string{"add", "PATCH", path, "--name", "rename", "--body", "title:string"}
-	invoke(t, root, append(get, "--dry-run")...)
+	preview := invoke(t, root, append(get, "--dry-run")...)
 	if _, err := os.Stat(filepath.Join(root, dir)); !os.IsNotExist(err) {
 		t.Fatal("dry run wrote files")
 	}
-	invoke(t, root, get...)
+	added := invoke(t, root, get...)
+	if !slices.Equal(preview.Changes, added.Changes) || !slices.Contains(preview.Changes, dir+"route.go") {
+		t.Fatal(preview, added)
+	}
 	invoke(t, root, patch...)
 	route := read(t, root, dir+"route.go")
 	if !strings.Contains(route, "func GET(") || !strings.Contains(route, "func PATCH(") {
@@ -211,5 +215,17 @@ func TestBasePath(t *testing.T) {
 	write(t, root, "package.json", `{"morph":{"basePath":"//external"}}`)
 	if _, err := loadConfig(root); err == nil {
 		t.Fatal("invalid base path accepted")
+	}
+}
+
+func TestAddPreflight(t *testing.T) {
+	root := app(t)
+	write(t, root, "src/morph/index.ts", "// Handwritten file.\n")
+	var r report
+	if err := run(root, []string{"add", "GET", "/books"}, nil, &r); err == nil {
+		t.Fatal("expected ownership conflict")
+	}
+	if _, err := os.Stat(filepath.Join(root, "src/app/api/books")); !os.IsNotExist(err) {
+		t.Fatal("created source before checking outputs")
 	}
 }

@@ -18,6 +18,7 @@ import (
 )
 
 type Result struct {
+	Code     []byte `json:"-"`
 	Method   string `json:"method"`
 	Name     string `json:"name"`
 	Path     string `json:"path"`
@@ -31,9 +32,9 @@ func diagnostic(source, message, fix string) []contract.Diagnostic {
 	return []contract.Diagnostic{{Location: contract.Location{Source: source, Line: 1, Column: 1}, Code: "MORPH401", Message: message, Fix: fix}}
 }
 
-// Add uses the caller's validated inventory. The caller holds the generation
+// Plan uses the caller's validated inventory. The caller holds the generation
 // lock across scanning, creation and subsequent generation.
-func Add(root string, args []string, ops []contract.Operation) (Result, []contract.Diagnostic) {
+func Plan(root string, args []string, ops []contract.Operation) (Result, []contract.Diagnostic) {
 	p, err := parse(args)
 	if err != nil {
 		return Result{}, diagnostic("add", err.Error(), "Use add METHOD /path [--name operation] [--query key:type] [--body key:type].")
@@ -82,12 +83,22 @@ func Add(root string, args []string, ops []contract.Operation) (Result, []contra
 	if err != nil {
 		return p.Result, diagnostic(p.Source, err.Error(), "Check the operation name and input fields.")
 	}
-	if !p.DryRun {
-		if err := p.create(app, src); err != nil {
-			return p.Result, diagnostic(p.Source, err.Error(), "Check file ownership and permissions, then retry.")
-		}
-	}
+	p.Code = src
 	return p.Result, nil
+}
+
+// Write creates the validated source exclusively, after checking generated outputs.
+func (r Result) Write(root string) error {
+	if r.Existing || r.DryRun {
+		return nil
+	}
+	app, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer app.Close()
+	p := plan{Result: r, dir: path.Dir(r.Source)}
+	return p.create(app, r.Code)
 }
 
 // Next requires the same slug name for shared dynamic directory segments.
@@ -153,6 +164,7 @@ func (p plan) inspect(app *os.Root) (string, []contract.Diagnostic) {
 	}
 	pkg := "route"
 	ctx := build.Default
+	ctx.CgoEnabled = false
 	ctx.OpenFile = func(name string) (io.ReadCloser, error) { return app.Open(name) }
 	for _, entry := range entries {
 		name := entry.Name()

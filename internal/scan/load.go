@@ -36,6 +36,7 @@ type loader struct {
 func (s *scanState) list(args ...string) ([]byte, error) {
 	cmd := exec.Command("go", append([]string{"list"}, args...)...)
 	cmd.Dir = s.root
+	cmd.Env = append(cmd.Environ(), "CGO_ENABLED=0")
 	out, err := cmd.Output()
 	if e, ok := err.(*exec.ExitError); ok {
 		return nil, fmt.Errorf("go list: %s", strings.TrimSpace(string(e.Stderr)))

@@ -11,16 +11,19 @@ import (
 
 func add(t *testing.T, root, command string, ops ...contract.Operation) Result {
 	t.Helper()
-	r, ds := Add(root, strings.Fields(command), ops)
+	r, ds := Plan(root, strings.Fields(command), ops)
 	if len(ds) > 0 {
 		t.Fatalf("%s: %+v", command, ds)
+	}
+	if err := r.Write(root); err != nil {
+		t.Fatal(err)
 	}
 	return r
 }
 
 func reject(t *testing.T, root, command string, ops ...contract.Operation) {
 	t.Helper()
-	_, ds := Add(root, strings.Fields(command), ops)
+	_, ds := Plan(root, strings.Fields(command), ops)
 	if len(ds) == 0 || ds[0].Source == "" || ds[0].Code == "" || ds[0].Message == "" || ds[0].Fix == "" {
 		t.Fatalf("%s: expected actionable diagnostic, got %+v", command, ds)
 	}

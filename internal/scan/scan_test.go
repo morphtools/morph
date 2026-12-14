@@ -56,6 +56,7 @@ func TestVirtualRoute(t *testing.T) {
 	write(t, root, dir+"route.go", generated+"\r\npackage stale = broken")
 	write(t, root, dir+"ignored_test.go", "bad syntax")
 	write(t, root, dir+"_ignored.go", "bad syntax")
+	write(t, root, dir+"withcgo.go", "//go:build cgo\n\nbad syntax")
 	write(t, root, dir+"inactive.go", "//go:build ignore\n\nbad syntax")
 	write(t, root, "models/post.go", `package models
 import "time"

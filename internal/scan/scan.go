@@ -45,6 +45,11 @@ type route struct {
 
 // Scan returns a complete, name-sorted contract or diagnostics for an absolute Next app root.
 func Scan(root string) ([]contract.Operation, []contract.Diagnostic) {
+	return WithFile(root, "", nil)
+}
+
+// WithFile type-checks a proposed scaffold together with the existing routes.
+func WithFile(root, source string, code []byte) ([]contract.Operation, []contract.Diagnostic) {
 	s := &scanState{
 		root:       root,
 		build:      build.Default,
@@ -53,6 +58,7 @@ func Scan(root string) ([]contract.Operation, []contract.Diagnostic) {
 		validators: map[*types.Func]*ast.FuncDecl{},
 		info:       &types.Info{Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}},
 	}
+	s.build.CgoEnabled = false // Next always disables CGO for Go routes.
 	for _, flag := range strings.Fields(os.Getenv("GOFLAGS")) {
 		if tags, ok := strings.CutPrefix(flag, "-tags="); ok {
 			s.build.BuildTags = strings.Split(tags, ",")
@@ -60,7 +66,9 @@ func Scan(root string) ([]contract.Operation, []contract.Diagnostic) {
 	}
 	for _, base := range []string{"app/api", "src/app/api"} {
 		dir := filepath.Join(root, base)
-		if _, err := os.Lstat(dir); os.IsNotExist(err) {
+		_, statErr := os.Lstat(dir)
+		proposed := strings.HasPrefix(source, base+"/")
+		if os.IsNotExist(statErr) && !proposed {
 			continue
 		}
 		routes := map[string]*route{}
@@ -85,6 +93,17 @@ func Scan(root string) ([]contract.Operation, []contract.Diagnostic) {
 			}
 			return s.readRoute(r, path)
 		})
+		if proposed {
+			if os.IsNotExist(statErr) {
+				err = nil
+			}
+			path := filepath.Join(root, source)
+			parent := filepath.Dir(path)
+			if routes[parent] == nil {
+				routes[parent] = &route{dir: parent}
+			}
+			s.parseRoute(routes[parent], path, code)
+		}
 		if err != nil {
 			s.report(s.location(dir, 1, 1), "MORPH001", err.Error(), "Check API directory permissions.")
 		}
@@ -158,6 +177,10 @@ func (s *scanState) readRoute(r *route, path string) error {
 	if !active {
 		return nil
 	}
+	return s.parseRoute(r, path, data)
+}
+
+func (s *scanState) parseRoute(r *route, path string, data []byte) error {
 	f := s.parse(path, data)
 	if f == nil {
 		return nil

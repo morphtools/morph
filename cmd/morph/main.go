@@ -138,16 +138,16 @@ func run(root string, args []string, before []byte, r *report) error {
 		r.Operations = append(r.Operations, ops...)
 		return nil
 	case "add":
-		result, ds := scaffold.Add(root, args[1:], ops)
+		result, ds := scaffold.Plan(root, args[1:], ops)
 		if len(ds) > 0 {
 			r.Diagnostics = ds
 			return nil
 		}
 		r.Add = &result
-		if result.DryRun {
-			return nil
+		if result.Existing {
+			break
 		}
-		ops, ds = scan.Scan(root)
+		ops, ds = scan.WithFile(root, result.Source, result.Code)
 		if len(ds) > 0 {
 			r.Diagnostics = ds
 			return nil
@@ -187,6 +187,17 @@ func run(root string, args []string, before []byte, r *report) error {
 			r.Diagnostics = append(r.Diagnostics, contract.Diagnostic{Location: contract.Location{Source: c.Path, Line: 1, Column: 1}, Code: "MORPH301", Message: "Generated output is stale.", Fix: "Run morph generate."})
 		}
 		return nil
+	}
+	if r.Add != nil {
+		if !r.Add.Existing {
+			r.Changes = append([]string{r.Add.Source}, r.Changes...)
+		}
+		if r.Add.DryRun {
+			return nil
+		}
+		if err := r.Add.Write(root); err != nil {
+			return err
+		}
 	}
 	return output.Apply(root, changes)
 }
