@@ -284,3 +284,81 @@ func TestSharedPathParams(t *testing.T) {
 		t.Fatal("overwriting edited params.go")
 	}
 }
+
+func TestOperationFileRename(t *testing.T) {
+	root := app(t)
+	const dir = "src/app/api/products/[id]/"
+	invoke(t, root, "add", "GET", "/products/[id]")
+	before := read(t, root, dir+"byId.go")
+	const moved = dir + "getProduct.go"
+	if err := os.Rename(filepath.Join(root, dir+"byId.go"), filepath.Join(root, moved)); err != nil {
+		t.Fatal(err)
+	}
+	const helper = `package route
+import "net/http"
+// byId ByIdInput ByIdResult
+func (in ByIdInput) Validate() error {return nil}
+func helper(r *http.Request, in ByIdInput) (ByIdResult,error) {
+ return byId(r,in)
+}
+func unrelated()string{byId:="ByIdInput";return byId}
+`
+	write(t, root, dir+"helper.go", helper)
+	write(t, root, dir+"ops_test.go", `package route
+import "testing"
+func TestRead(t *testing.T){_,_=byId(nil,ByIdInput{})}
+`)
+	ops := invoke(t, root, "routes").Operations
+	if len(ops) != 1 || ops[0].Name != "products.getProduct" || ops[0].Input.Name != "GetProductInput" || ops[0].Output.Name != "GetProductResult" || ops[0].Path != "/api/products/[id]" {
+		t.Fatal(ops)
+	}
+	var stale report
+	if err := run(root, []string{"check"}, nil, &stale); err != nil || len(stale.Diagnostics) == 0 {
+		t.Fatal(err, stale)
+	}
+	if read(t, root, moved) != before || read(t, root, dir+"helper.go") != helper {
+		t.Fatal("read-only command modified source")
+	}
+	invoke(t, root, "generate")
+	if got := read(t, root, moved); got != strings.NewReplacer("byId", "getProduct", "ById", "GetProduct").Replace(before) {
+		t.Fatal(got)
+	}
+	if !strings.Contains(read(t, root, dir+"ops_test.go"), "getProduct(nil,GetProductInput{})") {
+		t.Fatal("stale test references")
+	}
+	got := read(t, root, dir+"helper.go")
+	for _, want := range []string{"(in GetProductInput) Validate", "return getProduct(r,in)", "(GetProductResult,error)", "// byId ByIdInput ByIdResult", `byId:="ByIdInput";return byId`} {
+		if !strings.Contains(got, want) {
+			t.Fatal(got)
+		}
+	}
+	if !strings.Contains(read(t, root, dir+"route.go"), "morph.Handler(getProduct)") {
+		t.Fatal("old handler")
+	}
+	if !strings.Contains(read(t, root, "src/morph/operations.ts"), "getProduct: operation<GetProductInput, GetProductResult") {
+		t.Fatal("old TS operation")
+	}
+	if r := invoke(t, root, "generate"); len(r.Changes) > 0 {
+		t.Fatal(r)
+	}
+}
+
+func TestRenameConflict(t *testing.T) {
+	for _, conflict := range []string{"func fetch(){}", "type FetchResult struct{}", "func other(){ fetch:=byId; _=fetch; _=byId }"} {
+		root := app(t)
+		const dir = "src/app/api/products/"
+		invoke(t, root, "add", "GET", "/products", "--name", "byId")
+		if err := os.Rename(filepath.Join(root, dir+"byId.go"), filepath.Join(root, dir+"fetch.go")); err != nil {
+			t.Fatal(err)
+		}
+		write(t, root, dir+"helper.go", "package route\n"+conflict+"\n")
+		before := read(t, root, dir+"fetch.go")
+		var r report
+		if err := run(root, []string{"generate"}, nil, &r); err != nil || len(r.Diagnostics) == 0 {
+			t.Fatalf("%s: %v %+v", conflict, err, r)
+		}
+		if read(t, root, dir+"fetch.go") != before {
+			t.Fatal("modified source on conflict")
+		}
+	}
+}

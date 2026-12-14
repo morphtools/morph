@@ -48,3 +48,9 @@ type Field struct {
 	Optional bool   `json:"optional,omitempty"` // Optional pointers are not nullable.
 	Type     Type   `json:"type"`
 }
+
+// SourceEdit is an identifier-only edit to an existing application source.
+type SourceEdit struct {
+	Path          string
+	Before, After []byte
+}

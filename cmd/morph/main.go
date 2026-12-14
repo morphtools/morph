@@ -128,7 +128,7 @@ func run(root string, args []string, before []byte, r *report) error {
 	if _, err := os.Stat(root + "/go.mod"); err != nil {
 		return fmt.Errorf("expected go.mod at the app root: %w", err)
 	}
-	ops, ds := scan.Scan(root)
+	ops, edits, ds := scan.Plan(root, "", nil)
 	if len(ds) > 0 {
 		r.Diagnostics = ds
 		return nil
@@ -147,7 +147,7 @@ func run(root string, args []string, before []byte, r *report) error {
 		if result.Existing {
 			break
 		}
-		ops, ds = scan.WithFile(root, result.Source, result.Code)
+		ops, edits, ds = scan.Plan(root, result.Source, result.Code)
 		if len(ds) > 0 {
 			r.Diagnostics = ds
 			return nil
@@ -179,6 +179,12 @@ func run(root string, args []string, before []byte, r *report) error {
 			return nil
 		}
 	}
+	for _, edit := range edits {
+		r.Changes = append(r.Changes, edit.Path)
+		if args[0] == "check" {
+			r.Diagnostics = append(r.Diagnostics, contract.Diagnostic{Location: contract.Location{Source: edit.Path, Line: 1, Column: 1}, Code: "MORPH302", Message: "Go identifiers do not match the operation filename.", Fix: "Run morph generate."})
+		}
+	}
 	for _, c := range changes {
 		r.Changes = append(r.Changes, c.Path)
 	}
@@ -198,6 +204,9 @@ func run(root string, args []string, before []byte, r *report) error {
 		if err := r.Add.Write(root); err != nil {
 			return err
 		}
+	}
+	if err := output.EditSources(root, edits); err != nil {
+		return err
 	}
 	return output.Apply(root, changes)
 }

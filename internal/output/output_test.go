@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/morphtools/morph/internal/contract"
 )
 
 func TestOwnership(t *testing.T) {
@@ -39,5 +41,27 @@ func TestOwnership(t *testing.T) {
 	files[route] = []byte("package route\n")
 	if _, err := Plan(root, files); err == nil {
 		t.Fatal("overwriting handwritten route")
+	}
+}
+
+func TestEditSourcesRejectsConcurrentChanges(t *testing.T) {
+	root := t.TempDir()
+	edits := []contract.SourceEdit{
+		{Path: "one.go", Before: []byte("original"), After: []byte("changed")},
+		{Path: "two.go", Before: []byte("original"), After: []byte("changed")},
+	}
+	for _, e := range edits {
+		if err := os.WriteFile(filepath.Join(root, e.Path), e.Before, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "two.go"), []byte("user edit"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := EditSources(root, edits); err == nil {
+		t.Fatal("overwriting user changes")
+	}
+	if got, err := os.ReadFile(filepath.Join(root, "one.go")); err != nil || string(got) != "original" {
+		t.Fatal(string(got), err)
 	}
 }

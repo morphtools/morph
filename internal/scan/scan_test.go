@@ -94,10 +94,14 @@ func Middleware(next h.Handler)h.Handler{return next}
 func helper()Result{return Result{}}
 `)
 	src := `package posts
-import m "github.com/morphtools/morph"
+
 // byId reads a post.
 // morph:GET
 func byId(r *Request,in Read)(Result,error){return helper(),nil}
+`
+	write(t, root, dir+"byId.go", src)
+	edit := `package posts
+import m "github.com/morphtools/morph"
 type Edit struct{
  ID string §path:"id"§
  Title *string §json:"title,omitempty"§
@@ -105,13 +109,13 @@ type Edit struct{
 //morph:PATCH
 func edit(ctx *m.Context,in Edit)(Result,error){return helper(),m.Invalid("title","empty")}
 `
-	write(t, root, dir+"operations.go", src)
+	write(t, root, dir+"edit.go", edit)
 	ops := valid(t, root)
 	if len(ops) != 2 {
 		t.Fatal(ops)
 	}
 	a, b := ops[0], ops[1]
-	if a.Source != dir+"operations.go" || a.Line != 5 || a.Column != 6 || a.Name != "postItems.byId" || a.Method != "GET" || a.Path != "/api/post-items/[id]" || a.Symbol != "byId" || a.Package != "posts" || a.Doc != "byId reads a post." || a.Context || !a.Middleware || !b.Context || b.Method != "PATCH" || !b.Middleware {
+	if a.Source != dir+"byId.go" || a.Line != 5 || a.Column != 6 || a.Name != "postItems.byId" || a.Method != "GET" || a.Path != "/api/post-items/[id]" || a.Symbol != "byId" || a.Package != "posts" || a.Doc != "byId reads a post." || a.Context || !a.Middleware || !b.Context || b.Method != "PATCH" || !b.Middleware {
 		t.Fatalf("%+v %+v", a, b)
 	}
 	if a.Input == nil || !strings.HasPrefix(a.Input.Identity, "example.test/app/src/app/api/") || strings.ContainsAny(a.Input.Identity, "[]()") || !a.Input.Fields[1].Optional || a.Input.Fields[1].Type.Nullable || a.Input.Fields[0].Type.Codec != "bigint" || !b.Input.Fields[1].Optional {
@@ -128,7 +132,7 @@ func edit(ctx *m.Context,in Edit)(Result,error){return helper(),m.Invalid("title
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, root, dir+"operations.go", string(formatted))
+	write(t, root, dir+"byId.go", string(formatted))
 	again := valid(t, root)
 	if len(again) != 2 || again[0].Doc != a.Doc || again[0].Name != a.Name {
 		t.Fatal(again)
@@ -141,11 +145,13 @@ func edit(ctx *m.Context,in Edit)(Result,error){return helper(),m.Invalid("title
 
 func TestRootAndRemoval(t *testing.T) {
 	root := fixture(t)
-	write(t, root, "app/api/root.go", `package route
+	write(t, root, "app/api/hello.go", `package route
 import "net/http"
-import "github.com/morphtools/morph"
 // morph:GET
 func hello(*http.Request)(bool,error){return true,nil}
+`)
+	write(t, root, "app/api/remove.go", `package route
+import "github.com/morphtools/morph"
 // morph:DELETE
 func remove(*morph.Context)([]*string,error){return nil,nil}
 `)
@@ -154,7 +160,8 @@ func remove(*morph.Context)([]*string,error){return nil,nil}
 		t.Fatal(ops)
 	}
 	write(t, root, "app/api/route.go", generated+"\npackage route\nvar _=hello")
-	write(t, root, "app/api/root.go", "package route")
+	write(t, root, "app/api/hello.go", "package route")
+	write(t, root, "app/api/remove.go", "package route")
 	if ops := valid(t, root); len(ops) != 0 {
 		t.Fatal(ops)
 	}
@@ -262,7 +269,7 @@ func put(*http.Request,Input)(string,error){panic(0)}
 func TestOwnershipAndNamespaces(t *testing.T) {
 	root := fixture(t)
 	op := func(dir, method, name string) {
-		write(t, root, "app/api/"+dir+"/op.go", fmt.Sprintf("package route\nimport \"net/http\"\n// morph:%s\nfunc %s(*http.Request)(bool,error){panic(0)}", method, name))
+		write(t, root, "app/api/"+dir+"/"+name+".go", fmt.Sprintf("package route\nimport \"net/http\"\n// morph:%s\nfunc %s(*http.Request)(bool,error){panic(0)}", method, name))
 	}
 	op("hello", "GET", "hello")
 	write(t, root, "app/api/hello/route.go", "package route\n")
@@ -276,7 +283,7 @@ func TestOwnershipAndNamespaces(t *testing.T) {
 		t.Fatalf("%+v", ds)
 	}
 	for _, d := range ds {
-		if d.Code != "MORPH103" && (d.Code != "MORPH105" || !strings.Contains(d.Message, "op.go:")) {
+		if d.Code != "MORPH103" && (d.Code != "MORPH105" || !strings.Contains(d.Message, ".go:")) {
 			t.Fatal(d)
 		}
 	}
@@ -353,5 +360,48 @@ func read(r *http.Request,in Input)(string,error){return "",nil}
 				t.Fatal("accepted invalid embedding")
 			}
 		})
+	}
+}
+
+func TestFilenameRenamesOnlyPrivateContractModels(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "app/api/products/[id]/getProduct.go", `package route
+import "net/http"
+type ByIDInput struct { PathParams }
+type ByIdResult struct { Name string §json:"name"§ }
+// morph:GET
+func byId(r *http.Request,in ByIDInput)(ByIdResult,error){return ByIdResult{Name:in.ID},nil}
+`)
+	write(t, root, "app/api/products/[id]/save.go", `package route
+import "net/http"
+type SaveInput struct { PathParams }
+type Saved struct { Items []ByIdResult §json:"items"§ }
+// morph:POST
+func save(r *http.Request,in SaveInput)(Saved,error){return Saved{},nil}
+`)
+	ops := valid(t, root)
+	if len(ops) != 2 || ops[0].Name != "products.getProduct" || ops[0].Input.Name != "GetProductInput" || ops[0].Output.Name != "ByIdResult" || ops[1].Output.Name != "Saved" {
+		t.Fatal(ops)
+	}
+}
+
+func TestOperationFilenameDiagnostics(t *testing.T) {
+	for _, name := range []string{"bad-name", "func", "constructor", "params", "morphGET"} {
+		root := fixture(t)
+		write(t, root, "app/api/"+name+".go", "package route\nimport \"net/http\"\n// morph:GET\nfunc hello(*http.Request)(bool,error){return true,nil}")
+		if _, edits, ds := Plan(root, "", nil); len(ds) == 0 || ds[0].Code != "MORPH104" || len(edits) != 0 {
+			t.Fatal(name, edits, ds)
+		}
+	}
+	root := fixture(t)
+	write(t, root, "app/api/combined.go", `package route
+import "net/http"
+// morph:GET
+func hello(*http.Request)(bool,error){return true,nil}
+// morph:POST
+func save(*http.Request)(bool,error){return true,nil}
+`)
+	if _, edits, ds := Plan(root, "", nil); len(ds) != 1 || ds[0].Code != "MORPH105" || len(edits) != 0 {
+		t.Fatal(edits, ds)
 	}
 }

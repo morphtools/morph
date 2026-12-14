@@ -27,6 +27,8 @@ const sdk = "github.com/morphtools/morph"
 
 type scanState struct {
 	root        string
+	edits       []contract.SourceEdit
+	sources     map[*ast.File][]byte
 	build       build.Context
 	files       *token.FileSet
 	diagnostics []contract.Diagnostic
@@ -42,17 +44,20 @@ type route struct {
 	files       []*ast.File
 	handlers    []*ast.FuncDecl
 	handwritten bool
+	tests       []string
 }
 
 // Scan returns a complete, name-sorted contract or diagnostics for an absolute Next app root.
 func Scan(root string) ([]contract.Operation, []contract.Diagnostic) {
-	return WithFile(root, "", nil)
+	ops, _, ds := Plan(root, "", nil)
+	return ops, ds
 }
 
-// WithFile type-checks a proposed scaffold together with the existing routes.
-func WithFile(root, source string, code []byte) ([]contract.Operation, []contract.Diagnostic) {
+// Plan type-checks the route tree, including an optional new scaffold, without writing files.
+func Plan(root, source string, code []byte) ([]contract.Operation, []contract.SourceEdit, []contract.Diagnostic) {
 	s := &scanState{
 		root:       root,
+		sources:    map[*ast.File][]byte{},
 		build:      build.Default,
 		files:      token.NewFileSet(),
 		enums:      map[*types.TypeName][]string{},
@@ -77,7 +82,7 @@ func WithFile(root, source string, code []byte) ([]contract.Operation, []contrac
 			if err != nil {
 				return err
 			}
-			if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			if d.IsDir() || !strings.HasSuffix(path, ".go") {
 				return nil
 			}
 			parent := filepath.Dir(path)
@@ -90,6 +95,10 @@ func WithFile(root, source string, code []byte) ([]contract.Operation, []contrac
 				if d.Name() == "route.go" {
 					r.handwritten = true
 				}
+				return nil
+			}
+			if strings.HasSuffix(path, "_test.go") {
+				r.tests = append(r.tests, path)
 				return nil
 			}
 			return s.readRoute(r, path)
@@ -116,10 +125,10 @@ func WithFile(root, source string, code []byte) ([]contract.Operation, []contrac
 		return cmp.Or(cmp.Compare(a.Source, b.Source), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Column, b.Column), cmp.Compare(a.Message, b.Message))
 	})
 	if len(s.diagnostics) > 0 {
-		return nil, s.diagnostics
+		return nil, nil, s.diagnostics
 	}
 	slices.SortFunc(s.operations, func(a, b contract.Operation) int { return strings.Compare(a.Name, b.Name) })
-	return s.operations, nil
+	return s.operations, s.edits, nil
 }
 
 func (s *scanState) location(file string, line, col int) contract.Location {
@@ -193,7 +202,9 @@ func (s *scanState) parseRoute(r *route, path string, data []byte) error {
 			}
 		}
 	}
+	s.sources[f] = data
 	r.files = append(r.files, f)
+	first := len(r.handlers)
 	for _, decl := range f.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if !ok {
@@ -211,6 +222,9 @@ func (s *scanState) parseRoute(r *route, path string, data []byte) error {
 		if len(ds) != 1 || !slices.Contains([]string{"GET", "POST", "PUT", "PATCH", "DELETE"}, ds[0]) {
 			s.report(s.at(fn.Name.Pos()), "MORPH101", "Invalid Morph directive: "+strings.Join(ds, ", "), "Use exactly one of // morph:GET, POST, PUT, PATCH or DELETE.")
 			continue
+		}
+		if len(r.handlers) > first {
+			s.report(s.at(fn.Name.Pos()), "MORPH105", "Multiple Morph operations in one file.", "Move each operation to its own file named after the function.")
 		}
 		r.handlers = append(r.handlers, fn)
 	}
@@ -248,6 +262,9 @@ func (s *scanState) checkRoutes(base string, routes map[string]*route) {
 			continue
 		}
 		dirs = append(dirs, dir)
+		if slices.ContainsFunc(r.handlers, func(fn *ast.FuncDecl) bool { return operationName(s.at(fn.Name.Pos()).Source) != fn.Name.Name }) {
+			s.includeTests(r)
+		}
 		for _, f := range r.files {
 			for _, i := range f.Imports {
 				path, _ := strconv.Unquote(i.Path.Value)
@@ -288,6 +305,12 @@ func (s *scanState) checkRoutes(base string, routes map[string]*route) {
 		pkg, err := loader.check(loader.identity(dir), r.files)
 		if err != nil {
 			continue
+		}
+		if len(s.diagnostics) == 0 && s.rename(r, pkg) {
+			pkg, err = loader.check(loader.identity(dir), r.files)
+			if err != nil {
+				continue
+			}
 		}
 		if generated {
 			s.pathParams = pkg.Scope().Lookup("PathParams").Type()

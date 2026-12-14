@@ -3,8 +3,6 @@ package scaffold
 import (
 	"flag"
 	"fmt"
-	"go/token"
-	"go/types"
 	"io"
 	"regexp"
 	"strings"
@@ -117,17 +115,8 @@ func parse(args []string) (plan, error) {
 	if p.symbol == "" {
 		p.symbol = defaultName
 	}
-	if !safe(p.symbol) || !token.IsIdentifier(p.symbol) || types.Universe.Lookup(p.symbol) != nil {
+	if !contract.ValidOperationName(p.symbol) {
 		return p, fmt.Errorf("invalid or reserved operation name %q", p.symbol)
-	}
-	switch p.symbol {
-	case "init", "route", "Middleware", "http", "morph", "time":
-		return p, fmt.Errorf("reserved operation name %q", p.symbol)
-	}
-	for method := range methods {
-		if p.symbol == method || p.symbol == "morph"+method {
-			return p, fmt.Errorf("reserved handler name %q", p.symbol)
-		}
 	}
 	p.Name = strings.Join(append(namespace, p.symbol), ".")
 	for _, group := range []struct {

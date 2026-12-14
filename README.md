@@ -40,6 +40,12 @@ Use the browser API for same-origin requests. In server code, import `createServ
 
 Use `@/morph/tanstack` or `@/morph/swr` with the application's own provider. The CLI enables each adapter when the app declares the matching `@morphtools/tanstack` or `@morphtools/swr` dependency. Core has no React dependency.
 
+## Rename an operation
+
+Use one annotated function per file. Rename `articles/[id]/byId.go` to `articles/[id]/getArticle.go`. The watcher or `go tool morph generate` updates the Go function, conventional `ByIdInput` and `ByIdResult` types and their references in active Go files in that package. Shared models keep their names. The method and URL stay the same.
+
+Update TypeScript callers to `api.articles.getArticle({ id: "p1" })`. The operation name is part of the cache key. Use `go tool morph check --json` to preview affected files without writing. Review the Go diff after generation.
+
 ## Update bindings
 
 - Run `go tool morph generate` after changing a contract. Use `go tool morph watch` when working without Next.
