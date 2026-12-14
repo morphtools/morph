@@ -174,7 +174,21 @@ func (s *scanState) fields(st *types.Struct, path string, input bool, stack map[
 		loc := s.at(f.Pos())
 		fieldPath := path + "." + f.Name()
 		if f.Embedded() {
-			s.report(loc, "MORPH203", fieldPath+" is embedded.", "Use an explicit field.")
+			if input && f.Type() == s.pathParams && st.Tag(i) == "" {
+				params := f.Type().Underlying().(*types.Struct)
+				for j := range params.NumFields() {
+					p := params.Field(j)
+					name, _, _ := tags(params.Tag(j), true)
+					if _, exists := seen[name]; exists || shadowsPath(st, p.Name()) {
+						s.report(loc, "MORPH203", fieldPath+" conflicts with "+name+".", "Rename the conflicting input field.")
+						continue
+					}
+					seen[name] = loc
+					fields = append(fields, contract.Field{Name: name, Source: "path", Type: contract.Type{Kind: "string"}})
+				}
+				continue
+			}
+			s.report(loc, "MORPH203", fieldPath+" is embedded.", "Only an untagged generated PathParams value can be embedded in an input.")
 			continue
 		}
 		if !f.Exported() {
@@ -200,4 +214,13 @@ func (s *scanState) fields(st *types.Struct, path string, input bool, stack map[
 		fields = append(fields, contract.Field{Name: name, Source: opt.source, Optional: opt.optional, Type: model})
 	}
 	return fields
+}
+
+func shadowsPath(st *types.Struct, name string) bool {
+	for f := range st.Fields() {
+		if f.Name() == name {
+			return true
+		}
+	}
+	return false
 }

@@ -41,6 +41,17 @@ func Render(ops []contract.Operation) (map[string][]byte, []contract.Diagnostic)
 			}}
 		}
 		files[file] = code
+		for _, op := range group {
+			if len(op.Params) == 0 {
+				continue
+			}
+			src, err := contract.ParamsSource(op.Package, op.Params)
+			if err != nil {
+				return nil, []contract.Diagnostic{{Location: op.Location, Code: "MORPH102", Message: err.Error(), Fix: "Rename the dynamic segment."}}
+			}
+			files[path.Join(path.Dir(file), "params.go")] = src
+			break
+		}
 	}
 	models, diagnostics := collectModels(ops)
 	if len(diagnostics) != 0 {

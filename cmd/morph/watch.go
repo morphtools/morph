@@ -37,7 +37,7 @@ func snapshot(root string) ([]byte, error) {
 		if err != nil {
 			return err
 		}
-		if name == "route.go" && strings.HasPrefix(string(b), output.Marker) {
+		if (name == "route.go" || name == "params.go") && strings.HasPrefix(string(b), output.Marker) {
 			return nil
 		}
 		fmt.Fprintf(h, "%s\x00%d\x00", path, len(b))

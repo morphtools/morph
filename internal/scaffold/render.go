@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"go/format"
 	"strings"
+
+	"github.com/morphtools/morph/internal/contract"
 )
 
 func (p plan) render(pkg string) ([]byte, error) {
@@ -25,7 +27,13 @@ func (p plan) render(pkg string) ([]byte, error) {
 	base := upper(p.symbol)
 	if len(p.fields) > 0 {
 		fmt.Fprintf(&b, "\ntype %sInput struct {\n", base)
+		if p.fields[0].Source == "path" {
+			fmt.Fprintln(&b, "PathParams")
+		}
 		for _, f := range p.fields {
+			if f.Source == "path" {
+				continue
+			}
 			kind, tag := f.Type.Kind, f.Name
 			if kind == "time" {
 				kind = "time.Time"
@@ -36,7 +44,7 @@ func (p plan) render(pkg string) ([]byte, error) {
 			if f.Optional {
 				kind = "*" + kind
 			}
-			fmt.Fprintf(&b, "%s %s `%s:%q`\n", fieldName(f.Name), kind, f.Source, tag)
+			fmt.Fprintf(&b, "%s %s `%s:%q`\n", contract.FieldName(f.Name), kind, f.Source, tag)
 		}
 		fmt.Fprintln(&b, "}")
 		first += ", in " + base + "Input"

@@ -197,3 +197,28 @@ func TestRoundTrip(t *testing.T) {
 		check(t, serve(h, "", "", body), 400, bad)
 	}
 }
+
+func TestEmbeddedPathParams(t *testing.T) {
+	type PathParams struct {
+		Team string `path:"team"`
+		ID   string `path:"id"`
+	}
+	type Input struct {
+		PathParams
+		Title  string `json:"title"`
+		Active *bool  `query:"active"`
+	}
+	h := morph.Handler(func(r *http.Request, in Input) (string, error) {
+		if in.Active == nil || *in.Active {
+			t.Fatal("lost optional false")
+		}
+		return in.Team + "/" + in.ID + "/" + in.Title, nil
+	})
+	r := httptest.NewRequest("PATCH", "/?active=false", strings.NewReader(`{"title":"new"}`))
+	r.SetPathValue("team", "a")
+	r.SetPathValue("id", "p1")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	check(t, w, 200, `"a/p1/new"`)
+	check(t, serve(h, "active=false", "p1", `{"title":"new"}`), 400, bad)
+}

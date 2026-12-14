@@ -143,9 +143,12 @@ The path is relative to the app's API root. Quote dynamic paths to protect brack
 src/app/api/posts/[id]/
   byId.go       created once, editable
   rename.go     created once, editable
+  params.go     generated from dynamic path segments
   route.go      generated from both operations
 src/morph/      generated TypeScript bindings
 ```
+
+Dynamic routes share a generated `PathParams` struct. Each scaffold embeds it by value in its input. The scanner derives this type from the directory in memory, even when the previous generated file is missing or stale. Go promotes the fields and the client receives a flat input. Renaming a segment changes the corresponding selector and wire key. Update application references to the old selector yourself. Explicit path fields remain supported for custom representations such as int64.
 
 Each scaffold includes the package, imports, a result type, a typed function and an input type when needed. Use operation-specific type names to avoid collisions. The initial result is an empty struct. The stub returns a typed zero value and a 501 `NOT_IMPLEMENTED` error until the developer supplies the implementation. Never report a successful write from a stub.
 
@@ -190,7 +193,7 @@ import (
 )
 
 type CreateInput struct {
-	ID string `path:"id"`
+	PathParams
 }
 
 // morph:POST
@@ -241,7 +244,7 @@ import (
 )
 
 type RenameInput struct {
-	ID    string `path:"id"`
+	PathParams
 	Title string `json:"title"`
 }
 
@@ -433,7 +436,7 @@ Add ID string `path:"id"`.
 
 ## First prototype and acceptance gates
 
-0. **Prove scaffolding.** Run the first two add commands on a clean fixture. Expect two editable files, one HTTP entrypoint and two callable bindings. Verify the initial 501, then implement the functions. Repeat the commands and confirm no application edits are lost. Test dry runs, unmanaged routes, concurrent watcher updates and deleting the last operation.
+0. **Prove scaffolding.** Run the first two add commands on a clean fixture. Expect two editable files, one shared parameter file, one HTTP entrypoint and two callable bindings. Verify the initial 501, then implement the functions. Repeat the commands and confirm no application edits are lost. Test dry runs, unmanaged routes, concurrent watcher updates and deleting the last operation.
 1. **Prove extraction first.** Use a route group, `[id]`, a sibling helper and an imported DTO. Next uses virtual directories for paths that are invalid Go imports. Try parsing the active files as one package with a synthetic valid identity and module-aware import resolution. Compare with Next compilation. Do not rely on `go test ./...` finding every route or on Next-injected helpers. Stop and revise extraction before expanding the API if types diverge.
 2. **Prove the wire contract.** Keep the existing unmanaged hello route working. Add the post pair. Verify encoded paths, repeated query rejection, missing versus zero values, nullability, invalid JSON, sanitized failures, cancellation and authorization through real Next requests. Test an old browser binding against an incompatible response.
    - Exercise middleware with a missing session and malformed JSON together. Expect 401 before decoding. With a valid session, expect 400 for malformed input and 422 for a blank title. Verify the write never runs in these cases. Test a signed-in user without permission, then a permitted user. Run concurrent requests with different identities.

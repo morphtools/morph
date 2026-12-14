@@ -10,7 +10,7 @@ import (
 )
 
 type RenameInput struct {
-	ID    string `path:"id"`
+	PathParams
 	Title string `json:"title"`
 }
 

@@ -34,6 +34,8 @@ type Rename = InputOf<typeof api.articles.rename>;
 const article = await api.articles.byId({ id: "p1" });
 ```
 
+The CLI embeds `PathParams` in dynamic route inputs. Morph generates one shared `params.go` from the directory names. For `[id]`, read `in.ID` in Go and pass `{ id: "p1" }` in TypeScript. If you rename the directory to `[hello]`, update any uses of `in.ID` to `in.Hello` and pass `{ hello: "p1" }`. The callback name stays the same. To migrate a handwritten input, replace its explicit string path fields with a single embedded `PathParams` and run generation. Keep explicit fields for custom path types.
+
 Use the browser API for same-origin requests. In server code, import `createServerApi` from `@/morph/server` and supply a trusted origin. Select credentials for each request explicitly. Enforce access control in Go for every caller.
 
 Use `@/morph/tanstack` or `@/morph/swr` with the application's own provider. The CLI enables each adapter when the app declares the matching `@morphtools/tanstack` or `@morphtools/swr` dependency. Core has no React dependency.
@@ -42,7 +44,7 @@ Use `@/morph/tanstack` or `@/morph/swr` with the application's own provider. The
 
 - Run `go tool morph generate` after changing a contract. Use `go tool morph watch` when working without Next.
 - Use `go tool morph routes --json` to find a function and its source. Use `go tool morph check --json` for diagnostics without writes.
-- Commit the generated `route.go` files and `src/morph` modules. Keep formatters away from these files. If a checksum fails, save any manual work outside the generated file, remove the modified file and regenerate.
+- Commit the generated `route.go` and `params.go` files and `src/morph` modules. Keep formatters away from these files. If a checksum fails, save any manual work outside the generated file, remove the modified file and regenerate.
 - Run `go test ./...` at the repository root for the SDK and CLI. Run `pnpm typecheck` and `pnpm build` for the workspace. A Next build also compiles dynamic route directories that Go package patterns can skip.
 
 Read [the operation specification](docs/spec.md) and [the type rules](docs/type-system.md). Go int64 and uint64 JSON fields need the string option. Their TypeScript representation and that of time.Time default to strings. Use the field tags `morph:"bigint"` and `morph:"date"` only when the application can handle those values across serialization boundaries.

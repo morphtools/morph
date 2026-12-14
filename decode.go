@@ -19,7 +19,7 @@ const maxBody = 1 << 20
 var invalidInput = Fail(400, "INVALID_INPUT", "Invalid input")
 
 type field struct {
-	index    int
+	index    []int
 	source   string
 	optional bool
 }
@@ -49,8 +49,7 @@ func newInput(t reflect.Type, opts []Option) input {
 
 func (s input) describe(t reflect.Type) object {
 	o := object{fields: make(map[string]field)}
-	for i := 0; i < t.NumField(); i++ {
-		f := t.Field(i)
+	for _, f := range reflect.VisibleFields(t) {
 		if !f.IsExported() {
 			continue
 		}
@@ -60,7 +59,7 @@ func (s input) describe(t reflect.Type) object {
 				continue
 			}
 			optional := strings.Contains(","+options+",", ",omitempty,")
-			o.fields[name] = field{i, source, optional}
+			o.fields[name] = field{f.Index, source, optional}
 			if source == "json" {
 				o.body = true
 				if !optional {
@@ -106,7 +105,7 @@ func (s input) decode(r *http.Request, dst reflect.Value) error {
 		}
 	}
 	for name, f := range s.fields {
-		v := dst.Field(f.index)
+		v := dst.FieldByIndex(f.index)
 		var value string
 		switch f.source {
 		case "path":
@@ -177,7 +176,7 @@ func (s input) readObject(d *jsontext.Decoder, v reflect.Value, o object, prefix
 		if !f.optional {
 			remaining--
 		}
-		if !s.readValue(d, v.Field(f.index), prefix+name) {
+		if !s.readValue(d, v.FieldByIndex(f.index), prefix+name) {
 			return false
 		}
 	}

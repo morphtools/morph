@@ -16,16 +16,17 @@ type Diagnostic struct {
 
 type Operation struct {
 	Location
-	Name       string `json:"name"` // posts.byId
-	Method     string `json:"method"`
-	Path       string `json:"path"` // /api/posts/[id]
-	Symbol     string `json:"symbol"`
-	Package    string `json:"package"`
-	Doc        string `json:"doc,omitempty"`
-	Context    bool   `json:"context,omitempty"`
-	Middleware bool   `json:"middleware,omitempty"`
-	Input      *Type  `json:"input,omitempty"`
-	Output     Type   `json:"output"`
+	Name       string   `json:"name"` // posts.byId
+	Method     string   `json:"method"`
+	Path       string   `json:"path"` // /api/posts/[id]
+	Symbol     string   `json:"symbol"`
+	Package    string   `json:"package"`
+	Doc        string   `json:"doc,omitempty"`
+	Context    bool     `json:"context,omitempty"`
+	Params     []string `json:"-"` // Dynamic segments for a generated PathParams.
+	Middleware bool     `json:"middleware,omitempty"`
+	Input      *Type    `json:"input,omitempty"`
+	Output     Type     `json:"output"`
 }
 
 // Named models are expanded inline. Identity is the unique Go package path plus type name.

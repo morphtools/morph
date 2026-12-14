@@ -31,13 +31,6 @@ func safe(name string) bool {
 
 func upper(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
 
-func fieldName(s string) string {
-	if s == "id" {
-		return "ID"
-	}
-	return upper(s)
-}
-
 func parse(args []string) (plan, error) {
 	var p plan
 	var query, body []string
@@ -163,7 +156,7 @@ func (p *plan) addField(key, source, kind string, optional bool) error {
 		return fmt.Errorf("invalid field name %q", key)
 	}
 	for _, f := range p.fields {
-		if fieldName(f.Name) == fieldName(key) {
+		if contract.FieldName(f.Name) == contract.FieldName(key) {
 			return fmt.Errorf("duplicate field %q", key)
 		}
 	}

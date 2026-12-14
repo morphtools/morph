@@ -337,3 +337,21 @@ func get(*http.Request)(models.Post,error){panic(0)}`)
 		t.Fatal(ops)
 	}
 }
+
+func TestOnlyGeneratedParamsMayBeEmbedded(t *testing.T) {
+	for _, fields := range []string{"*PathParams", "PathParams §json:\"params\"§", "PathParams; ID string §query:\"other\"§", "Other", "PathParams; Other string §query:\"id\"§"} {
+		t.Run(fields, func(t *testing.T) {
+			root := fixture(t)
+			write(t, root, "app/api/products/[id]/read.go", `package route
+import "net/http"
+type Other struct { ID string §path:"id"§ }
+type Input struct { `+fields+` }
+// morph:GET
+func read(r *http.Request,in Input)(string,error){return "",nil}
+`)
+			if _, ds := Scan(root); len(ds) == 0 {
+				t.Fatal("accepted invalid embedding")
+			}
+		})
+	}
+}

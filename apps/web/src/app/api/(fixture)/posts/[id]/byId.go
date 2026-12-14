@@ -9,8 +9,8 @@ import (
 )
 
 type ByIDInput struct {
-	ID   string `path:"id"`
-	Wait *bool  `query:"wait"`
+	PathParams
+	Wait *bool `query:"wait"`
 }
 
 // byId reads a post for the authenticated viewer.

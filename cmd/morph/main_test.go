@@ -102,6 +102,9 @@ func TestScaffoldAndCheck(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, dir+"route.go")); !os.IsNotExist(err) {
 		t.Fatal("stale route")
 	}
+	if _, err := os.Stat(filepath.Join(root, dir+"params.go")); !os.IsNotExist(err) {
+		t.Fatal("stale path parameters")
+	}
 	if read(t, root, "src/app/api/hello/route.go") != "package route\n" {
 		t.Fatal("unmanaged file changed")
 	}
@@ -227,5 +230,57 @@ func TestAddPreflight(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "src/app/api/books")); !os.IsNotExist(err) {
 		t.Fatal("created source before checking outputs")
+	}
+}
+
+func TestSharedPathParams(t *testing.T) {
+	root := app(t)
+	const path = "/teams/[team]/products/[id]"
+	const dir = "src/app/api" + path
+	invoke(t, root, "add", "GET", path, "--query", "limit?:int32")
+	invoke(t, root, "add", "PATCH", path, "--name", "rename", "--body", "title:string")
+	get := read(t, root, dir+"/byId.go")
+	patch := read(t, root, dir+"/rename.go")
+	for _, file := range []string{get, patch} {
+		if !strings.Contains(file, "PathParams") || strings.Contains(file, "path:") {
+			t.Fatal(file)
+		}
+	}
+	const moved = "src/app/api/teams/[team]/products/[hello]"
+	if err := os.Rename(filepath.Join(root, dir), filepath.Join(root, moved)); err != nil {
+		t.Fatal(err)
+	}
+	invoke(t, root, "generate")
+	if read(t, root, moved+"/byId.go") != get || read(t, root, moved+"/rename.go") != patch {
+		t.Fatal("modified application code")
+	}
+	params := read(t, root, moved+"/params.go")
+	if !strings.Contains(params, `path:"team"`) || !strings.Contains(params, `path:"hello"`) || strings.Contains(params, `path:"id"`) {
+		t.Fatal(params)
+	}
+	ops := invoke(t, root, "routes").Operations
+	if len(ops) != 2 {
+		t.Fatal(ops)
+	}
+	for _, op := range ops {
+		fields := op.Input.Fields
+		if len(fields) != 3 || fields[0].Name != "team" || fields[1].Name != "hello" || fields[2].Source == "path" {
+			t.Fatal(fields)
+		}
+	}
+	code := read(t, root, "src/morph/operations.ts")
+	if strings.Contains(code, "PathParams") || strings.Count(code, `"hello": string`) != 2 || strings.Contains(code, `"id": string`) {
+		t.Fatal(code)
+	}
+	if err := os.Remove(filepath.Join(root, moved, "params.go")); err != nil {
+		t.Fatal(err)
+	}
+	invoke(t, root, "generate")
+	if read(t, root, moved+"/params.go") != params {
+		t.Fatal("missing params.go did not recover")
+	}
+	write(t, root, moved+"/params.go", params+"// manual edit\n")
+	if err := run(root, []string{"generate"}, nil, &report{}); err == nil {
+		t.Fatal("overwriting edited params.go")
 	}
 }

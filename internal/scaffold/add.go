@@ -56,7 +56,7 @@ func Plan(root string, args []string, ops []contract.Operation) (Result, []contr
 	p.dir = base + "/" + p.dir
 	filename := p.symbol + ".go"
 	// Avoid Go build constraints from suffixes such as _test and _linux.
-	if strings.Contains(p.symbol, "_") {
+	if strings.Contains(p.symbol, "_") || p.symbol == "params" {
 		filename = p.symbol + ".operation.go"
 	}
 	p.Source = p.dir + "/" + filename

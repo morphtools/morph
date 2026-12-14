@@ -44,7 +44,7 @@ func Plan(root string, files map[string][]byte) ([]Change, error) {
 			if d.Type()&os.ModeSymlink != 0 {
 				return fmt.Errorf("refusing symlink %s", path)
 			}
-			if !d.IsDir() && (d.Name() == "route.go" || base == "src/morph" && strings.HasSuffix(path, ".ts")) {
+			if !d.IsDir() && (d.Name() == "route.go" || d.Name() == "params.go" || base == "src/morph" && strings.HasSuffix(path, ".ts")) {
 				rel, err := filepath.Rel(root, path)
 				if err != nil {
 					return err

@@ -167,13 +167,18 @@ func (s *scanState) operation(pkg *types.Package, fn *ast.FuncDecl, url, ns stri
 		}
 		model := s.model(n, input.Pos(), n.Obj().Name(), fieldOptions{input: true}, map[types.Type]bool{})
 		op.Input = &model
+		for f := range input.Type().Underlying().(*types.Struct).Fields() {
+			if f.Embedded() && f.Type() == s.pathParams {
+				op.Params = params
+			}
+		}
 		s.validate(n, model, fn)
 	} else {
 		s.validate(nil, contract.Type{}, fn)
 	}
 	for _, param := range params {
 		if op.Input == nil || !slices.ContainsFunc(op.Input.Fields, func(f contract.Field) bool { return f.Source == "path" && f.Name == param }) {
-			s.report(loc, "MORPH102", fmt.Sprintf("Missing path field %q for %s.", param, name), fmt.Sprintf("Add a string input field with path:%q.", param))
+			s.report(loc, "MORPH102", fmt.Sprintf("Missing path field %q for %s.", param, name), fmt.Sprintf("Embed PathParams in the input or add a field with path:%q.", param))
 		}
 	}
 	if op.Input != nil {

@@ -33,6 +33,7 @@ type scanState struct {
 	operations  []contract.Operation
 	enums       map[*types.TypeName][]string
 	validators  map[*types.Func]*ast.FuncDecl
+	pathParams  types.Type
 	info        *types.Info
 }
 
@@ -154,7 +155,7 @@ func (s *scanState) parse(path string, data []byte) *ast.File {
 
 func generatedRoute(name string, data []byte) bool {
 	first, _, _ := bytes.Cut(data, []byte("\n"))
-	return name == "route.go" && string(bytes.TrimSuffix(first, []byte("\r"))) == generated
+	return (name == "route.go" || name == "params.go") && string(bytes.TrimSuffix(first, []byte("\r"))) == generated
 }
 
 func (s *scanState) readRoute(r *route, path string) error {
@@ -274,13 +275,43 @@ func (s *scanState) checkRoutes(base string, routes map[string]*route) {
 			s.report(s.at(r.handlers[0].Name.Pos()), "MORPH104", err.Error(), "Use static kebab-case segments, groups or [param].")
 			continue
 		}
+		s.pathParams = nil
+		generated := len(params) > 0 && embedsParams(r.files)
+		if generated {
+			src, err := contract.ParamsSource(r.files[0].Name.Name, params)
+			if err != nil {
+				s.report(s.at(r.handlers[0].Name.Pos()), "MORPH102", err.Error(), "Use unique exported field names for dynamic segments.")
+				continue
+			}
+			r.files = append(r.files, s.parse(filepath.Join(dir, "params.go"), src))
+		}
 		pkg, err := loader.check(loader.identity(dir), r.files)
 		if err != nil {
 			continue
+		}
+		if generated {
+			s.pathParams = pkg.Scope().Lookup("PathParams").Type()
 		}
 		middleware := s.middleware(pkg)
 		for _, fn := range r.handlers {
 			s.operation(pkg, fn, url, namespace, params, middleware)
 		}
 	}
+}
+
+func embedsParams(files []*ast.File) bool {
+	for _, file := range files {
+		for node := range ast.Preorder(file) {
+			st, ok := node.(*ast.StructType)
+			if !ok {
+				continue
+			}
+			for _, f := range st.Fields.List {
+				if id, ok := f.Type.(*ast.Ident); ok && len(f.Names) == 0 && id.Name == "PathParams" {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }

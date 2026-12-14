@@ -78,7 +78,7 @@ func TestPostsAndRepeat(t *testing.T) {
 		t.Fatal(get)
 	}
 	code := read(t, root, get.Source)
-	for _, part := range []string{"package route", "ID string `path:\"id\"`", "// morph:GET", "func byId(r *http.Request, in ByIdInput) (ByIdResult, error)", `return ByIdResult{}, morph.Fail(501, "NOT_IMPLEMENTED"`} {
+	for _, part := range []string{"package route", "PathParams", "// morph:GET", "func byId(r *http.Request, in ByIdInput) (ByIdResult, error)", `return ByIdResult{}, morph.Fail(501, "NOT_IMPLEMENTED"`} {
 		if !strings.Contains(code, part) {
 			t.Fatalf("missing %q in %s", part, code)
 		}
@@ -121,7 +121,7 @@ func TestScalarInputs(t *testing.T) {
 	write(t, root, "app/api/teams/[team]/posts/[id]/helper.go", "package posts\n")
 	got := add(t, root, "POST /teams/[team]/posts/[id] --context --query limit?:int32 --query active:bool --body=amount:uint64 --body stamp:time.Time")
 	code := read(t, root, got.Source)
-	for _, part := range []string{"package posts", "ctx *morph.Context", "`path:\"team\"`", "`path:\"id\"`", "*int32", "`query:\"limit\"`", "`query:\"active\"`", "`json:\"amount,string\"`", "time.Time"} {
+	for _, part := range []string{"package posts", "ctx *morph.Context", "PathParams", "*int32", "`query:\"limit\"`", "`query:\"active\"`", "`json:\"amount,string\"`", "time.Time"} {
 		if !strings.Contains(code, part) {
 			t.Fatalf("missing %q in %s", part, code)
 		}
