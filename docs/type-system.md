@@ -141,7 +141,23 @@ The default model can round-trip through JSON. For opted-in models, use the oper
 
 ## Client validation
 
-Expose `operation.inputSchema.safeParse(value)` for operations with input. Return a discriminated result with either `{ success: true, data: Input }` or `{ success: false, issues }`. Each issue has a path of field names and array indices, a code and a message. Reuse the client request validator. No network request or implicit conversion. Default fields accept validated strings. For opted-in fields, the form must supply bigint or Date values before validation. Keep Go validation authoritative. Custom Go methods, session checks and database constraints run only on the server. An optional form resolver can translate these issues without adding a dependency to core.
+Each generated operation exposes an `outputSchema`. Operations with input also expose an `inputSchema`. Both implement [Standard Schema v1](https://standardschema.dev/schema) and provide `safeParse(value)`. Pass the schema directly to a compatible library or validate a value locally.
+
+```ts
+import { api } from "@/morph";
+
+const schema = api.posts.rename.inputSchema;
+const result = schema["~standard"].validate({ id: "p1", title: "New title" });
+if (result.issues) {
+  console.log(result.issues);
+} else {
+  await api.posts.rename(result.value);
+}
+```
+
+Validation is synchronous and makes no network requests. On success, the schema returns the original application value. On failure, each issue includes a message, a code and a path of field names and array indices. The equivalent `safeParse` result is `{ success: true, data }` or `{ success: false, issues }`.
+
+Both schemas check application values, including `bigint` and `Date` for fields with conversion tags. They reject unknown fields. The HTTP response decoder separately handles raw JSON, converts tagged fields and ignores additional fields. Custom Go validation, session checks and database constraints run only on the server.
 
 ## Presence and PATCH
 

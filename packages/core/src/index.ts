@@ -17,10 +17,37 @@ interface Spec<M extends string> {
 type ParseResult<I> = { success: true; data: I } | { success: false; issues: Issue[] };
 type ValidationError<I> = MorphError & { status: 422; code: "VALIDATION_FAILED"; field: Extract<keyof I, string> };
 
+export interface Schema<T> {
+	readonly "~standard": {
+		readonly version: 1;
+		readonly vendor: "morph";
+		readonly types?: { readonly input: T; readonly output: T };
+		readonly validate: (value: unknown) => { value: T; issues?: undefined } | { issues: Issue[] };
+	};
+	"safeParse"(value: unknown): ParseResult<T>;
+}
+
+function schema<T>(descriptor: Descriptor): Schema<T> {
+	function validate(value: unknown) {
+		const issues: Issue[] = [];
+		convert(descriptor, value, "encode", issues);
+		return issues.length ? { issues } : { value: value as T };
+	}
+
+	return {
+		"~standard": { version: 1, vendor: "morph", validate },
+		"safeParse"(value) {
+			const result = validate(value);
+			return result.issues ? { success: false, issues: result.issues } : { success: true, data: result.value };
+		},
+	};
+}
+
 export interface Operation<I, O, M extends string> {
 	(input: I, options?: { signal?: AbortSignal }): Promise<O>;
 	readonly method: M;
-	readonly inputSchema: [I] extends [void] ? undefined : { safeParse(value: unknown): ParseResult<I> };
+	readonly inputSchema: [I] extends [void] ? undefined : Schema<I>;
+	readonly outputSchema: Schema<O>;
 	readKey(input: I): readonly ["morph", "read", string, string];
 	writeKey(): readonly ["morph", "write", string];
 	isValidationError(error: unknown): error is ValidationError<I>;
@@ -116,12 +143,6 @@ export function operation<I, O, M extends string>(spec: Spec<M>, config?: Server
 		return {};
 	}
 
-	function safeParse(value: unknown): ParseResult<I> {
-		const issues: Issue[] = [];
-		encode(value, issues);
-		return issues.length ? { success: false, issues } : { success: true, data: value as I };
-	}
-
 	function request(input: I) {
 		const issues: Issue[] = [];
 		const data = encode(input, issues);
@@ -168,7 +189,8 @@ export function operation<I, O, M extends string>(spec: Spec<M>, config?: Server
 
 	return Object.assign(call, {
 		method: spec.method,
-		inputSchema: (spec.input ? { safeParse } : undefined) as Operation<I, O, M>["inputSchema"],
+		inputSchema: (spec.input ? schema<I>(spec.input) : undefined) as Operation<I, O, M>["inputSchema"],
+		outputSchema: schema<O>(spec.output),
 		readKey: (input: I) => ["morph", "read", spec.name, request(input).path] as const,
 		writeKey: () => ["morph", "write", spec.name] as const,
 		isValidationError(error: unknown): error is ValidationError<I> {

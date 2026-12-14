@@ -8,5 +8,8 @@
 		"test": "node --test test/*.test.mjs",
 		"typecheck": "tsc && tsc --exactOptionalPropertyTypes",
 		"lint": "oxlint -c ../../.oxlintrc.base.json ."
+	},
+	"devDependencies": {
+		"@standard-schema/spec": "^1.1.0"
 	}
 }
