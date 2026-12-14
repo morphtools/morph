@@ -1,0 +1,290 @@
+package morph
+
+import (
+	"bytes"
+	"encoding/json/jsontext"
+	"io"
+	"net/http"
+	"net/url"
+	"reflect"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+const maxBody = 1 << 20
+
+var invalidInput = Fail(400, "INVALID_INPUT", "Invalid input")
+
+type field struct {
+	index    []int
+	source   string
+	optional bool
+}
+
+type object struct {
+	fields   map[string]field
+	body     bool
+	required int
+}
+
+type input struct {
+	object
+	nested map[reflect.Type]object
+	enums  map[string]map[string]bool
+}
+
+// The generator checks model declarations. Index their wire names once,
+// keeping the handler's schema read-only across concurrent requests.
+func newInput(t reflect.Type, opts []Option) input {
+	s := input{nested: make(map[reflect.Type]object), enums: make(map[string]map[string]bool)}
+	for _, opt := range opts {
+		s.enums[opt.path] = opt.values
+	}
+	s.object = s.describe(t)
+	return s
+}
+
+func (s input) describe(t reflect.Type) object {
+	o := object{fields: make(map[string]field)}
+	for _, f := range reflect.VisibleFields(t) {
+		if !f.IsExported() {
+			continue
+		}
+		for _, source := range []string{"path", "query", "json"} {
+			name, options, _ := strings.Cut(f.Tag.Get(source), ",")
+			if name == "" || name == "-" {
+				continue
+			}
+			optional := strings.Contains(","+options+",", ",omitempty,")
+			o.fields[name] = field{f.Index, source, optional}
+			if source == "json" {
+				o.body = true
+				if !optional {
+					o.required++
+				}
+				typ := f.Type
+				for typ.Kind() == reflect.Pointer || typ.Kind() == reflect.Array || typ.Kind() == reflect.Slice {
+					typ = typ.Elem()
+				}
+				if typ.Kind() == reflect.Struct && typ != reflect.TypeFor[time.Time]() {
+					if _, ok := s.nested[typ]; !ok {
+						// Mark the type before descent in case generated code is stale.
+						s.nested[typ] = object{}
+						s.nested[typ] = s.describe(typ)
+					}
+				}
+			}
+			break
+		}
+	}
+	return o
+}
+
+func (s input) decode(r *http.Request, dst reflect.Value) error {
+	var body []byte
+	if r.Body != nil {
+		data, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
+		if len(data) > maxBody {
+			return Fail(413, "PAYLOAD_TOO_LARGE", "Request body too large")
+		}
+		if err != nil {
+			return invalidInput
+		}
+		body = data
+	}
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return invalidInput
+	}
+	for key, values := range q {
+		if s.fields[key].source != "query" || len(values) != 1 {
+			return invalidInput
+		}
+	}
+	for name, f := range s.fields {
+		v := dst.FieldByIndex(f.index)
+		var value string
+		switch f.source {
+		case "path":
+			value = r.PathValue(name)
+			if value == "" || value == "." || value == ".." {
+				return invalidInput
+			}
+		case "query":
+			if !q.Has(name) {
+				if v.Kind() == reflect.Pointer {
+					continue
+				}
+				return invalidInput
+			}
+			value = q.Get(name)
+		default:
+			continue
+		}
+		if !utf8.ValidString(value) || !scalar(indirect(v), value, s.enums[name]) {
+			return invalidInput
+		}
+	}
+	if !s.body {
+		if len(body) != 0 {
+			return invalidInput
+		}
+		return nil
+	}
+	d := jsontext.NewDecoder(bytes.NewReader(body))
+	if !s.readObject(d, dst, s.object, "") {
+		return invalidInput
+	}
+	if _, err := d.ReadToken(); err != io.EOF {
+		return invalidInput
+	}
+	return nil
+}
+
+func indirect(v reflect.Value) reflect.Value {
+	if v.Kind() == reflect.Pointer {
+		v.Set(reflect.New(v.Type().Elem()))
+		return v.Elem()
+	}
+	return v
+}
+
+// jsontext rejects duplicate names and invalid Unicode. Count only required
+// members so absent optional fields remain distinct from explicit nulls.
+func (s input) readObject(d *jsontext.Decoder, v reflect.Value, o object, prefix string) bool {
+	start, err := d.ReadToken()
+	if err != nil || start.Kind() != '{' {
+		return false
+	}
+	remaining := o.required
+	for {
+		key, err := d.ReadToken()
+		if err != nil {
+			return false
+		}
+		if key.Kind() == '}' {
+			return remaining == 0
+		}
+		name := key.String()
+		f := o.fields[name]
+		if f.source != "json" || f.optional && d.PeekKind() == 'n' {
+			return false
+		}
+		if !f.optional {
+			remaining--
+		}
+		if !s.readValue(d, v.FieldByIndex(f.index), prefix+name) {
+			return false
+		}
+	}
+}
+
+func (s input) readValue(d *jsontext.Decoder, v reflect.Value, path string) bool {
+	if d.PeekKind() == 'n' {
+		_, err := d.ReadToken()
+		return err == nil && (v.Kind() == reflect.Pointer || v.Kind() == reflect.Slice)
+	}
+	v = indirect(v)
+	switch v.Kind() {
+	case reflect.Struct:
+		if v.Type() != reflect.TypeFor[time.Time]() {
+			return s.readObject(d, v, s.nested[v.Type()], path+".")
+		}
+	case reflect.Array, reflect.Slice:
+		start, err := d.ReadToken()
+		if err != nil || start.Kind() != '[' {
+			return false
+		}
+		slice := v.Kind() == reflect.Slice
+		if slice {
+			v.Set(reflect.MakeSlice(v.Type(), 0, 0))
+		}
+		i := 0
+		for d.PeekKind() != ']' {
+			if slice {
+				v.Set(reflect.Append(v, reflect.Zero(v.Type().Elem())))
+			}
+			if i >= v.Len() || !s.readValue(d, v.Index(i), path) {
+				return false
+			}
+			i++
+		}
+		_, err = d.ReadToken()
+		return err == nil && i == v.Len()
+	}
+	token, err := d.ReadToken()
+	if err != nil {
+		return false
+	}
+	switch v.Kind() {
+	case reflect.String, reflect.Int64, reflect.Uint64, reflect.Struct:
+		if token.Kind() != '"' {
+			return false
+		}
+	case reflect.Bool:
+		if token.Kind() != 't' && token.Kind() != 'f' {
+			return false
+		}
+	default:
+		if token.Kind() != '0' {
+			return false
+		}
+	}
+	return scalar(v, token.String(), s.enums[path])
+}
+
+var (
+	decimal   = regexp.MustCompile(`^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$`)
+	timestamp = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$`)
+)
+
+func scalar(v reflect.Value, text string, allowed map[string]bool) bool {
+	switch v.Kind() {
+	case reflect.String:
+		if allowed != nil && !allowed[text] {
+			return false
+		}
+		v.SetString(text)
+	case reflect.Bool:
+		if text != "true" && text != "false" {
+			return false
+		}
+		v.SetBool(text == "true")
+	case reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		n, err := strconv.ParseInt(text, 10, v.Type().Bits())
+		if err != nil || strconv.FormatInt(n, 10) != text {
+			return false
+		}
+		v.SetInt(n)
+	case reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		n, err := strconv.ParseUint(text, 10, v.Type().Bits())
+		if err != nil || strconv.FormatUint(n, 10) != text {
+			return false
+		}
+		v.SetUint(n)
+	case reflect.Float64:
+		if !decimal.MatchString(text) {
+			return false
+		}
+		n, err := strconv.ParseFloat(text, 64)
+		if err != nil {
+			return false
+		}
+		v.SetFloat(n)
+	case reflect.Struct:
+		if v.Type() != reflect.TypeFor[time.Time]() || !timestamp.MatchString(text) {
+			return false
+		}
+		t, err := time.Parse(time.RFC3339Nano, text)
+		if err != nil {
+			return false
+		}
+		v.Set(reflect.ValueOf(t))
+	default:
+		return false
+	}
+	return true
+}

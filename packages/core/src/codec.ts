@@ -1,0 +1,153 @@
+// Mirrors internal/contract.Type. Go omits empty collections and zero lengths.
+export interface Descriptor {
+	kind: string;
+	name?: string;
+	identity?: string;
+	nullable?: boolean;
+	codec?: "bigint" | "date";
+	fields?: readonly Field[];
+	elem?: Descriptor;
+	length?: number;
+	values?: readonly string[];
+}
+
+interface Field {
+	name: string;
+	source: "path" | "query" | "json";
+	optional?: boolean;
+	type: Descriptor;
+}
+
+export interface Issue {
+	path: (string | number)[];
+	code: string;
+	message: string;
+}
+
+const ranges = {
+	int8: [-128, 127],
+	uint8: [0, 255],
+	int16: [-32768, 32767],
+	uint16: [0, 65535],
+	int32: [-2147483648, 2147483647],
+	uint32: [0, 4294967295],
+} as const;
+
+function decimal(text: unknown, signed: boolean): text is string {
+	if (typeof text !== "string" || !/^(?:0|-?[1-9]\d{0,19})$/.test(text)) return false;
+	const negative = text.startsWith("-");
+	if (negative && !signed) return false;
+	const digits = negative ? text.slice(1) : text;
+	const limit = !signed ? "18446744073709551615" : negative ? "9223372036854775808" : "9223372036854775807";
+	return digits.length < limit.length || (digits.length === limit.length && digits <= limit);
+}
+
+function timestamp(text: string): boolean {
+	const match =
+		/^(\d{4})-(0[1-9]|1[0-2])-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(
+			text
+		);
+	if (!match) return false;
+	const year = Number(match[1]);
+	const month = Number(match[2]);
+	const day = Number(match[3]);
+	const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+	const lastDay = month === 2 ? (leap ? 29 : 28) : [4, 6, 9, 11].includes(month) ? 30 : 31;
+	return day >= 1 && day <= lastDay;
+}
+
+function validDate(value: unknown): value is Date {
+	return value instanceof Date && value.getUTCFullYear() >= 0 && value.getUTCFullYear() <= 9999;
+}
+
+export function convert(
+	type: Descriptor,
+	value: unknown,
+	direction: "encode" | "decode",
+	issues: Issue[],
+	path: Issue["path"] = []
+): unknown {
+	const encode = direction === "encode";
+	const fail = (message: string) => {
+		issues.push({ path, code: "invalid_type", message });
+	};
+	if (value === null && (type.nullable || type.kind === "slice")) return null;
+
+	switch (type.kind) {
+		case "struct": {
+			if (!value || typeof value !== "object" || Array.isArray(value)) return fail("Expected an object");
+			const fields = type.fields ?? [];
+			const result: Record<string, unknown> = Object.create(null);
+			if (encode) {
+				for (const key of Object.keys(value)) {
+					if (!fields.some((field) => field.name === key)) {
+						issues.push({ path: [...path, key], code: "unknown_field", message: "Unknown field" });
+					}
+				}
+			}
+			for (const field of fields) {
+				const key = field.name;
+				const item = Object.hasOwn(value, key) ? (value as Record<string, unknown>)[key] : undefined;
+				const child = [...path, key];
+				if (item === undefined) {
+					if (!field.optional) issues.push({ path: child, code: "required", message: "Required field" });
+					continue;
+				}
+				const converted = convert(field.type, item, direction, issues, child);
+				if (
+					field.source === "path" &&
+					typeof converted === "string" &&
+					(!converted || converted === "." || converted === ".." || !converted.isWellFormed())
+				) {
+					issues.push({ path: child, code: "invalid_path", message: "Invalid path segment" });
+				}
+				result[key] = converted;
+			}
+			return { ...result };
+		}
+		case "array":
+		case "slice": {
+			if (!Array.isArray(value) || !type.elem) return fail("Expected an array");
+			if (type.kind === "array" && value.length !== (type.length ?? 0)) return fail("Incorrect array length");
+			const items: unknown[] = [];
+			for (let index = 0; index < value.length; index++) {
+				items.push(convert(type.elem, value[index], direction, issues, [...path, index]));
+			}
+			return items;
+		}
+		case "enum":
+			if (typeof value === "string" && type.values?.includes(value)) return value;
+			break;
+		case "string":
+			if (typeof value === "string") return value;
+			break;
+		case "bool":
+			if (typeof value === "boolean") return value;
+			break;
+		case "float64":
+			if (Number.isFinite(value)) return value;
+			break;
+		case "int64":
+		case "uint64": {
+			const bigint = type.codec === "bigint";
+			if (encode && bigint && typeof value !== "bigint") return fail("Expected a bigint");
+			const text = encode && bigint ? String(value) : value;
+			if (decimal(text, type.kind === "int64")) return !encode && bigint ? BigInt(text) : text;
+			break;
+		}
+		case "time": {
+			if (encode && type.codec === "date") return validDate(value) ? value.toISOString() : fail("Invalid Date");
+			if (typeof value !== "string" || !timestamp(value)) break;
+			if (type.codec !== "date") return value;
+			const date = new Date(value.replace(/(\.\d{3})\d+/, "$1"));
+			if (validDate(date)) return date;
+			break;
+		}
+		default:
+			if (Object.hasOwn(ranges, type.kind)) {
+				const [min, max] = ranges[type.kind as keyof typeof ranges];
+				if (typeof value === "number" && Number.isInteger(value) && value >= min && value <= max) return value;
+			}
+	}
+	return fail(`Invalid ${type.kind} value`);
+}

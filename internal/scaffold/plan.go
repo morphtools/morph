@@ -1,0 +1,164 @@
+package scaffold
+
+import (
+	"flag"
+	"fmt"
+	"io"
+	"regexp"
+	"strings"
+
+	"github.com/morphtools/morph/internal/contract"
+)
+
+type plan struct {
+	Result
+	dir, symbol string
+	context     bool
+	fields      []contract.Field
+}
+
+var (
+	word    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
+	static  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*(-[A-Za-z0-9]+)*$`)
+	methods = map[string]string{"GET": "list", "POST": "create", "PUT": "replace", "PATCH": "update", "DELETE": "remove"}
+)
+
+func safe(name string) bool {
+	return word.MatchString(name) && name != "constructor" && name != "prototype" && name != "then"
+}
+
+func upper(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
+
+func parse(args []string) (plan, error) {
+	var p plan
+	var query, body []string
+	flags := flag.NewFlagSet("add", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.Func("name", "", func(v string) error {
+		if v == "" || p.symbol != "" {
+			return fmt.Errorf("specify one nonempty name")
+		}
+		p.symbol = v
+		return nil
+	})
+	flags.BoolVar(&p.context, "context", false, "")
+	flags.BoolVar(&p.DryRun, "dry-run", false, "")
+	flags.Bool("json", false, "")
+	flags.Func("query", "", func(v string) error { query = append(query, v); return nil })
+	flags.Func("body", "", func(v string) error { body = append(body, v); return nil })
+	var positional []string
+	for len(args) > 0 {
+		if err := flags.Parse(args); err != nil {
+			return p, err
+		}
+		args = flags.Args()
+		if len(args) > 0 {
+			positional = append(positional, args[0])
+			args = args[1:]
+		}
+	}
+	if len(positional) != 2 {
+		return p, fmt.Errorf("expected METHOD PATH")
+	}
+	p.Method = strings.ToUpper(positional[0])
+	defaultName, ok := methods[p.Method]
+	if !ok {
+		return p, fmt.Errorf("unsupported method %q", p.Method)
+	}
+	if len(body) > 0 && p.Method == "GET" {
+		return p, fmt.Errorf("GET cannot have a body")
+	}
+	raw := positional[1]
+	if !strings.HasPrefix(raw, "/") {
+		return p, fmt.Errorf("expected an API-relative path starting with /")
+	}
+	p.dir = "api"
+	p.Path = "/api"
+	var namespace []string
+	if raw != "/" {
+		for _, part := range strings.Split(raw[1:], "/") {
+			p.dir += "/" + part
+			if strings.HasPrefix(part, "(") && strings.HasSuffix(part, ")") && static.MatchString(part[1:len(part)-1]) {
+				continue
+			}
+			p.Path += "/" + part
+			if strings.HasPrefix(part, "[") && strings.HasSuffix(part, "]") {
+				key := part[1 : len(part)-1]
+				if err := p.addField(key, "path", "string", false); err != nil {
+					return p, err
+				}
+				if p.Method == "GET" {
+					defaultName = "by" + upper(key)
+				}
+				continue
+			}
+			if !static.MatchString(part) {
+				return p, fmt.Errorf("invalid path segment %q", part)
+			}
+			words := strings.Split(part, "-")
+			name := strings.ToLower(part[:1]) + words[0][1:]
+			for _, w := range words[1:] {
+				name += upper(w)
+			}
+			if !safe(name) {
+				return p, fmt.Errorf("unsafe namespace %q", name)
+			}
+			namespace = append(namespace, name)
+			if p.Method == "GET" {
+				defaultName = "list"
+			}
+		}
+	}
+	if p.Path == "/api" && p.Method == "GET" {
+		defaultName = "index"
+	}
+	if p.symbol == "" {
+		p.symbol = defaultName
+	}
+	if !contract.ValidOperationName(p.symbol) {
+		return p, fmt.Errorf("invalid or reserved operation name %q", p.symbol)
+	}
+	p.Name = strings.Join(append(namespace, p.symbol), ".")
+	for _, group := range []struct {
+		source string
+		values []string
+	}{{"query", query}, {"json", body}} {
+		for _, v := range group.values {
+			key, kind, ok := strings.Cut(v, ":")
+			if !ok {
+				return p, fmt.Errorf("expected key:type, got %q", v)
+			}
+			optional := group.source == "query" && strings.HasSuffix(key, "?")
+			if optional {
+				key = strings.TrimSuffix(key, "?")
+			}
+			if err := p.addField(key, group.source, kind, optional); err != nil {
+				return p, err
+			}
+		}
+	}
+	return p, nil
+}
+
+func (p *plan) addField(key, source, kind string, optional bool) error {
+	if !safe(key) {
+		return fmt.Errorf("invalid field name %q", key)
+	}
+	for _, f := range p.fields {
+		if contract.FieldName(f.Name) == contract.FieldName(key) {
+			return fmt.Errorf("duplicate field %q", key)
+		}
+	}
+	switch kind {
+	case "string", "bool", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "float64":
+	case "time.Time":
+		if source != "json" {
+			return fmt.Errorf("time.Time requires a JSON body")
+		}
+		kind = "time"
+	default:
+		return fmt.Errorf("unsupported scalar %q", kind)
+	}
+	p.fields = append(p.fields, contract.Field{Name: key, Source: source, Optional: optional, Type: contract.Type{Kind: kind}})
+	return nil
+}

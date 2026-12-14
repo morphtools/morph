@@ -16,5 +16,15 @@
 		"functions": ["cn", "cva"]
 	},
 	"sortPackageJson": false,
-	"ignorePatterns": ["node_modules", "dist", ".next", ".turbo", ".agents", ".claude", "next-env.d.ts", "*.md"]
+	"ignorePatterns": [
+		"node_modules",
+		"dist",
+		".next",
+		".turbo",
+		".agents",
+		".claude",
+		"next-env.d.ts",
+		"**/src/morph/**",
+		"*.md"
+	]
 }

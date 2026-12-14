@@ -1,0 +1,247 @@
+package scan
+
+import (
+	"fmt"
+	"go/ast"
+	"go/types"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/morphtools/morph/internal/contract"
+)
+
+var (
+	staticSegment = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9]*(-[a-zA-Z0-9]+)*$`)
+	identifier    = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+)
+
+func unsafeName(name string) bool {
+	switch name {
+	case "__proto__", "prototype", "constructor", "then":
+		return true
+	}
+	return false
+}
+
+func derive(rel string) (url, namespace string, params []string, err error) {
+	url = "/api"
+	if rel == "." {
+		return
+	}
+	for _, part := range strings.Split(rel, "/") {
+		if strings.HasPrefix(part, "(") && strings.HasSuffix(part, ")") && len(part) > 2 && !strings.ContainsAny(part[1:len(part)-1], "()[]") {
+			continue
+		}
+		url += "/" + part
+		if strings.HasPrefix(part, "[") && strings.HasSuffix(part, "]") {
+			param := part[1 : len(part)-1]
+			if !identifier.MatchString(param) || unsafeName(param) || slices.Contains(params, param) {
+				err = fmt.Errorf("invalid or duplicate parameter %q", part)
+				return
+			}
+			params = append(params, param)
+			continue
+		}
+		if !staticSegment.MatchString(part) {
+			err = fmt.Errorf("unsupported route segment %q", part)
+			return
+		}
+		words := strings.Split(part, "-")
+		name := strings.ToLower(words[0][:1]) + words[0][1:]
+		for _, w := range words[1:] {
+			name += strings.ToUpper(w[:1]) + w[1:]
+		}
+		if unsafeName(name) {
+			err = fmt.Errorf("unsafe namespace %q", name)
+			return
+		}
+		namespace += name + "."
+	}
+	return
+}
+
+func (s *scanState) collisions() {
+	methods := map[string]contract.Operation{}
+	names := map[string]contract.Operation{}
+	prefixes := map[string]contract.Operation{}
+	for _, op := range s.operations {
+		conflict := func(other contract.Operation, what string) {
+			s.report(op.Location, "MORPH105", fmt.Sprintf("%s conflicts with %s at %s:%d:%d.", what, other.Symbol, other.Source, other.Line, other.Column), "Rename the callback or move it to a different route.")
+		}
+		parts := strings.Split(op.Path, "/")
+		for i, part := range parts {
+			if strings.HasPrefix(part, "[") {
+				parts[i] = "[]"
+			}
+		}
+		key := op.Method + " " + strings.Join(parts, "/")
+		if other, ok := methods[key]; ok {
+			conflict(other, op.Method+" "+op.Path)
+		}
+		methods[key] = op
+		if other, ok := names[op.Name]; ok {
+			conflict(other, op.Name)
+		}
+		if other, ok := prefixes[op.Name]; ok {
+			conflict(other, op.Name)
+		}
+		names[op.Name] = op
+		for prefix := op.Name; strings.Contains(prefix, "."); {
+			prefix = prefix[:strings.LastIndexByte(prefix, '.')]
+			if other, ok := names[prefix]; ok {
+				conflict(other, op.Name)
+			}
+			prefixes[prefix] = op
+		}
+	}
+}
+
+func exact(t types.Type, path, name string) bool {
+	n, ok := types.Unalias(t).(*types.Named)
+	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == path && n.Obj().Name() == name
+}
+
+func isError(t types.Type) bool { return types.Identical(t, types.Universe.Lookup("error").Type()) }
+
+func (s *scanState) middleware(pkg *types.Package) bool {
+	obj := pkg.Scope().Lookup("Middleware")
+	if obj == nil {
+		return false
+	}
+	if fn, ok := obj.(*types.Func); ok {
+		sig := fn.Signature()
+		if sig.TypeParams().Len() == 0 && sig.Params().Len() == 1 && sig.Results().Len() == 1 {
+			in, out := sig.Params().At(0).Type(), sig.Results().At(0).Type()
+			if exact(in, "net/http", "Handler") && types.Identical(in, out) {
+				return true
+			}
+		}
+	}
+	s.report(s.at(obj.Pos()), "MORPH106", "Invalid Middleware declaration.", "Use func Middleware(next http.Handler) http.Handler.")
+	return false
+}
+
+func (s *scanState) operation(r *route, pkg *types.Package, fn *ast.FuncDecl, url, ns string, params []string, middleware bool) {
+	ds, doc := directives(fn.Doc)
+	name := fn.Name.Name
+	loc := s.at(fn.Name.Pos())
+	op := contract.Operation{Location: loc, Name: ns + name, Method: ds[0], Path: url, Symbol: name, Package: pkg.Name(), Doc: doc, Middleware: middleware}
+	if unsafeName(name) || !identifier.MatchString(name) || name == "_" {
+		s.report(loc, "MORPH104", "Unsafe callback name "+name+".", "Choose a safe identifier.")
+		return
+	}
+	for _, generatedName := range []string{op.Method, "morph" + op.Method, "http", "morph"} {
+		obj := pkg.Scope().Lookup(generatedName)
+		if generatedName == op.Method || generatedName == "morph"+op.Method {
+			// A package declaration also conflicts with file-local import names.
+			for i := 0; obj == nil && i < pkg.Scope().NumChildren(); i++ {
+				obj = pkg.Scope().Child(i).Lookup(generatedName)
+			}
+		}
+		if obj != nil {
+			s.report(s.at(obj.Pos()), "MORPH103", fmt.Sprintf("%s conflicts with generated code for %s at %s:%d.", generatedName, name, loc.Source, loc.Line), "Rename the existing declaration.")
+		}
+	}
+	sig := s.info.Defs[fn.Name].(*types.Func).Signature()
+	in, out := sig.Params(), sig.Results()
+	if fn.Recv != nil || fn.Body == nil || sig.TypeParams().Len() != 0 || sig.Variadic() || in.Len() < 1 || in.Len() > 2 || out.Len() != 2 || !isError(out.At(1).Type()) {
+		s.report(loc, "MORPH101", "Invalid operation signature.", "Use func name(r *http.Request, in Input) (Output, error), optionally without input.")
+		return
+	}
+	first := in.At(0)
+	ptr, ok := types.Unalias(first.Type()).(*types.Pointer)
+	op.Context = ok && exact(ptr.Elem(), sdk, "Context")
+	if !op.Context && (!ok || !exact(ptr.Elem(), "net/http", "Request")) {
+		s.report(s.at(first.Pos()), "MORPH101", "Invalid request parameter.", "Use *http.Request or *morph.Context.")
+		return
+	}
+	if in.Len() == 2 {
+		input := in.At(1)
+		n, named := types.Unalias(input.Type()).(*types.Named)
+		_, structure := input.Type().Underlying().(*types.Struct)
+		if !named || !structure || exact(n, "time", "Time") {
+			s.report(s.at(input.Pos()), "MORPH101", "Invalid operation input.", "Use a named struct value.")
+			return
+		}
+		model := s.model(n, input.Pos(), n.Obj().Name(), fieldOptions{input: true}, map[types.Type]bool{})
+		model.OperationLocal = s.operationType(r, fn, input.Type(), "Input") != nil
+		op.Input = &model
+		for f := range input.Type().Underlying().(*types.Struct).Fields() {
+			if f.Embedded() && f.Type() == s.pathParams {
+				op.Params = params
+			}
+		}
+		s.validate(n, model, fn)
+	} else {
+		s.validate(nil, contract.Type{}, fn)
+	}
+	for _, param := range params {
+		if op.Input == nil || !slices.ContainsFunc(op.Input.Fields, func(f contract.Field) bool { return f.Source == "path" && f.Name == param }) {
+			s.report(loc, "MORPH102", fmt.Sprintf("Missing path field %q for %s.", param, name), fmt.Sprintf("Embed PathParams in the input or add a field with path:%q.", param))
+		}
+	}
+	if op.Input != nil {
+		for _, f := range op.Input.Fields {
+			if f.Source == "path" && !slices.Contains(params, f.Name) {
+				s.report(loc, "MORPH102", "Unexpected path field "+f.Name+".", "Match path fields to the dynamic segments.")
+			}
+			if f.Source == "json" && op.Method == "GET" {
+				s.report(loc, "MORPH102", "GET cannot declare JSON field "+f.Name+".", "Use a query field or a write method.")
+			}
+		}
+	}
+	result := out.At(0)
+	op.Output = s.model(result.Type(), result.Pos(), types.TypeString(result.Type(), func(*types.Package) string { return "" }), fieldOptions{result: true}, map[types.Type]bool{})
+	op.Output.OperationLocal = s.operationType(r, fn, result.Type(), "Result") != nil
+	s.operations = append(s.operations, op)
+}
+
+func (s *scanState) validate(n *types.Named, input contract.Type, fn *ast.FuncDecl) {
+	check := func(body *ast.BlockStmt) {
+		if body == nil {
+			return
+		}
+		ast.Inspect(body, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok || len(call.Args) == 0 {
+				return true
+			}
+			var id *ast.Ident
+			switch f := call.Fun.(type) {
+			case *ast.SelectorExpr:
+				id = f.Sel
+			case *ast.Ident:
+				id = f
+			}
+			obj, ok := s.info.Uses[id].(*types.Func)
+			if !ok || obj.Pkg() == nil || obj.Pkg().Path() != sdk || obj.Name() != "Invalid" || obj.Signature().Recv() != nil {
+				return true
+			}
+			if lit, ok := call.Args[0].(*ast.BasicLit); ok {
+				field, _ := strconv.Unquote(lit.Value)
+				if !slices.ContainsFunc(input.Fields, func(f contract.Field) bool { return f.Name == field }) {
+					s.report(s.at(lit.Pos()), "MORPH107", "Unknown validation field "+lit.Value+".", "Use a top-level wire name.")
+				}
+			}
+			return true
+		})
+	}
+	check(fn.Body)
+	if n == nil {
+		return
+	}
+	obj, _, _ := types.LookupFieldOrMethod(n, true, nil, "Validate")
+	method, ok := obj.(*types.Func)
+	if !ok {
+		return
+	}
+	sig := method.Signature()
+	_, pointer := types.Unalias(sig.Recv().Type()).(*types.Pointer)
+	if pointer || sig.Params().Len() != 0 || sig.Results().Len() != 1 || !isError(sig.Results().At(0).Type()) {
+		s.report(s.at(method.Pos()), "MORPH107", "Invalid Validate method.", "Use func (in "+n.Obj().Name()+") Validate() error.")
+	} else if decl := s.validators[method]; decl != nil {
+		check(decl.Body)
+	}
+}

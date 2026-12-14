@@ -1,4 +1,7 @@
 {
+	"go.toolsEnvVars": {
+		"GOPACKAGESDRIVER": "${workspaceFolder}/.vscode/morph-packages"
+	},
 	"editor.codeActionsOnSave": {
 		"source.fixAll.oxc": "always",
 		"source.removeUnusedImports": "explicit"

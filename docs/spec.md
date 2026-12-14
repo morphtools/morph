@@ -134,7 +134,7 @@ The path is relative to the app's API root. Quote dynamic paths to protect brack
 - Scaffold `*http.Request` by default. Pass `--context` to scaffold `*morph.Context` instead. Changing the first parameter later is sufficient. The flag is never persisted as configuration.
 - Repeat `--query key:type` and `--body key:type` for scalar fields. A query suffix `?` before the colon means optional. Use the supported scalar Go types below. For nested bodies and shared types, edit Go directly. Keep the CLI a starting point, with no second schema language to maintain.
 - Validate the complete plan before writing. Reject unsupported paths, traversal, escapes through symlinks, invalid identifiers, conflicting field names, GET bodies, duplicate method/path pairs and name collisions. Show the existing source and a suggested correction.
-- `--dry-run` lists the resulting URL, callable name and file changes without writing. `--json` returns the plan or result with structured diagnostics and no prompts. An identical repeat reports the existing operation without changing files. A conflicting repeat fails. Never overwrite application code.
+- `--dry-run` lists the resulting URL, callable name and file changes without writing. `--json` returns the plan or result with structured diagnostics and no prompts. An identical repeat reports the existing operation without changing files. A conflicting repeat fails. Never overwrite an existing file with a scaffold.
 - On success, create one editable Go file, run generation and print the source path and a typed call example. The command works with the dev server stopped. Serialize generation with an active watcher. If generation fails after creation, retain the editable source and report how to recover.
 
 ### File ownership
@@ -143,13 +143,20 @@ The path is relative to the app's API root. Quote dynamic paths to protect brack
 src/app/api/posts/[id]/
   byId.go       created once, editable
   rename.go     created once, editable
+  params.go     generated from dynamic path segments
   route.go      generated from both operations
 src/morph/      generated TypeScript bindings
 ```
 
+Dynamic routes share a generated `PathParams` struct. Each scaffold embeds it by value in its input. The scanner derives this type from the directory in memory, even when the previous generated file is missing or stale. Go promotes the fields and the client receives a flat input. Renaming a segment changes the corresponding selector and wire key. Update application references to the old selector yourself. Explicit path fields remain supported for custom representations such as int64.
+
 Each scaffold includes the package, imports, a result type, a typed function and an input type when needed. Use operation-specific type names to avoid collisions. The initial result is an empty struct. The stub returns a typed zero value and a 501 `NOT_IMPLEMENTED` error until the developer supplies the implementation. Never report a successful write from a stub.
 
-The CLI is optional. Creating or editing the same annotated Go functions by hand gives identical output. The scanner uses the directive and function signature, so moving a function to another sibling file does not change its binding.
+The CLI is optional. Creating or editing the same annotated Go functions by hand gives identical output. Use one annotated operation per active Go file. The filename stem determines the callback and public operation name. Use a valid non-reserved Go identifier. The CLI uses `name.operation.go` to avoid Go platform or test suffixes and the reserved `params.go` path. Helpers can share the operation file or live in separate files.
+
+Derive TypeScript names for conventional, operation-local input and result models from the complete public operation name. For example, `admin.users.byId` exports `AdminUsersByIdInput` and `AdminUsersByIdResult` even when no other route uses `byId`. Preserve imported, custom and shared models. Report both source paths if distinct operations yield the same exported name after PascalCase conversion. Reject the generation before writing files.
+
+When the stem and function differ, generation plans a typed rename. For example, renaming `byId.go` to `getProduct.go` changes the callback to `getProduct` and conventional local types to `GetProductInput` and `GetProductResult`. Keep imported, custom and shared contract types unchanged. Update resolved references in active sibling Go files and same-package tests. Preserve comments, strings and unrelated identifiers. Reject conflicts before writing. Type-check the current Go package before planning edits and check the proposed contract before applying them. Update TypeScript callers, other packages and inactive files manually. The method and URL stay unchanged. The new operation name changes the cache key.
 
 ## Go authoring
 
@@ -190,7 +197,7 @@ import (
 )
 
 type CreateInput struct {
-	ID string `path:"id"`
+	PathParams
 }
 
 // morph:POST
@@ -241,7 +248,7 @@ import (
 )
 
 type RenameInput struct {
-	ID    string `path:"id"`
+	PathParams
 	Title string `json:"title"`
 }
 
@@ -361,7 +368,7 @@ Emit `// morph:METHOD` on its own line in the doc comment of a top-level functio
 
 ### Derivation rules
 
-- Scan `app/api` or `src/app/api`. Remove route groups, the `api` prefix and dynamic segments from the TypeScript namespace. Keep all URL segments except groups. Convert static kebab-case segments to lower camel case. Append the callback name verbatim. Thus `posts/[id]` plus `byId` yields `api.posts.byId`. Moving a dynamic segment need not rename callers.
+- Scan `app/api` or `src/app/api`. Remove route groups, the `api` prefix and dynamic segments from the TypeScript namespace. Keep all URL segments except groups. Convert static kebab-case segments to lower camel case. Append the operation filename stem. Thus `posts/[id]` plus `byId` yields `api.posts.byId`. Moving a dynamic segment need not rename callers.
 - The HTTP method comes from the Go directive. GET means read. POST, PUT, PATCH and DELETE mean write. Explicitly reject other bound methods in v0. One binding per method per URL. Reject duplicate names, namespace conflicts and unsafe property names with both source locations where applicable. No numeric suffixes.
 - One flat input object uses the tag names. Every exported input field has exactly one source, `path`, `query` or `json`. Require one path field per `[param]`. Default to string and allow explicit int64 or uint64. Encode each segment once. Reject empty, dot and dot-dot segments. Query fields use URL encoding. A GET cannot declare a body. Only JSON fields go into the request body. Duplicate wire names across locations are an error.
 - Example: `rename({ id: "p1", title: "First draft" })` sends `PATCH /api/posts/p1` with `{"title":"First draft"}`. A successful response is the plain post object. No RPC envelope or separate router.
@@ -387,7 +394,7 @@ Next.js 16.5.1 is the reference installation. Its [Go convention](https://nextjs
 ### Proposed commands
 
 - `morph add METHOD PATH` scaffolds an operation and generates both outputs.
-- `morph generate` performs a one-shot generation without Next.js.
+- `morph generate` synchronizes Go identifiers with filenames and generates bindings without Next.js.
 - `morph watch` runs an initial generation and then watches independently of Next.js.
 - `morph dev` generates first, then supervises a watcher and `next dev`. Forward arguments and signals. Close both on exit. Watch additions, removals, renames, imported Go types and module metadata. Ignore generated output. Coalesce bursts and discard superseded runs.
 - `morph check` compares a fresh in-memory result with disk without writing. Run before type checking and production build. Return nonzero on stale output or invalid contracts.
@@ -433,7 +440,7 @@ Add ID string `path:"id"`.
 
 ## First prototype and acceptance gates
 
-0. **Prove scaffolding.** Run the first two add commands on a clean fixture. Expect two editable files, one HTTP entrypoint and two callable bindings. Verify the initial 501, then implement the functions. Repeat the commands and confirm no application edits are lost. Test dry runs, unmanaged routes, concurrent watcher updates and deleting the last operation.
+0. **Prove scaffolding.** Run the first two add commands on a clean fixture. Expect two editable files, one shared parameter file, one HTTP entrypoint and two callable bindings. Verify the initial 501, then implement the functions. Repeat the commands and confirm no application edits are lost. Test dry runs, unmanaged routes, concurrent watcher updates and deleting the last operation.
 1. **Prove extraction first.** Use a route group, `[id]`, a sibling helper and an imported DTO. Next uses virtual directories for paths that are invalid Go imports. Try parsing the active files as one package with a synthetic valid identity and module-aware import resolution. Compare with Next compilation. Do not rely on `go test ./...` finding every route or on Next-injected helpers. Stop and revise extraction before expanding the API if types diverge.
 2. **Prove the wire contract.** Keep the existing unmanaged hello route working. Add the post pair. Verify encoded paths, repeated query rejection, missing versus zero values, nullability, invalid JSON, sanitized failures, cancellation and authorization through real Next requests. Test an old browser binding against an incompatible response.
    - Exercise middleware with a missing session and malformed JSON together. Expect 401 before decoding. With a valid session, expect 400 for malformed input and 422 for a blank title. Verify the write never runs in these cases. Test a signed-in user without permission, then a permitted user. Run concurrent requests with different identities.
@@ -446,7 +453,6 @@ Add ID string `path:"id"`.
 
 ## Decisions for the next discussion
 
-- Should a callback rename change the public TypeScript name? Start with yes. Add an explicit stable alias only if refactors prove costly.
 - Is the server HTTP cost acceptable for the first release? Benchmark before designing any alternative transport. A second Go service changes deployment, routing and authorization.
 
 ## Design references

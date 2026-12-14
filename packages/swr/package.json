@@ -1,0 +1,28 @@
+{
+	"name": "@morphtools/swr",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"exports": "./src/index.ts",
+	"scripts": {
+		"typecheck": "tsc && tsc --exactOptionalPropertyTypes",
+		"lint": "oxlint -c ../../.oxlintrc.base.json .",
+		"test": "node --test test/*.test.mjs"
+	},
+	"dependencies": {
+		"@morphtools/core": "workspace:*"
+	},
+	"peerDependencies": {
+		"swr": "^2.5.1"
+	},
+	"peerDependenciesMeta": {
+		"swr": {
+			"optional": true
+		}
+	},
+	"devDependencies": {
+		"swr": "2.5.1",
+		"react": "catalog:",
+		"@types/react": "catalog:"
+	}
+}

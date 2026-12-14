@@ -1,0 +1,229 @@
+// Package scaffold plans and creates editable Morph operations.
+package scaffold
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"go/build"
+	"go/parser"
+	"go/token"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"strings"
+
+	"github.com/morphtools/morph/internal/contract"
+)
+
+type Result struct {
+	Code     []byte `json:"-"`
+	Method   string `json:"method"`
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	Source   string `json:"source"`
+	Example  string `json:"example"`
+	Existing bool   `json:"existing"`
+	DryRun   bool   `json:"dryRun"`
+}
+
+func diagnostic(source, message, fix string) []contract.Diagnostic {
+	return []contract.Diagnostic{{Location: contract.Location{Source: source, Line: 1, Column: 1}, Code: "MORPH401", Message: message, Fix: fix}}
+}
+
+// Plan uses the caller's validated inventory. The caller holds the generation
+// lock across scanning, creation and subsequent generation.
+func Plan(root string, args []string, ops []contract.Operation) (Result, []contract.Diagnostic) {
+	p, err := parse(args)
+	if err != nil {
+		return Result{}, diagnostic("add", err.Error(), "Use add METHOD /path [--name operation] [--query key:type] [--body key:type].")
+	}
+	app, err := os.OpenRoot(root)
+	if err != nil {
+		return p.Result, diagnostic(".", err.Error(), "Run add from the Next app root.")
+	}
+	defer app.Close()
+	base := "src/app"
+	if _, err := app.Lstat("app"); !errors.Is(err, fs.ErrNotExist) {
+		base = "app"
+		if _, err := app.Lstat("app/api"); errors.Is(err, fs.ErrNotExist) {
+			if _, err := app.Lstat("src/app/api"); err == nil {
+				base = "src/app"
+			}
+		}
+	}
+	p.dir = base + "/" + p.dir
+	filename := p.symbol + ".go"
+	// Avoid Go build constraints from suffixes such as _test and _linux.
+	if strings.Contains(p.symbol, "_") || p.symbol == "params" {
+		filename = p.symbol + ".operation.go"
+	}
+	p.Source = p.dir + "/" + filename
+	p.Example = p.example()
+	for _, op := range ops {
+		if op.Path == p.Path && op.Method == p.Method && op.Name == p.Name && p.matches(op) {
+			p.Existing = true
+			p.Source = op.Source
+			return p.Result, nil
+		}
+		sameRoute := op.Path == p.Path && (op.Method == p.Method || path.Dir(op.Source) != p.dir)
+		if sameRoute || dynamicConflict(op.Path, p.Path) {
+			return p.Result, diagnostic(op.Source, fmt.Sprintf("route conflicts with %s %s in %s", op.Method, op.Path, op.Source), "Use the existing route directory and parameter names, or choose another method or path.")
+		}
+		if op.Name == p.Name || strings.HasPrefix(op.Name, p.Name+".") || strings.HasPrefix(p.Name, op.Name+".") {
+			return p.Result, diagnostic(op.Source, "name conflicts with "+op.Name+" in "+op.Source, "Choose another --name or path.")
+		}
+	}
+	pkg, ds := p.inspect(app)
+	if ds != nil {
+		return p.Result, ds
+	}
+	src, err := p.render(pkg)
+	if err != nil {
+		return p.Result, diagnostic(p.Source, err.Error(), "Check the operation name and input fields.")
+	}
+	p.Code = src
+	return p.Result, nil
+}
+
+// Write creates the validated source exclusively, after checking generated outputs.
+func (r Result) Write(root string) error {
+	if r.Existing || r.DryRun {
+		return nil
+	}
+	app, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer app.Close()
+	p := plan{Result: r, dir: path.Dir(r.Source)}
+	return p.create(app, r.Code)
+}
+
+// Next requires the same slug name for shared dynamic directory segments.
+func dynamicConflict(a, b string) bool {
+	parts := strings.Split(b, "/")
+	for i, s := range strings.Split(a, "/") {
+		if i >= len(parts) {
+			break
+		}
+		if parts[i] != s {
+			return strings.HasPrefix(s, "[") && strings.HasPrefix(parts[i], "[")
+		}
+	}
+	return false
+}
+
+// Ignore implementation, result, input declaration order and source filename.
+func (p plan) matches(op contract.Operation) bool {
+	if op.Context != p.context {
+		return false
+	}
+	if op.Input == nil {
+		return len(p.fields) == 0
+	}
+	if len(p.fields) == 0 || len(op.Input.Fields) != len(p.fields) {
+		return false
+	}
+	byName := make(map[string]contract.Field)
+	for _, f := range op.Input.Fields {
+		byName[f.Name] = f
+	}
+	for _, f := range p.fields {
+		old := byName[f.Name]
+		if old.Source != f.Source || old.Optional != f.Optional || old.Type.Kind != f.Type.Kind || old.Type.Nullable || old.Type.Codec != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func (p plan) inspect(app *os.Root) (string, []contract.Diagnostic) {
+	const fix = "Choose another path or name, or resolve the conflicting file."
+	dir := "."
+	for _, part := range strings.Split(p.dir, "/") {
+		dir = path.Join(dir, part)
+		info, err := app.Lstat(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			return "route", nil
+		}
+		if err != nil {
+			return "", diagnostic(dir, err.Error(), fix)
+		}
+		if !info.IsDir() {
+			return "", diagnostic(dir, "expected a directory without symlinks at "+dir, fix)
+		}
+	}
+	if _, err := app.Lstat(p.Source); !errors.Is(err, fs.ErrNotExist) {
+		return "", diagnostic(p.Source, "cannot create "+p.Source+" exclusively", fix)
+	}
+	entries, err := fs.ReadDir(app.FS(), p.dir)
+	if err != nil {
+		return "", diagnostic(p.dir, err.Error(), fix)
+	}
+	pkg := "route"
+	ctx := build.Default
+	ctx.CgoEnabled = false
+	ctx.OpenFile = func(name string) (io.ReadCloser, error) { return app.Open(name) }
+	for _, entry := range entries {
+		name := entry.Name()
+		file := p.dir + "/" + name
+		switch name {
+		case "route.ts", "route.js", "route.tsx", "route.jsx":
+			return "", diagnostic(file, "unmanaged Next route in "+file, fix)
+		}
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		if !entry.Type().IsRegular() {
+			return "", diagnostic(file, "expected a regular Go file at "+file, fix)
+		}
+		if name == "route.go" {
+			data, err := app.ReadFile(file)
+			first, _, _ := bytes.Cut(data, []byte("\n"))
+			if err != nil || strings.TrimSuffix(string(first), "\r") != "// Code generated by Morph. DO NOT EDIT." {
+				return "", diagnostic(file, "unmanaged route in "+file, fix)
+			}
+			continue
+		}
+		active, err := ctx.MatchFile(p.dir, name)
+		if err != nil {
+			return "", diagnostic(file, err.Error(), fix)
+		}
+		if !active {
+			continue
+		}
+		data, err := app.ReadFile(file)
+		if err != nil {
+			return "", diagnostic(file, err.Error(), fix)
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), file, data, 0)
+		if err != nil {
+			return "", diagnostic(file, err.Error(), fix)
+		}
+		pkg = f.Name.Name
+		names := []string{p.symbol, upper(p.symbol) + "Result", p.Method, "morph" + p.Method, "morph", "http"}
+		if len(p.fields) > 0 {
+			names = append(names, upper(p.symbol)+"Input")
+		}
+		for _, symbol := range names {
+			if f.Scope.Lookup(symbol) != nil {
+				return "", diagnostic(file, symbol+" is already declared in "+file, fix)
+			}
+		}
+	}
+	return pkg, nil
+}
+
+func (p plan) create(app *os.Root, src []byte) error {
+	if err := app.MkdirAll(p.dir, 0755); err != nil {
+		return err
+	}
+	f, err := app.OpenFile(p.Source, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+	if err != nil {
+		return err
+	}
+	_, writeErr := f.Write(src)
+	return errors.Join(writeErr, f.Close())
+}
