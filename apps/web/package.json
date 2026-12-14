@@ -35,6 +35,7 @@
 		"@types/react-dom": "catalog:",
 		"oxlint": "catalog:",
 		"oxlint-tsgolint": "catalog:",
+		"playwright": "1.66.0",
 		"tailwindcss": "catalog:",
 		"typescript": "catalog:"
 	}
