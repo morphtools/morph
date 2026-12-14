@@ -210,12 +210,15 @@ func TestConcurrentAdd(t *testing.T) {
 
 func TestBasePath(t *testing.T) {
 	root := app(t)
-	write(t, root, "package.json", `{"morph":{"basePath":"/docs"}}`)
+	write(t, root, "morph.json", `{"basePath":"/docs"}`)
 	invoke(t, root, "add", "GET", "/books")
 	if !strings.Contains(read(t, root, "src/morph/operations.ts"), `"path":"/docs/api/books"`) {
 		t.Fatal("missing base path")
 	}
-	write(t, root, "package.json", `{"morph":{"basePath":"//external"}}`)
+	if got := invoke(t, root, "routes").Operations[0].Path; got != "/docs/api/books" {
+		t.Fatal(got)
+	}
+	write(t, root, "morph.json", `{"basePath":"//external"}`)
 	if _, err := loadConfig(root); err == nil {
 		t.Fatal("invalid base path accepted")
 	}
@@ -360,5 +363,40 @@ func TestRenameConflict(t *testing.T) {
 		if read(t, root, dir+"fetch.go") != before {
 			t.Fatal("modified source on conflict")
 		}
+	}
+}
+
+func TestAppConfig(t *testing.T) {
+	root := app(t)
+	write(t, root, "go.mod", read(t, root, "go.mod")+"\ntool github.com/morphtools/morph/cmd/morph\n")
+	if err := initApp(root, root); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := loadConfig(root); err != nil || cfg.BasePath != "" {
+		t.Fatal(cfg, err)
+	}
+	before, err := snapshot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const custom = `{"basePath":"/docs"}`
+	write(t, root, "morph.json", custom)
+	after, err := snapshot(root)
+	if err != nil || slices.Equal(before, after) {
+		t.Fatal("watcher missed morph.json", err)
+	}
+	if err := initApp(root, root); err != nil || read(t, root, "morph.json") != custom {
+		t.Fatal("init did not preserve morph.json", err)
+	}
+	for _, data := range []string{`{`, `null`, `{"basePath":null}`, `{"basePath":1}`, `{"basePath":"/docs/"}`, `{"basepath":"/docs"}`} {
+		write(t, root, "morph.json", data)
+		if _, err := loadConfig(root); err == nil || !strings.Contains(err.Error(), "morph.json") {
+			t.Errorf("expected morph.json diagnostic for %s, got %v", data, err)
+		}
+	}
+	write(t, root, "morph.json", "{}")
+	write(t, root, "package.json", `{"morph":{"basePath":"/docs"}}`)
+	if _, err := loadConfig(root); err == nil || !strings.Contains(err.Error(), "move") {
+		t.Fatal("missing migration diagnostic", err)
 	}
 }

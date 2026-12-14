@@ -30,7 +30,8 @@ func snapshot(root string) ([]byte, error) {
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() || (!strings.HasSuffix(name, ".go") && name != "go.mod" && name != "go.sum" && path != filepath.Join(root, "package.json")) {
+		config := filepath.Dir(path) == root && (name == "package.json" || name == "morph.json")
+		if !d.Type().IsRegular() || (!config && !strings.HasSuffix(name, ".go") && name != "go.mod" && name != "go.sum") {
 			return nil
 		}
 		b, err := os.ReadFile(path)

@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -23,13 +22,13 @@ import (
 )
 
 const usage = `Usage: morph <command> [options]
-  init [--workspace DIR]   Configure Go editor support
+  init [--workspace DIR]   Create morph.json and configure Go editor support
   packages        Serve a go/packages driver request on stdin
   add METHOD PATH [--name NAME] [--context] [--query 'key?:type'] [--body key:type] [--dry-run]
   generate        Update owned bindings and HTTP handlers
   routes          List operations from source
   check           Fail if generated files are stale
-  watch           Regenerate when Go files change
+  watch           Regenerate when sources or configuration change
   dev [args...]   Watch and run next dev
 
 Use --json with add, generate, routes or check. Run from the Next app root.`
@@ -61,7 +60,7 @@ func main() {
 			} else if flags.NArg() != 0 {
 				err = fmt.Errorf("usage: morph init [--workspace DIR]")
 			} else {
-				err = editor.Init(root, dir)
+				err = initApp(root, dir)
 				if err == nil {
 					fmt.Printf("Configured Morph Go support in %s. Restart the Go language server.\n", dir)
 				}
@@ -158,15 +157,16 @@ func run(root string, args []string, before []byte, r *report) error {
 	if _, err := os.Stat(root + "/go.mod"); err != nil {
 		return fmt.Errorf("expected go.mod at the app root: %w", err)
 	}
+	cfg, err := loadConfig(root)
+	if err != nil {
+		return err
+	}
 	ops, edits, ds := scan.Plan(root, "", nil)
 	if len(ds) > 0 {
 		r.Diagnostics = ds
 		return nil
 	}
 	switch args[0] {
-	case "routes":
-		r.Operations = append(r.Operations, ops...)
-		return nil
 	case "add":
 		result, ds := scaffold.Plan(root, args[1:], ops)
 		if len(ds) > 0 {
@@ -183,12 +183,12 @@ func run(root string, args []string, before []byte, r *report) error {
 			return nil
 		}
 	}
-	cfg, err := loadConfig(root)
-	if err != nil {
-		return err
-	}
 	for i := range ops {
-		ops[i].Path = cfg.Morph.BasePath + ops[i].Path
+		ops[i].Path = cfg.BasePath + ops[i].Path
+	}
+	if args[0] == "routes" {
+		r.Operations = append(r.Operations, ops...)
+		return nil
 	}
 	files, ds := generate.Render(ops)
 	if len(ds) > 0 {
@@ -239,29 +239,6 @@ func run(root string, args []string, before []byte, r *report) error {
 		return err
 	}
 	return output.Apply(root, changes)
-}
-
-type appConfig struct {
-	Dependencies, DevDependencies map[string]string
-	Morph                         struct{ BasePath string }
-}
-
-func loadConfig(root string) (appConfig, error) {
-	var cfg appConfig
-	data, err := os.ReadFile(root + "/package.json")
-	if os.IsNotExist(err) {
-		return cfg, nil
-	}
-	if err != nil {
-		return cfg, err
-	}
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return cfg, err
-	}
-	if !regexp.MustCompile(`^(/[a-zA-Z0-9_-]+)*$`).MatchString(cfg.Morph.BasePath) {
-		return cfg, fmt.Errorf("invalid morph.basePath in package.json, use a prefix such as /docs without a trailing slash")
-	}
-	return cfg, nil
 }
 
 func (pkg appConfig) filterAdapters(files map[string][]byte) {

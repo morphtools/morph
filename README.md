@@ -63,7 +63,19 @@ Update TypeScript callers to `api.articles.getArticle({ id: "p1" })`. The operat
 
 Read [the operation specification](docs/spec.md) and [the type rules](docs/type-system.md). Go int64 and uint64 JSON fields need the string option. Their TypeScript representation and that of time.Time default to strings. Use the field tags `morph:"bigint"` and `morph:"date"` only when the application can handle those values across serialization boundaries.
 
-If Next uses a base path, set the same value in the app's package.json under `morph.basePath` and regenerate. Use a prefix such as `/docs`, without a trailing slash. Supply only the origin to the server factory.
+### App configuration
+
+`go tool morph init` creates `morph.json` next to the app's `go.mod` and preserves existing settings. Commit this file. If the file is absent, Morph uses an empty base path.
+
+If Next uses a base path, set the same prefix without a trailing slash in `morph.json` and run `go tool morph generate`. Supply only the origin to the server factory.
+
+```json
+{
+  "basePath": "/docs"
+}
+```
+
+To migrate, move the contents of the old `morph` object from `package.json` into `morph.json` and remove that object. Keep package scripts and adapter dependencies in `package.json`.
 
 The SDK limits request bodies to 1 MiB. The [Next acceptance fixture](apps/web/tests/README.md) is disabled by default. Its test sessions are for local use only.
 
