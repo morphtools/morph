@@ -2,6 +2,8 @@
 
 Morph generates native Next.js HTTP handlers and typed TypeScript functions from Go operations. This repository contains a local prototype. The public API can change.
 
+[`apps/docs`](apps/docs) is the source of the documentation at [morphtools.dev](https://morphtools.dev). Run `pnpm dev:docs` to work on it.
+
 ## Experimental Go routes under load
 
 With 100 concurrent clients, Morph handled **2.8× as many requests per second** as TypeScript on a route that reads, validates and transforms 64 PostgreSQL rows. At a fixed 1,000 requests per second, the same workload used **10% less application CPU per request** and **14% less resident memory**.
