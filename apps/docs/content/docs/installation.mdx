@@ -1,0 +1,146 @@
+---
+title: Installation
+description: Add Morph to an existing Next.js app in six steps.
+---
+
+<Callout type="warn" title="Not released yet">
+	The first public release of Morph is not out yet. The install commands on this page start to work when it is.
+</Callout>
+
+This page adds Morph to an existing Next.js app. After it, you can create your first Go route.
+
+## Requirements
+
+- Next.js 16.5, with the App Router
+- Go 1.27
+- A Node.js version that your Next.js supports. Morph is tested with Node.js 26
+- macOS or Linux
+
+Run all commands from the root of the Next.js app, the folder that contains `next.config.ts`.
+
+<Steps>
+
+<Step>
+
+### Create a Go module
+
+Skip this step if the app already has a `go.mod` file.
+
+```bash
+go mod init example.com/app
+```
+
+Replace `example.com/app` with your own module name. You use it later to import your own Go packages. The `go.mod` file must be in the root of the Next.js app, also in a monorepo.
+
+</Step>
+
+<Step>
+
+### Add the Morph CLI
+
+```bash
+go get -tool github.com/morphtools/morph/cmd/morph@latest
+```
+
+This adds Morph to `go.mod`, so everyone on the project uses the same version. You run it as `go tool morph`. There is no global install.
+
+</Step>
+
+<Step>
+
+### Add the TypeScript package
+
+```package-install
+npm install @morphtools/core
+```
+
+</Step>
+
+<Step>
+
+### Change the Next.js config
+
+Add `experimental.goRoutes` and `transpilePackages`, and keep your other options.
+
+```ts title="next.config.ts"
+import type { NextConfig } from "next";
+
+const nextConfig: NextConfig = {
+  experimental: { goRoutes: true },
+  transpilePackages: ["@morphtools/core"],
+};
+
+export default nextConfig;
+```
+
+In `tsconfig.json`, add this option to `compilerOptions`. It needs `noEmit`, which Next.js projects already have.
+
+```json title="tsconfig.json"
+{
+  "compilerOptions": {
+    "noEmit": true,
+    "allowImportingTsExtensions": true
+  }
+}
+```
+
+</Step>
+
+<Step>
+
+### Change the scripts
+
+```json title="package.json"
+{
+  "scripts": {
+    "dev": "go tool morph dev",
+    "build": "go tool morph check && next build",
+    "start": "next start"
+  }
+}
+```
+
+`morph dev` runs `next dev` and updates the TypeScript code when you save a Go file. `morph check` stops the build if that code is out of date.
+
+</Step>
+
+<Step>
+
+### Run init
+
+```bash
+go tool morph init
+```
+
+```text title="Output"
+Configured Morph Go support in /path/to/app. Restart the Go language server.
+```
+
+This creates `morph.json`, the [Morph configuration file](/docs/cli#morphjson). It also configures the Go extension of VS Code, because Go tools do not understand folder names such as `[id]` without help.
+
+In VS Code, run **Go: Restart Language Server** once.
+
+</Step>
+
+</Steps>
+
+## Optional settings
+
+**ESLint.** Ignore the generated TypeScript, because the default Next.js rules can reject it:
+
+```js title="eslint.config.mjs"
+globalIgnores([
+  "src/morph/**",
+  // Keep your other ignores here.
+]),
+```
+
+**Prettier or another formatter.** Ignore the same folder. Morph refuses to overwrite a generated file that something else changed.
+
+```text title=".prettierignore"
+src/morph
+```
+
+**No `src` folder.** Morph finds `app/api` and puts your routes there, but the TypeScript code always goes to `src/morph`. If your `@/*` alias points to the app root, import from `@/src/morph` instead of `@/morph`.
+
+Now create your first route in the [Quick start](/docs/quick-start).

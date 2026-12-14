@@ -1,0 +1,136 @@
+---
+title: Types
+description: How Go types become TypeScript types, and what to use when a Go type is not supported.
+---
+
+This page shows which Go types you can use in inputs and outputs, and what they become in TypeScript.
+
+```go title="Go"
+// morph:enum
+type Status string
+
+const (
+	Draft     Status = "draft"
+	Published Status = "published"
+)
+
+type Post struct {
+	ID        int64     `json:"id,string"`
+	Title     string    `json:"title"`
+	Status    Status    `json:"status"`
+	Subtitle  *string   `json:"subtitle"`
+	Summary   *string   `json:"summary,omitempty"`
+	Tags      []string  `json:"tags"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+```
+
+```ts title="TypeScript"
+type Status = "draft" | "published";
+
+type Post = {
+  id: string;
+  title: string;
+  status: Status;
+  subtitle: string | null;
+  summary?: string;
+  tags: Array<string> | null;
+  createdAt: string;
+};
+```
+
+## Supported types
+
+| Go | TypeScript |
+| --- | --- |
+| `string` | `string` |
+| `bool` | `boolean` |
+| `int8`, `int16`, `int32`, `uint8`, `uint16`, `uint32`, `float64` | `number` |
+| `int64`, `uint64` | `string`, or `bigint` if you ask for it |
+| `time.Time` | `string`, or `Date` if you ask for it |
+| struct | object |
+| `[]T` | `Array<T> \| null` |
+| `[3]T` (up to 32 items) | `[T, T, T]` |
+| `*T` | `T \| null` |
+| `*T` with `omitempty` | an optional property |
+| `type UserID string` | `string` |
+| string type with `// morph:enum` | union of string values |
+
+Each exported struct field needs a `json` tag. Use `json:"-"` to leave a field out.
+
+A path field is a `string`, `int64`, `uint64` or enum. A query field can be any single value except `time.Time`.
+
+## Optional and nullable fields
+
+| Go | TypeScript | Missing | `null` |
+| --- | --- | --- | --- |
+| `` string `json:"name"` `` | `name: string` | Error | Error |
+| `` *string `json:"name"` `` | `name: string \| null` | Error | Accepted |
+| `` *string `json:"name,omitempty"` `` | `name?: string` | Accepted | Error |
+
+Use the last form for optional fields in a `PATCH` route. `nil` means that the caller did not send the field. An empty string, `0` or `false` is a real value.
+
+`omitempty` only works with pointers.
+
+A Go slice can be `nil`, and Go writes that as `null`. This is why TypeScript shows `Array<string> | null`. If you want an empty array, return `[]string{}`.
+
+## Large integers
+
+JavaScript numbers lose digits above 9,007,199,254,740,991, so Morph sends `int64` and `uint64` as text. Add `,string` to the `json` tag:
+
+```go
+ID int64 `json:"id,string"` // TypeScript: string
+```
+
+To get a `bigint` instead, add a `morph` tag:
+
+```go
+Views uint64 `json:"views,string" morph:"bigint"` // TypeScript: bigint
+```
+
+Path and query fields do not need `,string`.
+
+## Dates
+
+`time.Time` is a string such as `"2026-12-14T09:30:00Z"`. To get a `Date` instead, add a `morph` tag:
+
+```go
+EditedAt time.Time `json:"editedAt" morph:"date"` // TypeScript: Date
+```
+
+A `Date` has milliseconds only. Keep the string if you need more precision or the original time zone.
+
+`JSON.stringify` cannot write a `bigint`, and `JSON.parse` does not restore a `Date`. If you save your query cache in the browser, keep both as strings.
+
+## Enums
+
+Put `// morph:enum` above a string type. Morph collects all the constants of that type in the same package, also the ones that are not exported. It rejects any other value in requests and responses.
+
+Without the comment, a string type becomes `string`.
+
+## Not supported
+
+Morph reports an error when you use one of these types. It never changes a type to `any`.
+
+| Go type | Use instead |
+| --- | --- |
+| `int`, `uint` | `int32`, or `int64` with `,string` |
+| `float32` | `float64` |
+| `map[string]T` | A slice of structs with a key and a value |
+| `any` and other interfaces | A concrete struct |
+| `[]byte` | `string`, or a fixed array such as `[16]byte` |
+| Embedded structs | Write the fields in the struct. Only `PathParams` can be embedded |
+| Generic types such as `Page[T]` | A normal struct such as `PostPage` |
+| Structs that contain themselves | The ID of the other item |
+| Types with their own `MarshalJSON` or `MarshalText`, such as many UUID types | `string`, and convert it in your function |
+| `*[]T` or `**T` | `[]T` or `*T` |
+| A pointer as the return value, such as `*Post` | `Post`, with `morph.Fail` when there is no result |
+
+The error gives the exact field:
+
+```text
+src/app/api/posts/[id]/byId.go:13:2 MORPH201 Post.Views: unsupported scalar int.
+Use a supported fixed-width scalar.
+```
+
+See [Diagnostics](/docs/diagnostics) for the other error codes.

@@ -1,0 +1,209 @@
+---
+title: Writing routes
+description: How to write a Go route, with path, query and body fields, status codes, headers and shared types.
+---
+
+This page shows everything you can put in a Go route: inputs, outputs, status codes, headers and cookies.
+
+A route is a Go function with a comment that gives the HTTP method:
+
+```go title="src/app/api/posts/[id]/rename.go"
+type RenameInput struct {
+	PathParams
+	Title string `json:"title"`
+}
+
+// morph:PATCH
+func rename(r *http.Request, in RenameInput) (Post, error) {
+	return renamePost(r.Context(), in.ID, in.Title)
+}
+```
+
+Here `Post` and `renamePost` are your own code.
+
+## Rules
+
+- The comment is `// morph:` and one of `GET`, `POST`, `PUT`, `PATCH` or `DELETE`, in upper case, directly above the function.
+- Put one route function in each file. The file has the same name as the function: `rename` is in `rename.go`.
+- The function returns a value and an `error`.
+- The folder gives the URL. `src/app/api/posts/[id]` is `/api/posts/[id]`.
+- A folder can contain other Go files with helpers. All files in a folder use the same `package` name.
+
+You can write these files by hand or create them with [`go tool morph add`](/docs/cli#add).
+
+## Names in TypeScript
+
+The folders and the function name give the TypeScript name. Morph leaves out `[param]` folders and `(group)` folders, and changes `blog-posts` to `blogPosts`.
+
+| Go file | TypeScript |
+| --- | --- |
+| `api/posts/list.go` | `api.posts.list()` |
+| `api/posts/[id]/rename.go` | `api.posts.rename()` |
+| `api/(public)/blog-posts/list.go` | `api.blogPosts.list()` |
+
+If you do not choose a name, `morph add` uses these:
+
+| Route | Name |
+| --- | --- |
+| `GET /posts` | `list` |
+| `GET /posts/[id]` | `byId` |
+| `GET /posts/[slug]` | `bySlug` |
+| `POST` | `create` |
+| `PUT` | `replace` |
+| `PATCH` | `update` |
+| `DELETE` | `remove` |
+
+## Inputs
+
+The input is a struct. The tag on each field tells Morph where the value comes from.
+
+| Source | In Go | Notes |
+| --- | --- | --- |
+| Path | `PathParams` | Morph writes this struct. `[id]` becomes `in.ID`, `[slug]` becomes `in.Slug` |
+| Query string | `` Limit int32 `query:"limit"` `` | All methods |
+| JSON body | `` Title string `json:"title"` `` | All methods except `GET` |
+
+In TypeScript, all the fields are in one object: `{ id: "p1", title: "Second" }`.
+
+A route without input leaves out the second parameter:
+
+```go
+// morph:GET
+func list(r *http.Request) ([]posts.Post, error) {
+	return posts.List(r.Context(), 20)
+}
+```
+
+`posts` is a Go package that you write for code that more than one folder uses. See [Share types between folders](#share-types-between-folders).
+
+### Optional fields
+
+Use a pointer for an optional query field. It is `nil` when the caller does not send it.
+
+```go title="src/app/api/posts/list.go"
+type ListInput struct {
+	Limit *int32 `query:"limit"`
+}
+
+// morph:GET
+func list(r *http.Request, in ListInput) ([]posts.Post, error) {
+	limit := int32(20)
+	if in.Limit != nil {
+		limit = *in.Limit
+	}
+	return posts.List(r.Context(), limit)
+}
+```
+
+```ts
+await api.posts.list({});
+await api.posts.list({ limit: 10 });
+```
+
+For an optional body field, use a pointer and `omitempty`:
+
+```go
+Title *string `json:"title,omitempty"`
+```
+
+## Outputs
+
+Return a struct, a slice, an array or a single value such as a `string`. Do not return a pointer. Each exported struct field needs a `json` tag. See [Types](/docs/types) for the types that you can use.
+
+To return an error, use `morph.Fail`:
+
+```go
+return Post{}, morph.Fail(http.StatusNotFound, "NOT_FOUND", "Post not found")
+```
+
+See [Validation and errors](/docs/validation-and-errors) for details.
+
+## Status, headers and cookies
+
+The default status is 200. To change the status or to set headers and cookies, use `*morph.Context` in place of `*http.Request`:
+
+```go title="src/app/api/posts/create.go"
+type CreateInput struct {
+	Title string `json:"title"`
+}
+
+// morph:POST
+func create(ctx *morph.Context, in CreateInput) (posts.Post, error) {
+	post, err := posts.Create(ctx, in.Title)
+	if err != nil {
+		return posts.Post{}, err
+	}
+	ctx.Status(http.StatusCreated)
+	ctx.SetHeader("Location", "/api/posts/"+post.ID)
+	ctx.SetCookie(&http.Cookie{Name: "last_post", Value: post.ID, Path: "/", HttpOnly: true})
+	return post, nil
+}
+```
+
+| Method | Use |
+| --- | --- |
+| `ctx.Status(code)` | Set 200 or 201. Other success codes are not supported |
+| `ctx.SetHeader(name, value)` | Set a response header. You cannot set `Content-Type`, `Content-Length` or `Set-Cookie` |
+| `ctx.SetCookie(cookie)` | Add a cookie |
+| `ctx.Header(name)` | Read a request header |
+| `ctx.Cookie(name)` | Read a request cookie |
+| `ctx.Request` | The full `*http.Request` |
+
+`ctx` is also a Go `context.Context`, so you can pass it to your database. If the function returns an error, Morph does not send the headers and cookies that you set.
+
+## Share types between folders
+
+Go cannot import a package from a folder such as `[id]`. Put types and code that more than one folder needs in a normal package:
+
+```go title="internal/posts/posts.go"
+package posts
+
+type Post struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+```
+
+Import it with the module name from your `go.mod`:
+
+```go title="src/app/api/posts/[id]/byId.go"
+package route
+
+import (
+	"net/http"
+
+	"example.com/app/internal/posts"
+)
+
+type ByIdInput struct {
+	PathParams
+}
+
+// morph:GET
+func byId(r *http.Request, in ByIdInput) (posts.Post, error) {
+	return posts.Find(r.Context(), in.ID)
+}
+```
+
+`posts.Find` is your own function. TypeScript gets one `Post` type for all the routes that use it.
+
+Do not copy the same struct into two folders. Two structs with the name `Post` can stop Morph with error [`MORPH312`](/docs/diagnostics#types).
+
+## Rename a route
+
+Rename the file. With `npm run dev` running, or after `go tool morph generate`, Morph renames the function and its input type to match:
+
+```diff title="byId.go renamed to getPost.go"
+-type ByIdInput struct{ PathParams }
++type GetPostInput struct{ PathParams }
+
+ // morph:GET
+-func byId(_ *http.Request, in ByIdInput) (Post, error) {
++func getPost(_ *http.Request, in GetPostInput) (Post, error) {
+```
+
+The URL does not change. Change the TypeScript calls from `api.posts.byId` to `api.posts.getPost` yourself. TypeScript shows you where.
+
+If you rename the folder `[id]` to `[slug]`, change `in.ID` to `in.Slug` in Go and `id` to `slug` in TypeScript.
+
+Next, use the route from React and from the server in [Calling routes](/docs/calling-routes).

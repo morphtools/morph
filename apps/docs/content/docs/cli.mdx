@@ -1,0 +1,341 @@
+---
+title: CLI commands
+description: All Morph commands with examples, real output, options, JSON format and exit codes.
+---
+
+The Morph CLI creates Go routes, keeps the generated files up to date and lists the routes of your app.
+
+Run it with `go tool morph` from the root of the Next.js app, the folder that contains `go.mod`.
+
+| Command | Use it when you want to |
+| --- | --- |
+| [`init`](#init) | Set up Morph in a project, once |
+| [`add`](#add) | Create a new route |
+| [`dev`](#dev) | Work on the app. Runs `next dev` and keeps the generated files up to date |
+| [`watch`](#watch) | Keep the generated files up to date without starting Next.js |
+| [`generate`](#generate) | Update the generated files once |
+| [`check`](#check) | Check in CI that the generated files are up to date |
+| [`routes`](#routes) | See all routes and where their code is |
+| [`packages`](#packages) | Nothing. Your editor runs it |
+
+The generated files are `route.go`, `params.go` and everything in `src/morph`. `go tool morph help` prints a short version of this page.
+
+In daily work you need two commands: `npm run dev`, which runs `morph dev`, and `go tool morph add`.
+
+## init
+
+Creates `morph.json` and sets up Go support in VS Code.
+
+```bash
+go tool morph init [--workspace DIR]
+```
+
+```text title="Output"
+Configured Morph Go support in /path/to/app. Restart the Go language server.
+```
+
+It creates or updates three files:
+
+| File | Purpose |
+| --- | --- |
+| `morph.json` | The [Morph configuration](#morphjson) |
+| `.vscode/settings.json` | Tells the Go extension to ask Morph about folders such as `[id]` |
+| `.vscode/morph-packages` | The script that the Go extension runs |
+
+It keeps your existing settings and comments, so you can run it again safely. It does not install packages and does not change `next.config.ts`, `tsconfig.json` or `package.json`. See [Installation](/docs/installation) for those.
+
+| Option | Meaning |
+| --- | --- |
+| `--workspace DIR` | The folder that you open in the editor. Morph normally finds it. Set it in a monorepo if Morph chooses the wrong folder, for example `--workspace ../..` |
+
+## add
+
+Creates the Go file for a new route and updates the generated files.
+
+```bash
+go tool morph add METHOD PATH [options]
+```
+
+`METHOD` is `GET`, `POST`, `PUT`, `PATCH` or `DELETE`. `PATH` starts after `/api`, so `/posts/[id]` means `/api/posts/[id]`. Put the path in quotes, because the shell gives `[` and `?` a special meaning.
+
+```bash
+go tool morph add PATCH '/posts/[id]' --name rename --body title:string
+```
+
+```text title="Output"
+/api/posts/[id] api.posts.rename  src/app/api/posts/[id]/rename.go
+await api.posts.rename({ id: "example", title: "example" })
+src/app/api/posts/[id]/rename.go
+src/app/api/posts/[id]/route.go
+src/morph/operations.ts
+```
+
+The output has three parts:
+
+1. The URL, the TypeScript name and the Go file that you edit.
+2. An example call.
+3. All the files that Morph created or changed.
+
+The new Go file contains the input struct and a function that returns status 501 until you write the code:
+
+```go title="src/app/api/posts/[id]/rename.go"
+package route
+
+import (
+	"net/http"
+
+	"github.com/morphtools/morph"
+)
+
+type RenameInput struct {
+	PathParams
+	Title string `json:"title"`
+}
+
+type RenameResult struct{}
+
+// morph:PATCH
+func rename(r *http.Request, in RenameInput) (RenameResult, error) {
+	return RenameResult{}, morph.Fail(501, "NOT_IMPLEMENTED", "Not implemented")
+}
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--name NAME` | The function name. Without it, Morph uses a [default name](/docs/writing-routes#names-in-typescript) such as `list` or `byId` |
+| `--query 'KEY:TYPE'` | Add a query field. Use `'KEY?:TYPE'` for an optional field. Repeat the option for more fields |
+| `--body KEY:TYPE` | Add a JSON body field. Not for `GET`. Repeat the option for more fields |
+| `--context` | Use `*morph.Context` in place of `*http.Request`, to set the [status, headers or cookies](/docs/writing-routes#status-headers-and-cookies) |
+| `--dry-run` | Show what would happen and write nothing |
+| `--json` | Print [JSON](#json-output) |
+
+`TYPE` is `string`, `bool`, `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`, `uint64` or `float64`. Body fields can also be `time.Time`. For structs, slices and optional body fields, edit the Go file after you create it.
+
+More examples:
+
+```bash
+# GET /api/posts?limit=10, called as api.posts.list({ limit: 10 })
+go tool morph add GET /posts --query 'limit?:int32'
+
+# POST /api/posts, able to return status 201
+go tool morph add POST /posts --context --body title:string
+
+# Show the result first, write nothing
+go tool morph add DELETE '/posts/[id]' --dry-run
+```
+
+`add` never overwrites your code. If you run the same command again, it prints `Operation already exists.` and exits with code 0. If another route already uses the same method and URL, it fails with [`MORPH401`](/docs/diagnostics).
+
+If the name has an underscore or is `params`, the file name ends in `.operation.go`. Go gives a special meaning to names such as `list_test.go`.
+
+## dev
+
+Runs `next dev` and updates the generated files when you save a Go file. Use it in the `dev` script of `package.json`:
+
+```json title="package.json"
+"dev": "go tool morph dev"
+```
+
+```bash
+npm run dev
+```
+
+```text title="Output, shortened"
+▲ Next.js 16.5.1 (Turbopack)
+- Local:         http://127.0.0.1:38764
+✓ Ready in 120ms
+ GET /api/posts/p1 501 in 226ms
+src/morph/operations.ts
+ GET /api/posts/p1 200 in 242ms
+```
+
+The line `src/morph/operations.ts` means that Morph updated this file after a save.
+
+All options go to `next dev`:
+
+```json title="package.json"
+"dev": "go tool morph dev --port 3001"
+```
+
+- If there is an error in your Go routes when you start, `dev` prints it and stops. After the start, it prints errors and waits for the next save.
+- Start it from a `package.json` script. In a plain terminal it can fail with `exec: "next": executable file not found in $PATH`.
+- It watches `.go` files, `go.mod` and `go.sum` in the app folder, and `package.json` and `morph.json` in its root. If you change Go code in another folder of a monorepo, run `go tool morph generate`.
+
+## watch
+
+Does the same as `dev` but does not start Next.js. Use it when Next.js already runs in another way.
+
+```bash
+go tool morph watch
+```
+
+It prints the path of each file that it updates. Stop it with Ctrl+C. It has no options.
+
+## generate
+
+Reads your Go routes once and updates the generated files.
+
+```bash
+go tool morph generate [--json]
+```
+
+```text title="Output"
+src/morph/operations.ts
+```
+
+It prints the files that it changed. No output means that everything is up to date.
+
+Run it after you change a Go route without `dev` or `watch`, after you change `morph.json`, and after a merge. If you renamed a route file, it also [renames the function](/docs/writing-routes#rename-a-route) in that file.
+
+Morph does not overwrite a generated file that something else changed:
+
+```text
+MORPH500 src/morph/operations.ts: unowned or modified file, move it aside before generation
+Correct the issue and run morph generate.
+Bindings may be stale. Fix errors and run morph generate.
+```
+
+Delete the file and run `generate` again. If a formatter caused this, [exclude `src/morph`](/docs/installation#optional-settings) from it.
+
+## check
+
+Checks that your Go routes are correct and that the generated files match them. It writes nothing.
+
+```bash
+go tool morph check [--json]
+```
+
+If everything is up to date, it prints nothing and exits with code 0. If not, it lists the files that `generate` would change and exits with code 1:
+
+```text title="Output"
+src/morph/operations.ts
+src/morph/operations.ts:1:1 MORPH301 Generated output is stale.
+Run morph generate.
+Bindings may be stale. Fix errors and run morph generate.
+```
+
+Use it in CI and before the production build:
+
+```json title="package.json"
+"build": "go tool morph check && next build"
+```
+
+`next build` alone does not see that the TypeScript types are out of date.
+
+## routes
+
+Lists all Morph routes from your Go code. The app does not need to run.
+
+```bash
+go tool morph routes [--json]
+```
+
+```text title="Output"
+GET    /api/posts/[id]  api.posts.byId  src/app/api/posts/[id]/byId.go:24
+PATCH  /api/posts/[id]  api.posts.rename  src/app/api/posts/[id]/rename.go:15
+```
+
+The columns are the method, the URL, the TypeScript name and the line of the Go function. With `--json` you also get the input and output types. The list does not include `route.ts` files or Go routes that you wrote without Morph.
+
+## packages
+
+Your editor runs this command to load Go packages from folders such as `[id]`. You do not run it yourself.
+
+## JSON output
+
+`add`, `generate`, `check` and `routes` accept `--json`. They print one JSON object on one line to standard output. Here it is formatted:
+
+```bash
+go tool morph check --json
+```
+
+```json title="Output"
+{
+  "version": 1,
+  "operations": [],
+  "diagnostics": [
+    {
+      "source": "src/morph/operations.ts",
+      "line": 1,
+      "column": 1,
+      "code": "MORPH301",
+      "message": "Generated output is stale.",
+      "fix": "Run morph generate."
+    }
+  ],
+  "changes": ["src/morph/operations.ts"]
+}
+```
+
+| Field | Content |
+| --- | --- |
+| `version` | The version of this format, now `1` |
+| `operations` | The routes. Only `routes` fills it. In the other commands it is empty |
+| `diagnostics` | The problems. Empty when the command succeeds. See [Diagnostics](/docs/diagnostics) |
+| `changes` | The files that the command changed, or would change with `check` and `--dry-run`. Missing when there are none |
+| `add` | The new route: `method`, `name`, `path`, `source`, `example`, `existing` and `dryRun`. Only for `add` |
+
+This is one entry of `operations` from `routes --json`:
+
+```json
+{
+  "source": "src/app/api/posts/[id]/rename.go",
+  "line": 15,
+  "column": 6,
+  "name": "posts.rename",
+  "method": "PATCH",
+  "path": "/api/posts/[id]",
+  "symbol": "rename",
+  "package": "route",
+  "input": {
+    "kind": "struct",
+    "name": "RenameInput",
+    "identity": "example.com/app/src/app/api/posts/_morph_5b69645d.RenameInput",
+    "fields": [
+      { "name": "id", "source": "path", "type": { "kind": "string" } },
+      { "name": "title", "source": "json", "type": { "kind": "string" } }
+    ]
+  },
+  "output": {
+    "kind": "struct",
+    "name": "Post",
+    "identity": "example.com/app/src/app/api/posts/_morph_5b69645d.Post",
+    "fields": [
+      { "name": "id", "source": "json", "type": { "kind": "string" } },
+      { "name": "title", "source": "json", "type": { "kind": "string" } }
+    ]
+  }
+}
+```
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Success. For `check`, everything is up to date |
+| 1 | There is an error, or `check` found files that are out of date |
+| 2 | The command does not exist, or Go cannot find the tool |
+
+`go: no such tool "morph"` means that this module does not have the Go tool. Go to the root of the Next.js app, or add it as shown in [Installation](/docs/installation#add-the-morph-cli).
+
+Without `--json`, errors go to standard error and everything else goes to standard output.
+
+## morph.json
+
+`init` creates this file next to `go.mod`:
+
+```json title="morph.json"
+{
+  "basePath": "",
+  "adapters": []
+}
+```
+
+| Option | Meaning |
+| --- | --- |
+| `basePath` | The same value as `basePath` in `next.config.ts`, for example `"/blog"`. No slash at the end |
+| `adapters` | Extra TypeScript helpers: `"tanstack"` for [TanStack Query](/docs/tanstack-query), `"swr"` for [SWR](/docs/swr), or both. Install the npm package first |
+
+Run `go tool morph generate` after a change. If you remove an adapter from the list, Morph deletes its files from `src/morph`.
+
+If a command prints an error code that you do not know, look it up in [Diagnostics](/docs/diagnostics).

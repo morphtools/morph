@@ -1,0 +1,148 @@
+---
+title: Validation and errors
+description: Check input in Go, return errors with a status code, and show them in React.
+---
+
+This page shows how to reject bad input, return errors from Go and show them in the user interface.
+
+## What Morph checks for you
+
+Before your function runs, Morph checks the request against your input struct. It rejects:
+
+- a missing field, unless it is optional
+- a field with the wrong type, such as `"abc"` for an `int32`
+- a field that is not in the struct
+- `null`, unless the field allows it
+- a query field that appears twice
+
+The response has status 400:
+
+```json
+{"error":{"code":"INVALID_INPUT","message":"Invalid input"}}
+```
+
+An empty string is a valid `string`, and `-5` is a valid `int32`. Check rules like these yourself.
+
+## Add your own checks
+
+Add a `Validate` method to the input struct. Morph calls it before your function.
+
+```go title="src/app/api/posts/[id]/rename.go"
+type RenameInput struct {
+	PathParams
+	Title string `json:"title"`
+}
+
+func (in RenameInput) Validate() error {
+	if strings.TrimSpace(in.Title) == "" {
+		return morph.Invalid("title", "Title is required")
+	}
+	return nil
+}
+```
+
+The first argument of `morph.Invalid` is the JSON name of the field. The response has status 422:
+
+```json
+{"error":{"code":"VALIDATION_FAILED","message":"Title is required","field":"title"}}
+```
+
+If a check needs the database, return `morph.Invalid` from the route function instead.
+
+## Return an error
+
+Use `morph.Fail` with a status, a code and a message. The caller can read all three.
+
+```go
+return Post{}, morph.Fail(http.StatusNotFound, "NOT_FOUND", "Post not found")
+```
+
+```json title="Response, status 404"
+{"error":{"code":"NOT_FOUND","message":"Post not found"}}
+```
+
+Any other Go error becomes status 500 with a fixed message, so that private details do not reach the browser. Morph does not log the original error. Log it before you return it.
+
+```json title="Response, status 500"
+{"error":{"code":"INTERNAL_ERROR","message":"Internal server error"}}
+```
+
+## All error responses
+
+Every error from Morph has the same JSON shape. `field` is only present for validation errors.
+
+| Status | Code | Cause |
+| --- | --- | --- |
+| 400 | `INVALID_INPUT` | The input does not match the struct |
+| 413 | `PAYLOAD_TOO_LARGE` | The body is larger than 1 MiB |
+| 422 | `VALIDATION_FAILED` | `morph.Invalid` |
+| 400 to 599 | Your code | `morph.Fail` |
+| 500 | `INTERNAL_ERROR` | Any other Go error |
+
+## Handle errors in React
+
+```tsx title="src/app/rename-form.tsx"
+"use client";
+
+import { useState } from "react";
+import { api, isMorphError } from "@/morph";
+
+export function RenameForm({ id }: { id: string }) {
+  const [message, setMessage] = useState("");
+
+  async function save(form: FormData) {
+    const input = { id, title: String(form.get("title")) };
+    try {
+      const post = await api.posts.rename(input);
+      setMessage(`Saved as ${post.title}`);
+    } catch (error) {
+      if (api.posts.rename.isValidationError(error)) {
+        setMessage(`${error.field}: ${error.message}`);
+      } else if (isMorphError(error) && error.status === 404) {
+        setMessage("This post no longer exists");
+      } else {
+        setMessage("Could not save. Try again.");
+      }
+    }
+  }
+
+  return (
+    <form action={save}>
+      <input name="title" />
+      <button type="submit">Rename</button>
+      <p role="status">{message}</p>
+    </form>
+  );
+}
+```
+
+- `api.posts.rename.isValidationError(error)` is true for a 422 error from that route. `error.field` then has the type `"id" | "title"`.
+- `isMorphError(error)` is true for every error that Morph creates. It has `kind`, `message` and, when they exist, `status`, `code`, `field` and `issues`.
+
+| `error.kind` | Meaning |
+| --- | --- |
+| `input` | The input is wrong. No request was sent. See `error.issues` |
+| `http` | The server returned an error status |
+| `transport` | There was no usable response, for example because the network failed or the server sent a redirect |
+| `decode` | The response does not match the Go type |
+
+In a Server Action, catch the error and return a plain object such as `{ field, message }`. The browser does not receive the error object itself.
+
+## Check data without a request
+
+Each route has an `inputSchema`. Use it to check data in the browser before you send it:
+
+```ts
+const result = api.posts.rename.inputSchema.safeParse({ id: "p1", title: 2 });
+
+if (!result.success) {
+  console.log(result.issues);
+  // [{ path: ["title"], code: "invalid_type", message: "Invalid string value" }]
+}
+```
+
+If the check passes, `result.data` has the typed input. The schema checks fields and types. It does not run your Go `Validate` method, so always handle the 422 error too.
+
+`inputSchema` and `outputSchema` follow [Standard Schema](https://standardschema.dev/schema), so you can pass them to form libraries that support it. A route without input has no `inputSchema`.
+
+Next, protect your routes in [Authentication](/docs/authentication).

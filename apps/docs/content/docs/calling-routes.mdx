@@ -1,0 +1,123 @@
+---
+title: Calling routes
+description: Call your Go routes from client components, Server Components and Server Actions.
+---
+
+This page shows how to call a Go route from the browser and from server code. In both places you get the same typed functions.
+
+## From a client component
+
+Import `api` and call the function:
+
+```tsx title="src/app/post-editor.tsx"
+"use client";
+
+import { useState } from "react";
+import { api, type Post } from "@/morph";
+
+export function PostEditor() {
+  const [post, setPost] = useState<Post>();
+
+  async function rename() {
+    setPost(await api.posts.rename({ id: "p1", title: "Second" }));
+  }
+
+  return <button onClick={rename}>{post?.title ?? "Rename"}</button>;
+}
+```
+
+The request goes to the same site, so the browser sends its cookies. To load data when a component appears, use [TanStack Query](/docs/tanstack-query) or [SWR](/docs/swr).
+
+Every call returns a promise. If the route returns an error or the input is wrong, the promise rejects. See [Validation and errors](/docs/validation-and-errors).
+
+## From the server
+
+Server code has no current page, so it needs the address of the app. Use `createServerApi` from `@/morph/server` and pass the address as `origin`. The server does not send the cookies of the visitor unless you add them.
+
+Put both in one helper:
+
+```ts title="src/lib/server-api.ts"
+import "server-only";
+import { cookies } from "next/headers";
+import { createServerApi } from "@/morph/server";
+
+export async function serverApi() {
+  const session = (await cookies()).get("session")?.value;
+  return createServerApi({
+    origin: process.env.APP_ORIGIN!,
+    headers: session ? { cookie: `session=${session}` } : undefined,
+  });
+}
+```
+
+```bash title=".env.local"
+APP_ORIGIN=http://localhost:3000
+```
+
+`APP_ORIGIN` and the `session` cookie are examples, so use your own names. The origin has no path, for example `https://example.com`. Set it in your configuration. Do not take it from a request header, because the visitor controls that value.
+
+### Server Component
+
+```tsx title="src/app/page.tsx"
+import { Suspense } from "react";
+import { serverApi } from "@/lib/server-api";
+
+async function PostTitle() {
+  const api = await serverApi();
+  const post = await api.posts.byId({ id: "p1" });
+  return <h1>{post.title}</h1>;
+}
+
+export default function Page() {
+  return (
+    <Suspense fallback={<p>Loading</p>}>
+      <PostTitle />
+    </Suspense>
+  );
+}
+```
+
+The call is an HTTP request to your running app, and Next.js does not cache it. The app does not run during `next build`, so the call must happen when a visitor opens the page. `cookies()` makes sure of that. If your helper does not read cookies, add `await connection()` from `next/server` before the call.
+
+### Server Action
+
+```ts title="src/app/actions.ts"
+"use server";
+
+import { refresh } from "next/cache";
+import { serverApi } from "@/lib/server-api";
+
+export async function renamePost(form: FormData) {
+  const api = await serverApi();
+  await api.posts.rename({ id: "p1", title: String(form.get("title")) });
+  refresh();
+}
+```
+
+Use it in a form with `<form action={renamePost}>`. `refresh()` shows the new title on the page.
+
+## Cancel a request
+
+Pass an `AbortSignal` as the second argument:
+
+```ts
+const controller = new AbortController();
+const post = api.posts.byId({ id: "p1" }, { signal: controller.signal });
+
+controller.abort();
+```
+
+The promise then rejects with the normal `AbortError`. In Go, `r.Context()` is cancelled too, so pass it to your database calls.
+
+## Use the types
+
+Morph exports your shared Go structs by name. For the input and output of a route, use `InputOf` and `OutputOf`:
+
+```ts
+import { api, type InputOf, type OutputOf, type Post } from "@/morph";
+
+type RenameInput = InputOf<typeof api.posts.rename>; // { id: string; title: string }
+type RenameOutput = OutputOf<typeof api.posts.rename>; // Post
+```
+
+Next, read and write with a cache in [TanStack Query](/docs/tanstack-query) or [SWR](/docs/swr), or learn to [handle errors](/docs/validation-and-errors).
