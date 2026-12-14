@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"sync/atomic"
+	"time"
 
 	"github.com/morphtools/morph"
 )
@@ -40,6 +41,18 @@ func Middleware(next http.Handler) http.Handler {
 			w.Header().Set("X-Fixture-Destination", r.URL.RequestURI())
 		}
 		ctx := context.WithValue(r.Context(), viewerKey{}, session.Value)
-		next.ServeHTTP(w, r.WithContext(ctx))
+		next.ServeHTTP(timedWriter{w, time.Now()}, r.WithContext(ctx))
 	})
+}
+
+// Report handler time up to response commit, before sending response bytes.
+type timedWriter struct {
+	http.ResponseWriter
+	start time.Time
+}
+
+func (w timedWriter) WriteHeader(status int) {
+	elapsed := float64(time.Since(w.start)) / float64(time.Millisecond)
+	w.Header().Set("Server-Timing", "go;dur="+strconv.FormatFloat(elapsed, 'f', 3, 64))
+	w.ResponseWriter.WriteHeader(status)
 }
