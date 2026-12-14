@@ -1,0 +1,30 @@
+{
+	"name": "@morphtools/bench",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"build": "go mod download && go tool morph check && next build",
+		"start": "next start",
+		"test": "go test -race ./src/app/api/golang/workflow && node --test tests/workflow.mjs",
+		"lint": "oxlint --type-aware .",
+		"typecheck": "go tool morph check && next typegen && tsc --noEmit"
+	},
+	"dependencies": {
+		"@morphtools/core": "workspace:*",
+		"next": "catalog:",
+		"pg": "^8.23.1",
+		"react": "catalog:",
+		"react-dom": "catalog:",
+		"server-only": "0.0.1"
+	},
+	"devDependencies": {
+		"@types/node": "catalog:",
+		"@types/pg": "^8.23.1",
+		"@types/react": "catalog:",
+		"@types/react-dom": "catalog:",
+		"oxlint": "catalog:",
+		"oxlint-tsgolint": "catalog:",
+		"typescript": "catalog:"
+	}
+}

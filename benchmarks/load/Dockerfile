@@ -1,0 +1,15 @@
+FROM node:26.15.0-bookworm-slim AS node
+FROM golang:1.27.5-bookworm AS go
+FROM ghcr.io/astral-sh/uv:latest AS uv
+FROM postgres:18-bookworm
+COPY --from=node /usr/local/ /usr/local/
+COPY --from=go /usr/local/go/ /usr/local/go/
+COPY --from=uv /uv /usr/local/bin/uv
+ENV PATH="/usr/local/go/bin:${PATH}" NEXT_TELEMETRY_DISABLED=1
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN npm install -g pnpm@12.18.0 && mkdir /work && chown postgres /work
+WORKDIR /work
+ENV HOME=/work
+USER postgres
+RUN uv python install 3.13 && uv run --with psutil==7.2.2 python -c "import psutil"
+ENTRYPOINT ["bash", "-ec"]

@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 726" role="img" aria-labelledby="title desc">
+<title id="title">Throughput and tail latency</title>
+<desc id="desc">Concurrent clients · Median of 3 runs · Linux ARM64. Morph Go then TypeScript. Lookup · 100 clients: Requests / second ↑ 19,986 vs 8,756, p99 latency · ms ↓ 11.3 vs 17.8. Lookup · 500 clients: Requests / second ↑ 16,036 vs 7,921, p99 latency · ms ↓ 61.1 vs 86.1. Lookup · 1,000 clients: Requests / second ↑ 12,909 vs 8,030, p99 latency · ms ↓ 127.4 vs 215.4. 64 rows · 100 clients: Requests / second ↑ 17,814 vs 6,358, p99 latency · ms ↓ 12.8 vs 28.0. 64 rows · 500 clients: Requests / second ↑ 14,895 vs 6,166, p99 latency · ms ↓ 75.1 vs 107.1. 64 rows · 1,000 clients: Requests / second ↑ 10,532 vs 6,156, p99 latency · ms ↓ 165.5 vs 231.3. Primes · 100 clients: Requests / second ↑ 11,429 vs 2,895, p99 latency · ms ↓ 23.5 vs 64.1. Primes · 500 clients: Requests / second ↑ 13,620 vs 2,940, p99 latency · ms ↓ 78.2 vs 206.2. Primes · 1,000 clients: Requests / second ↑ 13,108 vs 2,931, p99 latency · ms ↓ 163.3 vs 451.0</desc>
+<rect width="920" height="726" rx="16" fill="#101620"/>
+<g font-family="system-ui,sans-serif" fill="#f3f6fc">
+<text x="24" y="39" font-size="24" font-weight="650">Throughput and tail latency</text>
+<text x="24" y="68" font-size="16" fill="#b9c4d5">Concurrent clients · Median of 3 runs · Linux ARM64</text>
+<circle cx="641" cy="32" r="6" fill="#69e7c2"/><text x="655" y="38" font-size="16">Morph Go</text>
+<circle cx="778" cy="32" r="6" fill="#a4baff"/><text x="792" y="38" font-size="16">TypeScript</text>
+<text x="245" y="110" font-size="16" font-weight="600">Requests / second ↑</text>
+<text x="24" y="154" font-size="16">Lookup · 100 clients</text>
+<rect x="245" y="130" width="227.50" height="13" rx="3" fill="#69e7c2"/><text x="557.5" y="142" font-family="monospace" font-size="16" text-anchor="end" fill="#69e7c2">19,986</text>
+<rect x="245" y="151" width="99.67" height="13" rx="3" fill="#a4baff"/><text x="557.5" y="163" font-family="monospace" font-size="16" text-anchor="end" fill="#a4baff">8,756</text>
+<text x="24" y="218" font-size="16">Lookup · 500 clients</text>
+<rect x="245" y="194" width="182.54" height="13" rx="3" fill="#69e7c2"/><text x="557.5" y="206" font-family="monospace" font-size="16" text-anchor="end" fill="#69e7c2">16,036</text>
+<rect x="245" y="215" width="90.16" height="13" rx="3" fill="#a4baff"/><text x="557.5" y="227" font-family="monospace" font-size="16" text-anchor="end" fill="#a4baff">7,921</text>
+<text x="24" y="282" font-size="16">Lookup · 1,000 clients</text>
+<rect x="245" y="258" width="146.94" height="13" rx="3" fill="#69e7c2"/><text x="557.5" y="270" font-family="monospace" font-size="16" text-anchor="end" fill="#69e7c2">12,909</text>
+<rect x="245" y="279" width="91.41" height="13" rx="3" fill="#a4baff"/><text x="557.5" y="291" font-family="monospace" font-size="16" text-anchor="end" fill="#a4baff">8,030</text>
+<text x="24" y="346" font-size="16">64 rows · 100 clients</text>
+<rect x="245" y="322" width="202.78" height="13" rx="3" fill="#69e7c2"/><text x="557.5" y="334" font-family="monospace" font-size="16" text-anchor="end" fill="#69e7c2">17,814</text>
+<rect x="245" y="343" width="72.38" height="13" rx="3" fill="#a4baff"/><text x="557.5" y="355" font-family="monospace" font-size="16" text-anchor="end" fill="#a4baff">6,358</text>
+<text x="24" y="410" font-size="16">64 rows · 500 clients</text>
+<rect x="245" y="386" width="169.55" height="13" rx="3" fill="#69e7c2"/><text x="557.5" y="398" font-family="monospace" font-size="16" text-anchor="end" fill="#69e7c2">14,895</text>
+<rect x="245" y="407" width="70.19" height="13" rx="3" fill="#a4baff"/><text x="557.5" y="419" font-family="monospace" font-size="16" text-anchor="end" fill="#a4baff">6,166</text>
+<text x="24" y="474" font-size="16">64 rows · 1,000 clients</text>
+<rect x="245" y="450" width="119.88" height="13" rx="3" fill="#69e7c2"/><text x="557.5" y="462" font-family="monospace" font-size="16" text-anchor="end" fill="#69e7c2">10,532</text>
+<rect x="245" y="471" width="70.07" height="13" rx="3" fill="#a4baff"/><text x="557.5" y="483" font-family="monospace" font-size="16" text-anchor="end" fill="#a4baff">6,156</text>
+<text x="24" y="538" font-size="16">Primes · 100 clients</text>
+<rect x="245" y="514" width="130.09" height="13" rx="3" fill="#69e7c2"/><text x="557.5" y="526" font-family="monospace" font-size="16" text-anchor="end" fill="#69e7c2">11,429</text>
+<rect x="245" y="535" width="32.95" height="13" rx="3" fill="#a4baff"/><text x="557.5" y="547" font-family="monospace" font-size="16" text-anchor="end" fill="#a4baff">2,895</text>
+<text x="24" y="602" font-size="16">Primes · 500 clients</text>
+<rect x="245" y="578" width="155.04" height="13" rx="3" fill="#69e7c2"/><text x="557.5" y="590" font-family="monospace" font-size="16" text-anchor="end" fill="#69e7c2">13,620</text>
+<rect x="245" y="599" width="33.47" height="13" rx="3" fill="#a4baff"/><text x="557.5" y="611" font-family="monospace" font-size="16" text-anchor="end" fill="#a4baff">2,940</text>
+<text x="24" y="666" font-size="16">Primes · 1,000 clients</text>
+<rect x="245" y="642" width="149.20" height="13" rx="3" fill="#69e7c2"/><text x="557.5" y="654" font-family="monospace" font-size="16" text-anchor="end" fill="#69e7c2">13,108</text>
+<rect x="245" y="663" width="33.36" height="13" rx="3" fill="#a4baff"/><text x="557.5" y="675" font-family="monospace" font-size="16" text-anchor="end" fill="#a4baff">2,931</text>
+<text x="567.5" y="110" font-size="16" font-weight="600">p99 latency · ms ↓</text>
+<rect x="567.5" y="130" width="5.68" height="13" rx="3" fill="#69e7c2"/><text x="880" y="142" font-family="monospace" font-size="16" text-anchor="end" fill="#69e7c2">11.3</text>
+<rect x="567.5" y="151" width="8.98" height="13" rx="3" fill="#a4baff"/><text x="880" y="163" font-family="monospace" font-size="16" text-anchor="end" fill="#a4baff">17.8</text>
+<rect x="567.5" y="194" width="30.81" height="13" rx="3" fill="#69e7c2"/><text x="880" y="206" font-family="monospace" font-size="16" text-anchor="end" fill="#69e7c2">61.1</text>
+<rect x="567.5" y="215" width="43.41" height="13" rx="3" fill="#a4baff"/><text x="880" y="227" font-family="monospace" font-size="16" text-anchor="end" fill="#a4baff">86.1</text>
+<rect x="567.5" y="258" width="64.24" height="13" rx="3" fill="#69e7c2"/><text x="880" y="270" font-family="monospace" font-size="16" text-anchor="end" fill="#69e7c2">127.4</text>
+<rect x="567.5" y="279" width="108.63" height="13" rx="3" fill="#a4baff"/><text x="880" y="291" font-family="monospace" font-size="16" text-anchor="end" fill="#a4baff">215.4</text>
+<rect x="567.5" y="322" width="6.45" height="13" rx="3" fill="#69e7c2"/><text x="880" y="334" font-family="monospace" font-size="16" text-anchor="end" fill="#69e7c2">12.8</text>
+<rect x="567.5" y="343" width="14.12" height="13" rx="3" fill="#a4baff"/><text x="880" y="355" font-family="monospace" font-size="16" text-anchor="end" fill="#a4baff">28.0</text>
+<rect x="567.5" y="386" width="37.86" height="13" rx="3" fill="#69e7c2"/><text x="880" y="398" font-family="monospace" font-size="16" text-anchor="end" fill="#69e7c2">75.1</text>
+<rect x="567.5" y="407" width="54.03" height="13" rx="3" fill="#a4baff"/><text x="880" y="419" font-family="monospace" font-size="16" text-anchor="end" fill="#a4baff">107.1</text>
+<rect x="567.5" y="450" width="83.47" height="13" rx="3" fill="#69e7c2"/><text x="880" y="462" font-family="monospace" font-size="16" text-anchor="end" fill="#69e7c2">165.5</text>
+<rect x="567.5" y="471" width="116.66" height="13" rx="3" fill="#a4baff"/><text x="880" y="483" font-family="monospace" font-size="16" text-anchor="end" fill="#a4baff">231.3</text>
+<rect x="567.5" y="514" width="11.86" height="13" rx="3" fill="#69e7c2"/><text x="880" y="526" font-family="monospace" font-size="16" text-anchor="end" fill="#69e7c2">23.5</text>
+<rect x="567.5" y="535" width="32.34" height="13" rx="3" fill="#a4baff"/><text x="880" y="547" font-family="monospace" font-size="16" text-anchor="end" fill="#a4baff">64.1</text>
+<rect x="567.5" y="578" width="39.45" height="13" rx="3" fill="#69e7c2"/><text x="880" y="590" font-family="monospace" font-size="16" text-anchor="end" fill="#69e7c2">78.2</text>
+<rect x="567.5" y="599" width="104.02" height="13" rx="3" fill="#a4baff"/><text x="880" y="611" font-family="monospace" font-size="16" text-anchor="end" fill="#a4baff">206.2</text>
+<rect x="567.5" y="642" width="82.36" height="13" rx="3" fill="#69e7c2"/><text x="880" y="654" font-family="monospace" font-size="16" text-anchor="end" fill="#69e7c2">163.3</text>
+<rect x="567.5" y="663" width="227.50" height="13" rx="3" fill="#a4baff"/><text x="880" y="675" font-family="monospace" font-size="16" text-anchor="end" fill="#a4baff">451.0</text>
+</g></svg>

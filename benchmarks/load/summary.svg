@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 278" role="img" aria-labelledby="title desc">
+<title id="title">PostgreSQL route handlers</title>
+<desc id="desc">100 concurrent clients · Next.js 16.5.1 · Linux ARM64 · Median of 3 runs. Morph Go then TypeScript. PostgreSQL lookup: Requests / second ↑ 19,986 vs 8,756, p99 latency · ms ↓ 11.3 vs 17.8. 64 rows + transformation: Requests / second ↑ 17,814 vs 6,358, p99 latency · ms ↓ 12.8 vs 28.0</desc>
+<rect width="920" height="278" rx="16" fill="#101620"/>
+<g font-family="system-ui,sans-serif" fill="#f3f6fc">
+<text x="24" y="39" font-size="24" font-weight="650">PostgreSQL route handlers</text>
+<text x="24" y="68" font-size="16" fill="#b9c4d5">100 concurrent clients · Next.js 16.5.1 · Linux ARM64 · Median of 3 runs</text>
+<circle cx="641" cy="32" r="6" fill="#69e7c2"/><text x="655" y="38" font-size="16">Morph Go</text>
+<circle cx="778" cy="32" r="6" fill="#a4baff"/><text x="792" y="38" font-size="16">TypeScript</text>
+<text x="245" y="110" font-size="16" font-weight="600">Requests / second ↑</text>
+<text x="24" y="154" font-size="16">PostgreSQL lookup</text>
+<rect x="245" y="130" width="227.50" height="13" rx="3" fill="#69e7c2"/><text x="557.5" y="142" font-family="monospace" font-size="16" text-anchor="end" fill="#69e7c2">19,986</text>
+<rect x="245" y="151" width="99.67" height="13" rx="3" fill="#a4baff"/><text x="557.5" y="163" font-family="monospace" font-size="16" text-anchor="end" fill="#a4baff">8,756</text>
+<text x="24" y="218" font-size="16">64 rows + transformation</text>
+<rect x="245" y="194" width="202.78" height="13" rx="3" fill="#69e7c2"/><text x="557.5" y="206" font-family="monospace" font-size="16" text-anchor="end" fill="#69e7c2">17,814</text>
+<rect x="245" y="215" width="72.38" height="13" rx="3" fill="#a4baff"/><text x="557.5" y="227" font-family="monospace" font-size="16" text-anchor="end" fill="#a4baff">6,358</text>
+<text x="567.5" y="110" font-size="16" font-weight="600">p99 latency · ms ↓</text>
+<rect x="567.5" y="130" width="91.59" height="13" rx="3" fill="#69e7c2"/><text x="880" y="142" font-family="monospace" font-size="16" text-anchor="end" fill="#69e7c2">11.3</text>
+<rect x="567.5" y="151" width="144.65" height="13" rx="3" fill="#a4baff"/><text x="880" y="163" font-family="monospace" font-size="16" text-anchor="end" fill="#a4baff">17.8</text>
+<rect x="567.5" y="194" width="103.99" height="13" rx="3" fill="#69e7c2"/><text x="880" y="206" font-family="monospace" font-size="16" text-anchor="end" fill="#69e7c2">12.8</text>
+<rect x="567.5" y="215" width="227.50" height="13" rx="3" fill="#a4baff"/><text x="880" y="227" font-family="monospace" font-size="16" text-anchor="end" fill="#a4baff">28.0</text>
+</g></svg>

@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 556" role="img" aria-labelledby="title desc">
+<title id="title">95th percentile latency by route and concurrency</title>
+<desc id="desc">Morph Go and Next.js TypeScript. Each client count has its own scale. Small JSON (1): 0.119 vs 0.114. Sum 256 integers (1): 0.139 vs 0.131. List 256 items (1): 0.182 vs 0.159. Count primes (1): 0.342 vs 0.395. Small JSON (16): 0.824 vs 1.925. Sum 256 integers (16): 1.082 vs 2.216. List 256 items (16): 1.326 vs 2.388. Count primes (16): 1.132 vs 8.938</desc>
+<rect width="920" height="556" rx="18" fill="#101620"/>
+<g font-family="system-ui, sans-serif" fill="#f3f6fc">
+<text x="30" y="46" font-size="26" font-weight="650">95th percentile latency</text>
+<text x="30" y="74" font-size="16" fill="#b9c4d5">Milliseconds · lower is better</text>
+<circle cx="551" cy="45" r="6" fill="#69e7c2"/><text x="566" y="51" font-size="16">Morph Go</text>
+<circle cx="696" cy="45" r="6" fill="#a4baff"/><text x="711" y="51" font-size="16">Next.js TypeScript</text>
+<text x="30" y="119" font-size="17" font-weight="600">1 client</text>
+<text x="30" y="156" font-size="16" fill="#c6d0df">Small JSON</text>
+<rect x="30" y="167" width="95.12" height="12" rx="3" fill="#69e7c2"/><text x="430" y="179" font-family="monospace" text-anchor="end" font-size="16" fill="#69e7c2">0.119</text>
+<rect x="30" y="188" width="90.55" height="12" rx="3" fill="#a4baff"/><text x="430" y="200" font-family="monospace" text-anchor="end" font-size="16" fill="#a4baff">0.114</text>
+<text x="30" y="244" font-size="16" fill="#c6d0df">Sum 256 integers</text>
+<rect x="30" y="255" width="110.63" height="12" rx="3" fill="#69e7c2"/><text x="430" y="267" font-family="monospace" text-anchor="end" font-size="16" fill="#69e7c2">0.139</text>
+<rect x="30" y="276" width="104.19" height="12" rx="3" fill="#a4baff"/><text x="430" y="288" font-family="monospace" text-anchor="end" font-size="16" fill="#a4baff">0.131</text>
+<text x="30" y="332" font-size="16" fill="#c6d0df">List 256 items</text>
+<rect x="30" y="343" width="144.79" height="12" rx="3" fill="#69e7c2"/><text x="430" y="355" font-family="monospace" text-anchor="end" font-size="16" fill="#69e7c2">0.182</text>
+<rect x="30" y="364" width="126.79" height="12" rx="3" fill="#a4baff"/><text x="430" y="376" font-family="monospace" text-anchor="end" font-size="16" fill="#a4baff">0.159</text>
+<text x="30" y="420" font-size="16" fill="#c6d0df">Count primes</text>
+<rect x="30" y="431" width="272.84" height="12" rx="3" fill="#69e7c2"/><text x="430" y="443" font-family="monospace" text-anchor="end" font-size="16" fill="#69e7c2">0.342</text>
+<rect x="30" y="452" width="315.00" height="12" rx="3" fill="#a4baff"/><text x="430" y="464" font-family="monospace" text-anchor="end" font-size="16" fill="#a4baff">0.395</text>
+<text x="482" y="119" font-size="17" font-weight="600">16 concurrent clients</text>
+<text x="482" y="156" font-size="16" fill="#c6d0df">Small JSON</text>
+<rect x="482" y="167" width="29.05" height="12" rx="3" fill="#69e7c2"/><text x="882" y="179" font-family="monospace" text-anchor="end" font-size="16" fill="#69e7c2">0.824</text>
+<rect x="482" y="188" width="67.85" height="12" rx="3" fill="#a4baff"/><text x="882" y="200" font-family="monospace" text-anchor="end" font-size="16" fill="#a4baff">1.925</text>
+<text x="482" y="244" font-size="16" fill="#c6d0df">Sum 256 integers</text>
+<rect x="482" y="255" width="38.15" height="12" rx="3" fill="#69e7c2"/><text x="882" y="267" font-family="monospace" text-anchor="end" font-size="16" fill="#69e7c2">1.082</text>
+<rect x="482" y="276" width="78.11" height="12" rx="3" fill="#a4baff"/><text x="882" y="288" font-family="monospace" text-anchor="end" font-size="16" fill="#a4baff">2.216</text>
+<text x="482" y="332" font-size="16" fill="#c6d0df">List 256 items</text>
+<rect x="482" y="343" width="46.72" height="12" rx="3" fill="#69e7c2"/><text x="882" y="355" font-family="monospace" text-anchor="end" font-size="16" fill="#69e7c2">1.326</text>
+<rect x="482" y="364" width="84.18" height="12" rx="3" fill="#a4baff"/><text x="882" y="376" font-family="monospace" text-anchor="end" font-size="16" fill="#a4baff">2.388</text>
+<text x="482" y="420" font-size="16" fill="#c6d0df">Count primes</text>
+<rect x="482" y="431" width="39.90" height="12" rx="3" fill="#69e7c2"/><text x="882" y="443" font-family="monospace" text-anchor="end" font-size="16" fill="#69e7c2">1.132</text>
+<rect x="482" y="452" width="315.00" height="12" rx="3" fill="#a4baff"/><text x="882" y="464" font-family="monospace" text-anchor="end" font-size="16" fill="#a4baff">8.938</text>
+<path d="M30 498H890" stroke="#344051"/><text x="30" y="530" font-size="15" fill="#b9c4d5">Apple M5 Pro · darwin/arm64 · Next.js 16.5.1 · Median of 4 runs · Independent scales</text></g></svg>

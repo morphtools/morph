@@ -5,6 +5,8 @@
 	"description": "Morph monorepo",
 	"scripts": {
 		"dev": "turbo run dev",
+		"bench": "./benchmarks/run.sh",
+		"bench:load": "./benchmarks/load/run.sh",
 		"build": "turbo run build",
 		"lint": "turbo run lint",
 		"typecheck": "turbo run typecheck",

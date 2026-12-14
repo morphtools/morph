@@ -2,6 +2,16 @@
 
 Morph generates native Next.js HTTP handlers and typed TypeScript functions from Go operations. This repository contains a local prototype. The public API can change.
 
+## Experimental Go routes under load
+
+With 100 concurrent clients, Morph handled **2.8× as many requests per second** as TypeScript on a route that reads, validates and transforms 64 PostgreSQL rows. At a fixed 1,000 requests per second, the same workload used **10% less application CPU per request** and **14% less resident memory**.
+
+![PostgreSQL throughput and p99 latency for Morph Go and TypeScript](benchmarks/load/summary.svg)
+
+Measured on an Apple M5 Pro in a Linux ARM64 container with one production Next.js instance and a 16-connection pool. Resource measurements include Next.js and its workers and exclude PostgreSQL.
+
+[Full results and CPU usage](benchmarks/load/results.md) · [Benchmark method and reproduction steps](benchmarks/load/README.md) · [JSON and simulated I/O tests](benchmarks/README.md)
+
 ## Run the example
 
 Use Go 1.27, Node 26 and pnpm 12.18.0 on macOS or Linux. Use the same operating system and architecture for the Next build and server. Install Go dependencies before building. Next uses Turbopack with CGO disabled.
@@ -16,6 +26,8 @@ pnpm dev
 ```
 
 The app declares the CLI as a Go tool. The local Go module replacement points at the SDK in this repository. Run commands from the app root. No global installation is needed.
+
+For a separate application, see the [external project test](docs/external.md). For a production build on Linux, see the [self-hosting guide](docs/deployment.md).
 
 ## Go editor support
 

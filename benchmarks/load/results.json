@@ -1,0 +1,1721 @@
+{
+	"date": "2026-12-14T18:45:46.375784+00:00",
+	"system": "Linux",
+	"arch": "aarch64",
+	"cpu": "Apple M5 Pro",
+	"cores": 18,
+	"node": "v26.15.0",
+	"go": "go version go1.27.5 linux/arm64",
+	"next": "16.5.1",
+	"postgres": "postgres (PostgreSQL) 18.7 (Debian 18.7-1.pgdg12+5)",
+	"runs": [
+		{
+			"round": 1,
+			"route": "lookup",
+			"language": "golang",
+			"clients": 0,
+			"rate": 1000,
+			"cpuSeconds": 1.6000000000000003,
+			"cpuMsPerRequest": 0.32000000000000006,
+			"medianRSSMiB": 225.50390625,
+			"peakRSSMiB": 239.640625,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 5000,
+					"Seconds": 5.000100669,
+					"RPS": 999.9798666053617,
+					"P50ms": 1.669667,
+					"P95ms": 4.308044,
+					"P99ms": 5.237917
+				}
+			]
+		},
+		{
+			"round": 1,
+			"route": "lookup",
+			"language": "golang",
+			"clients": 100,
+			"rate": 0,
+			"cpuSeconds": 3.2600000000000007,
+			"cpuMsPerRequest": 0.08140841553252592,
+			"medianRSSMiB": 291.07421875,
+			"peakRSSMiB": 293.96484375,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 40045,
+					"Seconds": 2.003645834,
+					"RPS": 19986.06705859575,
+					"P50ms": 4.745166,
+					"P95ms": 8.452708,
+					"P99ms": 11.174958
+				}
+			]
+		},
+		{
+			"round": 1,
+			"route": "lookup",
+			"language": "golang",
+			"clients": 500,
+			"rate": 0,
+			"cpuSeconds": 3.3900000000000006,
+			"cpuMsPerRequest": 0.10475896168108778,
+			"medianRSSMiB": 360.43359375,
+			"peakRSSMiB": 362.609375,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 32360,
+					"Seconds": 2.017963584,
+					"RPS": 16035.968268493789,
+					"P50ms": 28.810292,
+					"P95ms": 50.0775,
+					"P99ms": 61.088167
+				}
+			]
+		},
+		{
+			"round": 1,
+			"route": "lookup",
+			"language": "golang",
+			"clients": 1000,
+			"rate": 0,
+			"cpuSeconds": 3.459999999999999,
+			"cpuMsPerRequest": 0.1340513734454302,
+			"medianRSSMiB": 492.69140625,
+			"peakRSSMiB": 495.61328125,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 25811,
+					"Seconds": 2.04486921,
+					"RPS": 12622.323165597472,
+					"P50ms": 80.166959,
+					"P95ms": 116.708791,
+					"P99ms": 130.555125
+				}
+			]
+		},
+		{
+			"round": 1,
+			"route": "lookup",
+			"language": "typescript",
+			"clients": 0,
+			"rate": 1000,
+			"cpuSeconds": 1.6400000000000001,
+			"cpuMsPerRequest": 0.32800000000000007,
+			"medianRSSMiB": 268.12109375,
+			"peakRSSMiB": 291.5546875,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 5000,
+					"Seconds": 5.000333877,
+					"RPS": 999.9332290586563,
+					"P50ms": 1.692835,
+					"P95ms": 4.469127,
+					"P99ms": 5.34071
+				}
+			]
+		},
+		{
+			"round": 1,
+			"route": "lookup",
+			"language": "typescript",
+			"clients": 100,
+			"rate": 0,
+			"cpuSeconds": 2.6299999999999994,
+			"cpuMsPerRequest": 0.1500627638936437,
+			"medianRSSMiB": 395.51171875,
+			"peakRSSMiB": 418.01953125,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 17526,
+					"Seconds": 2.00451796,
+					"RPS": 8743.249174978708,
+					"P50ms": 11.260084,
+					"P95ms": 13.94075,
+					"P99ms": 17.173792
+				}
+			]
+		},
+		{
+			"round": 1,
+			"route": "lookup",
+			"language": "typescript",
+			"clients": 500,
+			"rate": 0,
+			"cpuSeconds": 2.6399999999999997,
+			"cpuMsPerRequest": 0.17665952890792289,
+			"medianRSSMiB": 504.88671875,
+			"peakRSSMiB": 506.75390625,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 14944,
+					"Seconds": 2.031495168,
+					"RPS": 7356.158279575095,
+					"P50ms": 64.201417,
+					"P95ms": 90.184958,
+					"P99ms": 111.714209
+				}
+			]
+		},
+		{
+			"round": 1,
+			"route": "lookup",
+			"language": "typescript",
+			"clients": 1000,
+			"rate": 0,
+			"cpuSeconds": 2.7299999999999986,
+			"cpuMsPerRequest": 0.16632143292311433,
+			"medianRSSMiB": 560.6796875,
+			"peakRSSMiB": 561.2109375,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 16414,
+					"Seconds": 2.044037793,
+					"RPS": 8030.18420511171,
+					"P50ms": 121.060209,
+					"P95ms": 144.79375,
+					"P99ms": 216.678375
+				}
+			]
+		},
+		{
+			"round": 1,
+			"route": "mixed",
+			"language": "typescript",
+			"clients": 0,
+			"rate": 1000,
+			"cpuSeconds": 2.0,
+			"cpuMsPerRequest": 0.4,
+			"medianRSSMiB": 269.56640625,
+			"peakRSSMiB": 269.765625,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 5000,
+					"Seconds": 5.001020794,
+					"RPS": 999.7958828723077,
+					"P50ms": 1.716502,
+					"P95ms": 4.870292,
+					"P99ms": 6.268418
+				}
+			]
+		},
+		{
+			"round": 1,
+			"route": "mixed",
+			"language": "typescript",
+			"clients": 100,
+			"rate": 0,
+			"cpuSeconds": 2.5800000000000005,
+			"cpuMsPerRequest": 0.20190953200813902,
+			"medianRSSMiB": 385.79296875,
+			"peakRSSMiB": 414.0625,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 12778,
+					"Seconds": 2.0096275,
+					"RPS": 6358.3922891182565,
+					"P50ms": 15.045125,
+					"P95ms": 21.311208,
+					"P99ms": 26.835459
+				}
+			]
+		},
+		{
+			"round": 1,
+			"route": "mixed",
+			"language": "typescript",
+			"clients": 500,
+			"rate": 0,
+			"cpuSeconds": 2.719999999999999,
+			"cpuMsPerRequest": 0.21517285024918908,
+			"medianRSSMiB": 479.51953125,
+			"peakRSSMiB": 484.4140625,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 12641,
+					"Seconds": 2.050150709,
+					"RPS": 6165.888168370748,
+					"P50ms": 78.251292,
+					"P95ms": 97.203375,
+					"P99ms": 107.111541
+				}
+			]
+		},
+		{
+			"round": 1,
+			"route": "mixed",
+			"language": "typescript",
+			"clients": 1000,
+			"rate": 0,
+			"cpuSeconds": 2.719999999999999,
+			"cpuMsPerRequest": 0.21173906274326632,
+			"medianRSSMiB": 571.984375,
+			"peakRSSMiB": 572.5234375,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 12846,
+					"Seconds": 2.086864751,
+					"RPS": 6155.645685157294,
+					"P50ms": 160.278251,
+					"P95ms": 187.812542,
+					"P99ms": 207.817584
+				}
+			]
+		},
+		{
+			"round": 1,
+			"route": "mixed",
+			"language": "golang",
+			"clients": 0,
+			"rate": 1000,
+			"cpuSeconds": 1.7399999999999998,
+			"cpuMsPerRequest": 0.348,
+			"medianRSSMiB": 229.984375,
+			"peakRSSMiB": 242.3046875,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 5000,
+					"Seconds": 5.000747794,
+					"RPS": 999.8504635644899,
+					"P50ms": 1.652168,
+					"P95ms": 4.457127,
+					"P99ms": 5.582084
+				}
+			]
+		},
+		{
+			"round": 1,
+			"route": "mixed",
+			"language": "golang",
+			"clients": 100,
+			"rate": 0,
+			"cpuSeconds": 4.150000000000001,
+			"cpuMsPerRequest": 0.11619116947112022,
+			"medianRSSMiB": 293.9921875,
+			"peakRSSMiB": 295.1796875,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 35717,
+					"Seconds": 2.004983918,
+					"RPS": 17814.10797330894,
+					"P50ms": 5.208834,
+					"P95ms": 10.307708,
+					"P99ms": 12.7955
+				}
+			]
+		},
+		{
+			"round": 1,
+			"route": "mixed",
+			"language": "golang",
+			"clients": 500,
+			"rate": 0,
+			"cpuSeconds": 4.120000000000001,
+			"cpuMsPerRequest": 0.12942950490072885,
+			"medianRSSMiB": 355.626953125,
+			"peakRSSMiB": 362.546875,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 31832,
+					"Seconds": 2.021744918,
+					"RPS": 15744.815142896281,
+					"P50ms": 29.484458,
+					"P95ms": 50.637,
+					"P99ms": 61.227833
+				}
+			]
+		},
+		{
+			"round": 1,
+			"route": "mixed",
+			"language": "golang",
+			"clients": 1000,
+			"rate": 0,
+			"cpuSeconds": 4.020000000000003,
+			"cpuMsPerRequest": 0.18362033526698046,
+			"medianRSSMiB": 504.833984375,
+			"peakRSSMiB": 510.30078125,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 21893,
+					"Seconds": 2.078804585,
+					"RPS": 10531.533438964394,
+					"P50ms": 90.765834,
+					"P95ms": 141.966709,
+					"P99ms": 165.496167
+				}
+			]
+		},
+		{
+			"round": 1,
+			"route": "primes",
+			"language": "golang",
+			"clients": 0,
+			"rate": 1000,
+			"cpuSeconds": 2.6500000000000004,
+			"cpuMsPerRequest": 0.5300000000000001,
+			"medianRSSMiB": 223.48828125,
+			"peakRSSMiB": 238.87890625,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 5000,
+					"Seconds": 5.004005877,
+					"RPS": 999.1994659681732,
+					"P50ms": 1.8615,
+					"P95ms": 5.083001,
+					"P99ms": 5.980417
+				}
+			]
+		},
+		{
+			"round": 1,
+			"route": "primes",
+			"language": "golang",
+			"clients": 100,
+			"rate": 0,
+			"cpuSeconds": 7.469999999999999,
+			"cpuMsPerRequest": 0.28861757205780075,
+			"medianRSSMiB": 267.1875,
+			"peakRSSMiB": 268.9921875,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 25882,
+					"Seconds": 2.006790876,
+					"RPS": 12897.208328746656,
+					"P50ms": 6.839666,
+					"P95ms": 16.74525,
+					"P99ms": 21.882709
+				}
+			]
+		},
+		{
+			"round": 1,
+			"route": "primes",
+			"language": "golang",
+			"clients": 500,
+			"rate": 0,
+			"cpuSeconds": 7.939999999999998,
+			"cpuMsPerRequest": 0.3158690376735489,
+			"medianRSSMiB": 337.025390625,
+			"peakRSSMiB": 358.5078125,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 25137,
+					"Seconds": 2.044589334,
+					"RPS": 12294.400436307862,
+					"P50ms": 36.778458,
+					"P95ms": 72.306833,
+					"P99ms": 90.60675
+				}
+			]
+		},
+		{
+			"round": 1,
+			"route": "primes",
+			"language": "golang",
+			"clients": 1000,
+			"rate": 0,
+			"cpuSeconds": 8.27,
+			"cpuMsPerRequest": 0.3433672410213826,
+			"medianRSSMiB": 488.701171875,
+			"peakRSSMiB": 492.2421875,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 24085,
+					"Seconds": 2.059958251,
+					"RPS": 11691.984528476738,
+					"P50ms": 81.45325,
+					"P95ms": 135.727875,
+					"P99ms": 163.642292
+				}
+			]
+		},
+		{
+			"round": 1,
+			"route": "primes",
+			"language": "typescript",
+			"clients": 0,
+			"rate": 1000,
+			"cpuSeconds": 2.55,
+			"cpuMsPerRequest": 0.51,
+			"medianRSSMiB": 263.0078125,
+			"peakRSSMiB": 263.3046875,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 5000,
+					"Seconds": 5.002649294,
+					"RPS": 999.4704218016686,
+					"P50ms": 1.903209,
+					"P95ms": 5.109584,
+					"P99ms": 5.921168
+				}
+			]
+		},
+		{
+			"round": 1,
+			"route": "primes",
+			"language": "typescript",
+			"clients": 100,
+			"rate": 0,
+			"cpuSeconds": 2.1099999999999994,
+			"cpuMsPerRequest": 0.35665990534144687,
+			"medianRSSMiB": 301.017578125,
+			"peakRSSMiB": 302.3828125,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 5916,
+					"Seconds": 2.043573001,
+					"RPS": 2894.929614506098,
+					"P50ms": 33.630417,
+					"P95ms": 39.03525,
+					"P99ms": 64.111416
+				}
+			]
+		},
+		{
+			"round": 1,
+			"route": "primes",
+			"language": "typescript",
+			"clients": 500,
+			"rate": 0,
+			"cpuSeconds": 2.2299999999999986,
+			"cpuMsPerRequest": 0.34381745297563965,
+			"medianRSSMiB": 333.484375,
+			"peakRSSMiB": 349.45703125,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 6486,
+					"Seconds": 2.163879917,
+					"RPS": 2997.3936857790986,
+					"P50ms": 166.138583,
+					"P95ms": 176.303709,
+					"P99ms": 206.229541
+				}
+			]
+		},
+		{
+			"round": 1,
+			"route": "primes",
+			"language": "typescript",
+			"clients": 1000,
+			"rate": 0,
+			"cpuSeconds": 2.3999999999999986,
+			"cpuMsPerRequest": 0.3495994173343042,
+			"medianRSSMiB": 374.9140625,
+			"peakRSSMiB": 375.21484375,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 6865,
+					"Seconds": 2.342538335,
+					"RPS": 2930.5817102028345,
+					"P50ms": 339.930292,
+					"P95ms": 371.125208,
+					"P99ms": 451.046292
+				}
+			]
+		},
+		{
+			"round": 2,
+			"route": "lookup",
+			"language": "typescript",
+			"clients": 0,
+			"rate": 1000,
+			"cpuSeconds": 1.9,
+			"cpuMsPerRequest": 0.38,
+			"medianRSSMiB": 266.53515625,
+			"peakRSSMiB": 275.58984375,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 5000,
+					"Seconds": 5.000290169,
+					"RPS": 999.9419695677265,
+					"P50ms": 1.928875,
+					"P95ms": 5.078292,
+					"P99ms": 6.22525
+				}
+			]
+		},
+		{
+			"round": 2,
+			"route": "lookup",
+			"language": "typescript",
+			"clients": 100,
+			"rate": 0,
+			"cpuSeconds": 2.6100000000000008,
+			"cpuMsPerRequest": 0.14744929664990683,
+			"medianRSSMiB": 396.76171875,
+			"peakRSSMiB": 404.65234375,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 17701,
+					"Seconds": 2.005742959,
+					"RPS": 8825.158737600734,
+					"P50ms": 11.115458,
+					"P95ms": 14.315167,
+					"P99ms": 17.798375
+				}
+			]
+		},
+		{
+			"round": 2,
+			"route": "lookup",
+			"language": "typescript",
+			"clients": 500,
+			"rate": 0,
+			"cpuSeconds": 2.710000000000001,
+			"cpuMsPerRequest": 0.16738727609635584,
+			"medianRSSMiB": 455.70703125,
+			"peakRSSMiB": 457.44921875,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 16190,
+					"Seconds": 2.024762335,
+					"RPS": 7996.000182411532,
+					"P50ms": 60.289167,
+					"P95ms": 77.136625,
+					"P99ms": 86.070541
+				}
+			]
+		},
+		{
+			"round": 2,
+			"route": "lookup",
+			"language": "typescript",
+			"clients": 1000,
+			"rate": 0,
+			"cpuSeconds": 2.7299999999999986,
+			"cpuMsPerRequest": 0.1719793372810885,
+			"medianRSSMiB": 555.921875,
+			"peakRSSMiB": 556.625,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 15874,
+					"Seconds": 2.045656959,
+					"RPS": 7759.85432462726,
+					"P50ms": 122.522667,
+					"P95ms": 175.888,
+					"P99ms": 183.632375
+				}
+			]
+		},
+		{
+			"round": 2,
+			"route": "lookup",
+			"language": "golang",
+			"clients": 0,
+			"rate": 1000,
+			"cpuSeconds": 1.5699999999999998,
+			"cpuMsPerRequest": 0.31399999999999995,
+			"medianRSSMiB": 229.4296875,
+			"peakRSSMiB": 230.2890625,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 5000,
+					"Seconds": 5.002900919,
+					"RPS": 999.4201526180575,
+					"P50ms": 1.739708,
+					"P95ms": 4.364376,
+					"P99ms": 5.166668
+				}
+			]
+		},
+		{
+			"round": 2,
+			"route": "lookup",
+			"language": "golang",
+			"clients": 100,
+			"rate": 0,
+			"cpuSeconds": 3.2699999999999996,
+			"cpuMsPerRequest": 0.07861899838915201,
+			"medianRSSMiB": 299.4453125,
+			"peakRSSMiB": 299.859375,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 41593,
+					"Seconds": 2.003722959,
+					"RPS": 20757.859669760863,
+					"P50ms": 4.538792,
+					"P95ms": 8.388083,
+					"P99ms": 11.269792
+				}
+			]
+		},
+		{
+			"round": 2,
+			"route": "lookup",
+			"language": "golang",
+			"clients": 500,
+			"rate": 0,
+			"cpuSeconds": 3.42,
+			"cpuMsPerRequest": 0.10311143270622286,
+			"medianRSSMiB": 320.171875,
+			"peakRSSMiB": 352.8984375,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 33168,
+					"Seconds": 2.021525834,
+					"RPS": 16407.408424937297,
+					"P50ms": 28.269958,
+					"P95ms": 48.029583,
+					"P99ms": 54.559959
+				}
+			]
+		},
+		{
+			"round": 2,
+			"route": "lookup",
+			"language": "golang",
+			"clients": 1000,
+			"rate": 0,
+			"cpuSeconds": 3.5500000000000025,
+			"cpuMsPerRequest": 0.13261608577085443,
+			"medianRSSMiB": 452.630859375,
+			"peakRSSMiB": 499.90234375,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 26769,
+					"Seconds": 2.073646709,
+					"RPS": 12909.142084723362,
+					"P50ms": 77.575834,
+					"P95ms": 110.397542,
+					"P99ms": 124.008583
+				}
+			]
+		},
+		{
+			"round": 2,
+			"route": "mixed",
+			"language": "golang",
+			"clients": 0,
+			"rate": 1000,
+			"cpuSeconds": 1.7199999999999998,
+			"cpuMsPerRequest": 0.344,
+			"medianRSSMiB": 232.73828125,
+			"peakRSSMiB": 243.8359375,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 5000,
+					"Seconds": 5.001429794,
+					"RPS": 999.7141229490585,
+					"P50ms": 1.699793,
+					"P95ms": 4.351876,
+					"P99ms": 5.427752
+				}
+			]
+		},
+		{
+			"round": 2,
+			"route": "mixed",
+			"language": "golang",
+			"clients": 100,
+			"rate": 0,
+			"cpuSeconds": 4.27,
+			"cpuMsPerRequest": 0.11744643397420029,
+			"medianRSSMiB": 294.875,
+			"peakRSSMiB": 298.3828125,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 36357,
+					"Seconds": 2.002852168,
+					"RPS": 18152.61284925748,
+					"P50ms": 5.059083,
+					"P95ms": 10.295292,
+					"P99ms": 12.405458
+				}
+			]
+		},
+		{
+			"round": 2,
+			"route": "mixed",
+			"language": "golang",
+			"clients": 500,
+			"rate": 0,
+			"cpuSeconds": 4.039999999999999,
+			"cpuMsPerRequest": 0.13417469279309197,
+			"medianRSSMiB": 366.029296875,
+			"peakRSSMiB": 375.61328125,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 30110,
+					"Seconds": 2.021422209,
+					"RPS": 14895.453243731528,
+					"P50ms": 29.99475,
+					"P95ms": 55.701959,
+					"P99ms": 99.227792
+				}
+			]
+		},
+		{
+			"round": 2,
+			"route": "mixed",
+			"language": "golang",
+			"clients": 1000,
+			"rate": 0,
+			"cpuSeconds": 4.119999999999994,
+			"cpuMsPerRequest": 0.1624605678233436,
+			"medianRSSMiB": 486.734375,
+			"peakRSSMiB": 495.75390625,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 25360,
+					"Seconds": 2.060216001,
+					"RPS": 12309.388912468698,
+					"P50ms": 78.614209,
+					"P95ms": 124.826584,
+					"P99ms": 133.819417
+				}
+			]
+		},
+		{
+			"round": 2,
+			"route": "mixed",
+			"language": "typescript",
+			"clients": 0,
+			"rate": 1000,
+			"cpuSeconds": 1.7,
+			"cpuMsPerRequest": 0.34,
+			"medianRSSMiB": 270.6875,
+			"peakRSSMiB": 301.95703125,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 5000,
+					"Seconds": 5.001831211,
+					"RPS": 999.6338918842417,
+					"P50ms": 1.765292,
+					"P95ms": 5.04075,
+					"P99ms": 6.079167
+				}
+			]
+		},
+		{
+			"round": 2,
+			"route": "mixed",
+			"language": "typescript",
+			"clients": 100,
+			"rate": 0,
+			"cpuSeconds": 2.5999999999999996,
+			"cpuMsPerRequest": 0.19829164124466134,
+			"medianRSSMiB": 370.40234375,
+			"peakRSSMiB": 409.9453125,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 13112,
+					"Seconds": 2.008115668,
+					"RPS": 6529.504355224223,
+					"P50ms": 14.658833,
+					"P95ms": 21.030875,
+					"P99ms": 27.992458
+				}
+			]
+		},
+		{
+			"round": 2,
+			"route": "mixed",
+			"language": "typescript",
+			"clients": 500,
+			"rate": 0,
+			"cpuSeconds": 2.6899999999999995,
+			"cpuMsPerRequest": 0.20437623461480015,
+			"medianRSSMiB": 500.140625,
+			"peakRSSMiB": 501.359375,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 13162,
+					"Seconds": 2.040313251,
+					"RPS": 6450.970209377912,
+					"P50ms": 75.160833,
+					"P95ms": 91.357417,
+					"P99ms": 99.663
+				}
+			]
+		},
+		{
+			"round": 2,
+			"route": "mixed",
+			"language": "typescript",
+			"clients": 1000,
+			"rate": 0,
+			"cpuSeconds": 2.6500000000000004,
+			"cpuMsPerRequest": 0.19552866524016826,
+			"medianRSSMiB": 571.1484375,
+			"peakRSSMiB": 591.85546875,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 13553,
+					"Seconds": 2.073241043,
+					"RPS": 6537.10770667972,
+					"P50ms": 149.623458,
+					"P95ms": 170.019458,
+					"P99ms": 231.2945
+				}
+			]
+		},
+		{
+			"round": 2,
+			"route": "primes",
+			"language": "typescript",
+			"clients": 0,
+			"rate": 1000,
+			"cpuSeconds": 2.51,
+			"cpuMsPerRequest": 0.502,
+			"medianRSSMiB": 264.90625,
+			"peakRSSMiB": 282.50390625,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 5000,
+					"Seconds": 5.002488503,
+					"RPS": 999.5025469826651,
+					"P50ms": 1.650751,
+					"P95ms": 4.699876,
+					"P99ms": 5.654044
+				}
+			]
+		},
+		{
+			"round": 2,
+			"route": "primes",
+			"language": "typescript",
+			"clients": 100,
+			"rate": 0,
+			"cpuSeconds": 2.0900000000000007,
+			"cpuMsPerRequest": 0.3474069148936172,
+			"medianRSSMiB": 302.9609375,
+			"peakRSSMiB": 309.87109375,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 6016,
+					"Seconds": 2.033570417,
+					"RPS": 2958.343586092795,
+					"P50ms": 33.003625,
+					"P95ms": 37.97075,
+					"P99ms": 63.017375
+				}
+			]
+		},
+		{
+			"round": 2,
+			"route": "primes",
+			"language": "typescript",
+			"clients": 500,
+			"rate": 0,
+			"cpuSeconds": 2.1800000000000015,
+			"cpuMsPerRequest": 0.3427672955974845,
+			"medianRSSMiB": 320.5703125,
+			"peakRSSMiB": 355.75390625,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 6360,
+					"Seconds": 2.163181614,
+					"RPS": 2940.1137467323165,
+					"P50ms": 166.533487,
+					"P95ms": 193.419459,
+					"P99ms": 200.683625
+				}
+			]
+		},
+		{
+			"round": 2,
+			"route": "primes",
+			"language": "typescript",
+			"clients": 1000,
+			"rate": 0,
+			"cpuSeconds": 2.3900000000000006,
+			"cpuMsPerRequest": 0.346980255516841,
+			"medianRSSMiB": 368.33203125,
+			"peakRSSMiB": 377.4140625,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 6888,
+					"Seconds": 2.322731553,
+					"RPS": 2965.473987342006,
+					"P50ms": 337.674961,
+					"P95ms": 347.974287,
+					"P99ms": 349.327745
+				}
+			]
+		},
+		{
+			"round": 2,
+			"route": "primes",
+			"language": "golang",
+			"clients": 0,
+			"rate": 1000,
+			"cpuSeconds": 2.2700000000000005,
+			"cpuMsPerRequest": 0.45400000000000007,
+			"medianRSSMiB": 222.77734375,
+			"peakRSSMiB": 232.07421875,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 5000,
+					"Seconds": 5.000229431,
+					"RPS": 999.9541159054467,
+					"P50ms": 1.704468,
+					"P95ms": 4.546023,
+					"P99ms": 5.319258
+				}
+			]
+		},
+		{
+			"round": 2,
+			"route": "primes",
+			"language": "golang",
+			"clients": 100,
+			"rate": 0,
+			"cpuSeconds": 7.279999999999999,
+			"cpuMsPerRequest": 0.3175849583387863,
+			"medianRSSMiB": 280.53515625,
+			"peakRSSMiB": 283.47265625,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 22923,
+					"Seconds": 2.005743284,
+					"RPS": 11428.680919865916,
+					"P50ms": 8.115619,
+					"P95ms": 18.164612,
+					"P99ms": 23.512816
+				}
+			]
+		},
+		{
+			"round": 2,
+			"route": "primes",
+			"language": "golang",
+			"clients": 500,
+			"rate": 0,
+			"cpuSeconds": 9.07,
+			"cpuMsPerRequest": 0.2943753854143001,
+			"medianRSSMiB": 320.703125,
+			"peakRSSMiB": 321.7421875,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 30811,
+					"Seconds": 2.023947355,
+					"RPS": 15223.222048678239,
+					"P50ms": 30.691644,
+					"P95ms": 53.770294,
+					"P99ms": 64.835202
+				}
+			]
+		},
+		{
+			"round": 2,
+			"route": "primes",
+			"language": "golang",
+			"clients": 1000,
+			"rate": 0,
+			"cpuSeconds": 8.630000000000003,
+			"cpuMsPerRequest": 0.32152304310569657,
+			"medianRSSMiB": 410.33984375,
+			"peakRSSMiB": 431.15234375,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 26841,
+					"Seconds": 2.047758879,
+					"RPS": 13107.500240998834,
+					"P50ms": 69.759158,
+					"P95ms": 118.149622,
+					"P99ms": 163.298047
+				}
+			]
+		},
+		{
+			"round": 3,
+			"route": "lookup",
+			"language": "golang",
+			"clients": 0,
+			"rate": 1000,
+			"cpuSeconds": 1.1600000000000001,
+			"cpuMsPerRequest": 0.23200000000000004,
+			"medianRSSMiB": 230.1328125,
+			"peakRSSMiB": 236.49609375,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 5000,
+					"Seconds": 5.001459013,
+					"RPS": 999.708282523918,
+					"P50ms": 1.607007,
+					"P95ms": 4.016038,
+					"P99ms": 5.108601
+				}
+			]
+		},
+		{
+			"round": 3,
+			"route": "lookup",
+			"language": "golang",
+			"clients": 100,
+			"rate": 0,
+			"cpuSeconds": 3.22,
+			"cpuMsPerRequest": 0.08311822405782138,
+			"medianRSSMiB": 298.578125,
+			"peakRSSMiB": 301.3515625,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 38740,
+					"Seconds": 2.002987662,
+					"RPS": 19341.1076538124,
+					"P50ms": 4.822538,
+					"P95ms": 9.297202,
+					"P99ms": 11.8842
+				}
+			]
+		},
+		{
+			"round": 3,
+			"route": "lookup",
+			"language": "golang",
+			"clients": 500,
+			"rate": 0,
+			"cpuSeconds": 3.380000000000001,
+			"cpuMsPerRequest": 0.12462667305777814,
+			"medianRSSMiB": 334.990234375,
+			"peakRSSMiB": 368.25,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 27121,
+					"Seconds": 2.020598524,
+					"RPS": 13422.260621229672,
+					"P50ms": 33.809017,
+					"P95ms": 59.493998,
+					"P99ms": 74.478695
+				}
+			]
+		},
+		{
+			"round": 3,
+			"route": "lookup",
+			"language": "golang",
+			"clients": 1000,
+			"rate": 0,
+			"cpuSeconds": 3.530000000000001,
+			"cpuMsPerRequest": 0.13082311084757073,
+			"medianRSSMiB": 448.00390625,
+			"peakRSSMiB": 471.20703125,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 26983,
+					"Seconds": 2.068793197,
+					"RPS": 13042.869649382357,
+					"P50ms": 73.207905,
+					"P95ms": 114.942333,
+					"P99ms": 127.366991
+				}
+			]
+		},
+		{
+			"round": 3,
+			"route": "lookup",
+			"language": "typescript",
+			"clients": 0,
+			"rate": 1000,
+			"cpuSeconds": 1.6500000000000001,
+			"cpuMsPerRequest": 0.33000000000000007,
+			"medianRSSMiB": 274.1953125,
+			"peakRSSMiB": 304.734375,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 5000,
+					"Seconds": 5.001181013,
+					"RPS": 999.7638531784933,
+					"P50ms": 1.72062,
+					"P95ms": 4.627074,
+					"P99ms": 6.048109
+				}
+			]
+		},
+		{
+			"round": 3,
+			"route": "lookup",
+			"language": "typescript",
+			"clients": 100,
+			"rate": 0,
+			"cpuSeconds": 2.62,
+			"cpuMsPerRequest": 0.1492197288985078,
+			"medianRSSMiB": 408.6640625,
+			"peakRSSMiB": 431.62109375,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 17558,
+					"Seconds": 2.005323785,
+					"RPS": 8755.693285710468,
+					"P50ms": 11.129867,
+					"P95ms": 14.322407,
+					"P99ms": 18.771611
+				}
+			]
+		},
+		{
+			"round": 3,
+			"route": "lookup",
+			"language": "typescript",
+			"clients": 500,
+			"rate": 0,
+			"cpuSeconds": 2.6799999999999997,
+			"cpuMsPerRequest": 0.1666563024687519,
+			"medianRSSMiB": 459.3125,
+			"peakRSSMiB": 459.6640625,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 16081,
+					"Seconds": 2.030158683,
+					"RPS": 7921.055696117722,
+					"P50ms": 61.899538,
+					"P95ms": 73.194071,
+					"P99ms": 78.736234
+				}
+			]
+		},
+		{
+			"round": 3,
+			"route": "lookup",
+			"language": "typescript",
+			"clients": 1000,
+			"rate": 0,
+			"cpuSeconds": 2.7499999999999982,
+			"cpuMsPerRequest": 0.16446384785598936,
+			"medianRSSMiB": 566.8984375,
+			"peakRSSMiB": 567.734375,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 16721,
+					"Seconds": 2.050770961,
+					"RPS": 8153.51900235923,
+					"P50ms": 117.480039,
+					"P95ms": 144.599477,
+					"P99ms": 215.373467
+				}
+			]
+		},
+		{
+			"round": 3,
+			"route": "mixed",
+			"language": "typescript",
+			"clients": 0,
+			"rate": 1000,
+			"cpuSeconds": 1.91,
+			"cpuMsPerRequest": 0.382,
+			"medianRSSMiB": 259.58984375,
+			"peakRSSMiB": 260.13671875,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 5000,
+					"Seconds": 5.001456805,
+					"RPS": 999.7087238665055,
+					"P50ms": 1.71665,
+					"P95ms": 4.915744,
+					"P99ms": 6.122274
+				}
+			]
+		},
+		{
+			"round": 3,
+			"route": "mixed",
+			"language": "typescript",
+			"clients": 100,
+			"rate": 0,
+			"cpuSeconds": 2.6099999999999994,
+			"cpuMsPerRequest": 0.2416666666666666,
+			"medianRSSMiB": 358.9375,
+			"peakRSSMiB": 385.13671875,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 10800,
+					"Seconds": 2.008039617,
+					"RPS": 5378.3799425905445,
+					"P50ms": 16.748071,
+					"P95ms": 31.023685,
+					"P99ms": 43.098468
+				}
+			]
+		},
+		{
+			"round": 3,
+			"route": "mixed",
+			"language": "typescript",
+			"clients": 500,
+			"rate": 0,
+			"cpuSeconds": 2.6500000000000004,
+			"cpuMsPerRequest": 0.23422308644157686,
+			"medianRSSMiB": 463.8515625,
+			"peakRSSMiB": 469.1796875,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 11314,
+					"Seconds": 2.037034886,
+					"RPS": 5554.151319527279,
+					"P50ms": 85.379021,
+					"P95ms": 136.429067,
+					"P99ms": 147.807767
+				}
+			]
+		},
+		{
+			"round": 3,
+			"route": "mixed",
+			"language": "typescript",
+			"clients": 1000,
+			"rate": 0,
+			"cpuSeconds": 2.7200000000000006,
+			"cpuMsPerRequest": 0.2324985041456535,
+			"medianRSSMiB": 556.64453125,
+			"peakRSSMiB": 557.234375,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 11699,
+					"Seconds": 2.110669584,
+					"RPS": 5542.790822725003,
+					"P50ms": 159.966716,
+					"P95ms": 294.25066,
+					"P99ms": 317.500268
+				}
+			]
+		},
+		{
+			"round": 3,
+			"route": "mixed",
+			"language": "golang",
+			"clients": 0,
+			"rate": 1000,
+			"cpuSeconds": 1.5900000000000003,
+			"cpuMsPerRequest": 0.31800000000000006,
+			"medianRSSMiB": 232.91796875,
+			"peakRSSMiB": 246.06640625,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 5000,
+					"Seconds": 5.000777139,
+					"RPS": 999.8445963540468,
+					"P50ms": 1.684897,
+					"P95ms": 4.371531,
+					"P99ms": 5.806474
+				}
+			]
+		},
+		{
+			"round": 3,
+			"route": "mixed",
+			"language": "golang",
+			"clients": 100,
+			"rate": 0,
+			"cpuSeconds": 4.0699999999999985,
+			"cpuMsPerRequest": 0.15798462852263018,
+			"medianRSSMiB": 290.21875,
+			"peakRSSMiB": 292.16796875,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 25762,
+					"Seconds": 2.003824619,
+					"RPS": 12856.414556308035,
+					"P50ms": 7.148244,
+					"P95ms": 14.43524,
+					"P99ms": 18.653278
+				}
+			]
+		},
+		{
+			"round": 3,
+			"route": "mixed",
+			"language": "golang",
+			"clients": 500,
+			"rate": 0,
+			"cpuSeconds": 4.0,
+			"cpuMsPerRequest": 0.1585917056537943,
+			"medianRSSMiB": 364.033203125,
+			"peakRSSMiB": 367.0,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 25222,
+					"Seconds": 2.022794439,
+					"RPS": 12468.889331369177,
+					"P50ms": 37.230181,
+					"P95ms": 66.14016,
+					"P99ms": 75.055196
+				}
+			]
+		},
+		{
+			"round": 3,
+			"route": "mixed",
+			"language": "golang",
+			"clients": 1000,
+			"rate": 0,
+			"cpuSeconds": 3.979999999999997,
+			"cpuMsPerRequest": 0.1858250070034549,
+			"medianRSSMiB": 453.64453125,
+			"peakRSSMiB": 458.12109375,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 21418,
+					"Seconds": 2.083606978,
+					"RPS": 10279.289821038408,
+					"P50ms": 89.693934,
+					"P95ms": 172.683249,
+					"P99ms": 200.625937
+				}
+			]
+		},
+		{
+			"round": 3,
+			"route": "primes",
+			"language": "golang",
+			"clients": 0,
+			"rate": 1000,
+			"cpuSeconds": 2.9699999999999998,
+			"cpuMsPerRequest": 0.5939999999999999,
+			"medianRSSMiB": 225.0546875,
+			"peakRSSMiB": 241.09765625,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 5000,
+					"Seconds": 5.000961347,
+					"RPS": 999.8077675604159,
+					"P50ms": 2.126216,
+					"P95ms": 6.884748,
+					"P99ms": 10.854819
+				}
+			]
+		},
+		{
+			"round": 3,
+			"route": "primes",
+			"language": "golang",
+			"clients": 100,
+			"rate": 0,
+			"cpuSeconds": 7.109999999999999,
+			"cpuMsPerRequest": 0.3203424194638432,
+			"medianRSSMiB": 266.87890625,
+			"peakRSSMiB": 269.38671875,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 22195,
+					"Seconds": 2.009794115,
+					"RPS": 11043.419738543716,
+					"P50ms": 8.286536,
+					"P95ms": 19.852902,
+					"P99ms": 25.657481
+				}
+			]
+		},
+		{
+			"round": 3,
+			"route": "primes",
+			"language": "golang",
+			"clients": 500,
+			"rate": 0,
+			"cpuSeconds": 8.3,
+			"cpuMsPerRequest": 0.30136886823281656,
+			"medianRSSMiB": 332.09375,
+			"peakRSSMiB": 352.1796875,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 27541,
+					"Seconds": 2.022098607,
+					"RPS": 13620.008393586711,
+					"P50ms": 33.686559,
+					"P95ms": 60.767122,
+					"P99ms": 78.209402
+				}
+			]
+		},
+		{
+			"round": 3,
+			"route": "primes",
+			"language": "golang",
+			"clients": 1000,
+			"rate": 0,
+			"cpuSeconds": 8.649999999999999,
+			"cpuMsPerRequest": 0.31757104045818335,
+			"medianRSSMiB": 477.591796875,
+			"peakRSSMiB": 482.00390625,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 27238,
+					"Seconds": 2.059819746,
+					"RPS": 13223.487177892119,
+					"P50ms": 68.223908,
+					"P95ms": 117.833206,
+					"P99ms": 129.331906
+				}
+			]
+		},
+		{
+			"round": 3,
+			"route": "primes",
+			"language": "typescript",
+			"clients": 0,
+			"rate": 1000,
+			"cpuSeconds": 2.5999999999999996,
+			"cpuMsPerRequest": 0.5199999999999999,
+			"medianRSSMiB": 263.234375,
+			"peakRSSMiB": 269.4453125,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 5000,
+					"Seconds": 5.001641554,
+					"RPS": 999.6717969526051,
+					"P50ms": 1.837295,
+					"P95ms": 5.23007,
+					"P99ms": 6.772933
+				}
+			]
+		},
+		{
+			"round": 3,
+			"route": "primes",
+			"language": "typescript",
+			"clients": 100,
+			"rate": 0,
+			"cpuSeconds": 2.09,
+			"cpuMsPerRequest": 0.3720847427452377,
+			"medianRSSMiB": 300.4453125,
+			"peakRSSMiB": 305.0234375,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 5617,
+					"Seconds": 2.044876548,
+					"RPS": 2746.8650885031325,
+					"P50ms": 35.631474,
+					"P95ms": 39.941554,
+					"P99ms": 67.622618
+				}
+			]
+		},
+		{
+			"round": 3,
+			"route": "primes",
+			"language": "typescript",
+			"clients": 500,
+			"rate": 0,
+			"cpuSeconds": 2.2700000000000014,
+			"cpuMsPerRequest": 0.3713397677081632,
+			"medianRSSMiB": 365.375,
+			"peakRSSMiB": 366.1484375,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 6113,
+					"Seconds": 2.164572711,
+					"RPS": 2824.113955116752,
+					"P50ms": 171.530458,
+					"P95ms": 206.570391,
+					"P99ms": 271.520635
+				}
+			]
+		},
+		{
+			"round": 3,
+			"route": "primes",
+			"language": "typescript",
+			"clients": 1000,
+			"rate": 0,
+			"cpuSeconds": 2.379999999999999,
+			"cpuMsPerRequest": 0.5185185185185183,
+			"medianRSSMiB": 381.859375,
+			"peakRSSMiB": 382.3125,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 4590,
+					"Seconds": 2.347226286,
+					"RPS": 1955.4995729968575,
+					"P50ms": 413.775614,
+					"P95ms": 823.001648,
+					"P99ms": 832.552558
+				}
+			]
+		},
+		{
+			"round": 0,
+			"route": "mixed",
+			"language": "typescript",
+			"clients": 1000,
+			"rate": 0,
+			"cpuSeconds": 36.78,
+			"cpuMsPerRequest": 0.22565386243581012,
+			"medianRSSMiB": 583.01171875,
+			"peakRSSMiB": 587.96875,
+			"processes": 1,
+			"samples": [
+				{
+					"Requests": 24291,
+					"Seconds": 5.145354742,
+					"RPS": 4720.957294104484,
+					"P50ms": 199.522979,
+					"P95ms": 271.16301,
+					"P99ms": 321.909139
+				},
+				{
+					"Requests": 22631,
+					"Seconds": 5.103290807,
+					"RPS": 4434.589533670681,
+					"P50ms": 214.453219,
+					"P95ms": 327.301886,
+					"P99ms": 357.938447
+				},
+				{
+					"Requests": 25863,
+					"Seconds": 5.082205529,
+					"RPS": 5088.932325231824,
+					"P50ms": 183.096614,
+					"P95ms": 297.349154,
+					"P99ms": 329.734131
+				},
+				{
+					"Requests": 29582,
+					"Seconds": 5.082138778,
+					"RPS": 5820.777686759974,
+					"P50ms": 169.090041,
+					"P95ms": 210.440761,
+					"P99ms": 225.971958
+				},
+				{
+					"Requests": 29549,
+					"Seconds": 5.0788494889999996,
+					"RPS": 5818.049946941439,
+					"P50ms": 165.802586,
+					"P95ms": 232.767077,
+					"P99ms": 276.933503
+				},
+				{
+					"Requests": 31077,
+					"Seconds": 5.103100096,
+					"RPS": 6089.827637196321,
+					"P50ms": 160.871673,
+					"P95ms": 190.140943,
+					"P99ms": 216.028132
+				}
+			]
+		},
+		{
+			"round": 0,
+			"route": "mixed",
+			"language": "golang",
+			"clients": 1000,
+			"rate": 0,
+			"cpuSeconds": 59.160000000000004,
+			"cpuMsPerRequest": 0.17169026101795262,
+			"medianRSSMiB": 516.90625,
+			"peakRSSMiB": 542.36328125,
+			"processes": 2,
+			"samples": [
+				{
+					"Requests": 56937,
+					"Seconds": 5.090965646,
+					"RPS": 11183.929328758233,
+					"P50ms": 87.447393,
+					"P95ms": 139.790397,
+					"P99ms": 172.307414
+				},
+				{
+					"Requests": 58511,
+					"Seconds": 5.048932261,
+					"RPS": 11588.7868910349,
+					"P50ms": 84.461563,
+					"P95ms": 129.897237,
+					"P99ms": 158.343466
+				},
+				{
+					"Requests": 55927,
+					"Seconds": 5.064220162,
+					"RPS": 11043.556206275378,
+					"P50ms": 85.283687,
+					"P95ms": 149.518972,
+					"P99ms": 174.74962
+				},
+				{
+					"Requests": 54219,
+					"Seconds": 5.05645296,
+					"RPS": 10722.733985445799,
+					"P50ms": 87.977393,
+					"P95ms": 147.70089,
+					"P99ms": 166.171418
+				},
+				{
+					"Requests": 58244,
+					"Seconds": 5.049213298,
+					"RPS": 11535.26233939662,
+					"P50ms": 83.412605,
+					"P95ms": 137.335898,
+					"P99ms": 157.156759
+				},
+				{
+					"Requests": 60736,
+					"Seconds": 5.058683791,
+					"RPS": 12006.285134496164,
+					"P50ms": 83.135855,
+					"P95ms": 121.951451,
+					"P99ms": 140.413229
+				}
+			]
+		}
+	]
+}

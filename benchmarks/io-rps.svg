@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 556" role="img" aria-labelledby="title desc">
+<title id="title">Simulated I/O · Throughput by route and concurrency</title>
+<desc id="desc">Morph Go and Next.js TypeScript. Each client count has its own scale. DB query · 5 ms (1): 155 vs 149. Sequential queries · 3 × 5 ms (1): 56 vs 55. Parallel queries · 3 × 5 ms (1): 154 vs 151. External API · 40 ms (1): 24 vs 23. DB query · 5 ms (16): 2,619 vs 2,672. Sequential queries · 3 × 5 ms (16): 901 vs 929. Parallel queries · 3 × 5 ms (16): 2,660 vs 2,679. External API · 40 ms (16): 377 vs 376</desc>
+<rect width="920" height="556" rx="18" fill="#101620"/>
+<g font-family="system-ui, sans-serif" fill="#f3f6fc">
+<text x="30" y="46" font-size="26" font-weight="650">Simulated I/O · Throughput</text>
+<text x="30" y="74" font-size="16" fill="#b9c4d5">Requests / second · higher is better</text>
+<circle cx="551" cy="45" r="6" fill="#69e7c2"/><text x="566" y="51" font-size="16">Morph Go</text>
+<circle cx="696" cy="45" r="6" fill="#a4baff"/><text x="711" y="51" font-size="16">Next.js TypeScript</text>
+<text x="30" y="119" font-size="17" font-weight="600">1 client</text>
+<text x="30" y="156" font-size="16" fill="#c6d0df">DB query · 5 ms</text>
+<rect x="30" y="167" width="315.00" height="12" rx="3" fill="#69e7c2"/><text x="430" y="179" font-family="monospace" text-anchor="end" font-size="16" fill="#69e7c2">155</text>
+<rect x="30" y="188" width="303.76" height="12" rx="3" fill="#a4baff"/><text x="430" y="200" font-family="monospace" text-anchor="end" font-size="16" fill="#a4baff">149</text>
+<text x="30" y="244" font-size="16" fill="#c6d0df">Sequential queries · 3 × 5 ms</text>
+<rect x="30" y="255" width="113.14" height="12" rx="3" fill="#69e7c2"/><text x="430" y="267" font-family="monospace" text-anchor="end" font-size="16" fill="#69e7c2">56</text>
+<rect x="30" y="276" width="111.23" height="12" rx="3" fill="#a4baff"/><text x="430" y="288" font-family="monospace" text-anchor="end" font-size="16" fill="#a4baff">55</text>
+<text x="30" y="332" font-size="16" fill="#c6d0df">Parallel queries · 3 × 5 ms</text>
+<rect x="30" y="343" width="313.71" height="12" rx="3" fill="#69e7c2"/><text x="430" y="355" font-family="monospace" text-anchor="end" font-size="16" fill="#69e7c2">154</text>
+<rect x="30" y="364" width="307.70" height="12" rx="3" fill="#a4baff"/><text x="430" y="376" font-family="monospace" text-anchor="end" font-size="16" fill="#a4baff">151</text>
+<text x="30" y="420" font-size="16" fill="#c6d0df">External API · 40 ms</text>
+<rect x="30" y="431" width="48.12" height="12" rx="3" fill="#69e7c2"/><text x="430" y="443" font-family="monospace" text-anchor="end" font-size="16" fill="#69e7c2">24</text>
+<rect x="30" y="452" width="47.53" height="12" rx="3" fill="#a4baff"/><text x="430" y="464" font-family="monospace" text-anchor="end" font-size="16" fill="#a4baff">23</text>
+<text x="482" y="119" font-size="17" font-weight="600">16 concurrent clients</text>
+<text x="482" y="156" font-size="16" fill="#c6d0df">DB query · 5 ms</text>
+<rect x="482" y="167" width="307.86" height="12" rx="3" fill="#69e7c2"/><text x="882" y="179" font-family="monospace" text-anchor="end" font-size="16" fill="#69e7c2">2,619</text>
+<rect x="482" y="188" width="314.16" height="12" rx="3" fill="#a4baff"/><text x="882" y="200" font-family="monospace" text-anchor="end" font-size="16" fill="#a4baff">2,672</text>
+<text x="482" y="244" font-size="16" fill="#c6d0df">Sequential queries · 3 × 5 ms</text>
+<rect x="482" y="255" width="105.97" height="12" rx="3" fill="#69e7c2"/><text x="882" y="267" font-family="monospace" text-anchor="end" font-size="16" fill="#69e7c2">901</text>
+<rect x="482" y="276" width="109.24" height="12" rx="3" fill="#a4baff"/><text x="882" y="288" font-family="monospace" text-anchor="end" font-size="16" fill="#a4baff">929</text>
+<text x="482" y="332" font-size="16" fill="#c6d0df">Parallel queries · 3 × 5 ms</text>
+<rect x="482" y="343" width="312.78" height="12" rx="3" fill="#69e7c2"/><text x="882" y="355" font-family="monospace" text-anchor="end" font-size="16" fill="#69e7c2">2,660</text>
+<rect x="482" y="364" width="315.00" height="12" rx="3" fill="#a4baff"/><text x="882" y="376" font-family="monospace" text-anchor="end" font-size="16" fill="#a4baff">2,679</text>
+<text x="482" y="420" font-size="16" fill="#c6d0df">External API · 40 ms</text>
+<rect x="482" y="431" width="44.32" height="12" rx="3" fill="#69e7c2"/><text x="882" y="443" font-family="monospace" text-anchor="end" font-size="16" fill="#69e7c2">377</text>
+<rect x="482" y="452" width="44.22" height="12" rx="3" fill="#a4baff"/><text x="882" y="464" font-family="monospace" text-anchor="end" font-size="16" fill="#a4baff">376</text>
+<path d="M30 498H890" stroke="#344051"/><text x="30" y="530" font-size="15" fill="#b9c4d5">Apple M5 Pro · darwin/arm64 · Next.js 16.5.1 · Median of 4 runs · Independent scales</text></g></svg>
