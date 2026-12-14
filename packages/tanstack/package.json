@@ -1,0 +1,28 @@
+{
+	"name": "@morphtools/tanstack",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"exports": "./src/index.ts",
+	"scripts": {
+		"typecheck": "tsc && tsc --exactOptionalPropertyTypes",
+		"lint": "oxlint -c ../../.oxlintrc.base.json .",
+		"test": "node --test test/*.test.mjs"
+	},
+	"dependencies": {
+		"@morphtools/core": "workspace:*"
+	},
+	"peerDependencies": {
+		"@tanstack/react-query": "^5.108.7"
+	},
+	"peerDependenciesMeta": {
+		"@tanstack/react-query": {
+			"optional": true
+		}
+	},
+	"devDependencies": {
+		"@tanstack/react-query": "5.108.7",
+		"react": "catalog:",
+		"@types/react": "catalog:"
+	}
+}
