@@ -4,15 +4,18 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"syscall"
 
 	"github.com/morphtools/morph/internal/contract"
+	"github.com/morphtools/morph/internal/editor"
 	"github.com/morphtools/morph/internal/generate"
 	"github.com/morphtools/morph/internal/output"
 	"github.com/morphtools/morph/internal/scaffold"
@@ -20,6 +23,8 @@ import (
 )
 
 const usage = `Usage: morph <command> [options]
+  init [--workspace DIR]   Configure Go editor support
+  packages        Serve a go/packages driver request on stdin
   add METHOD PATH [--name NAME] [--context] [--query 'key?:type'] [--body key:type] [--dry-run]
   generate        Update owned bindings and HTTP handlers
   routes          List operations from source
@@ -41,6 +46,31 @@ func main() {
 		os.Exit(1)
 	}
 	switch args[0] {
+	case "init", "packages":
+		flags := flag.NewFlagSet(args[0], flag.ExitOnError)
+		workspace := flags.String("workspace", editor.Workspace(root), "editor workspace root")
+		cwd := root
+		if args[0] == "packages" {
+			flags.StringVar(&cwd, "cwd", root, "original driver directory")
+		}
+		flags.Parse(args[1:])
+		dir, err := filepath.Abs(*workspace)
+		if err == nil {
+			if args[0] == "packages" {
+				err = editor.Packages(root, dir, cwd, flags.Args(), os.Stdin, os.Stdout)
+			} else if flags.NArg() != 0 {
+				err = fmt.Errorf("usage: morph init [--workspace DIR]")
+			} else {
+				err = editor.Init(root, dir)
+				if err == nil {
+					fmt.Printf("Configured Morph Go support in %s. Restart the Go language server.\n", dir)
+				}
+			}
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "watch", "dev":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 		err = watch(ctx, root, args)

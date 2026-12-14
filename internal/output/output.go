@@ -110,7 +110,7 @@ func Apply(root string, changes []Change) error {
 			}
 			continue
 		}
-		if err := replace(path, c.Data, 0644); err != nil {
+		if err := Replace(path, c.Data, 0644); err != nil {
 			return err
 		}
 	}
@@ -139,14 +139,15 @@ func EditSources(root string, edits []contract.SourceEdit) error {
 		}
 	}
 	for i, e := range edits {
-		if err := replace(filepath.Join(root, e.Path), e.After, modes[i]); err != nil {
+		if err := Replace(filepath.Join(root, e.Path), e.After, modes[i]); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func replace(path string, data []byte, mode fs.FileMode) error {
+// Replace publishes a complete file with an atomic rename in the same directory.
+func Replace(path string, data []byte, mode fs.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err

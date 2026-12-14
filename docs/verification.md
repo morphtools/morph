@@ -38,3 +38,9 @@ Follow the [Next fixture instructions](../apps/web/tests/README.md) to run the H
 The CLI uses Unix file locks and process groups. The watcher polls the app module. Changes in a replacement module outside the app require explicit regeneration. The scanner rejects generic wire models. The SDK limits request bodies to 1 MiB. Generated files are checked together and replaced atomically per file. After a filesystem failure, fix the error and regenerate before deploying.
 
 The fixture uses test cookies and in-memory state. Production applications must provide authentication, authorization, cross-site request protection and persistence. Managed deployments, other operating systems, unused-operation elimination and automatic cache persistence have not been verified. The browser test covers TanStack hydration. SWR has runtime and type tests.
+
+## Editor integration
+
+With gopls 0.25.0 on PATH, run `go test -count=1 -v ./internal/editor` at the repository root. The integration test checks definition lookup, valid input and a real missing field using a temporary app. It skips the gopls portion when that binary is unavailable.
+
+On macOS arm64, a separate Grok Build profile with the Go extension 0.58.0 resolved PathParams, offered ID completion and reported no diagnostics for the three product route files. A separate live language server session followed a directory rename from [id] to [hello], updated completion and reported an invalid field in an unsaved buffer. The editor tests used temporary copies. Other editor clients and operating systems have not been tested.

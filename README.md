@@ -17,6 +17,14 @@ pnpm dev
 
 The app declares the CLI as a Go tool. The local Go module replacement points at the SDK in this repository. Run commands from the app root. No global installation is needed.
 
+## Go editor support
+
+Open the repository root in Grok Build or VS Code with the Go extension. The checked-in workspace settings point `GOPACKAGESDRIVER` at `.vscode/morph-packages`. This launcher runs `go tool morph packages` from the web app. No global installation of Morph or Go workspace file is required.
+
+To set up another app that already declares the Morph Go tool, run `go tool morph init` from its module. Use `go tool morph init --workspace ../..` to select the directory opened in the editor explicitly. Commit the executable launcher and the workspace settings together. Existing JSONC comments and unrelated settings are preserved. An existing custom driver is left untouched. If the editor still reports old diagnostics, run **Go: Restart Language Server**.
+
+The driver maps dynamic segments and route groups to virtual Go package paths, then returns the original source paths to gopls. Unsaved Go buffers participate in package discovery. The driver supports one selected app and the workspace root module on macOS and Linux. It does not change standalone `go list` or `go test` behavior. Use the Next build to compile the entire app.
+
 ## Add a route
 
 ```sh

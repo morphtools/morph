@@ -13,9 +13,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
+
 	"slices"
 	"strings"
+
+	"github.com/morphtools/morph/internal/contract"
 )
 
 type packageInfo struct {
@@ -79,18 +81,9 @@ func (s *scanState) load(imports map[string]bool) (*loader, error) {
 	return l, nil
 }
 
-var invalidImport = regexp.MustCompile(`[^a-zA-Z0-9._~-]`)
-
-// Escape virtual Next segments without conflating them with real Go directories.
 func (l *loader) identity(dir string) string {
 	rel, _ := filepath.Rel(l.module.Dir, dir)
-	segments := strings.Split(filepath.ToSlash(rel), "/")
-	for i, v := range segments {
-		if invalidImport.MatchString(v) || strings.HasPrefix(v, "_morph_") {
-			segments[i] = fmt.Sprintf("_morph_%x", v)
-		}
-	}
-	return l.module.Path + "/" + strings.Join(segments, "/")
+	return l.module.Path + "/" + contract.VirtualPath(filepath.ToSlash(rel))
 }
 
 func (l *loader) Import(path string) (*types.Package, error) {
