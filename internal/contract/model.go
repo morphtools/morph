@@ -31,15 +31,16 @@ type Operation struct {
 
 // Named models are expanded inline. Identity is the unique Go package path plus type name.
 type Type struct {
-	Kind     string   `json:"kind"` // Go scalar spelling, time, struct, slice, array or enum
-	Name     string   `json:"name,omitempty"`
-	Identity string   `json:"identity,omitempty"`
-	Nullable bool     `json:"nullable,omitempty"`
-	Codec    string   `json:"codec,omitempty"` // bigint or date
-	Fields   []Field  `json:"fields,omitempty"`
-	Elem     *Type    `json:"elem,omitempty"`
-	Length   int      `json:"length,omitempty"`
-	Values   []string `json:"values,omitempty"`
+	OperationLocal bool     `json:"-"`    // Conventional input or result owned by one operation.
+	Kind           string   `json:"kind"` // Go scalar spelling, time, struct, slice, array or enum
+	Name           string   `json:"name,omitempty"`
+	Identity       string   `json:"identity,omitempty"`
+	Nullable       bool     `json:"nullable,omitempty"`
+	Codec          string   `json:"codec,omitempty"` // bigint or date
+	Fields         []Field  `json:"fields,omitempty"`
+	Elem           *Type    `json:"elem,omitempty"`
+	Length         int      `json:"length,omitempty"`
+	Values         []string `json:"values,omitempty"`
 }
 
 type Field struct {

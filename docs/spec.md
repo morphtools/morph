@@ -154,6 +154,8 @@ Each scaffold includes the package, imports, a result type, a typed function and
 
 The CLI is optional. Creating or editing the same annotated Go functions by hand gives identical output. Use one annotated operation per active Go file. The filename stem determines the callback and public operation name. Use a valid non-reserved Go identifier. The CLI uses `name.operation.go` to avoid Go platform or test suffixes and the reserved `params.go` path. Helpers can share the operation file or live in separate files.
 
+Derive TypeScript names for conventional, operation-local input and result models from the complete public operation name. For example, `admin.users.byId` exports `AdminUsersByIdInput` and `AdminUsersByIdResult` even when no other route uses `byId`. Preserve imported, custom and shared models. Report both source paths if distinct operations yield the same exported name after PascalCase conversion. Reject the generation before writing files.
+
 When the stem and function differ, generation plans a typed rename. For example, renaming `byId.go` to `getProduct.go` changes the callback to `getProduct` and conventional local types to `GetProductInput` and `GetProductResult`. Keep imported, custom and shared contract types unchanged. Update resolved references in active sibling Go files and same-package tests. Preserve comments, strings and unrelated identifiers. Reject conflicts before writing. Type-check the current Go package before planning edits and check the proposed contract before applying them. Update TypeScript callers, other packages and inactive files manually. The method and URL stay unchanged. The new operation name changes the cache key.
 
 ## Go authoring

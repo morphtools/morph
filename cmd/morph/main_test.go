@@ -338,7 +338,7 @@ func TestRead(t *testing.T){_,_=byId(nil,ByIdInput{})}
 	if !strings.Contains(read(t, root, dir+"route.go"), "morph.Handler(getProduct)") {
 		t.Fatal("old handler")
 	}
-	if !strings.Contains(read(t, root, "src/morph/operations.ts"), "getProduct: operation<GetProductInput, GetProductResult") {
+	if !strings.Contains(read(t, root, "src/morph/operations.ts"), "getProduct: operation<ProductsGetProductInput, ProductsGetProductResult") {
 		t.Fatal("old TS operation")
 	}
 	if r := invoke(t, root, "generate"); len(r.Changes) > 0 {
@@ -439,5 +439,38 @@ func TestAdapterSelection(t *testing.T) {
 	write(t, root, "morph.json", `{"adapters":["swr"]}`)
 	if _, err := loadConfig(root); err == nil || !strings.Contains(err.Error(), "@morphtools/swr") {
 		t.Fatal("missing dependency diagnostic", err)
+	}
+}
+
+func TestOperationTypeNamespaces(t *testing.T) {
+	root := app(t)
+	const file = "src/morph/operations.ts"
+	invoke(t, root, "add", "GET", "/posts/[id]")
+	const post = "byId: operation<PostsByIdInput, PostsByIdResult,"
+	if !strings.Contains(read(t, root, file), post) {
+		t.Fatal("single operation missing namespace")
+	}
+	invoke(t, root, "add", "GET", "/products/[id]")
+	invoke(t, root, "add", "GET", "/admin/users/[id]")
+	code := read(t, root, file)
+	for _, want := range []string{post, "byId: operation<ProductsByIdInput, ProductsByIdResult,", "byId: operation<AdminUsersByIdInput, AdminUsersByIdResult,"} {
+		if !strings.Contains(code, want) {
+			t.Fatal(want, code)
+		}
+	}
+	var report report
+	if err := run(root, []string{"add", "GET", "/admin-users/[id]"}, nil, &report); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Diagnostics) == 0 {
+		t.Fatal("expected a collision after PascalCase conversion")
+	}
+	d := report.Diagnostics[0]
+	paths := d.Source + " " + d.Message
+	if d.Code != "MORPH312" || !strings.Contains(paths, "admin/users/[id]/byId.go") || !strings.Contains(paths, "admin-users/[id]/byId.go") {
+		t.Fatal(d)
+	}
+	if read(t, root, file) != code {
+		t.Fatal("collision changed the generated client")
 	}
 }

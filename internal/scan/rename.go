@@ -132,17 +132,25 @@ func (s *scanState) rename(r *route, pkg *types.Package) bool {
 }
 
 func (s *scanState) renameType(r *route, fn *ast.FuncDecl, t types.Type, next, suffix string, names map[types.Object]string) {
+	obj := s.operationType(r, fn, t, suffix)
+	if obj != nil && title(next)+suffix != obj.Name() {
+		names[obj] = title(next) + suffix
+	}
+}
+
+// Use the same ownership rule for Go renames and public TypeScript names.
+func (s *scanState) operationType(r *route, fn *ast.FuncDecl, t types.Type, suffix string) *types.TypeName {
 	n, ok := t.(*types.Named)
 	if !ok {
-		return
+		return nil
 	}
 	obj := n.Obj()
 	if obj.Pkg() != s.info.Defs[fn.Name].Pkg() || !obj.Exported() {
-		return
+		return nil
 	}
 	base, ok := strings.CutSuffix(obj.Name(), suffix)
 	if !ok || !strings.EqualFold(base, fn.Name.Name) {
-		return
+		return nil
 	}
 	for _, other := range r.handlers {
 		if other == fn {
@@ -151,15 +159,13 @@ func (s *scanState) renameType(r *route, fn *ast.FuncDecl, t types.Type, next, s
 		sig := s.info.Defs[other.Name].Type().(*types.Signature)
 		seen := map[types.Type]bool{}
 		if sig.Params().Len() == 2 && references(sig.Params().At(1).Type(), n, seen) {
-			return
+			return nil
 		}
 		if sig.Results().Len() > 0 && references(sig.Results().At(0).Type(), n, seen) {
-			return
+			return nil
 		}
 	}
-	if replacement := title(next) + suffix; replacement != obj.Name() {
-		names[obj] = replacement
-	}
+	return obj
 }
 
 func title(name string) string { return strings.ToUpper(name[:1]) + name[1:] }

@@ -123,7 +123,7 @@ func (s *scanState) middleware(pkg *types.Package) bool {
 	return false
 }
 
-func (s *scanState) operation(pkg *types.Package, fn *ast.FuncDecl, url, ns string, params []string, middleware bool) {
+func (s *scanState) operation(r *route, pkg *types.Package, fn *ast.FuncDecl, url, ns string, params []string, middleware bool) {
 	ds, doc := directives(fn.Doc)
 	name := fn.Name.Name
 	loc := s.at(fn.Name.Pos())
@@ -166,6 +166,7 @@ func (s *scanState) operation(pkg *types.Package, fn *ast.FuncDecl, url, ns stri
 			return
 		}
 		model := s.model(n, input.Pos(), n.Obj().Name(), fieldOptions{input: true}, map[types.Type]bool{})
+		model.OperationLocal = s.operationType(r, fn, input.Type(), "Input") != nil
 		op.Input = &model
 		for f := range input.Type().Underlying().(*types.Struct).Fields() {
 			if f.Embedded() && f.Type() == s.pathParams {
@@ -193,6 +194,7 @@ func (s *scanState) operation(pkg *types.Package, fn *ast.FuncDecl, url, ns stri
 	}
 	result := out.At(0)
 	op.Output = s.model(result.Type(), result.Pos(), types.TypeString(result.Type(), func(*types.Package) string { return "" }), fieldOptions{result: true}, map[types.Type]bool{})
+	op.Output.OperationLocal = s.operationType(r, fn, result.Type(), "Result") != nil
 	s.operations = append(s.operations, op)
 }
 

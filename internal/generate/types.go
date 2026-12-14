@@ -24,6 +24,15 @@ type models map[string]model
 func collectModels(ops []contract.Operation) (models, []contract.Diagnostic) {
 	all := models{}
 	counts := map[string]int{}
+	localNames := map[string]string{}
+	for _, op := range ops {
+		if op.Input != nil && op.Input.OperationLocal {
+			localNames[op.Input.Identity] = modulePrefix(op.Name) + "Input"
+		}
+		if op.Output.OperationLocal {
+			localNames[op.Output.Identity] = modulePrefix(op.Name) + "Result"
+		}
+	}
 	var diagnostics []contract.Diagnostic
 	var visit func(contract.Type, contract.Location)
 	visit = func(t contract.Type, loc contract.Location) {
@@ -38,8 +47,12 @@ func collectModels(ops []contract.Operation) (models, []contract.Diagnostic) {
 			if _, ok := all[t.Identity]; ok {
 				return
 			}
-			counts[t.Name]++
-			all[t.Identity] = model{t, t.Name, loc}
+			name, local := localNames[t.Identity]
+			if !local {
+				name = t.Name
+				counts[name]++
+			}
+			all[t.Identity] = model{t, name, loc}
 		}
 		if t.Elem != nil {
 			visit(*t.Elem, loc)
@@ -59,7 +72,7 @@ func collectModels(ops []contract.Operation) (models, []contract.Diagnostic) {
 	used := map[string]string{}
 	for _, id := range slices.Sorted(maps.Keys(all)) {
 		m := all[id]
-		if counts[m.name] > 1 || reserved(m.name) || !token.IsExported(m.name) {
+		if !m.typ.OperationLocal && (counts[m.name] > 1 || reserved(m.name) || !token.IsExported(m.name)) {
 			pkg := strings.TrimSuffix(id, "."+m.name)
 			// Virtual dynamic segments repeat across resources. Use their static parent.
 			for strings.HasPrefix(path.Base(pkg), "_morph_") {
@@ -69,13 +82,15 @@ func collectModels(ops []contract.Operation) (models, []contract.Diagnostic) {
 			all[id] = m
 		}
 		if prev, exists := used[m.name]; exists || reserved(m.name) {
-			if !exists {
+			if exists {
+				prev = fmt.Sprintf("%s at %s", prev, all[prev].location.Source)
+			} else {
 				prev = "a reserved TypeScript name"
 			}
 			diagnostics = append(diagnostics, contract.Diagnostic{
 				Location: m.location, Code: "MORPH312",
 				Message: fmt.Sprintf("TypeScript type %q for %s conflicts with %s.", m.name, id, prev),
-				Fix:     "Rename the Go model or its package to give it a unique public name.",
+				Fix:     "Rename the operation, route segment or shared model to give it a unique public name.",
 			})
 		}
 		used[m.name] = id

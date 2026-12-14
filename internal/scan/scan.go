@@ -317,7 +317,7 @@ func (s *scanState) checkRoutes(base string, routes map[string]*route) {
 		}
 		middleware := s.middleware(pkg)
 		for _, fn := range r.handlers {
-			s.operation(pkg, fn, url, namespace, params, middleware)
+			s.operation(r, pkg, fn, url, namespace, params, middleware)
 		}
 	}
 }

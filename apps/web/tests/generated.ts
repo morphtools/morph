@@ -1,4 +1,4 @@
-import { api, type InputOf, type OutputOf } from "@/morph";
+import { api, type InputOf, type OutputOf, type PostsByIdInput, type PostsRenameInput } from "@/morph";
 import { createServerApi } from "@/morph/server";
 import { api as swr } from "@/morph/swr";
 import { api as query } from "@/morph/tanstack";
@@ -8,9 +8,11 @@ type Post = OutputOf<typeof api.posts.rename>;
 
 // Compile only. Exercise the actual generated modules without sending a request.
 export function checkBindings(error: unknown, input: Read, post: Post) {
-	const saved: Promise<Post> = api.posts.rename({ id: input.id, title: post.title });
+	const patch: PostsRenameInput = { id: input.id, title: post.title };
+	const saved: Promise<Post> = api.posts.rename(patch);
 	const server = createServerApi({ origin: "http://localhost" });
-	const read: Promise<Post> = server.posts.byId(input);
+	const params: PostsByIdInput = input;
+	const read: Promise<Post> = server.posts.byId(params);
 	const options = query.posts.byId.queryOptions(input, { select: (data) => data.title });
 	const [, write] = swr.posts.rename.swrMutation();
 	if (api.posts.rename.isValidationError(error)) {
