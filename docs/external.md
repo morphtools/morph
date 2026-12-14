@@ -1,0 +1,27 @@
+# External Next.js smoke test
+
+Run this command from the repository root on macOS or Linux with Bash, curl, Go 1.27, Node 26, npm and pnpm 12.18.0. pnpm needs registry access for packages missing from its cache.
+
+```sh
+./scripts/external-smoke.sh
+```
+
+The script creates a separate project under `/tmp` with its own Go module and JavaScript dependencies. It disables Go workspace discovery, copies the local SDK and CLI into `./sdk`, and installs a tarball from `npm pack` for `@morphtools/core`. It pins direct dependency versions. pnpm resolves transitive dependencies on each run.
+
+The script runs `go tool morph init`, `add GET '/articles/[id]'`, `generate` and `check`. It also implements a second route at `/products/[id]`. A client component calls `api.products.byId({ id: "p1" })` and reads the typed result so both TypeScript and the Next production bundler process the generated client. After `tsc --noEmit` and `next build`, the script starts Next on a free loopback port and requests `GET /api/articles/p1`. The unmodified stub must return HTTP 501 with `error.code` equal to `NOT_IMPLEMENTED`. The implemented product endpoint must return HTTP 200 and `{"id":"p1"}`. The script stops the server and removes the project on exit.
+
+## External project configuration
+
+The first production build exposed two constraints in Next 16.5.1.
+
+- Turbopack rejects a Go module replacement outside the project root. A direct replacement to the original checkout passed the CLI checks but failed to compile the route. The test uses `replace github.com/morphtools/morph => ./sdk` instead.
+- The packed core exports TypeScript source. Without `transpilePackages`, Turbopack reported an unknown module type for the installed package. The test uses this Next configuration and enables `allowImportingTsExtensions` in the TypeScript configuration.
+
+```js
+export default {
+  experimental: { goRoutes: true },
+  transpilePackages: ["@morphtools/core"],
+};
+```
+
+The full test passed on macOS arm64 with Go 1.27.5, Node 26.13.0, pnpm 12.18.0, Next 16.5.1 and TypeScript 7.0.2. This verifies local packaging and a self-hosted production request. It does not test registry publication or browser interaction.

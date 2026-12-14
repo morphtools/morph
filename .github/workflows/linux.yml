@@ -1,0 +1,75 @@
+name: Linux verification
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      TURBO_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@v4
+      - name: Install dependencies and editor test tools
+        run: |
+          pnpm install --frozen-lockfile
+          (cd apps/web && go mod download)
+          go install golang.org/x/tools/gopls@v0.25.0
+          gopls version
+      - name: Check Go packages
+        run: |
+          go vet ./...
+          go test -race -shuffle=on ./...
+          CGO_ENABLED=0 go test ./...
+      - name: Check workspace and build production app
+        run: |
+          pnpm --filter './packages/*' test
+          pnpm fmt:check
+          pnpm lint
+          pnpm typecheck
+          pnpm build
+      - name: Check simulated delays and benchmark route parity
+        run: |
+          pnpm --filter @morphtools/bench test
+          ./benchmarks/run.sh --check
+      - name: Verify external project
+        run: ./scripts/external-smoke.sh
+      - name: Check bindings and strict optional properties
+        working-directory: apps/web
+        run: |
+          go tool morph check --json
+          pnpm exec tsc --noEmit --exactOptionalPropertyTypes
+      - name: Install Chromium
+        working-directory: apps/web
+        run: pnpm exec playwright install --with-deps chromium --only-shell
+      - name: Test production HTTP and browser behavior
+        working-directory: apps/web
+        env:
+          MORPH_FIXTURE: "1"
+          MORPH_ORIGIN: http://127.0.0.1:3100
+        run: |
+          node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3100 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; wait "$server" || true' EXIT
+          curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 1 \
+            --max-time 10 "$MORPH_ORIGIN/api/hello"
+          node --test tests/http.mjs
+          node --test tests/browser.mjs
+          node tests/latency.mjs

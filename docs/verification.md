@@ -33,11 +33,19 @@ Follow the [Next fixture instructions](../apps/web/tests/README.md) to run the H
 - In a clean archive, a frozen install and initial check passed. Adding routes while Next ran returned 501 from stubs. Both inputless signatures worked. Renaming a dynamic route exposed the new URL and deleting its final operation returned 404. Changing the imported Post wire key from title to heading produced TS2339 at the affected call sites. Restoring it restored the generated contract.
 - On the final local production run, 30 warm loopback reads had a median elapsed time of 0.468 ms. Median Go handler time was 0.003 ms. The median per-request difference was 0.466 ms. The difference includes client work, HTTP, Next routing, middleware and response transfer. It is specific to this machine and in-memory fixture.
 
+## Linux container
+
+On 2026-12-14, a Debian Bookworm ARM64 container ran Go 1.27.5, Node 26.15.0 and pnpm 12.18.0. A frozen install, `go test ./...`, both production builds and all seven HTTP tests against the web app passed. The browser test ran separately on macOS. The [Linux workflow](../.github/workflows/linux.yml) targets Ubuntu x86-64. See the [deployment guide](deployment.md) and [external project test](external.md).
+
+## Native macOS load test
+
+A separate native macOS ARM64 trial of the indexed lookup at 1,000 clients failed. Next returned HTTP 500 and logged `EADDRNOTAVAIL` when connecting to the Go worker. More than 15,000 loopback connections to that worker were in `TIME_WAIT`. The host ephemeral port range contained 16,384 ports. Earlier connection bursts also produced TCP resets. The [published PostgreSQL figures](../benchmarks/load/results.md) come from the complete Linux run with its default loopback port reuse settings. The Mac network configuration was left unchanged. Check this limit on the target host before deploying at high concurrency.
+
 ## Boundaries
 
 The CLI uses Unix file locks and process groups. The watcher polls the app module. Changes in a replacement module outside the app require explicit regeneration. The scanner rejects generic wire models. The SDK limits request bodies to 1 MiB. Generated files are checked together and replaced atomically per file. After a filesystem failure, fix the error and regenerate before deploying.
 
-The fixture uses test cookies and in-memory state. Production applications must provide authentication, authorization, cross-site request protection and persistence. Managed deployments, other operating systems, unused-operation elimination and automatic cache persistence have not been verified. The browser test covers TanStack hydration. SWR has runtime and type tests.
+The fixture uses test cookies and in-memory state. Production applications must provide authentication, authorization, cross-site request protection and persistence. Managed deployments, operating systems beyond macOS and Linux, unused-operation elimination and automatic cache persistence have not been verified. The browser test covers TanStack hydration. SWR has runtime and type tests.
 
 ## Editor integration
 
