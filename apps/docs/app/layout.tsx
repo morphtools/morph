@@ -16,6 +16,7 @@ export const metadata: Metadata = {
 	description: site.description,
 	metadataBase: new URL(site.url),
 	openGraph: { siteName: site.name, type: "website" },
+	twitter: { card: "summary_large_image" },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
