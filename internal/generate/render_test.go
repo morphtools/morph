@@ -209,3 +209,17 @@ func TestNamedCollectionsAndNullableReferences(t *testing.T) {
 		"operation<UpdateInput, Post,",
 	)
 }
+
+func TestDynamicResourceNames(t *testing.T) {
+	var ops []contract.Operation
+	for _, resource := range []string{"posts", "books"} {
+		ops = append(ops, contract.Operation{Output: contract.Type{Kind: "struct", Name: "RenameInput", Identity: "example.com/" + resource + "/_morph_5b69645d.RenameInput"}})
+	}
+	all, ds := collectModels(ops)
+	if len(ds) > 0 {
+		t.Fatal(ds)
+	}
+	if all.ref(ops[0].Output) != "PostsRenameInput" || all.ref(ops[1].Output) != "BooksRenameInput" {
+		t.Fatal(all)
+	}
+}

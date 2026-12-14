@@ -60,8 +60,12 @@ func collectModels(ops []contract.Operation) (models, []contract.Diagnostic) {
 	for _, id := range slices.Sorted(maps.Keys(all)) {
 		m := all[id]
 		if counts[m.name] > 1 || reserved(m.name) || !token.IsExported(m.name) {
-			pkg := path.Base(strings.TrimSuffix(id, "."+m.name))
-			m.name = modulePrefix(pkg) + m.name
+			pkg := strings.TrimSuffix(id, "."+m.name)
+			// Virtual dynamic segments repeat across resources. Use their static parent.
+			for strings.HasPrefix(path.Base(pkg), "_morph_") {
+				pkg = path.Dir(pkg)
+			}
+			m.name = modulePrefix(path.Base(pkg)) + m.name
 			all[id] = m
 		}
 		if prev, exists := used[m.name]; exists || reserved(m.name) {
