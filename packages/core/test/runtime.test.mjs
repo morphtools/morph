@@ -93,6 +93,12 @@ test("nested codecs preserve precision, nil slices, optional values and response
 		const post = { ...wire, count: 18446744073709551615n, at: new Date("2026-12-14T09:30:00.123Z") };
 		const data = { id: "1", post: { ...post, summary: undefined }, q: "" };
 		assert.deepEqual(op.inputSchema.safeParse(data), { success: true, data });
+		assert.equal(op.inputSchema["~standard"].validate(data).value, data);
+		assert.equal(op.outputSchema["~standard"].validate(post).value, post);
+		assert.deepEqual(
+			op.outputSchema["~standard"].validate(wire).issues.map((issue) => issue.path),
+			[["count"], ["at"]]
+		);
 		assert.deepEqual(await op(data), post);
 		const [url, init] = fetch.mock.calls.at(-1).arguments;
 		assert.equal(url, "/app/api/posts/1?q=");
@@ -153,7 +159,12 @@ test("scalar and collection boundaries in both directions", async (t) => {
 
 test("issues identify nested fields and indices", () => {
 	const op = operation({ ...write, input: struct(field("authors", { kind: "slice", elem: struct(field("name")) })) });
-	const result = op.inputSchema.safeParse({ authors: [{ name: "A" }, { Name: "B" }] });
+	const data = { authors: [{ name: "A" }, { Name: "B" }] };
+	const result = op.inputSchema.safeParse(data);
+	const standard = op.inputSchema["~standard"];
+	assert.equal(standard.version, 1);
+	assert.equal(standard.vendor, "morph");
+	assert.deepEqual(standard.validate(data), { issues: result.issues });
 	assert.equal(result.success, false);
 	assert.deepEqual(
 		result.issues.map((issue) => issue.path),
@@ -192,6 +203,8 @@ test("validation guards check local identity, status, code, message and field", 
 test("no input, proxy errors, malformed successes, transport failures and cancellation", async (t) => {
 	const op = operation(hello);
 	assert.equal(op.inputSchema, undefined);
+	assert.deepEqual(op.outputSchema["~standard"].validate("ok"), { value: "ok" });
+	assert.deepEqual(op.outputSchema.safeParse("ok"), { success: true, data: "ok" });
 	assert.deepEqual(op.readKey(), ["morph", "read", "hello", "/api/hello"]);
 	const fetch = t.mock.method(globalThis, "fetch", async () => new Response("proxy", { status: 502 }));
 	await assert.rejects(op(), { kind: "http", status: 502 });
