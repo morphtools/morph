@@ -50,3 +50,5 @@ Read [the operation specification](docs/spec.md) and [the type rules](docs/type-
 If Next uses a base path, set the same value in the app's package.json under `morph.basePath` and regenerate. Use a prefix such as `/docs`, without a trailing slash. Supply only the origin to the server factory.
 
 The SDK limits request bodies to 1 MiB. The [Next acceptance fixture](apps/web/tests/README.md) is disabled by default. Its test sessions are for local use only.
+
+See [verification results and limitations](docs/verification.md) for the tested environment and acceptance checks.
