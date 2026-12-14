@@ -14,7 +14,7 @@ for (let index = 0; index < 31; index++) {
 	if (index) samples.push({ total, go, overhead: total - go });
 }
 function median(key) {
-	const values = samples.map((sample) => sample[key]).sort((a, b) => a - b);
+	const values = samples.map((sample) => sample[key]).toSorted((a, b) => a - b);
 	return ((values[14] + values[15]) / 2).toFixed(3);
 }
 console.log("Median of 30 warm reads (ms)", {

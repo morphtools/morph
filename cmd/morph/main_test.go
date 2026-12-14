@@ -1,0 +1,215 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func app(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	sdk, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mod := "module example.com/fixture\n\ngo 1.27\n\nrequire github.com/morphtools/morph v0.0.0\nreplace github.com/morphtools/morph => " + sdk + "\n"
+	write(t, root, "go.mod", mod)
+	write(t, root, "package.json", "{}")
+	write(t, root, "src/app/api/hello/route.go", "package route\n")
+	return root
+}
+func write(t *testing.T, root, path, contents string) {
+	t.Helper()
+	path = filepath.Join(root, path)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(contents), 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+func read(t *testing.T, root, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(root, path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+func invoke(t *testing.T, root string, args ...string) report {
+	t.Helper()
+	var r report
+	if err := run(root, args, nil, &r); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Diagnostics) > 0 {
+		t.Fatal(r.Diagnostics)
+	}
+	return r
+}
+
+func TestScaffoldAndCheck(t *testing.T) {
+	root := app(t)
+	const path = "/posts/[id]"
+	const dir = "src/app/api/posts/[id]/"
+	get := []string{"add", "GET", path}
+	patch := []string{"add", "PATCH", path, "--name", "rename", "--body", "title:string"}
+	invoke(t, root, append(get, "--dry-run")...)
+	if _, err := os.Stat(filepath.Join(root, dir)); !os.IsNotExist(err) {
+		t.Fatal("dry run wrote files")
+	}
+	invoke(t, root, get...)
+	invoke(t, root, patch...)
+	route := read(t, root, dir+"route.go")
+	if !strings.Contains(route, "func GET(") || !strings.Contains(route, "func PATCH(") {
+		t.Fatal(route)
+	}
+	for _, name := range []string{"swr.ts", "tanstack.ts", "tanstack/server.ts"} {
+		if _, err := os.Stat(filepath.Join(root, "src/morph", name)); !os.IsNotExist(err) {
+			t.Fatalf("unexpected adapter %s", name)
+		}
+	}
+	src := read(t, root, dir+"rename.go") + "\n// Application edit.\n"
+	write(t, root, dir+"rename.go", src)
+	if !invoke(t, root, patch...).Add.Existing || read(t, root, dir+"rename.go") != src {
+		t.Fatal("lost edit")
+	}
+	invoke(t, root, "check")
+	if err := os.Remove(filepath.Join(root, dir+"rename.go")); err != nil {
+		t.Fatal(err)
+	}
+	var stale report
+	if err := run(root, []string{"check"}, nil, &stale); err != nil || len(stale.Diagnostics) == 0 {
+		t.Fatal(err, stale)
+	}
+	if read(t, root, dir+"route.go") != route {
+		t.Fatal("check wrote files")
+	}
+	if err := os.Remove(filepath.Join(root, dir+"byId.go")); err != nil {
+		t.Fatal(err)
+	}
+	invoke(t, root, "generate")
+	if _, err := os.Stat(filepath.Join(root, dir+"route.go")); !os.IsNotExist(err) {
+		t.Fatal("stale route")
+	}
+	if read(t, root, "src/app/api/hello/route.go") != "package route\n" {
+		t.Fatal("unmanaged file changed")
+	}
+}
+
+func TestWatchImportedEnum(t *testing.T) {
+	root := app(t)
+	const model = "models/state.go"
+	const source = "package models\n// morph:enum\ntype State string\nconst Draft State = \"draft\"\n"
+	write(t, root, model, source)
+	write(t, root, "src/app/api/state/list.go", "package route\nimport (\"net/http\"; \"example.com/fixture/models\")\n// morph:GET\nfunc list(*http.Request)(models.State,error){return models.Draft,nil}\n")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- watch(ctx, root, []string{"watch"}) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	waitFor := func(value string) {
+		t.Helper()
+		until := time.Now().Add(20 * time.Second)
+		for time.Now().Before(until) {
+			matches, _ := filepath.Glob(filepath.Join(root, "src/morph/*.ts"))
+			for _, file := range matches {
+				b, _ := os.ReadFile(file)
+				if strings.Contains(string(b), value) {
+					return
+				}
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		t.Fatalf("watch did not emit %s", value)
+	}
+	waitFor("draft")
+	write(t, root, model, source+"invalid go\n")
+	time.Sleep(time.Second)
+	waitFor("draft")
+	write(t, root, model, source+"const Published State = \"published\"\n")
+	waitFor("published")
+}
+
+func TestDevSupervision(t *testing.T) {
+	root := app(t)
+	bin := t.TempDir()
+	write(t, bin, "next", "#!/bin/sh\nprintf '%s' \"$*\" > args\necho $$ > pid\nexec sleep 30\n")
+	if err := os.Chmod(filepath.Join(bin, "next"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- watch(ctx, root, []string{"dev", "--", "--port", "3333"}) }()
+	var pid int
+	for ctx.Err() == nil {
+		select {
+		case err := <-done:
+			t.Fatalf("dev exited too early: %v", err)
+		default:
+		}
+		raw, _ := os.ReadFile(filepath.Join(root, "pid"))
+		if _, err := fmt.Sscan(string(raw), &pid); err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if pid <= 0 || syscall.Kill(pid, 0) != syscall.ESRCH {
+		t.Fatalf("expected terminated child, pid %d", pid)
+	}
+	if got := read(t, root, "args"); got != "dev --port 3333" {
+		t.Fatal(got)
+	}
+}
+
+func TestConcurrentAdd(t *testing.T) {
+	root := app(t)
+	results := make(chan report, 2)
+	for _, method := range []string{"GET", "DELETE"} {
+		go func() {
+			var r report
+			if err := run(root, []string{"add", method, "/books/[id]"}, nil, &r); err != nil {
+				r.fail("test", err)
+			}
+			results <- r
+		}()
+	}
+	for range 2 {
+		if r := <-results; len(r.Diagnostics) != 0 {
+			t.Error(r.Diagnostics)
+		}
+	}
+	invoke(t, root, "check")
+	if got := invoke(t, root, "routes").Operations; len(got) != 2 {
+		t.Fatal(got)
+	}
+}
+
+func TestBasePath(t *testing.T) {
+	root := app(t)
+	write(t, root, "package.json", `{"morph":{"basePath":"/docs"}}`)
+	invoke(t, root, "add", "GET", "/books")
+	if !strings.Contains(read(t, root, "src/morph/operations.ts"), `"path":"/docs/api/books"`) {
+		t.Fatal("missing base path")
+	}
+	write(t, root, "package.json", `{"morph":{"basePath":"//external"}}`)
+	if _, err := loadConfig(root); err == nil {
+		t.Fatal("invalid base path accepted")
+	}
+}

@@ -17,12 +17,12 @@ export function checkBindings(error: unknown, input: Read, post: Post) {
 		const name: "id" | "title" = error.field;
 		// @ts-expect-error Only public input fields can fail validation.
 		const unknown: "viewer" = error.field;
-		void [name, unknown];
+		return { name, unknown };
 	}
 	// @ts-expect-error An ID is required.
-	api.posts.byId({});
+	void api.posts.byId({});
 	// @ts-expect-error A number is not a title.
-	server.posts.rename({ id: input.id, title: 3 });
+	void server.posts.rename({ id: input.id, title: 3 });
 	// @ts-expect-error Writes have no query options.
 	query.posts.rename.queryOptions(input);
 	// @ts-expect-error Reads have no mutation tuple.
