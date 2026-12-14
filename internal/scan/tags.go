@@ -1,0 +1,81 @@
+package scan
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+// Read each key explicitly because reflect.StructTag.Lookup hides duplicate tags.
+func tags(raw string, input bool) (string, fieldOptions, error) {
+	var opt fieldOptions
+	var name string
+	for raw != "" {
+		raw = strings.TrimLeft(raw, " ")
+		if raw == "" {
+			break
+		}
+		key, rest, ok := strings.Cut(raw, ":")
+		if !ok || key == "" || strings.ContainsAny(key, " \t\n\"") || !strings.HasPrefix(rest, "\"") {
+			return "", opt, fmt.Errorf("malformed struct tag")
+		}
+		quoted, err := strconv.QuotedPrefix(rest)
+		if err != nil {
+			return "", opt, err
+		}
+		raw = rest[len(quoted):]
+		if raw != "" && raw[0] != ' ' {
+			return "", opt, fmt.Errorf("missing space between tags")
+		}
+		value, err := strconv.Unquote(quoted)
+		if err != nil {
+			return "", opt, err
+		}
+		switch key {
+		case "morph":
+			if opt.codec != "" || value == "" {
+				return "", opt, fmt.Errorf("repeated or empty morph tag")
+			}
+			opt.codec = value
+		case "path", "query", "json":
+			if opt.source != "" || (!input && key != "json") {
+				return "", opt, fmt.Errorf("conflicting or misplaced source tag %q", key)
+			}
+			opt.source = key
+			parts := strings.Split(value, ",")
+			name = parts[0]
+			if key == "json" && value == "-" {
+				name = ""
+				continue
+			}
+			if name == "" || unsafeName(name) {
+				return "", opt, fmt.Errorf("empty or unsafe field name %q", name)
+			}
+			if key == "json" {
+				for _, r := range name {
+					if !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("!#$%&()*+-./:;<=>?@[]^_{|}~ ", r) {
+						return "", opt, fmt.Errorf("invalid JSON name %q", name)
+					}
+				}
+			}
+			for _, option := range parts[1:] {
+				switch {
+				case key == "json" && option == "omitempty" && !opt.optional:
+					opt.optional = true
+				case key == "json" && option == "string" && !opt.quoted:
+					opt.quoted = true
+				default:
+					return "", opt, fmt.Errorf("invalid or duplicate %s option %q", key, option)
+				}
+			}
+		}
+	}
+	if opt.source == "" {
+		return "", opt, fmt.Errorf("missing source tag")
+	}
+	if name == "" && opt.codec != "" {
+		return "", opt, fmt.Errorf("conversion on ignored field")
+	}
+	return name, opt, nil
+}
