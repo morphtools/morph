@@ -1,0 +1,71 @@
+package scaffold
+
+import (
+	"fmt"
+	"go/format"
+	"strings"
+)
+
+func (p plan) render(pkg string) ([]byte, error) {
+	var b strings.Builder
+	fmt.Fprintf(&b, "package %s\n\nimport (\n", pkg)
+	first := "r *http.Request"
+	if p.context {
+		first = "ctx *morph.Context"
+	} else {
+		fmt.Fprintln(&b, `"net/http"`)
+	}
+	for _, f := range p.fields {
+		if f.Type.Kind == "time" {
+			fmt.Fprintln(&b, `"time"`)
+			break
+		}
+	}
+	fmt.Fprintln(&b, "\n\"github.com/morphtools/morph\"\n)")
+	base := upper(p.symbol)
+	if len(p.fields) > 0 {
+		fmt.Fprintf(&b, "\ntype %sInput struct {\n", base)
+		for _, f := range p.fields {
+			kind, tag := f.Type.Kind, f.Name
+			if kind == "time" {
+				kind = "time.Time"
+			}
+			if f.Source == "json" && (kind == "int64" || kind == "uint64") {
+				tag += ",string"
+			}
+			if f.Optional {
+				kind = "*" + kind
+			}
+			fmt.Fprintf(&b, "%s %s `%s:%q`\n", fieldName(f.Name), kind, f.Source, tag)
+		}
+		fmt.Fprintln(&b, "}")
+		first += ", in " + base + "Input"
+	}
+	fmt.Fprintf(&b, "\ntype %sResult struct{}\n", base)
+	fmt.Fprintf(&b, "\n// morph:%s\nfunc %s(%s) (%sResult, error) {\n", p.Method, p.symbol, first, base)
+	fmt.Fprintf(&b, "return %sResult{}, morph.Fail(501, \"NOT_IMPLEMENTED\", \"Not implemented\")\n}\n", base)
+	return format.Source([]byte(b.String()))
+}
+
+func (p plan) example() string {
+	var fields []string
+	for _, f := range p.fields {
+		value := "1"
+		switch f.Type.Kind {
+		case "time":
+			value = `"2026-01-01T00:00:00Z"`
+		case "int64", "uint64":
+			value = `"1"`
+		case "bool":
+			value = "true"
+		case "string":
+			value = `"example"`
+		}
+		fields = append(fields, f.Name+": "+value)
+	}
+	arg := ""
+	if len(fields) > 0 {
+		arg = "{ " + strings.Join(fields, ", ") + " }"
+	}
+	return "await api." + p.Name + "(" + arg + ")"
+}

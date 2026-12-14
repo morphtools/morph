@@ -1,0 +1,197 @@
+package scaffold
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/morphtools/morph/internal/contract"
+)
+
+func add(t *testing.T, root, command string, ops ...contract.Operation) Result {
+	t.Helper()
+	r, ds := Add(root, strings.Fields(command), ops)
+	if len(ds) > 0 {
+		t.Fatalf("%s: %+v", command, ds)
+	}
+	return r
+}
+
+func reject(t *testing.T, root, command string, ops ...contract.Operation) {
+	t.Helper()
+	_, ds := Add(root, strings.Fields(command), ops)
+	if len(ds) == 0 || ds[0].Source == "" || ds[0].Code == "" || ds[0].Message == "" || ds[0].Fix == "" {
+		t.Fatalf("%s: expected actionable diagnostic, got %+v", command, ds)
+	}
+}
+
+func write(t *testing.T, root, name, data string) {
+	t.Helper()
+	file := filepath.Join(root, name)
+	if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(data), 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func read(t *testing.T, root, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(root, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func empty(t *testing.T, root string) {
+	t.Helper()
+	if files, err := os.ReadDir(root); err != nil || len(files) > 0 {
+		t.Fatalf("expected empty directory, got %v, %v", files, err)
+	}
+}
+
+func TestPlan(t *testing.T) {
+	root := t.TempDir()
+	for command, name := range map[string]string{
+		"GET /": "index", "get /posts": "posts.list", "Get /posts/[slug]": "posts.bySlug",
+		"POST /(private)/user-posts/[id]/likes": "userPosts.likes.create",
+		"put /posts":                            "posts.replace", "patch /posts": "posts.update", "delete /posts": "posts.remove",
+	} {
+		got := add(t, root, "--json "+command+" --dry-run")
+		if !got.DryRun || got.Existing || got.Name != name || !strings.HasPrefix(got.Example, "await api."+name+"(") {
+			t.Fatalf("%s: %+v", command, got)
+		}
+	}
+	empty(t, root)
+}
+
+func TestPostsAndRepeat(t *testing.T) {
+	root := t.TempDir()
+	get := add(t, root, "GET /posts/[id]")
+	if get.Source != "src/app/api/posts/[id]/byId.go" || get.Path != "/api/posts/[id]" || get.Name != "posts.byId" {
+		t.Fatal(get)
+	}
+	code := read(t, root, get.Source)
+	for _, part := range []string{"package route", "ID string `path:\"id\"`", "// morph:GET", "func byId(r *http.Request, in ByIdInput) (ByIdResult, error)", `return ByIdResult{}, morph.Fail(501, "NOT_IMPLEMENTED"`} {
+		if !strings.Contains(code, part) {
+			t.Fatalf("missing %q in %s", part, code)
+		}
+	}
+	id := contract.Field{Name: "id", Source: "path", Type: contract.Type{Kind: "string"}}
+	op := contract.Operation{Location: contract.Location{Source: get.Source}, Name: get.Name, Method: "GET", Path: get.Path, Input: &contract.Type{Kind: "struct", Fields: []contract.Field{id}}}
+	command := "PATCH /posts/[id] --name rename --body title:string"
+	patch := add(t, root, command, op)
+	if patch.Source != "src/app/api/posts/[id]/rename.go" || patch.Name != "posts.rename" || !strings.Contains(read(t, root, patch.Source), "Title string `json:\"title\"`") {
+		t.Fatal(patch)
+	}
+	dir := filepath.Dir(filepath.Join(root, patch.Source))
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 2 {
+		t.Fatalf("expected two editable files, got %v %v", files, err)
+	}
+	op.Source = "src/app/api/posts/[id]/edited.go"
+	if err := os.Rename(filepath.Join(root, patch.Source), filepath.Join(root, op.Source)); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, op.Source, "package route\n// custom implementation\n")
+	op.Name, op.Method = patch.Name, patch.Method
+	op.Input.Fields = []contract.Field{{Name: "title", Source: "json", Type: contract.Type{Kind: "string"}}, id}
+	got := add(t, root, command, op)
+	if !got.Existing || got.Source != op.Source {
+		t.Fatal(got)
+	}
+	for _, conflict := range []string{command + " --context", command + " --query filter:string", strings.Replace(command, "string", "bool", 1), "PATCH /posts/[id] --name other", "GET /posts/[other]", "GET /posts --name rename", "GET /posts/rename", "GET / --name posts"} {
+		reject(t, root, conflict, op)
+	}
+	if read(t, root, op.Source) != "package route\n// custom implementation\n" {
+		t.Fatal("lost edits")
+	}
+	if _, err := os.Stat(filepath.Join(root, patch.Source)); !os.IsNotExist(err) {
+		t.Fatal("recreated old source")
+	}
+}
+
+func TestScalarInputs(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "app/api/teams/[team]/posts/[id]/helper.go", "package posts\n")
+	got := add(t, root, "POST /teams/[team]/posts/[id] --context --query limit?:int32 --query active:bool --body=amount:uint64 --body stamp:time.Time")
+	code := read(t, root, got.Source)
+	for _, part := range []string{"package posts", "ctx *morph.Context", "`path:\"team\"`", "`path:\"id\"`", "*int32", "`query:\"limit\"`", "`query:\"active\"`", "`json:\"amount,string\"`", "time.Time"} {
+		if !strings.Contains(code, part) {
+			t.Fatalf("missing %q in %s", part, code)
+		}
+	}
+	r := add(t, root, "GET / --name hello --context")
+	if r.Example != "await api.hello()" || !strings.Contains(read(t, root, r.Source), "func hello(ctx *morph.Context)") {
+		t.Fatal(r)
+	}
+}
+
+func TestInvalidPlans(t *testing.T) {
+	root := t.TempDir()
+	for _, command := range []string{
+		"", "GET", "HEAD /", "GET / --unknown", "GET / --name", "GET / --name=", "GET / --name bad-name", "GET / --name func", "GET / --name route", "GET / --name morphGET",
+		"GET / --body id:string", "GET ../posts", "GET /../escape", "GET /a//b", "GET /a/", "GET /[...all]", "GET /[id]/[id]", "GET /[]", "GET /a%2fb", "GET /constructor", "GET /a\\b",
+		"PUT /[id] --body id:int32", "POST / --query a:string --body A:string", "POST / --body id?:string", "POST / --body x:int", "GET / --query since:time.Time", "GET / --query bad", "GET / --query x:float32",
+	} {
+		reject(t, root, command)
+	}
+	empty(t, root)
+}
+
+func TestExistingFiles(t *testing.T) {
+	for name, data := range map[string]string{"route.go": "package route", "route.ts": "export {}", "list.go": "package route", "helpers.go": "package route\ntype ListResult struct{}", "other.go": "package route\nfunc list(){}"} {
+		root := t.TempDir()
+		file := "src/app/api/posts/" + name
+		write(t, root, file, data)
+		reject(t, root, "GET /posts --dry-run")
+		reject(t, root, "GET /posts")
+		if read(t, root, file) != data {
+			t.Fatal("modified " + name)
+		}
+	}
+}
+
+func TestSymlinkEscape(t *testing.T) {
+	for _, name := range []string{"src", "src/app/api/posts", "src/app/api/posts/list.go"} {
+		root, outside := t.TempDir(), t.TempDir()
+		link := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(link), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, link); err != nil {
+			t.Fatal(err)
+		}
+		reject(t, root, "GET /posts --dry-run")
+		reject(t, root, "GET /posts")
+		empty(t, outside)
+	}
+}
+
+func TestGeneratedRouteAndExclusiveCreation(t *testing.T) {
+	root := t.TempDir()
+	const route = "app/api/posts/route.go"
+	const entry = "// Code generated by Morph. DO NOT EDIT.\npackage route\n"
+	write(t, root, route, entry)
+	r := add(t, root, "GET /posts --dry-run")
+	if r.Source != "app/api/posts/list.go" {
+		t.Fatal(r)
+	}
+
+	// A file can appear between validation and creation.
+	write(t, root, r.Source, "package route\n")
+	app, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	p := plan{Result: r, dir: "app/api/posts"}
+	if err := p.create(app, []byte("replacement")); !os.IsExist(err) {
+		t.Fatalf("expected exclusive creation error, got %v", err)
+	}
+	if read(t, root, r.Source) != "package route\n" || read(t, root, route) != entry {
+		t.Fatal("modified existing source")
+	}
+}
