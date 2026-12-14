@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 288" role="img" aria-labelledby="title desc">
+<title id="title">PostgreSQL throughput at 100 concurrent clients</title>
+<desc id="desc">Median requests per second. Morph Go 15,936, Plain Go 15,398, TypeScript 6,974. Each dot is one round.</desc>
+<rect width="900" height="288" rx="16" fill="#101620"/>
+<g fill="#f3f6fc" font-family="system-ui,sans-serif">
+<text x="28" y="40" font-weight="650" font-size="24">PostgreSQL · 64 rows per request</text>
+<text x="28" y="70" font-size="17" fill="#b9c4d5">100 clients · 2 application CPUs · 10 rounds of 30 seconds · Linux</text>
+<text x="870" y="40" text-anchor="end" font-size="17">Median req/s</text>
+<text x="28" y="120" font-size="18">Morph Go</text>
+ <rect x="162" y="106" width="550.50" height="16" rx="3" fill="#69e7c2" opacity=".68"/>
+ <text x="870" y="121" font-size="21" font-family="monospace" text-anchor="end" fill="#69e7c2">15,936</text>
+<circle cx="698.16" cy="106" r="4" fill="#69e7c2" stroke="#101620"/>
+<circle cx="696.57" cy="110" r="4" fill="#69e7c2" stroke="#101620"/>
+<circle cx="689.61" cy="114" r="4" fill="#69e7c2" stroke="#101620"/>
+<circle cx="715.73" cy="118" r="4" fill="#69e7c2" stroke="#101620"/>
+<circle cx="716.44" cy="122" r="4" fill="#69e7c2" stroke="#101620"/>
+<circle cx="731.88" cy="106" r="4" fill="#69e7c2" stroke="#101620"/>
+<circle cx="709.26" cy="110" r="4" fill="#69e7c2" stroke="#101620"/>
+<circle cx="721.67" cy="114" r="4" fill="#69e7c2" stroke="#101620"/>
+<circle cx="732.00" cy="118" r="4" fill="#69e7c2" stroke="#101620"/>
+<circle cx="701.43" cy="122" r="4" fill="#69e7c2" stroke="#101620"/>
+<text x="28" y="172" font-size="18">Plain Go</text>
+ <rect x="162" y="158" width="531.91" height="16" rx="3" fill="#ded3ff" opacity=".68"/>
+ <text x="870" y="173" font-size="21" font-family="monospace" text-anchor="end" fill="#ded3ff">15,398</text>
+<circle cx="680.00" cy="158" r="4" fill="#ded3ff" stroke="#101620"/>
+<circle cx="685.68" cy="162" r="4" fill="#ded3ff" stroke="#101620"/>
+<circle cx="693.23" cy="166" r="4" fill="#ded3ff" stroke="#101620"/>
+<circle cx="688.00" cy="170" r="4" fill="#ded3ff" stroke="#101620"/>
+<circle cx="692.29" cy="174" r="4" fill="#ded3ff" stroke="#101620"/>
+<circle cx="711.78" cy="158" r="4" fill="#ded3ff" stroke="#101620"/>
+<circle cx="724.18" cy="162" r="4" fill="#ded3ff" stroke="#101620"/>
+<circle cx="713.16" cy="166" r="4" fill="#ded3ff" stroke="#101620"/>
+<circle cx="694.59" cy="170" r="4" fill="#ded3ff" stroke="#101620"/>
+<circle cx="701.79" cy="174" r="4" fill="#ded3ff" stroke="#101620"/>
+<text x="28" y="224" font-size="18">TypeScript</text>
+ <rect x="162" y="210" width="240.92" height="16" rx="3" fill="#a4baff" opacity=".68"/>
+ <text x="870" y="225" font-size="21" font-family="monospace" text-anchor="end" fill="#a4baff">6,974</text>
+<circle cx="399.11" cy="210" r="4" fill="#a4baff" stroke="#101620"/>
+<circle cx="400.56" cy="214" r="4" fill="#a4baff" stroke="#101620"/>
+<circle cx="401.42" cy="218" r="4" fill="#a4baff" stroke="#101620"/>
+<circle cx="385.56" cy="222" r="4" fill="#a4baff" stroke="#101620"/>
+<circle cx="407.48" cy="226" r="4" fill="#a4baff" stroke="#101620"/>
+<circle cx="392.66" cy="210" r="4" fill="#a4baff" stroke="#101620"/>
+<circle cx="404.43" cy="214" r="4" fill="#a4baff" stroke="#101620"/>
+<circle cx="410.22" cy="218" r="4" fill="#a4baff" stroke="#101620"/>
+<circle cx="406.15" cy="222" r="4" fill="#a4baff" stroke="#101620"/>
+<circle cx="405.44" cy="226" r="4" fill="#a4baff" stroke="#101620"/>
+<text x="28" y="267" font-size="16" fill="#b9c4d5">Bars show medians. Each dot represents one measurement.</text></g></svg>

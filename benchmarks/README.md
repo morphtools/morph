@@ -1,6 +1,6 @@
 # Morph and TypeScript in one Next.js build
 
-For real database queries, CPU, resident memory and tail latency under load, see the [PostgreSQL benchmark](load/README.md) and [full results](load/results.md). Run `pnpm bench:load` separately with Docker running.
+For real database queries, CPU, resident memory and tail latency under load, see the [PostgreSQL benchmark](load/README.md), [controlled comparison](load/v2.md) and [earlier load sweep](load/results.md). Run `pnpm bench:load` separately with Docker running.
 
 ## Local JSON, CPU and timer tests
 
