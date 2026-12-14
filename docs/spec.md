@@ -1,0 +1,456 @@
+# Morph | Go routes for Next.js
+
+Draft RFC 001 · Proposed API · No implementation yet
+
+## Goal
+
+Write an operation once in Go. Call it as a typed async function in TypeScript. Let React developers use their existing data library, cache and provider. An editor or agent should be able to trace every call to its Go implementation without starting Next.js.
+
+The first proof is a read and an update of the same post. Success means changing a Go field breaks the right TypeScript call sites, and a server read can seed a browser query without a second request on mount.
+
+## Start at the call site
+
+These examples describe generated modules under the app's existing `@/morph` alias. Each example is independent. Names and package paths are proposals.
+
+```ts
+import { api } from "@/morph";
+
+const post = await api.posts.byId({ id: "p1" });
+const saved = await api.posts.rename({ id: post.id, title: "First draft" });
+```
+
+Calling an operation sends a request. Building options or a key is pure. An operation with no input is called as `api.hello()`. No URL, generic arguments, schema import or hand-written fetcher at the call site.
+
+### TanStack Query
+
+```tsx
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "@/morph/tanstack";
+
+export function PostTitle({ id }: { id: string }) {
+  const cache = useQueryClient();
+  const post = useQuery(api.posts.byId.queryOptions({ id }, { staleTime: 30_000 }));
+  const rename = useMutation(api.posts.rename.mutationOptions({
+    onSuccess(saved) {
+      cache.setQueryData(api.posts.byId.queryKey({ id: saved.id }), saved);
+    },
+  }));
+
+  if (post.error) return <p>{post.error.message}</p>;
+  if (!post.data) return null;
+  return (
+    <button disabled={rename.isPending}
+      onClick={() => rename.mutate({ id, title: "First draft" })}>
+      {post.data.title}
+    </button>
+  );
+}
+```
+
+The adapter decorates the callable operations. Reads expose `queryOptions(input, options?)` and `queryKey(input)`. Writes expose `mutationOptions(options?)`. Variables enter at `mutate` or `mutateAsync`. Preserve inference for selected data, callbacks and typed keys. Morph owns the key and fetch function, including cancellation via the query signal. Forward other supported options. No automatic retries of writes by Morph.
+
+### SWR
+
+```tsx
+"use client";
+
+import useSWR from "swr";
+import useSWRMutation from "swr/mutation";
+import { api } from "@/morph/swr";
+
+export function usePost(id: string) {
+  const post = useSWR(...api.posts.byId.swr({ id }));
+  const rename = useSWRMutation(...api.posts.rename.swrMutation());
+  async function save(title: string) {
+    const saved = await rename.trigger({ id, title });
+    await post.mutate(saved, { revalidate: false });
+  }
+  return { post, save, rename };
+}
+```
+
+Return typed tuples of key and fetcher. The mutation fetcher maps SWR's `{ arg }` to the input. Reserve a separate write key. Keep the third hook argument free for SWR options. Cache replacement above works because both operations return the complete same resource. For partial results, revalidate the read. Lists and other affected resources remain explicit.
+
+### Server reads and writes
+
+```ts
+// src/lib/server-api.ts, application-owned
+import "server-only";
+import { createServerApi } from "@/morph/server";
+
+export function serverApi() {
+  const origin = process.env.MORPH_ORIGIN;
+  if (!origin) throw new Error("Missing MORPH_ORIGIN");
+  return createServerApi({ origin });
+}
+```
+
+```tsx
+// A request-time Server Component
+import { connection } from "next/server";
+import { serverApi } from "@/lib/server-api";
+
+export default async function Page() {
+  await connection();
+  const post = await serverApi().posts.byId({ id: "p1" });
+  return <h1>{post.title}</h1>;
+}
+```
+
+```ts
+// A TypeScript Server Action
+"use server";
+
+import { serverApi } from "@/lib/server-api";
+
+export async function renamePost(id: string, title: string) {
+  return serverApi().posts.rename({ id, title });
+}
+```
+
+These minimal examples use public data. Production writes require authorization in Go for every caller, including direct HTTP requests. Treat action arguments as untrusted. Never mutate while rendering. Go does not implement a React Server Action.
+
+- Browser calls use the app origin. Server calls use an explicit trusted HTTP(S) origin, never an incoming Host header. Apply the same configured base path once. Default to `cache: "no-store"` on the server.
+- Bind any credentials to one request with `createServerApi({ origin, headers })`. Forward only explicitly selected credentials to that fixed origin. Reject redirects. No implicit cookie relay in either direction. A server fetch does not update browser cookies.
+- Support an optional second call argument `{ signal }`. A server call still incurs HTTP. No local route calls during static generation. No internal Next.js sockets, executable imports or public origin guesses.
+- For hydration, expose the same factory from `@/morph/tanstack/server`. Create a QueryClient per request, populate it with the server operation's query options, dehydrate successful public data and render a HydrationBoundary. Use the same key and positive stale time on the client. With SWR, pass serializable data as `fallbackData` and set `revalidateOnMount: false` when appropriate. Never pass functions across the React boundary.
+- After an action, update or invalidate the browser cache explicitly using the returned result. Next.js revalidation is a separate choice. Never share a server cache across users.
+
+## Create an endpoint
+
+Run from the Next app root. These are proposed commands. The first two create the read and write used above. The third illustrates an optional query field.
+
+```sh
+morph add GET '/posts/[id]'
+morph add PATCH '/posts/[id]' --name rename --body title:string
+morph add GET /posts --query 'limit?:int32'
+```
+
+The path is relative to the app's API root. Quote dynamic paths to protect brackets from shell expansion. The CLI infers every path field, including parent IDs. A new endpoint needs only a method and a path. No interactive input is required.
+
+- Accept GET, POST, PUT, PATCH and DELETE case-insensitively. Default names are `list` for collection GET, `byId` for GET ending in `[id]` (similarly `bySlug` for `[slug]`), then `create`, `replace`, `update` and `remove` for the four writes. A root GET defaults to `index`. Use `--name` for domain verbs or collisions.
+- Scaffold `*http.Request` by default. Pass `--context` to scaffold `*morph.Context` instead. Changing the first parameter later is sufficient. The flag is never persisted as configuration.
+- Repeat `--query key:type` and `--body key:type` for scalar fields. A query suffix `?` before the colon means optional. Use the supported scalar Go types below. For nested bodies and shared types, edit Go directly. Keep the CLI a starting point, with no second schema language to maintain.
+- Validate the complete plan before writing. Reject unsupported paths, traversal, escapes through symlinks, invalid identifiers, conflicting field names, GET bodies, duplicate method/path pairs and name collisions. Show the existing source and a suggested correction.
+- `--dry-run` lists the resulting URL, callable name and file changes without writing. `--json` returns the plan or result with structured diagnostics and no prompts. An identical repeat reports the existing operation without changing files. A conflicting repeat fails. Never overwrite application code.
+- On success, create one editable Go file, run generation and print the source path and a typed call example. The command works with the dev server stopped. Serialize generation with an active watcher. If generation fails after creation, retain the editable source and report how to recover.
+
+### File ownership
+
+```text
+src/app/api/posts/[id]/
+  byId.go       created once, editable
+  rename.go     created once, editable
+  route.go      generated from both operations
+src/morph/      generated TypeScript bindings
+```
+
+Each scaffold includes the package, imports, a result type, a typed function and an input type when needed. Use operation-specific type names to avoid collisions. The initial result is an empty struct. The stub returns a typed zero value and a 501 `NOT_IMPLEMENTED` error until the developer supplies the implementation. Never report a successful write from a stub.
+
+The CLI is optional. Creating or editing the same annotated Go functions by hand gives identical output. The scanner uses the directive and function signature, so moving a function to another sibling file does not change its binding.
+
+## Go authoring
+
+### Smallest operation
+
+For a read without input, omit the input parameter. This is the complete editable source for a new hello route. The client calls `await api.hello()` at the API root. The CLI uses this signature when there are no path, query or body fields.
+
+```go
+package route
+
+import "net/http"
+
+type Greeting struct {
+	Message string `json:"message"`
+}
+
+// morph:GET
+func hello(r *http.Request) (Greeting, error) {
+	return Greeting{Message: "Hello from Go!"}, nil
+}
+```
+
+This example maps to `GET /api` with `--name hello`. The app's existing handwritten `/api/hello` stays untouched. For a read without input, pass request options as `api.hello(undefined, { signal })` and query options as `api.hello.queryOptions({ staleTime: 30_000 })`.
+
+### Optional Morph context
+
+Choose the first parameter independently for each operation. Both `*http.Request` and `*morph.Context` work with or without a typed input. Switching between them leaves the TypeScript signature, operation identity, cache keys and wire contract unchanged. Resolve the actual Go type, including import aliases. Diagnose any other first parameter at its declaration.
+
+For example, `morph add POST '/posts/[id]/bookmarks' --context` creates an editable operation for `api.posts.bookmarks.create({ id })`. The application supplies `Bookmark` and `createBookmark`, which authenticates the session, checks access and creates the record.
+
+```go
+package route
+
+import (
+	"net/http"
+
+	"github.com/morphtools/morph"
+)
+
+type CreateInput struct {
+	ID string `path:"id"`
+}
+
+// morph:POST
+func create(ctx *morph.Context, in CreateInput) (Bookmark, error) {
+	session, err := ctx.Cookie("session")
+	if err != nil {
+		return Bookmark{}, morph.Fail(401, "UNAUTHENTICATED", "Sign in required")
+	}
+
+	bookmark, err := createBookmark(ctx, session.Value, in.ID)
+	if err != nil {
+		return Bookmark{}, err
+	}
+	ctx.Status(http.StatusCreated)
+	ctx.SetHeader("Cache-Control", "no-store")
+	return bookmark, nil
+}
+```
+
+**Request data.** Create one context per invocation from the request passed by middleware. Implement Go's `context.Context` by delegating to `r.Context()` so cancellation, deadlines and middleware values propagate to application calls. Never reuse the context across requests.
+
+| API | Meaning |
+| --- | --- |
+| `ctx.Request` | Underlying `*http.Request`, including method, destination URL and query. The decoder may already have consumed the body. |
+| `ctx.Header(name)` | Read a request header. Use `ctx.Request.Header.Values(name)` for repeated values. |
+| `ctx.Cookie(name)` | Return `(*http.Cookie, error)` using the request's cookie lookup. |
+| `ctx.Request.PathValue("id")` | Decoded route parameter. Prefer `in.ID` in operations so the parameter remains part of the typed contract. |
+| `ctx.SetHeader(name, value)` | Stage a response header. Morph owns content type, framing and cookie serialization. |
+| `ctx.SetCookie(cookie)` | Stage one `*http.Cookie` per call. Preserve multiple Set-Cookie headers. |
+| `ctx.Status(code)` | Stage a JSON success status. Start with 200 or 201, default 200. |
+
+**Next.js boundary.** Follow the [request semantics of route.go](https://nextjs.org/docs/app/api-reference/file-conventions/route-go#parameters). In development and self-hosted deployments the request reflects the destination after routing, rewrites and proxy processing. Headers and cookies come from the request delivered to Go. The original browser URL, React state, JavaScript cache functions and Server Action context are unavailable through this API. A server-side HTTP call has its own request and still requires explicit credential forwarding. A staged cookie reaches the direct HTTP caller only.
+
+**Response ownership.** Apply staged changes only after the operation returns successfully and its JSON encodes. On failure discard them and use the standard error encoder. An unsupported status or reserved header is a developer error and produces a sanitized 500. Keep raw response writes outside this API to prevent double responses. Middleware that ends a request early remains responsible for its own response.
+
+### A protected write
+
+Editable `rename.go` after implementing the operation. The application supplies `Post`, `requireUser` and `updateTitle`. The SDK import path is illustrative.
+
+```go
+package route
+
+import (
+	"net/http"
+	"strings"
+
+	"github.com/morphtools/morph"
+)
+
+type RenameInput struct {
+	ID    string `path:"id"`
+	Title string `json:"title"`
+}
+
+func (in RenameInput) Validate() error {
+	if strings.TrimSpace(in.Title) == "" {
+		return morph.Invalid("title", "Enter a title")
+	}
+	return nil
+}
+
+// rename changes the title of a post.
+// morph:PATCH
+func rename(r *http.Request, in RenameInput) (Post, error) {
+	user, err := requireUser(r)
+	if err != nil {
+		return Post{}, err
+	}
+	return updateTitle(r.Context(), user.ID, in.ID, in.Title)
+}
+```
+
+Use a standard request so application helpers can access headers, cookies and cancellation. The caller supplies the post ID. The trusted session supplies the actor ID. The application must enforce permission to edit this specific post in `updateTitle`. Authentication alone cannot establish that permission.
+
+### Validation and errors visible to React
+
+Use `api.posts.rename.inputSchema.safeParse(value)` for local checks before submitting a form. See [client validation](type-system.md#client-validation) for its result and limits.
+
+Morph checks the wire structure first. Only after successful decoding does it call the optional `Validate() error` method once on the top-level input. Accept a value receiver. Reject a pointer-only or incorrectly typed `Validate` at generation time to avoid silently skipping it. Keep this method deterministic and free of database or session access. Check resource state and permissions inside the operation.
+
+- A missing title or a numeric title is a 400 `INVALID_INPUT`. A whitespace-only title is a 422 `VALIDATION_FAILED`. Required booleans accept `false`. A missing optional query field stays nil.
+- `morph.Invalid(field, message)` uses the public wire name. The first release returns one field per validation failure. Limit it to top-level input fields. Unknown keys are developer errors. Report them in diagnostics for literal calls when possible and sanitize them at runtime.
+- The response includes only the approved public message and field. Never copy rejected values, raw Go errors or stack traces to the client.
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_FAILED",
+    "field": "title",
+    "message": "Enter a title"
+  }
+}
+```
+
+Every generated operation exposes the same guard in core, TanStack and SWR. It accepts `unknown`, verifies the local operation identity attached by the transport, the status, the error payload and the field name. No server-supplied operation identity is trusted.
+
+```ts
+const rename = useMutation(api.posts.rename.mutationOptions({
+  onError(error) {
+    if (api.posts.rename.isValidationError(error)) {
+      // error.field is "id" | "title"
+      setFieldError(error.field, error.message);
+      return;
+    }
+    showError("Could not save this post");
+  },
+}));
+```
+
+Here `setFieldError` and `showError` belong to the application. The same guard works in a direct call's catch block and on an SWR mutation error. A Server Action that needs to display field errors must catch them on the server and return an explicit serializable result such as `{ ok: false, field, message }`. Do not depend on custom error objects crossing the React boundary.
+
+### Shared middleware
+
+Start with ordinary Go helpers for one operation. For a policy shared by all methods at one URL, reserve a single optional package function named `Middleware` in an editable sibling file. A mismatched signature fails generation. Example for a directory where both reads and writes require a session:
+
+```go
+package route
+
+import "net/http"
+
+func Middleware(next http.Handler) http.Handler {
+	return withRequestID(withSession(next))
+}
+```
+
+The application supplies the two wrappers. The outer wrapper runs first. `withSession` verifies credentials before decoding the body, returns early on failure and passes the request with its verified identity to the next handler. In this variant `requireUser` reads that identity from request context. No implicit parent-directory inheritance or global registration. A public GET and private PATCH in the same directory should keep the check in PATCH or use a wrapper that explicitly distinguishes methods.
+
+Middleware owns any response it writes on early exit. Provide `morph.WriteError(w, err)` to use the same error encoder. For example, a missing session can return `morph.Fail(401, "UNAUTHENTICATED", "Sign in required")`. When delegating, call the next handler once and preserve its response. The application owns its cookie policy and protection against cross-site writes.
+
+### Generated HTTP entrypoint
+
+The sibling `byId.go` declares a `// morph:GET` function named `byId` with an ID input and the same result. With shared middleware present, Morph generates the following `route.go`.
+
+```go
+// Code generated by Morph. DO NOT EDIT.
+package route
+
+import (
+	"net/http"
+
+	"github.com/morphtools/morph"
+)
+
+var morphGET = Middleware(morph.Handler(byId))
+var morphPATCH = Middleware(morph.Handler(rename))
+
+func GET(w http.ResponseWriter, r *http.Request) {
+	morphGET.ServeHTTP(w, r)
+}
+
+func PATCH(w http.ResponseWriter, r *http.Request) {
+	morphPATCH.ServeHTTP(w, r)
+}
+```
+
+Without middleware, emit `morph.Handler(rename)` directly as the handler initializer. Build each chain once. Never capture request-specific state during initialization. Reject collisions with generated names. Proposed SDK signatures:
+
+```go
+func Handler[I, O any](fn func(*http.Request, I) (O, error)) http.Handler
+func Handler0[O any](fn func(*http.Request) (O, error)) http.Handler
+func ContextHandler[I, O any](fn func(*Context, I) (O, error)) http.Handler
+func ContextHandler0[O any](fn func(*Context) (O, error)) http.Handler
+```
+
+The generator chooses the factory by first parameter type and arity. The operation has no dependency on either factory. The request order is middleware, structural decoding, optional validation, operation, then response encoding. A failure skips all later application steps. A check inside the operation therefore runs after validation. Use middleware if unauthenticated callers must never receive validation details.
+
+Emit `// morph:METHOD` on its own line in the doc comment of a top-level function. Read the raw comment lines, trim whitespace after `//` and at the end, and match the full line against `morph:METHOD`. Accept `//morph:PATCH` and `// morph:PATCH` identically. Require exactly one directive per operation. Exclude directives from generated JSDoc. Report invalid signatures and unknown methods at their declaration. Ignore unannotated helpers. Leave existing handwritten routes such as the repository's hello endpoint unmanaged. If an annotated operation would require replacing a handwritten `route.go`, stop with a conflict. Do not mix ownership within one route directory in v0.
+
+### Derivation rules
+
+- Scan `app/api` or `src/app/api`. Remove route groups, the `api` prefix and dynamic segments from the TypeScript namespace. Keep all URL segments except groups. Convert static kebab-case segments to lower camel case. Append the callback name verbatim. Thus `posts/[id]` plus `byId` yields `api.posts.byId`. Moving a dynamic segment need not rename callers.
+- The HTTP method comes from the Go directive. GET means read. POST, PUT, PATCH and DELETE mean write. Explicitly reject other bound methods in v0. One binding per method per URL. Reject duplicate names, namespace conflicts and unsafe property names with both source locations where applicable. No numeric suffixes.
+- One flat input object uses the tag names. Every exported input field has exactly one source, `path`, `query` or `json`. Require one path field per `[param]`. Default to string and allow explicit int64 or uint64. Encode each segment once. Reject empty, dot and dot-dot segments. Query fields use URL encoding. A GET cannot declare a body. Only JSON fields go into the request body. Duplicate wire names across locations are an error.
+- Example: `rename({ id: "p1", title: "First draft" })` sends `PATCH /api/posts/p1` with `{"title":"First draft"}`. A successful response is the plain post object. No RPC envelope or separate router.
+- Follow the [Go to TypeScript contract](type-system.md) for scalars, named types, nested models, enums, dates, collection nullability and optional fields. By default, 64-bit integers and timestamps stay strings. Use [per-field conversions](type-system.md#per-field-conversions) for `morph:"bigint"` and `morph:"date"`. Both keep the same HTTP format. The first prototype can start with the post pair. Every unsupported shape must produce a source diagnostic.
+- Check request structure in Go independently of TypeScript, including unknown fields, missing fields, wrong types, duplicate scalar query values and trailing JSON. Limit request bytes. Check successful JSON against generated decoders before exposing typed data. Reject invalid payloads even on HTTP 200. No silent casts. Accept JSON 200 and 201 responses with the same typed result. Defer empty responses, streams, files and catch-all routes.
+
+### Transport errors and cache semantics
+
+A declared application failure such as `morph.Fail(404, "POST_NOT_FOUND", "Post not found")` produces `{"error":{"code":"POST_NOT_FOUND","message":"Post not found"}}`. Unknown Go errors become a sanitized 500. Invalid requests return 400, oversized bodies 413. The client distinguishes HTTP, transport and decoding failures. Preserve abort semantics. A non-JSON proxy error retains its HTTP status. Expose `isMorphError(error)` for unknown exceptions and SWR errors. Application codes remain strings in v0. No promise of exhaustive checked exceptions.
+
+Derive read keys from the same normalized request used by the transport, for example `["morph", "read", "posts.byId", "/api/posts/p1"]`. Include the base path and sorted encoded query, omit undefined values, exclude the origin, headers and credentials. Use the same key values across server and browser. TanStack and SWR keep separate caches. Use a separate cache per request and reset or partition browser caches on identity, tenant or locale changes. Write keys identify the operation, never its body.
+
+## Generation and development
+
+Next.js 16.5.1 is the reference installation. Its [Go convention](https://nextjs.org/docs/app/api-reference/file-conventions/route-go) requires Turbopack, `experimental.goRoutes` and top-level HTTP functions in `route.go`. The current app already opts in. Next owns compilation, routing and process lifecycle. Application Go code defines the contract. Morph generates the HTTP entrypoints and TypeScript bindings.
+
+1. Locate the Go module and scan active Go source files even in directories without a route.go yet. Exclude Morph-generated entrypoints from type analysis so deleted or renamed callbacks cannot block regeneration. Parse package files with Go syntax and type information, respecting file selection and local imports. Collect dependencies including shared DTOs. Do not execute user packages or depend on a running HTTP endpoint.
+2. Build one internal model of operations, fields, documentation, paths and source locations. Use it for TypeScript, diagnostics and the CLI. Keep this model private until its format stabilizes.
+3. Emit one native `route.go` per managed directory and ordinary static TypeScript modules under `src/morph/` with a generated header, JSDoc copied from Go, and source references. Share codecs and transport. Keep React and both optional adapters out of the core. Keep server configuration out of browser imports. Verify bundle elimination of unused operations before claiming it.
+4. Commit generated files by default for immediate editor support. Generate deterministically with relative paths, stable ordering and no timestamps. Write changed files atomically, prune only owned files. Remove a generated entrypoint when its last operation disappears. Verify the generated marker and content checksum before replacement or removal. Report manual edits as conflicts. A logic-only edit should produce zero TypeScript writes.
+5. On invalid input preserve the last valid output, flag it as stale in the terminal and fail checks. Recover after the next valid edit. Never publish a partial contract as valid.
+
+### Proposed commands
+
+- `morph add METHOD PATH` scaffolds an operation and generates both outputs.
+- `morph generate` performs a one-shot generation without Next.js.
+- `morph watch` runs an initial generation and then watches independently of Next.js.
+- `morph dev` generates first, then supervises a watcher and `next dev`. Forward arguments and signals. Close both on exit. Watch additions, removals, renames, imported Go types and module metadata. Ignore generated output. Coalesce bursts and discard superseded runs.
+- `morph check` compares a fresh in-memory result with disk without writing. Run before type checking and production build. Return nonzero on stale output or invalid contracts.
+- `morph routes --json` returns the current inventory directly from source without starting a server. `morph check --json` provides the same diagnostics as text with stable codes, source ranges and suggested fixes.
+
+Proposed app scripts are `morph dev` and `morph check && next build`. The monorepo's existing root commands remain unchanged. No second terminal or app provider required.
+
+Example agent workflow: locate `posts.rename`, edit the Go source, run generation, inspect the diff and typecheck. The inventory includes enough information for an agent to discover the call without reading framework code.
+
+```json
+{
+  "version": 1,
+  "operations": [{
+    "name": "posts.rename",
+    "method": "PATCH",
+    "path": "/api/posts/[id]",
+    "source": "src/app/api/posts/[id]/rename.go",
+    "symbol": "rename",
+    "input": { "id": "path:string", "title": "json:string" },
+    "output": { "id": "string", "title": "string" }
+  }]
+}
+```
+
+Example diagnostic:
+
+```text
+src/app/api/posts/[id]/rename.go:6:5 MORPH102 Missing path field "id" in RenameInput.
+Add ID string `path:"id"`.
+```
+
+## Alternatives to test
+
+| Approach | Benefit | Cost or blocking question |
+| --- | --- | --- |
+| Generate `route.go` from annotated Go operations, standalone watcher | No handwritten HTTP bridge, works with the CLI or editor | Protect existing files and generate before Next scans |
+| Scaffold native HTTP functions once | Keep entrypoints editable | Users must maintain the bridge after changes |
+| Add separate contracts to arbitrary HTTP handlers | Migrate existing code gradually | The declared shape can drift from actual responses |
+| Import a sentinel module through a Turbopack loader | Explore graph-driven invalidation | Lazy imports, file discovery and standalone TypeScript tooling still need solutions |
+| Emit OpenAPI from the same internal model | Support other languages and external tooling | Preserve Go wire semantics and avoid introducing a second editable schema |
+
+**Recommendation.** Start with the first row and a standalone watcher. The [Turbopack loader API](https://nextjs.org/docs/app/api-reference/config/next-config-js/turbopack) documents no `emitFile` support. A loader experiment can check [directory tracking](https://github.com/vercel/next.js/pull/101972) on the installed version. It must handle a new, unimported route and preserve editor support before it can replace the watcher. [TanStack Router's CLI](https://tanstack.com/router/latest/docs/framework/react/installation/with-router-cli) provides a precedent for independent generation and watching.
+
+## First prototype and acceptance gates
+
+0. **Prove scaffolding.** Run the first two add commands on a clean fixture. Expect two editable files, one HTTP entrypoint and two callable bindings. Verify the initial 501, then implement the functions. Repeat the commands and confirm no application edits are lost. Test dry runs, unmanaged routes, concurrent watcher updates and deleting the last operation.
+1. **Prove extraction first.** Use a route group, `[id]`, a sibling helper and an imported DTO. Next uses virtual directories for paths that are invalid Go imports. Try parsing the active files as one package with a synthetic valid identity and module-aware import resolution. Compare with Next compilation. Do not rely on `go test ./...` finding every route or on Next-injected helpers. Stop and revise extraction before expanding the API if types diverge.
+2. **Prove the wire contract.** Keep the existing unmanaged hello route working. Add the post pair. Verify encoded paths, repeated query rejection, missing versus zero values, nullability, invalid JSON, sanitized failures, cancellation and authorization through real Next requests. Test an old browser binding against an incompatible response.
+   - Exercise middleware with a missing session and malformed JSON together. Expect 401 before decoding. With a valid session, expect 400 for malformed input and 422 for a blank title. Verify the write never runs in these cases. Test a signed-in user without permission, then a permitted user. Run concurrent requests with different identities.
+   - Run gofmt on both directive spellings and verify unchanged discovery and JSDoc. Test a no-input function, both middleware variants, an invalid validator signature, and a user-defined handler name collision. Check that plain Go helpers remain callable without Next.js.
+   - Compile all four signatures. Change only the first parameter and verify identical TypeScript output. Test a rewritten path, a proxy-added header, an incoming session cookie, middleware values and cancellation. Verify 201 JSON, two distinct outbound cookies and no staged response changes after a failed operation or encoding error.
+3. **Prove inference.** Pin versions in the fixture. Compile positive and negative TypeScript cases for direct calls, missing IDs, wrong titles, read/write mixups, TanStack select and cache updates, SWR data and trigger variables. Check for accidental `any`. Narrow a field error to `"id" | "title"` and reject unrelated operations and unknown fields. Verify the zero-input call and options overloads. SWR error typing needs a guard unless the fixture proves stronger inference.
+4. **Prove server behavior.** Test request isolation with two users, no credentials sent by default, dynamic reads, Server Action writes and hydration with exactly one HTTP read. Verify a production build makes no calls to a local Next server. Measure the extra HTTP latency separately from handler time.
+5. **Prove development behavior.** Add, rename and delete a route without restarting. Change a shared Go type and confirm a TypeScript error at the affected call. Fix a broken contract and confirm recovery. Check clean checkout, repeat generation, stale detection, process cleanup and optional dependency isolation.
+6. **Prove deployment.** Start with self-hosted `next build` and `next start`. Match build and runtime OS and architecture. Preload Go dependencies, disable CGO and use a single app module. The app declares Go 1.27. Managed deployment requires a verified adapter with Go runtime support. Record the tested versions before publishing compatibility claims.
+
+## Decisions for the next discussion
+
+- Should a callback rename change the public TypeScript name? Start with yes. Add an explicit stable alias only if refactors prove costly.
+- Is the server HTTP cost acceptable for the first release? Benchmark before designing any alternative transport. A second Go service changes deployment, routing and authorization.
+
+## Design references
+
+The [Next.js native languages announcement](https://nextjs.org/blog/native-languages-in-nextjs) describes the experiment. The [backend guide](https://nextjs.org/docs/app/guides/backend-for-frontend) explains the server HTTP and prerender constraints.
+
+The options design follows [tRPC's TanStack integration](https://trpc.io/docs/client/tanstack-react-query/usage). Check [TanStack inference](https://tanstack.com/query/latest/docs/framework/react/typescript) and [server rendering](https://tanstack.com/query/latest/docs/framework/react/guides/advanced-ssr) against the pinned fixture. The SWR adapter targets [mutation fetchers](https://swr.vercel.app/docs/mutation), [TypeScript inference](https://swr.vercel.app/docs/typescript) and [Next.js integration](https://swr.vercel.app/docs/with-nextjs).
