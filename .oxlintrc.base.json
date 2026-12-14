@@ -1,0 +1,20 @@
+{
+	"$schema": "./node_modules/oxlint/configuration_schema.json",
+	"plugins": ["oxc", "eslint", "unicorn", "typescript"],
+	"categories": {
+		"correctness": "error",
+		"suspicious": "warn"
+	},
+	"rules": {
+		"typescript/consistent-type-imports": "error",
+		"typescript/no-unsafe-type-assertion": "off"
+	},
+	"ignorePatterns": [
+		"**/node_modules/**",
+		"**/.turbo/**",
+		"**/.next/**",
+		"**/dist/**",
+		"**/coverage/**",
+		"**/next-env.d.ts"
+	]
+}

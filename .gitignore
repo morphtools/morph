@@ -1,0 +1,16 @@
+node_modules/
+.turbo/
+.next/
+dist/
+out/
+build/
+coverage/
+next-env.d.ts
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+.vercel
+.DS_Store
+*.log
+.claude/worktrees/

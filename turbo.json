@@ -1,0 +1,28 @@
+{
+	"$schema": "./node_modules/turbo/schema.json",
+	"ui": "stream-with-experimental-timestamps",
+	"agentGuidance": false,
+	"tasks": {
+		"build": {
+			"dependsOn": ["^build"],
+			"outputs": [".next/**", "!.next/cache/**", "!.next/dev/**"],
+			"passThroughEnv": ["TURBOPACK_GO"]
+		},
+		// Has no script anywhere. It makes a change in a workspace package invalidate the tasks of its dependents,
+		// which import its TypeScript source directly, while those tasks still run in parallel.
+		"transit": {
+			"dependsOn": ["^transit"]
+		},
+		"lint": {
+			"dependsOn": ["transit"]
+		},
+		"typecheck": {
+			"dependsOn": ["transit"]
+		},
+		"dev": {
+			"cache": false,
+			"persistent": true,
+			"passThroughEnv": ["PORT", "TURBOPACK_GO"]
+		}
+	}
+}
