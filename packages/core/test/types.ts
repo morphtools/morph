@@ -1,0 +1,69 @@
+import { operation, isMorphError, type InputOf, type OutputOf, type Operation } from "@morphtools/core";
+
+type Input = { id: string; title?: string };
+type Post = { id: bigint; at: Date };
+const update = operation<Input, Post, "PATCH">({
+	name: "posts.update",
+	method: "PATCH",
+	path: "/api/posts/[id]",
+	input: {
+		kind: "struct",
+		fields: [
+			{ name: "id", source: "path", type: { kind: "string" } },
+			{ name: "title", source: "json", optional: true, type: { kind: "string" } },
+		],
+	},
+	output: {
+		kind: "struct",
+		fields: [
+			{ name: "id", source: "json", type: { kind: "int64", codec: "bigint" } },
+			{ name: "at", source: "json", type: { kind: "time", codec: "date" } },
+		],
+	},
+});
+const hello = operation<void, string, "GET">({
+	name: "hello",
+	method: "GET",
+	path: "/api/hello",
+	output: { kind: "string" },
+});
+type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+type Assert<T extends true> = T;
+export type Checks = [
+	Assert<Equal<InputOf<typeof update>, Input>>,
+	Assert<Equal<OutputOf<typeof update>, Post>>,
+	Assert<Equal<InputOf<typeof hello>, void>>,
+	Assert<Equal<ReturnType<typeof hello>, Promise<string>>>,
+	Assert<Equal<typeof update.method, "PATCH">>,
+	Assert<Equal<ReturnType<typeof update.writeKey>, readonly ["morph", "write", string]>>,
+	Assert<Equal<ReturnType<typeof hello.readKey>, readonly ["morph", "read", string, string]>>,
+];
+
+export function check(value: unknown, signal: AbortSignal) {
+	hello();
+	hello.readKey();
+	hello(undefined, { signal });
+	update({ id: "p1" }, { signal });
+	// @ts-expect-error input required
+	update();
+	// @ts-expect-error missing id
+	update({ title: "title" });
+	// @ts-expect-error wrong title
+	update({ id: "p1", title: 1 });
+	// @ts-expect-error no payload
+	hello({});
+	// @ts-expect-error no schema
+	hello.inputSchema.safeParse(value);
+	// @ts-expect-error wrong method
+	const read: Operation<Input, Post, "GET"> = update;
+	void read;
+	const result = update.inputSchema.safeParse(value);
+	if (result.success) update(result.data);
+	else result.issues.map((issue) => issue.path);
+	if (isMorphError(value)) value.kind satisfies string;
+	if (update.isValidationError(value)) {
+		value.field satisfies "id" | "title";
+		// @ts-expect-error not narrowed to a single field
+		value.field satisfies "id";
+	}
+}

@@ -1,0 +1,216 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { operation, isMorphError, MorphError } from "@morphtools/core";
+
+const string = { kind: "string" };
+const field = (name, type = string, source = "json", optional = false) => ({ name, type, source, optional });
+const struct = (...fields) => ({ kind: "struct", fields });
+const base = { name: "posts.byId", path: "/api/posts/[id]", basePath: "/app/", method: "GET", output: string };
+const hello = { name: "hello", path: "/api/hello", method: "GET", output: string };
+const write = {
+	...base,
+	method: "PATCH",
+	name: "posts.update",
+	input: struct(field("id", string, "path"), field("title")),
+};
+const config = { origin: "https://example.org/", headers: { authorization: "token" } };
+
+test("server and browser use identical canonical keys and isolated headers", async (t) => {
+	const fetch = t.mock.method(globalThis, "fetch", async () => Response.json("ok"));
+	const input = struct(
+		field("id", string, "path"),
+		field("z", string, "query"),
+		field("a", { kind: "bool" }, "query"),
+		field("page", { kind: "uint64", codec: "bigint" }, "query"),
+		field("skip", string, "query", true)
+	);
+	const server = operation({ ...base, input }, config);
+	const client = operation({ ...base, input });
+	const params = { id: "p/%2F ?", z: "a b&", a: false, page: 9007199254740993n, skip: undefined };
+	const url = "/app/api/posts/p%2F%252F%20%3F?a=false&page=9007199254740993&z=a+b%26";
+	assert.deepEqual(server.readKey(params), ["morph", "read", base.name, url]);
+	assert.deepEqual(client.readKey(params), server.readKey(params));
+	for (const id of ["", ".", "..", "\ud800"]) {
+		assert.equal(client.inputSchema.safeParse({ ...params, id }).success, false);
+		await assert.rejects(client({ ...params, id }), { kind: "input" });
+	}
+	assert.equal(fetch.mock.callCount(), 0);
+	const signal = new AbortController().signal;
+	assert.equal(await server(params, { signal }), "ok");
+	await client(params);
+	const [target, init] = fetch.mock.calls[0].arguments;
+	assert.equal(target, "https://example.org" + url);
+	assert.equal(init.cache, "no-store");
+	assert.equal(init.redirect, "error");
+	assert.equal(init.signal, signal);
+	assert.equal(init.headers.get("authorization"), "token");
+	assert.equal(init.body, undefined);
+	const [relative, browser] = fetch.mock.calls[1].arguments;
+	assert.equal(relative, url);
+	assert.equal(browser.headers.has("authorization"), false);
+	for (const origin of ["ftp://host", "https://host/path", "https://u:p@host", "https://host?key"]) {
+		assert.throws(() => operation(base, { origin }), TypeError);
+	}
+});
+
+test("nested codecs preserve precision, nil slices, optional values and response compatibility", async (t) => {
+	const model = struct(
+		field("id", { kind: "int64" }),
+		field("count", { kind: "uint64", codec: "bigint" }),
+		field("at", { kind: "time", codec: "date" }),
+		field("text", { kind: "time" }),
+		field("tags", { kind: "slice", elem: string }),
+		field("subtitle", { ...string, nullable: true }),
+		field("summary", string, "json", true),
+		field("flag", { kind: "bool" }, "json", true),
+		field("zero", { kind: "uint8" }, "json", true),
+		field("empty", string, "json", true)
+	);
+	const spec = {
+		...write,
+		input: struct(field("id", string, "path"), field("post", model), field("q", string, "query")),
+		output: model,
+	};
+	const op = operation(spec);
+	const text = "2026-12-14T10:30:00.123456789+01:00";
+	const wire = {
+		id: "-9223372036854775808",
+		count: "18446744073709551615",
+		at: text,
+		text,
+		tags: null,
+		subtitle: null,
+		flag: false,
+		zero: 0,
+		empty: "",
+	};
+	const fetch = t.mock.method(globalThis, "fetch", async () =>
+		Response.json({ ...wire, extra: true }, { status: 201 })
+	);
+	assert.deepEqual(op.writeKey(), ["morph", "write", "posts.update"]);
+	for (const tags of [null, [], ["a"]]) {
+		wire.tags = tags;
+		const post = { ...wire, count: 18446744073709551615n, at: new Date("2026-12-14T09:30:00.123Z") };
+		const data = { id: "1", post: { ...post, summary: undefined }, q: "" };
+		assert.deepEqual(op.inputSchema.safeParse(data), { success: true, data });
+		assert.deepEqual(await op(data), post);
+		const [url, init] = fetch.mock.calls.at(-1).arguments;
+		assert.equal(url, "/app/api/posts/1?q=");
+		assert.equal(init.method, "PATCH");
+		assert.equal(init.headers.get("content-type"), "application/json");
+		assert.deepEqual(JSON.parse(init.body), { post: { ...wire, at: post.at.toISOString() } });
+		for (const change of [
+			{ at: text },
+			{ count: wire.count },
+			{ at: new Date(NaN) },
+			{ at: new Date("+010000-01-01T00:00:00Z") },
+			{ summary: null },
+			{ subtitle: undefined },
+			{ unknown: true },
+		]) {
+			assert.equal(op.inputSchema.safeParse({ ...data, post: { ...post, ...change } }).success, false);
+		}
+	}
+});
+
+test("scalar and collection boundaries in both directions", async (t) => {
+	let response;
+	t.mock.method(globalThis, "fetch", async () => Response.json({ value: response }));
+	for (const [type, good, bad] of [
+		[
+			{ kind: "int64" },
+			["-9223372036854775808", "9223372036854775807", "0"],
+			["-9223372036854775809", "9223372036854775808", "-0", "01", "+1", "1e4", 1],
+		],
+		[{ kind: "uint64" }, ["18446744073709551615", "0"], ["18446744073709551616", "-1"]],
+		[
+			{ kind: "time" },
+			["2000-02-29T23:59:59Z", "0000-01-01T00:00:00-03:30"],
+			[
+				"1900-02-29T00:00:00Z",
+				"2026-01-01T24:00:00Z",
+				"2026-01-01T00:00:00.1111111111Z",
+				"2026-01-01T00:00:00+24:00",
+				"2026-01-01T00:00:00",
+			],
+		],
+		[{ kind: "enum", values: ["a", "b"] }, ["a"], ["c", null]],
+		[{ kind: "int8" }, [-128, 127], [-129, 128, 1.5]],
+		[{ kind: "uint32" }, [0, 4294967295], [-1, 4294967296]],
+		[{ kind: "float64" }, [0.1], [Infinity, NaN, "2"]],
+		[{ kind: "array", elem: string, length: 2 }, [["a", "b"]], [[], null, ["a", undefined], Array(2)]],
+		[{ kind: "array", elem: string }, [[]], [["a"]]],
+	]) {
+		const model = struct(field("value", type));
+		const op = operation({ ...write, path: "/api/test", input: model, output: model });
+		for (response of good) assert.deepEqual(await op({ value: response }), { value: response });
+		for (response of bad) {
+			await assert.rejects(op({ value: response }), { kind: "input" });
+			await assert.rejects(op({ value: good[0] }), { kind: "decode" });
+		}
+	}
+});
+
+test("issues identify nested fields and indices", () => {
+	const op = operation({ ...write, input: struct(field("authors", { kind: "slice", elem: struct(field("name")) })) });
+	const result = op.inputSchema.safeParse({ authors: [{ name: "A" }, { Name: "B" }] });
+	assert.equal(result.success, false);
+	assert.deepEqual(
+		result.issues.map((issue) => issue.path),
+		[
+			["authors", 1, "Name"],
+			["authors", 1, "name"],
+		]
+	);
+});
+
+test("validation guards check local identity, status, code, message and field", async (t) => {
+	const op = operation(write);
+	const other = operation({ ...write, name: "other" });
+	let response;
+	t.mock.method(globalThis, "fetch", async () => response);
+	const valid = { code: "VALIDATION_FAILED", message: "Enter a title", field: "title" };
+	assert.equal(op.isValidationError(new MorphError("http", valid.message, { ...valid, status: 422 })), false);
+	for (const [status, error, expected] of [
+		[422, valid, true],
+		[400, valid, false],
+		[422, { ...valid, field: "hidden" }, false],
+		[422, { ...valid, code: "OTHER" }, false],
+		[422, { ...valid, message: 1 }, false],
+	]) {
+		response = Response.json({ error, operation: "other" }, { status });
+		await assert.rejects(op({ id: "1", title: "" }), (err) => {
+			assert.ok(isMorphError(err));
+			assert.equal(err.status, status);
+			assert.equal(op.isValidationError(err), expected);
+			assert.equal(other.isValidationError(err), false);
+			return true;
+		});
+	}
+});
+
+test("no input, proxy errors, malformed successes, transport failures and cancellation", async (t) => {
+	const op = operation(hello);
+	assert.equal(op.inputSchema, undefined);
+	assert.deepEqual(op.readKey(), ["morph", "read", "hello", "/api/hello"]);
+	const fetch = t.mock.method(globalThis, "fetch", async () => new Response("proxy", { status: 502 }));
+	await assert.rejects(op(), { kind: "http", status: 502 });
+	fetch.mock.mockImplementation(async () => new Response("not JSON"));
+	await assert.rejects(op(), { kind: "decode", status: 200 });
+	fetch.mock.mockImplementation(async () => {
+		throw new TypeError("network");
+	});
+	await assert.rejects(op(), { kind: "transport" });
+	const signal = AbortSignal.abort();
+	await assert.rejects(op(undefined, { signal }), (error) => error === signal.reason);
+});
+
+test("an abort reason cannot identify a validation error as local", async (t) => {
+	const op = operation(write);
+	const reason = new MorphError("http", "Invalid", { status: 422, code: "VALIDATION_FAILED", field: "title" });
+	t.mock.method(globalThis, "fetch", async () => {
+		throw reason;
+	});
+	await assert.rejects(op({ id: "1", title: "" }, { signal: AbortSignal.abort(reason) }), (error) => error === reason);
+	assert.equal(op.isValidationError(reason), false);
+});
