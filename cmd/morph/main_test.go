@@ -585,3 +585,79 @@ func TestModuleName(t *testing.T) {
 		}
 	}
 }
+
+func TestOlderThanMinNext(t *testing.T) {
+	for version, want := range map[string]bool{
+		"15.3.2":           true,
+		"16.4.6":           true,
+		"16.5.0-canary.30": true,
+		"^16.4.0":          true,
+		"~16.4":            true,
+		">=16.0.0":         true,
+		"16.x":             true,
+		"16":               true,
+		"16.5.0":           false,
+		"16.5.1":           false,
+		"^16.5.1":          false,
+		" ~16.5.0 ":        false,
+		"16.6.0-canary.20": false,
+		"v17.0.0":          false,
+		"latest":           false,
+		"canary":           false,
+		"catalog:":         false,
+		"workspace:*":      false,
+		"^15 || ^16.5":     false,
+		"":                 false,
+	} {
+		if got := olderThanMinNext(version); got != want {
+			t.Errorf("olderThanMinNext(%q) = %v, want %v", version, got, want)
+		}
+	}
+}
+
+func TestSetupOldNext(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "package.json", `{"scripts":{"dev":"next dev"},"dependencies":{"next":"^16.5.1"}}`)
+	write(t, root, "next.config.mjs", "export default {};\n")
+	write(t, root, "node_modules/next/package.json", `{"name":"next","version":"15.3.2"}`)
+	var commands []string
+	opts := setupOptions{workspace: root, version: "v1.2.3", run: func(dir, name string, args ...string) error {
+		commands = append(commands, name)
+		return nil
+	}}
+	// The installed version decides, also when package.json allows a newer one.
+	for _, dryRun := range []bool{true, false} {
+		opts.dryRun = dryRun
+		r, err := setupApp(root, opts)
+		if err == nil || !strings.Contains(err.Error(), "Next.js 15.3.2 is installed, but Morph needs Next.js 16.5.0 or later") {
+			t.Fatalf("dry run %v: %v", dryRun, err)
+		}
+		if len(r.Changes) > 0 || len(commands) > 0 || read(t, root, "next.config.mjs") != "export default {};\n" {
+			t.Fatalf("dry run %v: changed the app: %q %q", dryRun, r.Changes, commands)
+		}
+	}
+
+	// Without an installed package, the lowest version that package.json allows decides.
+	if err := os.RemoveAll(filepath.Join(root, "node_modules")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "package.json", `{"devDependencies":{"next":"^16.4.0"}}`)
+	if _, err := setupApp(root, opts); err == nil || !strings.Contains(err.Error(), `package.json allows next "^16.4.0"`) {
+		t.Fatal(err)
+	}
+	for _, version := range []string{"^16.5.1", "latest"} {
+		write(t, root, "package.json", `{"dependencies":{"next":"`+version+`"}}`)
+		if err := checkNext(root, mustPackage(t, root)); err != nil {
+			t.Fatalf("%s: %v", version, err)
+		}
+	}
+}
+
+func mustPackage(t *testing.T, root string) packageJSON {
+	t.Helper()
+	pkg, err := readPackage(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pkg
+}

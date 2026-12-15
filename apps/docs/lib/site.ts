@@ -25,4 +25,6 @@ export const site = {
 	url: "https://morphtools.dev",
 	email: "contact@morphtools.dev",
 	github: "https://github.com/morphtools/morph",
+	/** The first Next.js release with experimental Go routes. Morph does not work with older ones. */
+	minNext: "16.5.0",
 };

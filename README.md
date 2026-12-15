@@ -2,6 +2,9 @@
 
 Morph generates native Next.js HTTP handlers and typed TypeScript functions from Go operations. Morph is on 0.x: minor releases can break the API. Read the [release notes](https://github.com/morphtools/morph/releases) before you update.
 
+> [!IMPORTANT]
+> Morph requires **Next.js 16.5.0 or later**. It uses the experimental Go routes of Next.js (`experimental.goRoutes`), and 16.5.0 is the first release that has them. In an app with an older Next.js, `morph init` stops before it changes anything and tells you why.
+
 [`apps/docs`](apps/docs) is the source of the documentation at [morphtools.dev](https://morphtools.dev). Run `pnpm dev:docs` to work on it.
 
 ## Experimental Go routes under load
@@ -35,7 +38,7 @@ For a separate application, see the [external project test](docs/external.md). F
 
 Open the repository root in Grok Build or VS Code with the Go extension. The checked-in workspace settings point `GOPACKAGESDRIVER` at `.vscode/morph-packages`. This launcher runs `go tool morph packages` from the web app. No global installation of Morph or Go workspace file is required.
 
-To set up another Next.js app, run `npx @morphtools/core@latest init` from its root. It creates `go.mod` if needed, declares the Morph Go tool, installs `@morphtools/core` at the same version, enables `experimental.goRoutes`, changes the `dev` and `build` scripts, creates `morph.json`, configures the editor and makes ESLint, Oxlint, Oxfmt and Prettier skip `src/morph`. Each step checks the current state first, so a second run changes nothing. Use `--dry-run` to see the changes first and `--workspace ../..` to select the directory opened in the editor explicitly. Commit the executable launcher and the workspace settings together. Existing JSONC comments and unrelated settings are preserved. An existing custom driver is left untouched. If the editor still reports old diagnostics, run **Go: Restart Language Server**.
+To set up another Next.js app, run `npx @morphtools/core@latest init` from its root. The app must use Next.js 16.5.0 or later. It creates `go.mod` if needed, declares the Morph Go tool, installs `@morphtools/core` at the same version, enables `experimental.goRoutes`, changes the `dev` and `build` scripts, creates `morph.json`, configures the editor and makes ESLint, Oxlint, Oxfmt and Prettier skip `src/morph`. Each step checks the current state first, so a second run changes nothing. Use `--dry-run` to see the changes first and `--workspace ../..` to select the directory opened in the editor explicitly. Commit the executable launcher and the workspace settings together. Existing JSONC comments and unrelated settings are preserved. An existing custom driver is left untouched. If the editor still reports old diagnostics, run **Go: Restart Language Server**.
 
 The driver maps dynamic segments and route groups to virtual Go package paths, then returns the original source paths to gopls. Unsaved Go buffers participate in package discovery. The driver supports one selected app and the workspace root module on macOS and Linux. It does not change standalone `go list` or `go test` behavior. Use the Next build to compile the entire app.
 

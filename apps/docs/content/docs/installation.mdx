@@ -11,7 +11,7 @@ This page adds Morph to an existing Next.js app. After it, you can create your f
 
 ## Requirements
 
-- Next.js 16.5, with the App Router
+- Next.js 16.5.0 or later, with the App Router. 16.5.0 is the first release with experimental Go routes (`experimental.goRoutes`)
 - Go 1.27
 - A Node.js version that your Next.js supports. Morph is tested with Node.js 26
 - macOS or Linux. Windows is not supported: the Morph CLI does not run there
@@ -37,6 +37,8 @@ Set up Morph in /path/to/app:
   eslint.config.mjs
 In VS Code, run "Go: Restart Language Server".
 ```
+
+First, `init` checks the Next.js version. If the installed `next` package is older than 16.5.0, `init` stops with exit code 1 and changes nothing. If `next` is not installed yet, `init` uses the lowest version that `package.json` allows. Upgrade Next.js and run `init` again.
 
 `init` does [the steps below](#what-init-changes) and shows each change. It does not ask questions, so a coding agent can run it too.
 
