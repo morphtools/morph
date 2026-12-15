@@ -1,12 +1,13 @@
 import { ImageResponse } from "next/og";
 import { markPath } from "@/components/logo";
+import { loadGeist } from "@/lib/og-fonts";
 import { site } from "@/lib/site";
 
 export const alt = `${site.name}: write it in Go, call it in TypeScript`;
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
-export default function Image() {
+export default async function Image() {
 	return new ImageResponse(
 		<div
 			style={{
@@ -30,13 +31,20 @@ export default function Image() {
 				<path d={markPath} fill="url(#mark)" />
 			</svg>
 			<div
-				style={{ display: "flex", flexDirection: "column", fontSize: 92, letterSpacing: "-0.045em", lineHeight: 1.05 }}
+				style={{
+					display: "flex",
+					flexDirection: "column",
+					fontSize: 92,
+					fontWeight: 600,
+					letterSpacing: "-0.045em",
+					lineHeight: 1.05,
+				}}
 			>
-				<span>Write it in Go.</span>
-				<span>Call it in TypeScript.</span>
+				<span>Write it in Go</span>
+				<span>Call it in TypeScript</span>
 			</div>
 			<span style={{ fontSize: 32, color: "#666" }}>Go functions for Next.js, with a typed client. morphtools.dev</span>
 		</div>,
-		size
+		{ ...size, fonts: await loadGeist() }
 	);
 }
