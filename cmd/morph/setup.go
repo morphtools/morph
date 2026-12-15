@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -72,34 +73,22 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		})
 	}
 
-	// Go module and tool.
+	// The Morph version comes from go.mod when it declares the tool, else from this binary.
 	mod, err := readModule(root)
 	if err != nil {
 		return r, err
-	}
-	if mod == nil {
-		name := opts.module
-		if name == "" {
-			name = moduleName(pkg.Name, root)
-		}
-		if err := command("go", "mod", "init", name); err != nil {
-			return r, err
-		}
 	}
 	declared := mod != nil && mod.declares(toolPath)
 	version := opts.version
 	if declared {
 		version = mod.version()
-	} else {
-		if version == "" {
-			return r, fmt.Errorf("this development build of Morph cannot choose a version. Run go get -tool %s@latest first", toolPath)
-		}
-		if err := command("go", "get", "-tool", toolPath+"@"+version); err != nil {
-			return r, err
-		}
+	} else if version == "" {
+		return r, fmt.Errorf("this development build of Morph cannot choose a version. Run go get -tool %s@latest first", toolPath)
 	}
 
-	// npm package, at the same version as the Go tool.
+	// npm package, at the same version as the Go tool. The package manager runs before the Go
+	// changes, because it is the step that fails most often (a registry, a lockfile, a dependency
+	// that it cannot install). When it fails, init has not changed go.mod yet.
 	if !pkg.has(corePkg) {
 		if version == "" {
 			r.Manual = append(r.Manual, fmt.Sprintf("Install %s at the same version as %s in go.mod.", corePkg, modulePath))
@@ -112,6 +101,22 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 			if err := command(manager, verb, corePkg+"@"+strings.TrimPrefix(version, "v")); err != nil {
 				return r, err
 			}
+		}
+	}
+
+	// Go module and tool.
+	if mod == nil {
+		name := opts.module
+		if name == "" {
+			name = moduleName(pkg.Name, root)
+		}
+		if err := command("go", "mod", "init", name); err != nil {
+			return r, err
+		}
+	}
+	if !declared {
+		if err := command("go", "get", "-tool", toolPath+"@"+version); err != nil {
+			return r, err
 		}
 	}
 
@@ -184,8 +189,8 @@ const minNext = "16.5.0"
 
 // checkNext stops init, before any change, in an app whose Next.js has no Go routes. The installed
 // next package decides, because it is the version that runs. Without one, the lowest version that
-// package.json allows decides. A range that this check cannot read, such as "latest" or "catalog:",
-// does not stop init.
+// package.json allows decides. When this check cannot read that range, such as "latest", "*",
+// "catalog:" or a git URL, init stops too and asks to install the dependencies first.
 func checkNext(root string, pkg packageJSON) error {
 	version := installedNext(root)
 	found := "Next.js " + version + " is installed"
@@ -194,12 +199,21 @@ func checkNext(root string, pkg packageJSON) error {
 		if version == "" {
 			version = pkg.DevDependencies["next"]
 		}
+		if _, _, ok := lowestVersion(version); !ok {
+			return fmt.Errorf("Next.js is not installed, and morph init cannot tell which version package.json allows with next %q. Morph needs Next.js %s or later. morph init made no changes. Run %s install to install the dependencies, then run morph init again", version, minNext, packageManager(root))
+		}
 		found = fmt.Sprintf("package.json allows next %q", version)
 	}
 	if !olderThanMinNext(version) {
 		return nil
 	}
-	return fmt.Errorf("%s, but Morph needs Next.js %s or later, the first version with experimental Go routes (experimental.goRoutes). morph init made no changes. Upgrade Next.js to %s or later, then run morph init again", found, minNext, minNext)
+	note := ""
+	if numbers, prerelease, _ := lowestVersion(version); prerelease {
+		if want, _, _ := lowestVersion(minNext); slices.Equal(numbers, want) {
+			note = fmt.Sprintf(" Prereleases of %s, such as canary and rc versions, are older than %s.", minNext, minNext)
+		}
+	}
+	return fmt.Errorf("%s, but Morph needs Next.js %s or later, the first version with experimental Go routes (experimental.goRoutes).%s morph init made no changes. Upgrade Next.js to %s or later, then run morph init again", found, minNext, note, minNext)
 }
 
 // installedNext returns the version of the next package that Node.js resolves from root, or "".
@@ -222,7 +236,7 @@ var npmVersion = regexp.MustCompile(`^(?:\^|~|>=|=)?\s*v?(\d+)(?:\.(\d+|[xX*]))?
 
 // olderThanMinNext reports whether the lowest version that an npm version or range allows is older
 // than minNext. A prerelease of minNext, such as 16.5.0-canary.1, is older. It returns false when it
-// cannot read the range.
+// cannot read the range, so checkNext first makes sure that it can.
 func olderThanMinNext(version string) bool {
 	got, prerelease, ok := lowestVersion(version)
 	if !ok {
@@ -376,7 +390,20 @@ func readPackage(root string) (packageJSON, error) {
 	var pkg packageJSON
 	data, err := os.ReadFile(filepath.Join(root, "package.json"))
 	if os.IsNotExist(err) {
-		return pkg, fmt.Errorf("package.json not found. Run morph init from the root of a Next.js app")
+		msg := fmt.Sprintf("package.json not found in %s. Run morph init from the root of the Next.js app, the folder with package.json", root)
+		// In a subfolder of the app, such as app or src, the nearest package.json above names the app.
+		for dir := filepath.Dir(root); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+			data, err := os.ReadFile(filepath.Join(dir, "package.json"))
+			if err != nil {
+				continue
+			}
+			var parent packageJSON
+			if json.Unmarshal(stripBOM(data), &parent) == nil && parent.has("next") {
+				msg += fmt.Sprintf(". The Next.js app is in %s: run morph init there", dir)
+			}
+			break
+		}
+		return pkg, errors.New(msg)
 	}
 	if err != nil {
 		return pkg, err

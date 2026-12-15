@@ -167,11 +167,14 @@ func main() {
 				r.Error = err.Error()
 			}
 			json.NewEncoder(os.Stdout).Encode(r)
-		} else if err == nil || len(r.Changes) > 0 {
-			printSetup(r, err != nil)
-		}
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
+		} else {
+			if err == nil || len(r.Changes) > 0 {
+				printSetup(r, err != nil)
+			}
+			// With --json, the error is in the report only.
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+			}
 		}
 		if err != nil || len(r.Manual) > 0 {
 			os.Exit(1)
