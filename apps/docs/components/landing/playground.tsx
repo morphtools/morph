@@ -178,27 +178,40 @@ export function Playground() {
 				<Pane
 					kind="ts"
 					title="You call"
-					file="app/posts/post-title.ts"
+					file="app/posts/[id]/page.tsx"
 					status={<span aria-live="polite">{tsStatus}</span>}
 				>
 					<pre className="landing-code" data-lang="tsx">
 						<code>
 							<Line>
-								<Muted>import</Muted> {"{ api }"} <Muted>from</Muted> <Literal>&quot;@/morph&quot;</Literal>;
+								<Muted>import</Muted> {"{ "}
+								<Ink>serverApi</Ink>
+								{" }"} <Muted>from</Muted> <Literal>&quot;@/lib/server-api&quot;</Literal>;
 							</Line>
 							<Line />
 							<Line>
-								<Muted>export async function</Muted> <Ink>postTitle</Ink>(id: <Ink>string</Ink>) {"{"}
+								<Muted>export default async function</Muted> <Ink>Page</Ink>({"{"}
+							</Line>
+							<Line>{"  "}params,</Line>
+							<Line>
+								{"}"}: <Ink>PageProps</Ink>&lt;<Literal>&quot;/posts/[id]&quot;</Literal>&gt;) {"{"}
 							</Line>
 							<Line>
 								{"  "}
-								<Muted>const</Muted> post = <Muted>await</Muted> api.posts.<Ink>byId</Ink>({"{ id }"});
+								<Muted>const</Muted> api = <Muted>await</Muted> <Ink>serverApi</Ink>();
+							</Line>
+							<Line>
+								{"  "}
+								<Muted>const</Muted> post = <Muted>await</Muted> api.posts.<Ink>byId</Ink>(<Muted>await</Muted> params);
 							</Line>
 							<Line>{"  "}post.</Line>
 							<Completion field={field} likes={synced.likes} />
 							<Line>
 								{"  "}
-								<Muted>return</Muted> post.<span className={cn(broken && "squiggle")}>title</span>;
+								<Muted>return</Muted> <Muted>&lt;h1&gt;</Muted>
+								{"{"}post.<span className={cn(broken && "squiggle")}>title</span>
+								{"}"}
+								<Muted>&lt;/h1&gt;</Muted>;
 							</Line>
 							{/* The error takes the place of an empty line, so the pane keeps its height. */}
 							{broken ? (
