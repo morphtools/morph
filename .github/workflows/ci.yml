@@ -132,4 +132,7 @@ jobs:
       - run: pnpm fmt:check
       - name: Check and build the docs site
         if: needs.changes.outputs.docs == 'true'
-        run: pnpm turbo run lint typecheck build --filter=@morphtools/docs
+        # next typegen and next build both write .next, so the docs typecheck runs before the build.
+        run: |
+          pnpm turbo run lint typecheck --filter=@morphtools/docs
+          pnpm turbo run build --filter=@morphtools/docs
