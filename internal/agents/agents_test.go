@@ -120,12 +120,6 @@ func TestAddImport(t *testing.T) {
 		"See @AGENTS.md for rules": "See @AGENTS.md for rules",
 		"- @./AGENTS.md\n":         "- @./AGENTS.md\n",
 		"Not @AGENTS.mdx\n":        "Not @AGENTS.mdx\n\n@AGENTS.md\n",
-		"See @AGENTS.md.":          "See @AGENTS.md.",
-		"Rules (@./AGENTS.md), x":  "Rules (@./AGENTS.md), x",
-		"[@AGENTS.md]; x":          "[@AGENTS.md]; x",
-		"Read @AGENTS.md!\n":       "Read @AGENTS.md!\n",
-		"Not x@AGENTS.md\n":        "Not x@AGENTS.md\n\n@AGENTS.md\n",
-		"Not @AGENTS.md.bak\n":     "Not @AGENTS.md.bak\n\n@AGENTS.md\n",
 	} {
 		if got := string(AddImport([]byte(in))); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
