@@ -24,6 +24,7 @@ Here `Post` and `renamePost` are your own code.
 ## Rules
 
 - The comment is `// morph:` and one of `GET`, `POST`, `PUT`, `PATCH` or `DELETE`, in upper case, directly above the function.
+- A `GET` route must only read data. Pages on other sites can call it with the cookies of the user. Use `POST`, `PUT`, `PATCH` or `DELETE` to change data. Morph stops those calls from other sites. See [Calls from other sites](/docs/authentication#calls-from-other-sites).
 - Put one route function in each file. The file has the same name as the function: `rename` is in `rename.go`.
 - The function returns a value and an `error`.
 - The folder gives the URL. `src/app/api/posts/[id]` is `/api/posts/[id]`.

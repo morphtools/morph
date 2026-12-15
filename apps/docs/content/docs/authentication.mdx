@@ -105,8 +105,36 @@ The browser sends its cookies to your routes automatically. Calls from a Server 
 
 ## Calls from other sites
 
-A browser sends your cookies also when a page on another site calls your routes. Morph gives some protection against this. A request with a body must have the header `Content-Type: application/json`, or the response is 415. A page on another site can send this header only if your server allows it with CORS. So an HTML form or a simple `fetch` from another site cannot call a route with a JSON body.
+A browser sends your cookies also when a page on another site calls your routes. Morph stops these calls for `POST`, `PUT`, `PATCH` and `DELETE` routes, also when the request has no body. The response has status 403:
 
-This does not protect routes without a JSON body. Another site can still call a `GET` route, or a `POST` route that has only path and query fields. If you use cookies, set `SameSite` on the session cookie or check the `Origin` header in your middleware.
+```json title="Response, status 403"
+{"error":{"code":"CROSS_ORIGIN_REQUEST","message":"Cross-origin request rejected"}}
+```
+
+Morph uses the `Sec-Fetch-Site` header that browsers send. Browsers from before 2023 send only `Origin`, and Morph compares it with the `Host` header. A rewrite in `proxy.ts` or a reverse proxy can change `Host`, so these browsers then get 403 also from your own site. Another origin is also another subdomain or port of your site, for example `https://app.example.com` when your routes are on `https://example.com`.
+
+Morph lets these requests through:
+
+- Calls from pages on the same origin, such as the `api` client in the browser.
+- Calls without `Sec-Fetch-Site` and `Origin`, such as `createServerApi`, `curl` and webhooks.
+- `GET` requests, from any site. A `GET` route must not change data.
+
+A request with a body must also have the header `Content-Type: application/json`, or the response is 415. A form on another site cannot send this header.
+
+### Trust other origins
+
+If a page on another origin must call your routes, list its origin with `morph.TrustOrigins` in the `Middleware` of the route folder:
+
+```go title="src/app/api/posts/[id]/middleware.go"
+func Middleware(next http.Handler) http.Handler {
+	return morph.TrustOrigins(session.Require(next), "https://app.example.com")
+}
+```
+
+- Write each origin as `https://host` or `https://host:port`, with no path. If an origin is not valid, `morph.TrustOrigins` panics when the server starts.
+- `"*"` trusts all origins. Use it only if the routes do not use cookies, for example if each caller sends a token in a header.
+- `morph.TrustOrigins` does not send CORS headers. The page on the other origin needs them to send a JSON body or to read the response.
+
+Your middleware runs before Morph checks the origin. Do not change data in a middleware.
 
 Next, see which Go types you can use in [Types](/docs/types).

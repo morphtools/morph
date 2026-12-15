@@ -52,4 +52,4 @@ In VS Code, `npx morph init` fixes this problem for the editor.
 - After a deploy, an open browser tab still runs the old client. A new field in a result is safe. If you remove or rename a field, or add an enum value, calls from the old client can fail until the user reloads the page.
 - In a load test with 1,000 clients on macOS, the system ran out of network ports and requests failed. The same test passed on Linux. Test your expected load on the machine that you will use.
 
-Morph does not include authentication, protection against cross-site requests or a database. You add them in Go, as in [Authentication](/docs/authentication).
+Morph does not include authentication or a database. You add them in Go, as in [Authentication](/docs/authentication). Morph stops `POST`, `PUT`, `PATCH` and `DELETE` requests from other sites, but not `GET` requests. A `GET` route must not change data.

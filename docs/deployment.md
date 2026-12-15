@@ -37,7 +37,7 @@ curl --fail --show-error http://127.0.0.1:3000/api/hello
 
 Expect HTTP 200 and `{"message":"Hello from Go!"}`. For an application that replaces this route, check a read-only Go endpoint. If the check fails, inspect the service logs and verify the target architecture and executable permissions. Keep the previous release available for rollback.
 
-Use a reverse proxy on the same host for public HTTPS traffic. For server-side API calls, configure a trusted origin and forward only the credentials each request needs. Implement authentication, authorization, cross-site request protection and persistent storage before exposing application data.
+Use a reverse proxy on the same host for public HTTPS traffic. For server-side API calls, configure a trusted origin and forward only the credentials each request needs. Implement authentication, authorization and persistent storage before exposing application data. Morph rejects cross-origin writes. Keep GET operations free of state changes.
 
 ## Verify the production build in isolation
 

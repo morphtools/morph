@@ -45,7 +45,7 @@ A separate native macOS ARM64 trial of the indexed lookup at 1,000 clients faile
 
 The CLI uses Unix file locks and process groups. The watcher polls the app module. Changes in a replacement module outside the app require explicit regeneration. The scanner rejects generic wire models. The SDK limits request bodies to 1 MiB. Generated files are checked together and replaced atomically per file. After a filesystem failure, fix the error and regenerate before deploying.
 
-The fixture uses test cookies and in-memory state. Production applications must provide authentication, authorization, cross-site request protection and persistence. Managed deployments, operating systems beyond macOS and Linux, unused-operation elimination and automatic cache persistence have not been verified. The browser test covers TanStack hydration. SWR has runtime and type tests.
+The fixture uses test cookies and in-memory state. Production applications must provide authentication, authorization and persistence. The HTTP test checks that cross-origin writes fail with 403 and same-origin writes pass, also through Chromium. Managed deployments, operating systems beyond macOS and Linux, unused-operation elimination and automatic cache persistence have not been verified. The browser test covers TanStack hydration. SWR has runtime and type tests.
 
 ## Editor integration
 

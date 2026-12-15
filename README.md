@@ -58,7 +58,7 @@ const article = await api.articles.byId({ id: "p1" });
 
 The CLI embeds `PathParams` in dynamic route inputs. Morph generates one shared `params.go` from the directory names. For `[id]`, read `in.ID` in Go and pass `{ id: "p1" }` in TypeScript. If you rename the directory to `[hello]`, update any uses of `in.ID` to `in.Hello` and pass `{ hello: "p1" }`. The callback name stays the same. To migrate a handwritten input, replace its explicit string path fields with a single embedded `PathParams` and run generation. Keep explicit fields for custom path types.
 
-Use the browser API for same-origin requests. In server code, import `createServerApi` from `@/morph/server` and supply a trusted origin. Select credentials for each request explicitly. Enforce access control in Go for every caller.
+Use the browser API for same-origin requests. In server code, import `createServerApi` from `@/morph/server` and supply a trusted origin. Select credentials for each request explicitly. Enforce access control in Go for every caller. Morph rejects POST, PUT, PATCH and DELETE requests from browser pages on other origins with 403. GET operations must not change state.
 
 Use `@/morph/tanstack` or `@/morph/swr` with the application's own provider. Select adapters explicitly in `morph.json`. Core has no React dependency.
 
