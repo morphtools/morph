@@ -178,23 +178,27 @@ export function Playground() {
 				<Pane
 					kind="ts"
 					title="You call"
-					file="app/posts/post-title.tsx"
+					file="app/posts/post-title.ts"
 					status={<span aria-live="polite">{tsStatus}</span>}
 				>
-					<pre className="landing-code flex-none" data-lang="tsx">
+					<pre className="landing-code" data-lang="tsx">
 						<code>
 							<Line>
 								<Muted>import</Muted> {"{ api }"} <Muted>from</Muted> <Literal>&quot;@/morph&quot;</Literal>;
 							</Line>
 							<Line />
 							<Line>
-								<Muted>const</Muted> post = <Muted>await</Muted> api.posts.<Ink>byId</Ink>({"{ id: "}
-								<Literal>&quot;p1&quot;</Literal>
-								{" }"});
+								<Muted>export async function</Muted> <Ink>postTitle</Ink>(id: <Ink>string</Ink>) {"{"}
 							</Line>
-							<Line />
 							<Line>
-								document.title = post.<span className={cn(broken && "squiggle")}>title</span>;
+								{"  "}
+								<Muted>const</Muted> post = <Muted>await</Muted> api.posts.<Ink>byId</Ink>({"{ id }"});
+							</Line>
+							<Line>{"  "}post.</Line>
+							<Completion field={field} likes={synced.likes} />
+							<Line>
+								{"  "}
+								<Muted>return</Muted> post.<span className={cn(broken && "squiggle")}>title</span>;
 							</Line>
 							{/* The error takes the place of an empty line, so the pane keeps its height. */}
 							{broken ? (
@@ -202,10 +206,9 @@ export function Playground() {
 							) : (
 								<Line />
 							)}
-							<Line>post.</Line>
+							<Line>{"}"}</Line>
 						</code>
 					</pre>
-					<Completion field={field} likes={synced.likes} />
 				</Pane>
 			</div>
 
@@ -238,26 +241,28 @@ export function Playground() {
 	);
 }
 
-/** The fields an editor suggests after "post.", taken from the Go struct as Morph last wrote it. */
+/**
+ * The fields an editor suggests after "post.", taken from the Go struct as Morph last wrote it. It sits in the
+ * code like an editor widget, and holds room for three suggestions so the pane does not grow when a field is added.
+ */
 function Completion({ field, likes }: { field: string; likes: boolean }) {
 	const fields = [["id", "string"], [field, "string"], ...(likes ? [["likes", "number"]] : [])];
 	const active = likes ? "likes" : field;
-	// The wrapper holds room for three suggestions, so the pane does not grow when a field is added.
 	return (
-		<div className="mx-4 mb-6 min-h-[calc(3*(1.625em+0.25rem)+0.5rem+2px)] font-mono text-[0.6875rem] leading-relaxed sm:mx-6 sm:text-[0.8125rem] lg:ms-12">
-			<ul className="w-60 rounded-[4px] border bg-popover py-1 shadow-[0_0.75rem_2rem_-0.75rem_rgb(0_0_0/0.25)]">
+		<span className="line min-h-[calc(3*(1.625em+0.25rem)+0.5rem+2px+0.75rem)]! ps-[calc(1.5rem+2ch)]! pt-1 pb-2 max-sm:ps-[calc(1rem+2ch)]!">
+			<span className="inline-block w-56 max-w-full rounded-[4px] border bg-popover py-1 leading-relaxed shadow-[0_0.75rem_2rem_-0.75rem_rgb(0_0_0/0.25)]">
 				{fields.map(([name, type]) => (
-					<li
+					<span
 						key={name}
 						data-active={name === active || undefined}
 						className="data-active:bg-ts-soft flex justify-between px-3 py-0.5"
 					>
 						{name}
 						<span className="text-ts-ink">{type}</span>
-					</li>
+					</span>
 				))}
-			</ul>
-		</div>
+			</span>
+		</span>
 	);
 }
 

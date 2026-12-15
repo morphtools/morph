@@ -183,7 +183,7 @@
 		}
 
 		/* The suggestion that changed shows up as Morph writes it. */
-		& li[data-active] {
+		& [data-active] {
 			animation: rise 0.25s ease-out backwards;
 		}
 	}
