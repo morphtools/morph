@@ -276,6 +276,18 @@ func nextTrailingSlash(root string) (string, bool) {
 	return "", false
 }
 
+// nextBasePath returns the name of the Next.js config and the basePath that it sets, as
+// setup.BasePath reads it.
+func nextBasePath(root string) (name, value string, set, literal bool) {
+	for _, name := range nextConfigNames {
+		if raw, err := os.ReadFile(filepath.Join(root, name)); err == nil {
+			value, set, literal = setup.BasePath(raw)
+			return name, value, set, literal
+		}
+	}
+	return "", "", false, false
+}
+
 func nextConfig(root string, r *setupReport, change func(string, func() error) error) error {
 	for _, name := range nextConfigNames {
 		raw, err := os.ReadFile(filepath.Join(root, name))
