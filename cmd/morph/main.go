@@ -370,7 +370,8 @@ func run(root string, args []string, before []byte, r *report) error {
 		r.Operations = append(r.Operations, ops...)
 		return nil
 	}
-	client := layout.Detect(root).Client
+	l := layout.Detect(root)
+	client := l.Client
 	files, ds := generate.Render(ops, client)
 	if len(ds) > 0 {
 		r.Diagnostics = ds
@@ -432,7 +433,14 @@ func run(root string, args []string, before []byte, r *report) error {
 		return regenerate(err)
 	}
 	written = written || len(edits) > 0
-	return regenerate(output.Apply(root, changes))
+	if err := output.Apply(root, changes); err != nil {
+		return regenerate(err)
+	}
+	// The ignores that init wrote for the 0.1.0 client do not cover the new client folder.
+	if l.Legacy != "" && slices.ContainsFunc(changes, func(c output.Change) bool { return c.Data == nil && strings.HasPrefix(c.Path, l.Legacy+"/") }) {
+		r.Warnings = append(r.Warnings, fmt.Sprintf("Morph moved the generated client from %s to %s. Run npx morph init to update the linter and formatter ignores.", l.Legacy, l.Client))
+	}
+	return nil
 }
 
 func (cfg appConfig) filterAdapters(files map[string][]byte, client string) {

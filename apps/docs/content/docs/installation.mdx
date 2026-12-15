@@ -185,6 +185,31 @@ If your app uses the `app` folder in the root, do not put Go routes in `src/app/
 
 ### Apps set up with Morph 0.1.0
 
-Morph 0.1.0 always put the TypeScript code in `src/morph`. If your app has an `app` or `pages` folder in the root, the next `npx morph generate` moves the code to `morph` and deletes the old files in `src/morph`. Then change your imports from `@/src/morph` to `@/morph`. If a linter or formatter now checks the files in `morph`, add `morph` to its ignored files.
+Morph 0.1.0 always put the TypeScript code in `src/morph`. If your app has an `app` or `pages` folder in the root, the code moves to `morph`. Do these steps:
+
+1. Update the Go tool and the npm package to the same new version:
+
+   ```bash
+   go get -tool github.com/morphtools/morph/cmd/morph@latest
+   npm install @morphtools/core@latest
+   ```
+
+2. Run `npx morph init`. It adds `morph` to the ignored files of your linter and formatter. Morph 0.1.0 added only `src/morph`, so without this step the linter checks the generated code and can fail.
+3. Run `npx morph generate`. It writes the code to `morph` and deletes the old files that Morph wrote in `src/morph`. It also tells you to run `npx morph init` if you did not do step 2.
+4. Change your imports from `@/src/morph` to `@/morph`.
+
+If your `tsconfig.json` maps `"@/*": ["./src/*"]`, your code imported `@/morph` from `src/morph`. After the move, `@/morph` points to a folder that does not exist. Map `@/morph` to the new folder, or change the imports:
+
+```json title="tsconfig.json"
+{
+  "compilerOptions": {
+    "paths": {
+      "@/*": ["./src/*"],
+      "@/morph": ["./morph"],
+      "@/morph/*": ["./morph/*"]
+    }
+  }
+}
+```
 
 Now create your first route in the [Quick start](/docs/quick-start).

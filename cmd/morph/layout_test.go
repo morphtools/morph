@@ -60,9 +60,16 @@ func TestRootLayoutMigration(t *testing.T) {
 	if err := run(root, []string{"check"}, nil, &r); err != nil || !slices.Contains(r.Changes, "src/morph/tanstack/server.ts") {
 		t.Fatal("check does not see the old client", err, r.Changes)
 	}
-	invoke(t, root, "generate")
+	r = invoke(t, root, "generate")
 	if exists(root, "src") || !exists(root, "morph/index.ts") {
 		t.Fatal("generate kept the old client")
+	}
+	const hint = "Morph moved the generated client from src/morph to morph. Run npx morph init to update the linter and formatter ignores."
+	if !slices.Equal(r.Warnings, []string{hint}) {
+		t.Fatalf("%q", r.Warnings)
+	}
+	if r := invoke(t, root, "generate"); len(r.Warnings) > 0 {
+		t.Fatalf("a run without a move: %q", r.Warnings)
 	}
 	// Files that Morph does not own stay.
 	write(t, root, "src/morph/mine.ts", "export {};\n")
