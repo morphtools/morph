@@ -111,11 +111,12 @@ A browser sends your cookies also when a page on another site calls your routes.
 {"error":{"code":"CROSS_ORIGIN_REQUEST","message":"Cross-origin request rejected"}}
 ```
 
-Morph uses the `Sec-Fetch-Site` header that browsers send. Browsers from before 2023 send only `Origin`, and Morph compares it with the `Host` header. A rewrite in `proxy.ts` or a reverse proxy can change `Host`, so these browsers then get 403 also from your own site. Another origin is also another subdomain or port of your site, for example `https://app.example.com` when your routes are on `https://example.com`.
+Morph uses the `Sec-Fetch-Site` header that browsers send. If a request has this header, Morph does not look at `Origin`. Browsers from before 2023 send only `Origin`, and Morph compares it with the `Host` header. A rewrite in `proxy.ts` or a reverse proxy can change `Host`, so these browsers then get 403 also from your own site. Another origin is also another subdomain or port of your site, for example `https://app.example.com` when your routes are on `https://example.com`.
 
 Morph lets these requests through:
 
 - Calls from pages on the same origin, such as the `api` client in the browser.
+- Requests with `Sec-Fetch-Site: none`. The browser sends this value when the user starts the request, for example from the address bar or a bookmark.
 - Calls without `Sec-Fetch-Site` and `Origin`, such as `createServerApi`, `curl` and webhooks.
 - `GET` requests, from any site. A `GET` route must not change data.
 

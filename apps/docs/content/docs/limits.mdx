@@ -23,6 +23,7 @@ Windows is not supported. The Morph CLI uses features of macOS and Linux and doe
 | `GET`, `POST`, `PUT`, `PATCH` and `DELETE` only | Write other methods by hand in another folder |
 | The success status is 200 or 201 | Use another field in the result if the caller must know more |
 | A query field can appear only once, so `?tag=a&tag=b` is an error | Use one field with commas, or a JSON body |
+| A query parameter that is not in the input struct gives status 400, also `?utm_source=x` or a cache buster such as `?_=123`. See [What Morph checks for you](/docs/validation-and-errors#what-morph-checks-for-you) | Do not add other parameters to the URL of a route, or add them to the input struct as optional fields |
 | One route returns one type | Create two routes, or one struct with optional fields |
 
 [Types](/docs/types#not-supported) lists the Go types that are not supported.
@@ -46,6 +47,8 @@ In VS Code, `npx morph init` fixes this problem for the editor.
 
 ## Behavior to know
 
+- In `next dev`, each route folder runs as its own Go process. In production, one Go program serves all routes. So data in package-level Go variables, such as a cache, is not shared between route folders in dev, but it is in production. See [How it works](/docs/how-it-works#go-processes-in-dev-and-in-production).
+- A request with a method that the route folder does not have gets status 405 from Next.js, with no body and no `Allow` header. See [All error responses](/docs/validation-and-errors#all-error-responses).
 - `next dev` and `next build` alone do not update the TypeScript types. Use the scripts from [Installation](/docs/installation).
 - The watcher only sees Go files inside the app folder. If you change a Go package in another folder, run `npx morph generate`.
 - The client for your routes contains all routes, also the ones that a page does not use. Do not put secrets in route names or enum values.

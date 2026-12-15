@@ -100,6 +100,8 @@ Every error from Morph has the same JSON shape. `field` is only present for vali
 | 400 to 599 | Your code | `morph.Fail` |
 | 500 | `INTERNAL_ERROR` | Any other Go error, or a panic |
 
+A request with a method that the route folder does not have, for example `PUT` when the folder has only `GET` and `PATCH`, gets status 405. This response comes from Next.js, not from Morph. It has no body and no `Allow` header, so it does not have the JSON shape above. The TypeScript client always uses the correct method.
+
 ## Handle errors in React
 
 ```tsx title="src/app/rename-form.tsx"
@@ -165,6 +167,6 @@ if (!result.success) {
 
 If the check passes, `result.data` has the typed input. The schema checks fields and types. It does not run your Go `Validate` method, so always handle the 422 error too.
 
-`inputSchema` and `outputSchema` follow Standard Schema, so you can pass them to form libraries. A route without input has no `inputSchema`.
+`inputSchema` and `outputSchema` follow Standard Schema, so you can pass them to form libraries. For a route without input, `inputSchema` is `undefined`.
 
 Next, use the schemas in forms and tests in [Standard Schema](/docs/standard-schema).
