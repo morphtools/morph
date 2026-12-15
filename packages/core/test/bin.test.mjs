@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -54,6 +54,27 @@ test("runs init from the Morph release when the app does not declare the tool", 
 	assert.doesNotMatch(result.stderr, /not declared/);
 });
 
+test("runs the init release without the exit status line of go run", (t) => {
+	// A fake go: the app does not declare the tool, and go install puts a CLI that fails with exit
+	// code 2 into GOBIN.
+	const path = tempDir(t);
+	const cli = '#!/bin/sh\necho "init failed" >&2\nexit 2\n';
+	const go = `#!/bin/sh
+case "$1" in
+tool) exit 1 ;;
+install) printf '%s' '${cli}' > "$GOBIN/morph" && chmod +x "$GOBIN/morph" && echo "$GOBIN" > "${path}/gobin" ;;
+*) exit 3 ;;
+esac
+`;
+	writeFileSync(join(path, "go"), go);
+	chmodSync(join(path, "go"), 0o755);
+	const result = morph(["init", "--json"], { cwd: tempDir(t), env: { ...process.env, PATH: `${path}:/bin:/usr/bin` } });
+	assert.equal(result.status, 2, result.stderr);
+	assert.equal(result.stderr, "init failed\n");
+	const gobin = readFileSync(join(path, "gobin"), "utf8").trim();
+	assert.equal(existsSync(gobin), false, "the temporary GOBIN is still there");
+});
+
 test("runs init with the declared tool", () => {
 	const result = morph(["init", "--dry-run", "--json"], { cwd: app });
 	assert.equal(result.status, 0, result.stderr);
@@ -61,9 +82,30 @@ test("runs init with the declared tool", () => {
 });
 
 test("explains that Go is missing", (t) => {
-	const result = morph(["check"], { cwd: app, env: { ...process.env, PATH: tempDir(t) } });
+	const env = { ...process.env, PATH: tempDir(t) };
+	const result = morph(["check"], { cwd: app, env });
 	assert.equal(result.status, 1);
 	assert.match(result.stderr, /Go is not installed or not on PATH/);
+	assert.equal(result.stdout, "");
+
+	// With --json, standard output has the JSON report of the command.
+	const error = "Go is not installed or not on PATH. Install Go from https://go.dev/dl/";
+	const check = morph(["check", "--json"], { cwd: app, env });
+	assert.equal(check.status, 1);
+	assert.match(check.stderr, /Go is not installed or not on PATH/);
+	assert.deepEqual(JSON.parse(check.stdout), {
+		version: 1,
+		operations: [],
+		diagnostics: [
+			{ code: "MORPH500", message: error, fix: "Install Go from https://go.dev/dl/ and open a new terminal." },
+		],
+	});
+	const cwd = tempDir(t);
+	const init = morph(["init", "--dry-run", "--json"], { cwd, env });
+	assert.equal(init.status, 1);
+	const report = JSON.parse(init.stdout);
+	assert.equal(realpathSync(report.app), realpathSync(cwd));
+	assert.deepEqual({ ...report, app: "" }, { version: 1, app: "", dryRun: true, changes: [], manual: [], error });
 });
 
 test("explains that Windows is not supported", () => {
