@@ -41,7 +41,7 @@
 		"dist"
 	],
 	"scripts": {
-		"build": "tsdown",
+		"build": "tsdown && node scripts/docs.mjs",
 		"test": "node --test test/*.test.mjs",
 		"typecheck": "tsc && tsc --exactOptionalPropertyTypes",
 		"lint": "oxlint -c ../../.oxlintrc.base.json ."

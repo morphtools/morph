@@ -1,0 +1,239 @@
+package agents
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/morphtools/morph/internal/layout"
+)
+
+var root = layout.Layout{App: "app", API: "app/api", Client: "morph", Unserved: "src/app/api", Legacy: "src/morph"}
+var src = layout.Layout{App: "src/app", API: "src/app/api", Client: "src/morph"}
+
+const nextBlock = "<!-- BEGIN:nextjs-agent-rules -->\n\n## This is NOT the Next.js you know\n\n<!-- END:nextjs-agent-rules -->\n"
+
+func TestBlock(t *testing.T) {
+	b := Block(root)
+	if !strings.HasPrefix(b, Begin+"\n") || !strings.HasSuffix(b, "\n"+End) || strings.Count(b, Begin) != 1 {
+		t.Fatal(b)
+	}
+	if !strings.Contains(b, "`app/api` are Go functions") || !strings.Contains(b, "Never put Go routes in `src/app/api`") {
+		t.Fatal(b)
+	}
+	s := Block(src)
+	if !strings.Contains(s, "`src/app/api` are Go functions") || strings.Contains(s, "Never put Go routes") || !strings.Contains(s, "files in `src/morph`") {
+		t.Fatal(s)
+	}
+	if strings.ContainsRune(b, '\u2014') {
+		t.Fatal("em dash in the block")
+	}
+}
+
+func TestApply(t *testing.T) {
+	block := Block(src)
+	for _, tc := range []struct{ name, in, want string }{
+		{"empty", "", block + "\n"},
+		{"blank", "\n\n", block + "\n"},
+		{"append after the Next.js section", nextBlock, nextBlock + "\n" + block + "\n"},
+		{"append without a final line break", "# Notes", "# Notes\n\n" + block + "\n"},
+		{"replace and keep the rest", "# Mine\n\n" + Begin + "\nold\n" + End + "\n\nMore of mine\n", "# Mine\n\n" + block + "\n\nMore of mine\n"},
+		{"CRLF", "# Mine\r\n", "# Mine\r\n\r\n" + strings.ReplaceAll(block, "\n", "\r\n") + "\r\n"},
+	} {
+		got, err := Apply([]byte(tc.in), block)
+		if err != nil || string(got) != tc.want {
+			t.Errorf("%s: %v\n%q\nwant\n%q", tc.name, err, got, tc.want)
+		}
+		// A second run changes nothing.
+		if again, err := Apply(got, block); err != nil || string(again) != string(got) {
+			t.Errorf("%s: second run changed the file", tc.name)
+		}
+	}
+	for _, broken := range []string{
+		Begin + "\nno end\n",
+		"no begin\n" + End + "\n",
+		End + "\n" + Begin + "\n",
+		Begin + "\n" + End + "\n" + Begin + "\n" + End + "\n",
+		// Markers inside a sentence are text, not a section.
+		"Morph owns the text between `" + Begin + "` and `" + End + "`.\n",
+		"See " + Begin + "\nold\n" + End + "\n",
+	} {
+		if got, err := Apply([]byte(broken), block); err != ErrBroken || string(got) != broken {
+			t.Errorf("broken markers %q: %v %q", broken, err, got)
+		}
+		if HasBlock([]byte(broken)) {
+			t.Errorf("HasBlock(%q)", broken)
+		}
+	}
+}
+
+func TestApplyEncoding(t *testing.T) {
+	for _, in := range []string{"\xFF\xFE#\x00 \x00M\x00", "# a\x00b\n"} {
+		if got, err := Apply([]byte(in), Block(src)); err != ErrEncoding || string(got) != in {
+			t.Errorf("%q: %v", in, err)
+		}
+	}
+	// A UTF-8 byte order mark stays in front.
+	if got, err := Apply([]byte("\xEF\xBB\xBF# Mine\n"), "B"); err != nil || string(got) != "\xEF\xBB\xBF# Mine\n\nB\n" {
+		t.Errorf("%q %v", got, err)
+	}
+}
+
+func TestWritable(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "AGENTS.md", "")
+	if err := Writable(filepath.Join(dir, "AGENTS.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(dir, "AGENTS.md"), filepath.Join(dir, "CLAUDE.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Writable(filepath.Join(dir, "AGENTS.md")); err != ErrHardLink {
+		t.Fatal(err)
+	}
+	write(t, dir, "README.md", "")
+	if err := os.Chmod(filepath.Join(dir, "README.md"), 0444); err != nil {
+		t.Fatal(err)
+	}
+	if err := Writable(filepath.Join(dir, "README.md")); err != ErrReadOnly {
+		t.Fatal(err)
+	}
+}
+
+func TestAddImport(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                         "@AGENTS.md\n",
+		"# Claude\n":               "# Claude\n\n@AGENTS.md\n",
+		"# Claude":                 "# Claude\n\n@AGENTS.md\n",
+		"# Claude\r\n":             "# Claude\r\n\r\n@AGENTS.md\r\n",
+		"@AGENTS.md\n":             "@AGENTS.md\n",
+		"# Claude\n @./AGENTS.md":  "# Claude\n @./AGENTS.md",
+		"\xEF\xBB\xBF@AGENTS.md\n": "\xEF\xBB\xBF@AGENTS.md\n",
+	} {
+		if got := string(AddImport([]byte(in))); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestTarget(t *testing.T) {
+	dir := t.TempDir()
+	other := t.TempDir()
+	write(t, dir, "CLAUDE.md", "")
+	write(t, other, "AGENTS.md", "")
+	if path, err := Target(dir, "AGENTS.md"); !os.IsNotExist(err) || path != filepath.Join(dir, "AGENTS.md") {
+		t.Fatal(path, err)
+	}
+	if path, err := Target(dir, "CLAUDE.md"); err != nil || path != filepath.Join(dir, "CLAUDE.md") {
+		t.Fatal(path, err)
+	}
+	// A link in the same folder leads to its target.
+	if err := os.Symlink("CLAUDE.md", filepath.Join(dir, "AGENTS.md")); err != nil {
+		t.Fatal(err)
+	}
+	if path, err := Target(dir, "AGENTS.md"); err != nil || path != filepath.Join(dir, "CLAUDE.md") {
+		t.Fatal(path, err)
+	}
+	// A link to another folder, or a broken link, is not changed.
+	link := t.TempDir()
+	if err := os.Symlink(filepath.Join(other, "AGENTS.md"), filepath.Join(link, "AGENTS.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("missing.md", filepath.Join(link, "CLAUDE.md")); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range Names {
+		if _, err := Target(link, name); err != ErrLink {
+			t.Fatal(name, err)
+		}
+	}
+}
+
+func TestRefresh(t *testing.T) {
+	dir := t.TempDir()
+	// No section: Refresh adds nothing, and creates no file.
+	write(t, dir, "CLAUDE.md", "# Mine\n")
+	if changed, err := Refresh(dir, src); err != nil || len(changed) > 0 {
+		t.Fatal(changed, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "AGENTS.md")); !os.IsNotExist(err) || read(t, dir, "CLAUDE.md") != "# Mine\n" {
+		t.Fatal("Refresh added a section")
+	}
+	// An old section is replaced, and the text around it stays.
+	write(t, dir, "AGENTS.md", nextBlock+"\n"+Begin+"\nold\n"+End+"\n\n# Mine\n")
+	if changed, err := Refresh(dir, src); err != nil || !slices.Equal(changed, []string{"AGENTS.md"}) {
+		t.Fatal(changed, err)
+	}
+	if got := read(t, dir, "AGENTS.md"); got != nextBlock+"\n"+Block(src)+"\n\n# Mine\n" {
+		t.Fatalf("%q", got)
+	}
+	if changed, err := Refresh(dir, src); err != nil || len(changed) > 0 {
+		t.Fatal("second refresh", changed, err)
+	}
+	// Through a link in the same folder, the target changes once.
+	os.Remove(filepath.Join(dir, "AGENTS.md"))
+	write(t, dir, "CLAUDE.md", Begin+"\nold\n"+End+"\n")
+	if err := os.Symlink("CLAUDE.md", filepath.Join(dir, "AGENTS.md")); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := Refresh(dir, src); err != nil || !slices.Equal(changed, []string{"CLAUDE.md"}) {
+		t.Fatal(changed, err)
+	}
+	if info, err := os.Lstat(filepath.Join(dir, "AGENTS.md")); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("the link was replaced", err)
+	}
+}
+
+// TestPages keeps Pages in step with the docs site, which the npm package bundles.
+func TestPages(t *testing.T) {
+	data, err := os.ReadFile("../../apps/docs/content/docs/meta.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta struct{ Pages []string }
+	if err := json.Unmarshal(data, &meta); err != nil {
+		t.Fatal(err)
+	}
+	var want, got []string
+	for _, page := range meta.Pages {
+		if !strings.HasPrefix(page, "---") && page != "benchmarks" {
+			want = append(want, page)
+		}
+	}
+	for _, page := range Pages {
+		got = append(got, page.Name)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("Pages %q\ndocs  %q", got, want)
+	}
+}
+
+// TestDocsPage checks that the AI agents page shows the section that init writes for the root layout.
+func TestDocsPage(t *testing.T) {
+	data, err := os.ReadFile("../../apps/docs/content/docs/ai-agents.mdx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "\n"+Block(root)+"\n") {
+		t.Fatal("apps/docs/content/docs/ai-agents.mdx does not show the current Block for the root layout")
+	}
+}
+
+func write(t *testing.T, dir, name, data string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func read(t *testing.T, dir, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}

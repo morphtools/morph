@@ -9,6 +9,12 @@
 			"outputs": ["dist/**", ".next/**", "!.next/cache/**", "!.next/dev/**"],
 			"passThroughEnv": ["TURBOPACK_GO"]
 		},
+		// The package bundles the docs pages as Markdown in dist/docs.
+		"@morphtools/core#build": {
+			"dependsOn": ["^build"],
+			"inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/docs/content/docs/**"],
+			"outputs": ["dist/**"]
+		},
 		"@morphtools/docs#build": {
 			"outputs": [".next/**", "!.next/cache/**", "!.next/dev/**"],
 			"env": ["UMAMI_URL", "UMAMI_WEBSITE_ID"]

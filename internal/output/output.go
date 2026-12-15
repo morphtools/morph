@@ -188,6 +188,10 @@ func Replace(path string, data []byte, mode fs.FileMode) error {
 	if _, err = f.Write(data); err == nil {
 		err = f.Chmod(mode)
 	}
+	// Without Sync, a crash after the rename can leave an empty file on some file systems.
+	if err == nil {
+		err = f.Sync()
+	}
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
