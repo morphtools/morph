@@ -161,3 +161,28 @@ func TestSnapshotConfigFiles(t *testing.T) {
 		}
 	}
 }
+
+// init with only steps by hand left does not say that Morph is set up.
+func TestInitManualOnly(t *testing.T) {
+	root := readyApp(t, app(t))
+	write(t, root, "morph.json", `{}`)
+	write(t, root, "morph.config.json", `{}`)
+	cli(t, root, "init", "--no-agent-files")
+	stdout, _, code := cli(t, root, "init", "--no-agent-files")
+	if code != 1 || strings.Contains(stdout, "already set up") || !strings.Contains(stdout, "morph init cannot finish the setup of Morph in") || !strings.Contains(stdout, "Do these steps by hand") {
+		t.Fatalf("%d %q", code, stdout)
+	}
+	if err := os.Remove(filepath.Join(root, "morph.json")); err != nil {
+		t.Fatal(err)
+	}
+	stdout, _, code = cli(t, root, "init", "--no-agent-files")
+	if code != 0 || !strings.Contains(stdout, "Morph is already set up in") {
+		t.Fatalf("%d %q", code, stdout)
+	}
+	// A warning does not fail init.
+	write(t, root, "next.config.mjs", "export default {\n  basePath: process.env.BASE_PATH,\n  experimental: { goRoutes: true },\n};\n")
+	stdout, stderr, code := cli(t, root, "init", "--no-agent-files")
+	if code != 0 || !strings.Contains(stdout, "Morph is already set up in") || !strings.Contains(stderr, "warning: next.config.mjs sets basePath to a value that is not a plain string") {
+		t.Fatalf("%d %q %q", code, stdout, stderr)
+	}
+}

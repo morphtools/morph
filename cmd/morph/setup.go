@@ -733,6 +733,8 @@ func printSetup(r setupReport, failed bool) {
 		fmt.Printf("Dry run. morph init stopped. Before the error, it would make these changes in %s:\n", r.App)
 	case failed:
 		fmt.Printf("morph init stopped after these changes in %s:\n", r.App)
+	case len(r.Changes) == 0 && len(r.Manual) > 0:
+		fmt.Printf("morph init cannot finish the setup of Morph in %s by itself.\n", r.App)
 	case len(r.Changes) == 0:
 		fmt.Printf("Morph is already set up in %s.\n", r.App)
 	case r.DryRun:
