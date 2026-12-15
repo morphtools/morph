@@ -183,6 +183,11 @@ func TestCheckBasePath(t *testing.T) {
 	if r := invoke(t, root, "check"); len(r.Warnings) != 0 {
 		t.Fatal(r.Warnings)
 	}
+	// A value that morph.json does not accept gives no advice to copy it.
+	write(t, root, "next.config.ts", "export default { basePath: '/~team' };\n")
+	if r := invoke(t, root, "check"); len(r.Warnings) != 1 || r.Warnings[0] != `next.config.ts sets basePath: "/~team", which Morph does not support. Morph supports only basePath segments with letters, digits, "_" and "-", such as "/docs". The generated client calls the wrong URLs and they fail with 404.` {
+		t.Fatal(r.Warnings)
+	}
 	// A value that check cannot read gives no warning.
 	write(t, root, "next.config.ts", "export default { basePath: process.env.BASE_PATH };\n")
 	write(t, root, "morph.json", `{}`)

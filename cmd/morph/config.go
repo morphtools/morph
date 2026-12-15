@@ -15,6 +15,12 @@ var supportedAdapters = []string{"tanstack", "swr"}
 // basePathPattern matches the basePath values that morph.json accepts.
 var basePathPattern = regexp.MustCompile(`^(/[a-zA-Z0-9_-]+)*$`)
 
+// unsupportedBasePath explains that the basePath of the Next.js config, which basePathPattern
+// rejects, cannot go into morph.json.
+func unsupportedBasePath(config, base string) string {
+	return fmt.Sprintf(`%s sets basePath: %q, which Morph does not support. Morph supports only basePath segments with letters, digits, "_" and "-", such as "/docs". The generated client calls the wrong URLs and they fail with 404.`, config, base)
+}
+
 type appConfig struct {
 	BasePath string
 	Adapters []string

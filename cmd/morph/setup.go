@@ -151,9 +151,12 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 			unit = "  "
 		}
 		basePath := ""
-		if baseLiteral && basePathPattern.MatchString(base) {
+		switch {
+		case baseLiteral && basePathPattern.MatchString(base):
 			basePath = base
-		} else if baseSet {
+		case baseLiteral:
+			r.Manual = append(r.Manual, unsupportedBasePath(config, base))
+		case baseSet:
 			r.Manual = append(r.Manual, fmt.Sprintf(`Set "basePath" in morph.json to the same value as basePath in %s. morph init could not copy it.`, config))
 		}
 		data := "{\n" + unit + "\"basePath\": \"" + basePath + "\",\n"
@@ -168,7 +171,9 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		return r, err
 	default:
 		// An existing morph.json does not change its base path, but it must match next.config.
-		if baseLiteral && base != cfg.BasePath {
+		if baseLiteral && !basePathPattern.MatchString(base) {
+			r.Manual = append(r.Manual, unsupportedBasePath(config, base))
+		} else if baseLiteral && base != cfg.BasePath {
 			r.Manual = append(r.Manual, fmt.Sprintf(`Set "basePath": %q in morph.json, because %s sets basePath: %q.`, base, config, base))
 		}
 		if !trailingSlash {

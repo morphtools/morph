@@ -383,7 +383,7 @@ Without `--json`, errors go to standard error and everything else goes to standa
 
 | Option | Meaning |
 | --- | --- |
-| `basePath` | The same value as `basePath` in `next.config.ts`, for example `"/blog"`. No slash at the end. `init` copies it from `next.config.ts` if it is a string. `check` warns if the two values are different |
+| `basePath` | The same value as `basePath` in `next.config.ts`, for example `"/blog"`. No slash at the end. Each segment has only letters, digits, `_` and `-`. `init` copies it from `next.config.ts` if it is a string. `check` warns if the two values are different |
 | `trailingSlash` | `true` if `next.config.ts` sets `trailingSlash: true`. The generated client then adds a slash at the end of each URL. Without it, Next.js redirects each call and the call fails. `init` sets it when it finds `trailingSlash: true` |
 | `adapters` | Extra TypeScript helpers: `"tanstack"` for [TanStack Query](/docs/tanstack-query), `"swr"` for [SWR](/docs/swr), or both. Install the npm package first |
 

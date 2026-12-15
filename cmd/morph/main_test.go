@@ -771,6 +771,25 @@ func TestSetupBasePath(t *testing.T) {
 	if !strings.Contains(read(t, root, "morph.json"), `"basePath": ""`) {
 		t.Fatal(read(t, root, "morph.json"))
 	}
+
+	// A base path that Next.js accepts but morph.json does not is not copied, and init does not
+	// ask to copy it by hand, which would make morph.json invalid.
+	const unsupported = `next.config.mjs sets basePath: "/v1.0", which Morph does not support. Morph supports only basePath segments with letters, digits, "_" and "-", such as "/docs". The generated client calls the wrong URLs and they fail with 404.`
+	write(t, root, "next.config.mjs", "export default {\n  basePath: \"/v1.0\",\n  experimental: { goRoutes: true },\n};\n")
+	for _, existing := range []bool{false, true} {
+		if !existing {
+			if err := os.Remove(filepath.Join(root, "morph.json")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r, err = setupApp(root, setupOptions{workspace: root})
+		if err != nil || len(r.Manual) != 1 || r.Manual[0] != unsupported {
+			t.Fatal(existing, err, r.Manual)
+		}
+		if _, err := loadConfig(root); err != nil || !strings.Contains(read(t, root, "morph.json"), `"basePath": ""`) {
+			t.Fatal(existing, err, read(t, root, "morph.json"))
+		}
+	}
 }
 
 func mustPackage(t *testing.T, root string) packageJSON {

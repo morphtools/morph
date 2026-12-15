@@ -361,7 +361,9 @@ func run(root string, args []string, before []byte, r *report) error {
 	if name, on := nextTrailingSlash(root); on && !cfg.TrailingSlash && args[0] == "check" {
 		r.Warnings = append(r.Warnings, name+" sets trailingSlash: true, but morph.json does not. Next.js redirects client requests without a trailing slash and the calls fail. Set \"trailingSlash\": true in morph.json and run morph generate.")
 	}
-	if name, base, _, literal := nextBasePath(root); literal && base != cfg.BasePath && args[0] == "check" {
+	if name, base, _, literal := nextBasePath(root); literal && !basePathPattern.MatchString(base) && args[0] == "check" {
+		r.Warnings = append(r.Warnings, unsupportedBasePath(name, base))
+	} else if literal && base != cfg.BasePath && args[0] == "check" {
 		r.Warnings = append(r.Warnings, fmt.Sprintf("%s sets basePath: %q, but morph.json sets \"basePath\": %q. The generated client calls the wrong URLs and they fail with 404. Set \"basePath\": %q in morph.json and run morph generate.", name, base, cfg.BasePath, base))
 	}
 	if args[0] == "routes" {
