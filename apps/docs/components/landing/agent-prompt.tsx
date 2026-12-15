@@ -12,8 +12,8 @@ export const agentPrompt = `Set up Morph (${site.url}) in this Next.js project. 
 type Status = "idle" | "copied" | "failed";
 
 const notes: Record<Status, string> = {
-	idle: "Click to copy, then paste it into Claude Code, Codex, or Cursor.",
-	copied: "Copied. Paste it into Claude Code, Codex, or Cursor.",
+	idle: "Click to copy, then paste it into your favorite AI agent.",
+	copied: "Copied. Paste it into your favorite AI agent.",
 	failed: "Copy is not available here. Select the text and copy it.",
 };
 
