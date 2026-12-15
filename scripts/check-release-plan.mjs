@@ -3,7 +3,7 @@
 // every published package shares one version, and releases stay on 0.x until we decide to ship 1.0.
 // Changesets turns a "major" bump of 0.x into 1.0.0, so breaking changes in 0.x must use "minor".
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -31,7 +31,8 @@ try {
 		cwd: root,
 		stdio: ["ignore", "ignore", "inherit"],
 	});
-	releases = JSON.parse(readFileSync(output, "utf8")).releases;
+	// Changesets writes no file when there are no changesets.
+	releases = existsSync(output) ? JSON.parse(readFileSync(output, "utf8")).releases : [];
 } finally {
 	rmSync(dir, { recursive: true, force: true });
 }

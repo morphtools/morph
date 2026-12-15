@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Prints the GitHub release notes for one Morph version: the install commands
-// and the matching section of every published package's CHANGELOG.md.
+// Prints the GitHub release notes for one Morph version: the install commands and the
+// entries from every published package's CHANGELOG.md section for that version.
+// Packages share changesets, so each entry appears once, and "Updated dependencies" entries are dropped.
 // Usage: node scripts/release-notes.mjs 0.1.0
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -12,7 +13,8 @@ if (!version) {
 }
 
 const packagesDir = join(import.meta.dirname, "..", "packages");
-const sections = [];
+// Heading ("Minor Changes", ...) -> unique entries, in the order they first appear.
+const groups = new Map();
 
 for (const entry of readdirSync(packagesDir, { withFileTypes: true })) {
 	if (!entry.isDirectory()) continue;
@@ -25,13 +27,36 @@ for (const entry of readdirSync(packagesDir, { withFileTypes: true })) {
 	const start = lines.findIndex((line) => line.trim() === `## ${version}`);
 	if (start === -1) continue;
 	const end = lines.findIndex((line, index) => index > start && line.startsWith("## "));
-	const body = lines
-		.slice(start + 1, end === -1 ? undefined : end)
-		.join("\n")
-		.replaceAll(/^### /gm, "#### ")
-		.trim();
-	sections.push(`### ${manifest.name}\n\n${body}`);
+
+	let heading = "Changes";
+	let item = null;
+	const flush = () => {
+		if (item === null) return;
+		const text = item.join("\n").trimEnd();
+		if (!text.startsWith("- Updated dependencies")) {
+			if (!groups.has(heading)) groups.set(heading, new Set());
+			groups.get(heading).add(text);
+		}
+		item = null;
+	};
+	for (const line of lines.slice(start + 1, end === -1 ? undefined : end)) {
+		if (line.startsWith("### ")) {
+			flush();
+			heading = line.slice(4).trim();
+		} else if (line.startsWith("- ")) {
+			flush();
+			item = [line];
+		} else if (item !== null) {
+			item.push(line);
+		}
+	}
+	flush();
 }
+
+const changes = [...groups]
+	.filter(([, items]) => items.size > 0)
+	.map(([heading, items]) => `### ${heading}\n\n${[...items].join("\n")}`)
+	.join("\n\n");
 
 console.log(`## Install
 
@@ -42,5 +67,5 @@ npm install @morphtools/core@${version}
 
 ## Changes
 
-${sections.join("\n\n")}
+${changes || "No user-facing changes."}
 `);
