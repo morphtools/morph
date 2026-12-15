@@ -194,7 +194,7 @@ Morph is new, so coding agents do not know it from their training data. The `@mo
 
 Claude Code reads `AGENTS.md` only when the folder has no `CLAUDE.md`:
 
-- If `CLAUDE.md` exists, `init` adds the line `@AGENTS.md` at its end, which makes Claude Code read `AGENTS.md` too. It does not add the line if `CLAUDE.md` already has `@AGENTS.md` anywhere in its text, for example `See @AGENTS.md`, or if `CLAUDE.md` has its own Morph section.
+- If `CLAUDE.md` exists, `init` adds the line `@AGENTS.md` at its end, which makes Claude Code read `AGENTS.md` too. It does not add the line if `CLAUDE.md` already has `@AGENTS.md` or `@./AGENTS.md` as a separate word, for example `See @AGENTS.md`, or if `CLAUDE.md` has its own Morph section.
 - If `CLAUDE.md` does not exist, `init` creates it with only this line when Claude Code is in use: when Claude Code runs `init`, or when the app or the editor folder has a `.claude` folder, or the editor folder has a `CLAUDE.md`.
 
 If `AGENTS.md` or `CLAUDE.md` is a symbolic link to a file in the same folder, for example `AGENTS.md` to `CLAUDE.md`, `init` changes the file that the link points to. If the link points to a file in another folder, `init` does not change it and shows a step that you do by hand.
