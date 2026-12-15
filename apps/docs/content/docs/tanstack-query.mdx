@@ -94,6 +94,24 @@ useQuery(api.posts.byId.queryOptions({ id }, { staleTime: 30_000 }));
 
 You can still call `api.posts.byId({ id })` directly from this import.
 
+The options also work with `useSuspenseQuery`, `useQueries`, `useSuspenseQueries`, `usePrefetchQuery` and `client.prefetchQuery`:
+
+```ts
+const posts = useQueries({
+  queries: ids.map((id) => api.posts.byId.queryOptions({ id })),
+});
+```
+
+## Fetch only when ready
+
+Use `enabled`. Give a placeholder input until the real one is ready:
+
+```ts
+const post = useQuery(api.posts.byId.queryOptions({ id: id ?? "" }, { enabled: !!id }));
+```
+
+`queryOptions` and `queryKey` never throw. If the input is not valid, for example an empty `id`, the query fails with an `input` error when it runs. No request goes to the server.
+
 ## On the server
 
 `createServerApi` from `@/morph/tanstack/server` has the same options. Use it to load data in a Server Component and pass it to the browser with `dehydrate` and `HydrationBoundary`. It takes the same `origin` and `headers` as in [Calling routes](/docs/calling-routes#from-the-server).

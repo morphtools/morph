@@ -43,6 +43,7 @@ func (s *scanState) readEnums(pkg *types.Package, d *ast.GenDecl) {
 
 type fieldOptions struct {
 	input, result    bool
+	elem             bool // Slice or array element, which cannot carry its own tag.
 	source, codec    string
 	quoted, optional bool
 }
@@ -93,8 +94,11 @@ func (s *scanState) model(t types.Type, pos token.Pos, path string, opt fieldOpt
 	stack[t] = true
 	defer delete(stack, t)
 
+	body := opt.source != "path" && opt.source != "query"
 	if exact(t, "time", "Time") {
 		m.Kind = "time"
+	} else if body && exact(t, "encoding/json", "Number") {
+		return fail("json.Number is sent as a JSON number but has no exact TypeScript type.", `Use float64, a fixed-width integer, or int64 with the string option, such as json:"id,string".`)
 	} else {
 		if customCodec(t) {
 			return fail("custom JSON or text codec.", "Use the default wire encoding.")
@@ -106,6 +110,9 @@ func (s *scanState) model(t types.Type, pos token.Pos, path string, opt fieldOpt
 			if pkg := n.Obj().Pkg(); pkg != nil {
 				m.Name = n.Obj().Name()
 				m.Identity = pkg.Path() + "." + m.Name
+				if n.Obj().Pos().IsValid() {
+					m.Declaration = s.at(n.Obj().Pos())
+				}
 			}
 			if values, ok := s.enums[n.Obj()]; ok {
 				m.Kind = "enum"
@@ -131,7 +138,7 @@ func (s *scanState) model(t types.Type, pos token.Pos, path string, opt fieldOpt
 			}
 			m.Kind = "slice"
 			m.Nullable = true
-			elem := s.model(u.Elem(), pos, path+"[]", fieldOptions{}, stack)
+			elem := s.model(u.Elem(), pos, path+"[]", fieldOptions{elem: true}, stack)
 			m.Elem = &elem
 		case *types.Array:
 			if u.Len() > 32 {
@@ -139,7 +146,7 @@ func (s *scanState) model(t types.Type, pos token.Pos, path string, opt fieldOpt
 			}
 			m.Kind = "array"
 			m.Length = int(u.Len())
-			elem := s.model(u.Elem(), pos, path+"[]", fieldOptions{}, stack)
+			elem := s.model(u.Elem(), pos, path+"[]", fieldOptions{elem: true}, stack)
 			m.Elem = &elem
 		default:
 			return fail("unsupported type "+t.String()+".", "Use a supported scalar, struct, slice or array.")
@@ -154,10 +161,24 @@ func (s *scanState) model(t types.Type, pos token.Pos, path string, opt fieldOpt
 			return fail("invalid query type.", "Use a supported scalar.")
 		}
 	} else if wide != opt.quoted {
-		if wide {
+		// Tags never reach elements, so suggest a shape the user can tag.
+		collection := m.Kind == "slice" || m.Kind == "array"
+		switch {
+		case wide && opt.elem:
+			return fail(m.Kind+" elements have no lossless JSON representation.", "Use string elements with decimal text, or struct elements with a field such as Value "+m.Kind+" `json:\"value,string\"`.")
+		case wide:
 			return fail(m.Kind+" requires a lossless JSON representation.", `Use a JSON field with the string option, such as json:"id,string".`)
+		case collection:
+			return fail("the JSON string option does not apply to elements.", "Remove the option. Use string elements with decimal text, or struct elements with a field such as Value int64 `json:\"value,string\"`.")
 		}
 		return fail("unexpected JSON string option.", "Use string only for int64 and uint64.")
+	}
+	if opt.codec != "" && (m.Kind == "slice" || m.Kind == "array") {
+		example := "Value int64 `json:\"value,string\" morph:\"bigint\"`"
+		if opt.codec == "date" {
+			example = "Value time.Time `json:\"value\" morph:\"date\"`"
+		}
+		return fail("conversion "+opt.codec+" does not apply to elements.", "Remove the tag, or use struct elements with a field such as "+example+".")
 	}
 	if opt.codec != "" && !(opt.codec == "bigint" && wide || opt.codec == "date" && m.Kind == "time" && opt.source == "json") {
 		return fail("incompatible conversion "+opt.codec+".", "Use bigint for 64-bit integers or date for JSON time.Time.")

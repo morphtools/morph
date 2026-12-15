@@ -27,8 +27,9 @@ The `morph` command comes with `@morphtools/core`. It runs `go tool morph`, the 
 | [`check`](#check) | Check in CI that the generated files are up to date |
 | [`routes`](#routes) | See all routes and where their code is |
 | [`packages`](#packages) | Nothing. Your editor runs it |
+| [`version`](#version) | See the version of the Morph CLI |
 
-The generated files are `route.go`, `params.go` and everything in `src/morph`. `npx morph help` prints a short version of this page.
+The generated files are `route.go`, `params.go` and everything in `src/morph`. `npx morph help` prints a short version of this page. `npx morph COMMAND --help` prints the options of one command.
 
 In daily work you need two commands: `npm run dev`, which runs `morph dev`, and `npx morph add`.
 
@@ -55,6 +56,8 @@ It does only the steps that are not done yet, so you can run it again safely. It
 | `--workspace DIR` | The folder that you open in the editor. Morph normally finds it. Set it in a monorepo if Morph chooses the wrong folder, for example `--workspace ../..` |
 | `--json` | Show the result as JSON |
 
+To find the editor folder, Morph looks for `.vscode`, `.git` or `pnpm-workspace.yaml` in the app folder and then in its parent folders. It stops at the Git root and never uses your home folder or a folder above it. If it finds nothing, it uses the app folder.
+
 ```json title="Output with --json, formatted"
 {
   "version": 1,
@@ -65,7 +68,7 @@ It does only the steps that are not done yet, so you can run it again safely. It
 }
 ```
 
-`changes` lists the commands that `init` ran and the files that it changed. `manual` lists the steps that you must do by hand, because `init` did not find a safe way to change the file, for example a `dev` script that does not start with `next dev`. If `manual` is not empty, the exit code is 1. Do the steps and run `init` again. If `init` stops because of an error, the JSON also has an `error` field.
+`changes` lists the commands that `init` ran and the files that it changed. `manual` lists the steps that you must do by hand, because `init` did not find a safe way to change the file, for example a `dev` script that does not start with `next dev`, or a file that is a symbolic link. If `manual` is not empty, the exit code is 1. Do the steps and run `init` again. If `init` stops because of an error, the JSON also has an `error` field.
 
 ## add
 
@@ -145,6 +148,8 @@ npx morph add DELETE '/posts/[id]' --dry-run
 
 `add` never overwrites your code. If you run the same command again, it prints `Operation already exists.` and exits with code 0. If another route already uses the same method and URL, it fails with [`MORPH401`](/docs/diagnostics).
 
+If an argument is wrong, `add` prints the error and the usage, writes nothing and exits with code 2. With `--json`, the JSON has one diagnostic with the code `MORPH401`.
+
 If the name has an underscore or is `params`, the file name ends in `.operation.go`. Go gives a special meaning to names such as `list_test.go`.
 
 ## dev
@@ -176,9 +181,14 @@ All options go to `next dev`:
 "dev": "morph dev --port 3001"
 ```
 
+`npx morph dev --help` prints the help of Morph. For the help of Next.js, run `npx morph dev -- --help`.
+
 - If there is an error in your Go routes when you start, `dev` prints it and stops. After the start, it prints errors and waits for the next save.
 - Start it with `npm run dev` or `npx morph dev`. Both find `next` in `node_modules`. `go tool morph dev` in a plain terminal can fail with `exec: "next": executable file not found in $PATH`.
 - It watches `.go` files, `go.mod` and `go.sum` in the app folder, and `package.json` and `morph.json` in its root. If you change Go code in another folder of a monorepo, run `npx morph generate`.
+- If you delete a generated file or `src/morph`, it creates it again.
+- It skips folders that it cannot read, such as the data folder of a database container.
+- When `next dev` stops, `dev` stops with the same exit code.
 
 ## watch
 
@@ -189,6 +199,18 @@ npx morph watch
 ```
 
 It prints the path of each file that it updates. Stop it with Ctrl+C. It has no options.
+
+## version
+
+Prints the version of the Morph CLI. `npx morph --version` does the same.
+
+```bash
+npx morph version
+```
+
+```text title="Output"
+morph v0.1.0
+```
 
 ## generate
 
@@ -240,6 +262,8 @@ Use it in CI and before the production build:
 ```
 
 `next build` alone does not see that the TypeScript types are out of date.
+
+If `next.config` sets `trailingSlash: true` but `morph.json` does not, `check` prints a warning. The warning does not change the exit code. See [morph.json](#morphjson).
 
 ## routes
 
@@ -293,6 +317,7 @@ npx morph check --json
 | `diagnostics` | The problems. Empty when the command succeeds. See [Diagnostics](/docs/diagnostics) |
 | `changes` | The files that the command changed, or would change with `check` and `--dry-run`. Missing when there are none |
 | `add` | The new route: `method`, `name`, `path`, `source`, `example`, `existing` and `dryRun`. Only for `add` |
+| `warnings` | Problems that do not stop the command. Only `check` fills it. Missing when there are none |
 
 This is one entry of `operations` from `routes --json`:
 
@@ -333,13 +358,13 @@ This is one entry of `operations` from `routes --json`:
 | --- | --- |
 | 0 | Success. For `check`, everything is up to date |
 | 1 | There is an error, `check` found files that are out of date, or `init` lists steps to do by hand |
-| 2 | The command does not exist, or Go cannot find the tool |
+| 2 | The command does not exist, an option or argument is wrong, or Go cannot find the tool |
 
 `go: no such tool "morph"` means that this module does not have the Go tool. Go to the root of the Next.js app, or run `npx @morphtools/core@latest init` to set up Morph. `npx morph` then also prints this command.
 
 `morph: Go is not installed or not on PATH` means that the `morph` command cannot find Go. Install Go 1.27 and open a new terminal. The exit code is 1.
 
-Without `--json`, errors go to standard error and everything else goes to standard output.
+Without `--json`, errors go to standard error and everything else goes to standard output. With `--json`, a wrong option also gives one JSON object on standard output.
 
 ## morph.json
 
@@ -355,6 +380,7 @@ Without `--json`, errors go to standard error and everything else goes to standa
 | Option | Meaning |
 | --- | --- |
 | `basePath` | The same value as `basePath` in `next.config.ts`, for example `"/blog"`. No slash at the end |
+| `trailingSlash` | `true` if `next.config.ts` sets `trailingSlash: true`. The generated client then adds a slash at the end of each URL. Without it, Next.js redirects each call and the call fails. `init` sets it when it finds `trailingSlash: true` |
 | `adapters` | Extra TypeScript helpers: `"tanstack"` for [TanStack Query](/docs/tanstack-query), `"swr"` for [SWR](/docs/swr), or both. Install the npm package first |
 
 Run `npx morph generate` after a change. If you remove an adapter from the list, Morph deletes its files from `src/morph`.

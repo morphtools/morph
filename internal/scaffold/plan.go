@@ -162,3 +162,9 @@ func (p *plan) addField(key, source, kind string, optional bool) error {
 	p.fields = append(p.fields, contract.Field{Name: key, Source: source, Optional: optional, Type: contract.Type{Kind: kind}})
 	return nil
 }
+
+// Check reports an error when the arguments of add are wrong, before any file is read.
+func Check(args []string) error {
+	_, err := parse(args)
+	return err
+}

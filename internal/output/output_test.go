@@ -1,6 +1,7 @@
 package output
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -63,5 +64,29 @@ func TestEditSourcesRejectsConcurrentChanges(t *testing.T) {
 	}
 	if got, err := os.ReadFile(filepath.Join(root, "one.go")); err != nil || string(got) != "original" {
 		t.Fatal(string(got), err)
+	}
+}
+
+func TestCRLFCopyIsUnchanged(t *testing.T) {
+	root := t.TempDir()
+	const route = "app/api/route.go"
+	files := map[string][]byte{route: []byte("package route\n\nvar x = 1\n")}
+	path := filepath.Join(root, route)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	crlf := bytes.ReplaceAll(wrap(files[route]), []byte("\n"), []byte("\r\n"))
+	if err := os.WriteFile(path, crlf, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := Plan(root, files); err != nil || len(c) != 0 {
+		t.Fatal(c, err)
+	}
+	// A real edit is still detected.
+	if err := os.WriteFile(path, bytes.Replace(crlf, []byte("= 1"), []byte("= 2"), 1), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Plan(root, files); err == nil {
+		t.Fatal("accepted a modified CRLF copy")
 	}
 }

@@ -123,15 +123,35 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		return r, err
 	}
 	r.Manual = append(r.Manual, manual...)
-	if err := writeChange(root, "package.json", raw, scripts, change); err != nil {
+	fix := `Make the "dev" script run "morph dev" and the "build" script run "morph check && next build".`
+	if err := writeChange(root, "package.json", raw, scripts, fix, &r, change); err != nil {
 		return r, err
 	}
 
-	// morph.json and editor support.
-	if _, err := os.Stat(filepath.Join(root, "morph.json")); os.IsNotExist(err) {
-		if err := change("morph.json", func() error {
-			return writeNew(filepath.Join(root, "morph.json"), "{\n\t\"basePath\": \"\",\n\t\"adapters\": []\n}\n")
-		}); err != nil {
+	// morph.json, with the trailing slash of next.config, and editor support.
+	_, trailingSlash := nextTrailingSlash(root)
+	morphJSON, err := os.ReadFile(filepath.Join(root, "morph.json"))
+	switch {
+	case os.IsNotExist(err):
+		unit := setup.Indent(raw)
+		if unit == "" {
+			unit = "  "
+		}
+		data := "{\n" + unit + "\"basePath\": \"\",\n"
+		if trailingSlash {
+			data += unit + "\"trailingSlash\": true,\n"
+		}
+		data += unit + "\"adapters\": []\n}\n"
+		if err := change("morph.json", func() error { return writeNew(filepath.Join(root, "morph.json"), data) }); err != nil {
+			return r, err
+		}
+	case err != nil:
+		return r, err
+	case trailingSlash:
+		fix := `Set "trailingSlash": true in morph.json, because next.config sets trailingSlash: true.`
+		if updated, ok := setup.MorphTrailingSlash(morphJSON); !ok {
+			r.Manual = append(r.Manual, fix)
+		} else if err := writeChange(root, "morph.json", morphJSON, updated, fix, &r, change); err != nil {
 			return r, err
 		}
 	}
@@ -154,8 +174,21 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	return r, ignores(root, pkg, &r, change)
 }
 
+var nextConfigNames = []string{"next.config.ts", "next.config.mts", "next.config.mjs", "next.config.js", "next.config.cjs"}
+
+// nextTrailingSlash returns the name of the Next.js config and whether it clearly sets
+// trailingSlash: true.
+func nextTrailingSlash(root string) (string, bool) {
+	for _, name := range nextConfigNames {
+		if raw, err := os.ReadFile(filepath.Join(root, name)); err == nil {
+			return name, setup.TrailingSlash(raw)
+		}
+	}
+	return "", false
+}
+
 func nextConfig(root string, r *setupReport, change func(string, func() error) error) error {
-	for _, name := range []string{"next.config.ts", "next.config.mts", "next.config.mjs", "next.config.js", "next.config.cjs"} {
+	for _, name := range nextConfigNames {
 		raw, err := os.ReadFile(filepath.Join(root, name))
 		if os.IsNotExist(err) {
 			continue
@@ -163,12 +196,13 @@ func nextConfig(root string, r *setupReport, change func(string, func() error) e
 		if err != nil {
 			return err
 		}
+		fix := fmt.Sprintf("Add experimental: { goRoutes: true } to the configuration in %s.", name)
 		updated, ok := setup.NextConfig(raw)
 		if !ok {
-			r.Manual = append(r.Manual, fmt.Sprintf("Add experimental: { goRoutes: true } to the configuration in %s.", name))
+			r.Manual = append(r.Manual, fix)
 			return nil
 		}
-		return writeChange(root, name, raw, updated, change)
+		return writeChange(root, name, raw, updated, fix, r, change)
 	}
 	_, err := os.Stat(filepath.Join(root, "tsconfig.json"))
 	name, data := setup.NewNextConfig(err == nil)
@@ -194,10 +228,11 @@ func ignores(root string, pkg packageJSON, r *setupReport, change func(string, f
 			if err != nil {
 				return err
 			}
+			fix := fmt.Sprintf(config.fix, name)
 			updated, ok := config.patch(raw)
 			if !ok {
-				r.Manual = append(r.Manual, fmt.Sprintf(config.fix, name))
-			} else if err := writeChange(root, name, raw, updated, change); err != nil {
+				r.Manual = append(r.Manual, fix)
+			} else if err := writeChange(root, name, raw, updated, fix, r, change); err != nil {
 				return err
 			}
 			break
@@ -208,17 +243,23 @@ func ignores(root string, pkg packageJSON, r *setupReport, change func(string, f
 		return err
 	}
 	if err == nil || pkg.has("prettier") {
-		return writeChange(root, ".prettierignore", raw, setup.IgnoreFile(raw), change)
+		return writeChange(root, ".prettierignore", raw, setup.IgnoreFile(raw), "Add src/morph to .prettierignore.", r, change)
 	}
 	return nil
 }
 
-// writeChange writes updated to the file when it differs from raw, and keeps the file mode.
-func writeChange(root, name string, raw, updated []byte, change func(string, func() error) error) error {
+// writeChange writes updated to the file when it differs from raw, and keeps the file mode. Like
+// the editor setup, it does not replace a symbolic link or another special file: it asks for the
+// change by hand with fix, so a shared target is not left behind.
+func writeChange(root, name string, raw, updated []byte, fix string, r *setupReport, change func(string, func() error) error) error {
 	if string(raw) == string(updated) {
 		return nil
 	}
 	path := filepath.Join(root, name)
+	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
+		r.Manual = append(r.Manual, fmt.Sprintf("%s is a symbolic link or another special file, so morph init did not change it. %s", name, fix))
+		return nil
+	}
 	return change(name, func() error {
 		mode := os.FileMode(0644)
 		if info, err := os.Stat(path); err == nil {
@@ -265,7 +306,7 @@ func readPackage(root string) (packageJSON, error) {
 	if err != nil {
 		return pkg, err
 	}
-	if err := json.Unmarshal(data, &pkg); err != nil {
+	if err := json.Unmarshal(stripBOM(data), &pkg); err != nil {
 		return pkg, fmt.Errorf("package.json: %w", err)
 	}
 	return pkg, nil
@@ -328,16 +369,24 @@ func isRelease(v string) bool {
 // buildVersion is the Morph release of this binary: set by go run or go install with a version, and
 // by go tool when go.mod requires a release.
 func buildVersion() string {
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return ""
-	}
-	for _, m := range append([]*debug.Module{&info.Main}, info.Deps...) {
-		if m.Path == modulePath && m.Replace == nil && isRelease(m.Version) {
-			return m.Version
-		}
+	if m := morphModule(); m != nil && m.Replace == nil && isRelease(m.Version) {
+		return m.Version
 	}
 	return ""
+}
+
+// morphModule is the Morph module that Go recorded in this binary, or nil.
+func morphModule() *debug.Module {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return nil
+	}
+	for _, m := range append([]*debug.Module{&info.Main}, info.Deps...) {
+		if m.Path == modulePath {
+			return m
+		}
+	}
+	return nil
 }
 
 var invalidModule = regexp.MustCompile(`[^a-z0-9._~/-]+`)
@@ -392,6 +441,8 @@ func runCommand(dir, name string, args ...string) error {
 
 func printSetup(r setupReport, failed bool) {
 	switch {
+	case failed && r.DryRun:
+		fmt.Printf("Dry run. morph init stopped. Before the error, it would make these changes in %s:\n", r.App)
 	case failed:
 		fmt.Printf("morph init stopped after these changes in %s:\n", r.App)
 	case len(r.Changes) == 0:

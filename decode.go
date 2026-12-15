@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -16,7 +17,11 @@ import (
 
 const maxBody = 1 << 20
 
-var invalidInput = Fail(400, "INVALID_INPUT", "Invalid input")
+var (
+	invalidInput     = Fail(400, "INVALID_INPUT", "Invalid input")
+	tooLarge         = Fail(413, "PAYLOAD_TOO_LARGE", "Request body too large")
+	unsupportedMedia = Fail(415, "UNSUPPORTED_MEDIA_TYPE", "Content-Type must be application/json")
+)
 
 type field struct {
 	index    []int
@@ -83,17 +88,28 @@ func (s input) describe(t reflect.Type) object {
 	return o
 }
 
+// decode reads the body up to one byte over the limit before it answers 413.
+// Rejecting early on Content-Length, or closing the connection the way
+// http.MaxBytesReader does, makes clients that are still sending the body see
+// a connection reset instead of the 413 response.
 func (s input) decode(r *http.Request, dst reflect.Value) error {
 	var body []byte
 	if r.Body != nil {
 		data, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
 		if len(data) > maxBody {
-			return Fail(413, "PAYLOAD_TOO_LARGE", "Request body too large")
+			return tooLarge
 		}
 		if err != nil {
 			return invalidInput
 		}
 		body = data
+	}
+	// A cross-site form or no-cors fetch cannot send application/json without
+	// a CORS preflight, so this check blocks those requests when they carry a
+	// body. A request with an empty body passes: routes without body fields
+	// need SameSite cookies or an Origin check (see the authentication docs).
+	if len(body) != 0 && !jsonMediaType(r.Header.Get("Content-Type")) {
+		return unsupportedMedia
 	}
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
@@ -142,6 +158,21 @@ func (s input) decode(r *http.Request, dst reflect.Value) error {
 		return invalidInput
 	}
 	return nil
+}
+
+// jsonMediaType accepts application/json with no parameter other than
+// charset=utf-8.
+func jsonMediaType(header string) bool {
+	media, params, err := mime.ParseMediaType(header)
+	if err != nil || media != "application/json" {
+		return false
+	}
+	for name, value := range params {
+		if name != "charset" || !strings.EqualFold(value, "utf-8") {
+			return false
+		}
+	}
+	return true
 }
 
 func indirect(v reflect.Value) reflect.Value {
@@ -237,7 +268,8 @@ func (s input) readValue(d *jsontext.Decoder, v reflect.Value, path string) bool
 }
 
 var (
-	decimal   = regexp.MustCompile(`^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$`)
+	// The JSON number grammar. It covers every String(n) of a finite number in JavaScript.
+	number    = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)
 	timestamp = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$`)
 )
 
@@ -266,11 +298,13 @@ func scalar(v reflect.Value, text string, allowed map[string]bool) bool {
 		}
 		v.SetUint(n)
 	case reflect.Float64:
-		if !decimal.MatchString(text) {
+		if !number.MatchString(text) {
 			return false
 		}
+		// ParseFloat reports overflow as an error but rounds underflow to 0.
 		n, err := strconv.ParseFloat(text, 64)
-		if err != nil {
+		mantissa, _, _ := strings.Cut(strings.ToLower(text), "e")
+		if err != nil || n == 0 && strings.ContainsAny(mantissa, "123456789") {
 			return false
 		}
 		v.SetFloat(n)

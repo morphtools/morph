@@ -7,6 +7,13 @@ import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 const goDownload = "https://go.dev/dl/";
+// The CLI uses Unix process and file APIs, so on Windows `go run` and `go tool` fail with a compile error.
+if (process.platform === "win32") {
+	console.error(
+		"morph: Morph supports macOS and Linux. On Windows, run it inside WSL: https://learn.microsoft.com/windows/wsl/"
+	);
+	process.exit(1);
+}
 const args = process.argv.slice(2);
 const declared = () => spawnSync("go", ["tool", "-n", "morph"], { stdio: "ignore" }).status === 0;
 const bootstrap = args[0] === "init" && !declared();

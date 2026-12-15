@@ -1,9 +1,9 @@
 name: Release verification
 
 # The full, slow verification: race detector, CGO-free build, gopls, production builds, PostgreSQL
-# parity, the external project, and HTTP and browser tests against a production server.
-# The Release workflow runs it before it publishes. Run it by hand from the Actions tab before you merge
-# the Version Packages pull request, or on any branch that needs it. Pull requests run only ci.yml.
+# parity, the packed npm packages, the external project, and HTTP and browser tests against a production server.
+# The Release workflow runs it on the Version Packages pull request branch and again before it publishes.
+# Run it by hand from the Actions tab on any branch that needs it. Pull requests run only ci.yml.
 
 on:
   workflow_call:
@@ -54,6 +54,9 @@ jobs:
           go vet ./...
           go test -race -shuffle=on ./...
           CGO_ENABLED=0 go test ./...
+          # The benchmarks are a separate module, so the published Go module does not contain them.
+          go -C benchmarks vet ./...
+          go -C benchmarks test ./...
       - name: Check workspace and build production app
         run: |
           pnpm --filter './packages/*' test
@@ -69,6 +72,8 @@ jobs:
           docker exec -i "$POSTGRES_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < benchmarks/load/seed.sql
           pnpm --filter @morphtools/bench test
           ./benchmarks/run.sh --check-db
+      - name: Check packed npm packages
+        run: ./scripts/check-packages.sh
       - name: Verify external project
         run: ./scripts/external-smoke.sh
       - name: Check bindings and strict optional properties

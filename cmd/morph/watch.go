@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -16,11 +18,22 @@ import (
 	"github.com/morphtools/morph/internal/output"
 )
 
-// Poll module sources so newly created routes and imported models need no registration.
+// snapshot polls module sources so newly created routes and imported models need no registration.
+// The first half hashes the sources. The second half hashes only the paths of generated files, so
+// a deleted route.go or src/morph is generated again, but the watcher's own writes do not count
+// as a source change.
 func snapshot(root string) ([]byte, error) {
-	h := sha256.New()
+	sources, generated := sha256.New(), sha256.New()
+	morphDir := filepath.Join(root, "src", "morph")
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
+			// Skip what the user cannot read, such as the data folder of a database container.
+			if path != root && errors.Is(err, fs.ErrPermission) {
+				if d != nil && d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
 			return err
 		}
 		name := d.Name()
@@ -30,30 +43,50 @@ func snapshot(root string) ([]byte, error) {
 			}
 			return nil
 		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		if strings.HasPrefix(path, morphDir+string(filepath.Separator)) && strings.HasSuffix(name, ".ts") {
+			fmt.Fprintf(generated, "%s\x00", path)
+			return nil
+		}
 		config := filepath.Dir(path) == root && (name == "package.json" || name == "morph.json")
-		if !d.Type().IsRegular() || (!config && !strings.HasSuffix(name, ".go") && name != "go.mod" && name != "go.sum") {
+		if !config && !strings.HasSuffix(name, ".go") && name != "go.mod" && name != "go.sum" {
 			return nil
 		}
 		b, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrPermission) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
 		if (name == "route.go" || name == "params.go") && strings.HasPrefix(string(b), output.Marker) {
+			fmt.Fprintf(generated, "%s\x00", path)
 			return nil
 		}
-		fmt.Fprintf(h, "%s\x00%d\x00", path, len(b))
-		h.Write(b)
+		fmt.Fprintf(sources, "%s\x00%d\x00", path, len(b))
+		sources.Write(b)
 		return nil
 	})
-	return h.Sum(nil), err
+	return generated.Sum(sources.Sum(nil)), err
+}
+
+// sameSources reports whether two snapshots have the same sources.
+func sameSources(a, b []byte) bool {
+	return len(a) == 2*sha256.Size && len(b) == 2*sha256.Size && bytes.Equal(a[:sha256.Size], b[:sha256.Size])
 }
 
 func watch(ctx context.Context, root string, args []string) error {
-	prev, err := snapshot(root)
+	before, err := snapshot(root)
 	if err != nil {
 		return err
 	}
 	ok := execute(root, []string{"generate"}, nil)
+	prev := before
+	if after, err := snapshot(root); err == nil && sameSources(before, after) {
+		prev = after
+	}
 	var done chan error
 	if args[0] == "dev" {
 		if !ok {
@@ -108,7 +141,11 @@ func watch(ctx context.Context, root string, args []string) error {
 				continue
 			}
 			execute(root, []string{"generate"}, now)
+			// Take in the generated files that this run wrote, unless a source changed meanwhile.
 			prev = now
+			if after, err := snapshot(root); err == nil && sameSources(now, after) {
+				prev = after
+			}
 			pending = nil
 		}
 	}

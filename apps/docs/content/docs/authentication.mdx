@@ -103,6 +103,10 @@ func rename(r *http.Request, in RenameInput) (posts.Post, error) {
 
 The browser sends its cookies to your routes automatically. Calls from a Server Component or a Server Action do not. Pass the session cookie to `createServerApi`, as shown in [Calling routes](/docs/calling-routes#from-the-server).
 
-Morph does not add protection against cross-site requests. If you use cookies, set `SameSite` on the session cookie or check the `Origin` header in your middleware.
+## Calls from other sites
+
+A browser sends your cookies also when a page on another site calls your routes. Morph gives some protection against this. A request with a body must have the header `Content-Type: application/json`, or the response is 415. A page on another site can send this header only if your server allows it with CORS. So an HTML form or a simple `fetch` from another site cannot call a route with a JSON body.
+
+This does not protect routes without a JSON body. Another site can still call a `GET` route, or a `POST` route that has only path and query fields. If you use cookies, set `SameSite` on the session cookie or check the `Origin` header in your middleware.
 
 Next, see which Go types you can use in [Types](/docs/types).

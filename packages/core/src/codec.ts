@@ -1,8 +1,6 @@
 // Mirrors internal/contract.Type. Go omits empty collections and zero lengths.
 export interface Descriptor {
 	kind: string;
-	name?: string;
-	identity?: string;
 	nullable?: boolean;
 	codec?: "bigint" | "date";
 	fields?: readonly Field[];
@@ -56,6 +54,9 @@ function timestamp(text: string): boolean {
 	return day >= 1 && day <= lastDay;
 }
 
+// Go rejects JSON text with a lone UTF-16 surrogate, and URL encoding would replace it.
+const loneSurrogate = /[\uD800-\uDFFF]/u;
+
 function validDate(value: unknown): value is Date {
 	return value instanceof Date && value.getUTCFullYear() >= 0 && value.getUTCFullYear() <= 9999;
 }
@@ -72,6 +73,7 @@ export function convert(
 		issues.push({ path, code: "invalid_type", message });
 	};
 	if (value === null && (type.nullable || type.kind === "slice")) return null;
+	if (typeof value === "string" && loneSurrogate.test(value)) return fail("Invalid Unicode text");
 
 	switch (type.kind) {
 		case "struct": {

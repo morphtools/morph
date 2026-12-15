@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -279,13 +280,56 @@ func TestOwnershipAndNamespaces(t *testing.T) {
 	op("(second)/posts", "POST", "list")
 	op("(third)/posts", "GET", "all")
 	_, ds := Scan(root)
-	if len(ds) != 4 {
+	// Two group directories resolve to /api/posts, plus four name or method conflicts.
+	if len(ds) != 6 {
 		t.Fatalf("%+v", ds)
 	}
 	for _, d := range ds {
-		if d.Code != "MORPH103" && (d.Code != "MORPH105" || !strings.Contains(d.Message, ".go:")) {
+		if d.Code != "MORPH103" && (d.Code != "MORPH105" || !strings.Contains(d.Message, ".go:") && !strings.Contains(d.Message, "resolves to /api/posts")) {
 			t.Fatal(d)
 		}
+	}
+}
+
+func TestNextRouteConflicts(t *testing.T) {
+	op := func(root, dir, method, name string) {
+		write(t, root, "app/api/"+dir+"/"+name+".go", fmt.Sprintf("package route\nimport \"net/http\"\ntype In struct{ PathParams }\n// morph:%s\nfunc %s(*http.Request,In)(bool,error){panic(0)}", method, name))
+	}
+	check := func(root, source, code, message string) {
+		t.Helper()
+		_, ds := Scan(root)
+		if len(ds) != 1 || ds[0].Source != source || ds[0].Code != code || !strings.Contains(ds[0].Message, message) {
+			t.Fatalf("%+v", ds)
+		}
+	}
+	root := fixture(t)
+	write(t, root, "app/api/(a)/items/list.go", "package route\nimport \"net/http\"\n// morph:GET\nfunc list(*http.Request)(bool,error){panic(0)}")
+	write(t, root, "app/api/(b)/items/save.go", "package route\nimport \"net/http\"\n// morph:POST\nfunc save(*http.Request)(bool,error){panic(0)}")
+	check(root, "app/api/(b)/items/save.go", "MORPH105", "Directory app/api/(b)/items resolves to /api/items like app/api/(a)/items.")
+
+	root = fixture(t)
+	op(root, "x/[id]", "GET", "read")
+	op(root, "x/[slug]/y", "GET", "nested")
+	check(root, "app/api/x/[slug]/y/nested.go", "MORPH105", "Segment [slug] conflicts with [id] in app/api/x/[id].")
+
+	for _, next := range []string{"route.ts", "route.js", "page.tsx"} {
+		root = fixture(t)
+		op(root, "x/[id]", "GET", "read")
+		write(t, root, "app/api/x/[id]/"+next, "export {}\n")
+		check(root, "app/api/x/[id]/read.go", "MORPH103", next+" in the same directory")
+	}
+	// Files with other extensions are not Next routes or pages.
+	root = fixture(t)
+	op(root, "x/[id]", "GET", "read")
+	write(t, root, "app/api/x/[id]/route.md", "notes\n")
+	if _, _, ds := Plan(root, "", nil); len(ds) != 0 {
+		t.Fatal(ds)
+	}
+
+	for _, dir := range []string{"docs/[...slug]", "docs/[[...slug]]"} {
+		root = fixture(t)
+		op(root, dir, "GET", "read")
+		check(root, "app/api/"+dir+"/read.go", "MORPH104", "catch-all segment")
 	}
 }
 
@@ -388,7 +432,7 @@ func save(r *http.Request,in SaveInput)(Saved,error){return Saved{},nil}
 func TestOperationFilenameDiagnostics(t *testing.T) {
 	for _, name := range []string{"bad-name", "func", "constructor", "params", "morphGET"} {
 		root := fixture(t)
-		write(t, root, "app/api/"+name+".go", "package route\nimport \"net/http\"\n// morph:GET\nfunc hello(*http.Request)(bool,error){return true,nil}")
+		write(t, root, "app/api/"+name+"/"+name+".go", "package route\nimport \"net/http\"\n// morph:GET\nfunc hello(*http.Request)(bool,error){return true,nil}")
 		if _, edits, ds := Plan(root, "", nil); len(ds) == 0 || ds[0].Code != "MORPH104" || len(edits) != 0 {
 			t.Fatal(name, edits, ds)
 		}
@@ -402,6 +446,166 @@ func hello(*http.Request)(bool,error){return true,nil}
 func save(*http.Request)(bool,error){return true,nil}
 `)
 	if _, edits, ds := Plan(root, "", nil); len(ds) != 1 || ds[0].Code != "MORPH105" || len(edits) != 0 {
+		t.Fatal(edits, ds)
+	}
+}
+
+func TestGoWorkspace(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "go.work", "go 1.27\n\nuse (\n\t./sdk\n\t.\n)\n")
+	write(t, root, "app/api/hello.go", "package route\nimport \"net/http\"\n// morph:GET\nfunc hello(*http.Request)(bool,error){return true,nil}")
+	if ops := valid(t, root); len(ops) != 1 || ops[0].Name != "hello" {
+		t.Fatal(ops)
+	}
+	if _, err := appModule([]byte(`{"Path":"a","Dir":"/w/a"}{"Path":"b","Dir":"/w/b"}`), "/w/c"); err == nil {
+		t.Fatal("accepted a workspace without the app module")
+	}
+	if m, err := appModule([]byte(`{"Path":"w","Dir":"/w"}{"Path":"web","Dir":"/w/apps/web"}`), "/w/apps/web/"); err != nil || m.Path != "web" {
+		t.Fatal(m, err)
+	}
+}
+
+func TestElementAndNumberDiagnostics(t *testing.T) {
+	cases := []struct{ field, message, fix string }{
+		{"A json.Number §json:\"a\"§", "json.Number is sent as a JSON number", "float64"},
+		{"A []int64 §json:\"a\"§", "Input.A[]: int64 elements", "struct elements with a field such as Value int64 §json:\"value,string\"§"},
+		{"A [2]uint64 §json:\"a\"§", "Input.A[]: uint64 elements", "Value uint64 §json:\"value,string\"§"},
+		{"A []int64 §json:\"a,string\"§", "string option does not apply to elements", "struct elements"},
+		{"A []time.Time §json:\"a\" morph:\"date\"§", "conversion date does not apply to elements", "Value time.Time §json:\"value\" morph:\"date\"§"},
+		{"A []int64 §json:\"a\" morph:\"bigint\"§", "conversion bigint does not apply to elements", "morph:\"bigint\"§"},
+	}
+	for _, c := range cases {
+		t.Run(c.field, func(t *testing.T) {
+			root := fixture(t)
+			write(t, root, "app/api/op.go", `package route
+import ("encoding/json"; "net/http"; "time")
+var _ json.Number
+var _ time.Time
+type Input struct{ `+c.field+` }
+// morph:PUT
+func put(*http.Request,Input)(string,error){panic(0)}
+`)
+			_, ds := Scan(root)
+			fix := strings.ReplaceAll(c.fix, "§", "`")
+			if !slices.ContainsFunc(ds, func(d contract.Diagnostic) bool {
+				return d.Code == "MORPH201" && strings.Contains(d.Message, c.message) && strings.Contains(d.Fix, fix) && !strings.Contains(d.Fix, `json:",string"`)
+			}) {
+				t.Fatalf("%+v", ds)
+			}
+		})
+	}
+	// Query values are text, so json.Number stays a string there.
+	root := fixture(t)
+	write(t, root, "app/api/op.go", `package route
+import ("encoding/json"; "net/http")
+type Input struct{ A json.Number §query:"a"§ }
+// morph:GET
+func get(*http.Request,Input)(string,error){panic(0)}
+`)
+	valid(t, root)
+}
+
+func TestSharedModelDiagnosticOnce(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "models/models.go", "package models\ntype Post struct{ ID int64 §json:\"id\"§ }")
+	for _, name := range []string{"one", "two"} {
+		write(t, root, "app/api/"+name+"/"+name+".go", "package route\nimport \"net/http\"\nimport \"example.test/app/models\"\n// morph:GET\nfunc "+name+"(*http.Request)(models.Post,error){panic(0)}")
+	}
+	if _, ds := Scan(root); len(ds) != 1 || ds[0].Source != "models/models.go" {
+		t.Fatalf("%+v", ds)
+	}
+}
+
+func TestParamsFollowAnyEmbedding(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "app/api/products/[id]/read.go", `package route
+import "net/http"
+type Input struct { ID string §path:"id"§ }
+type helper struct { PathParams }
+// morph:GET
+func read(r *http.Request,in Input)(string,error){return helper{}.ID,nil}
+`)
+	// The scanner synthesized params.go, so the writer must emit it too.
+	if ops := valid(t, root); len(ops) != 1 || !slices.Equal(ops[0].Params, []string{"id"}) {
+		t.Fatal(ops)
+	}
+	write(t, root, "app/api/products/[id]/read.go", `package route
+import "net/http"
+type Input struct { ID string §path:"id"§ }
+// morph:GET
+func read(r *http.Request,in Input)(string,error){return in.ID,nil}
+`)
+	if ops := valid(t, root); len(ops) != 1 || ops[0].Params != nil {
+		t.Fatal(ops)
+	}
+}
+
+func TestRenameEmbeddedField(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "app/api/products/[id]/getProduct.go", `package route
+import "net/http"
+type ByIdInput struct { PathParams }
+type ByIdResult struct { Name string §json:"name"§ }
+type wrapper struct { ByIdResult }
+type pointer struct { *ByIdResult }
+// morph:GET
+func byId(r *http.Request,in ByIdInput)(ByIdResult,error){
+	w := wrapper{ByIdResult: ByIdResult{Name: in.ID}}
+	p := pointer{&w.ByIdResult}
+	return *p.ByIdResult, nil
+}
+`)
+	ops, edits, ds := Plan(root, "", nil)
+	if len(ds) != 0 || len(ops) != 1 || ops[0].Output.Name != "GetProductResult" || len(edits) != 1 {
+		t.Fatal(ops, edits, ds)
+	}
+	after := string(edits[0].After)
+	for _, want := range []string{"struct { GetProductResult }", "struct { *GetProductResult }", "wrapper{GetProductResult: GetProductResult{", "&w.GetProductResult", "*p.GetProductResult"} {
+		if !strings.Contains(after, want) {
+			t.Errorf("missing %q in:\n%s", want, after)
+		}
+	}
+	if strings.Contains(after, "ById") {
+		t.Errorf("stale name in:\n%s", after)
+	}
+}
+
+func TestRenameRefusesFilesItCannotRewrite(t *testing.T) {
+	other := "plan9"
+	if runtime.GOOS == other {
+		other = "linux"
+	}
+	const op = `package route
+import "net/http"
+type ListResult struct { Name string §json:"name"§ }
+// morph:GET
+func list(r *http.Request)(ListResult,error){return ListResult{},nil}
+`
+	for file, src := range map[string]string{
+		"app/api/items/helper_" + other + ".go": "package route\nvar _ = ListResult{}\n",
+		"app/api/items/tagged.go":               "//go:build never\n\npackage route\nvar _ = list\n",
+		"app/api/items/list_test.go":            "package route_test\nimport items \"example.test/app/app/api/items\"\nvar _ items.ListResult\n",
+		"internal/use/use.go":                   "package use\nimport items \"example.test/app/app/api/items\"\nvar _ items.ListResult\n",
+	} {
+		t.Run(file, func(t *testing.T) {
+			root := fixture(t)
+			write(t, root, "app/api/items/listAll.go", op)
+			write(t, root, file, src)
+			_, edits, ds := Plan(root, "", nil)
+			if len(edits) != 0 || len(ds) != 1 || ds[0].Code != "MORPH109" || ds[0].Source != file || ds[0].Line < 2 || ds[0].Fix == "" {
+				t.Fatal(edits, ds)
+			}
+		})
+	}
+	// Unrelated importers and same-package active tests do not block the rename.
+	root := fixture(t)
+	write(t, root, "app/api/items/listAll.go", op)
+	write(t, root, "app/api/items/list_test.go", "package route\nvar _ = list\n")
+	write(t, root, "internal/use/use.go", "package use\nvar ListResult = 1\n")
+	// Local names that only match an operation name are not references.
+	write(t, root, "app/api/items/helper_"+other+".go", "package route\nfunc helper() { list := []int{1}; _ = list }\n")
+	write(t, root, "app/api/items/x_test.go", "package route_test\nimport items \"example.test/app/app/api/items\"\nfunc helper() { ListResult := 1; _ = ListResult; _ = items.Other }\n")
+	if _, edits, ds := Plan(root, "", nil); len(ds) != 0 || len(edits) != 2 {
 		t.Fatal(edits, ds)
 	}
 }

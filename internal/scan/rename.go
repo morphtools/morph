@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"fmt"
 	"go/ast"
+	"go/parser"
+	"go/token"
 	"go/types"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/morphtools/morph/internal/contract"
@@ -44,7 +48,7 @@ func (s *scanState) includeTests(r *route) {
 	}
 }
 
-func (s *scanState) rename(r *route, pkg *types.Package) bool {
+func (s *scanState) rename(r *route, pkg *types.Package, mod module) bool {
 	names := map[types.Object]string{}
 	for _, fn := range r.handlers {
 		loc := s.at(fn.Name.Pos())
@@ -68,6 +72,18 @@ func (s *scanState) rename(r *route, pkg *types.Package) bool {
 		}
 	}
 	if len(names) == 0 || len(s.diagnostics) > 0 {
+		return false
+	}
+	// An embedded field takes the name of its type. Rename the field with the
+	// type so that selectors and composite literal keys follow.
+	for id, obj := range s.info.Defs {
+		if v, ok := obj.(*types.Var); ok && v.Embedded() && v.Pkg() == pkg {
+			if next, ok := names[s.info.Uses[id]]; ok {
+				names[v] = next
+			}
+		}
+	}
+	if s.renameBlocked(r, names, mod) {
 		return false
 	}
 	// Replace only resolved identifiers. Keep comments, strings and formatting intact.
@@ -129,6 +145,146 @@ func (s *scanState) rename(r *route, pkg *types.Package) bool {
 	r.files = slices.DeleteFunc(r.files, func(f *ast.File) bool { return strings.HasSuffix(s.at(f.Pos()).Source, "_test.go") })
 	r.handlers = handlers
 	return true
+}
+
+// renameBlocked refuses a rename that would leave old names in files the
+// rename cannot rewrite: files excluded by build constraints, external test
+// packages and, for an importable route directory, other packages that import it.
+func (s *scanState) renameBlocked(r *route, names map[types.Object]string, mod module) bool {
+	old, exported := map[string]string{}, map[string]string{}
+	for obj, next := range names {
+		old[obj.Name()] = next
+		if obj.Exported() {
+			exported[obj.Name()] = next
+		}
+	}
+	rewritten := map[string]bool{}
+	for _, f := range r.files {
+		if _, ok := s.sources[f]; ok {
+			rewritten[s.files.PositionFor(f.Pos(), false).Filename] = true
+		}
+	}
+	rel, err := filepath.Rel(mod.Dir, r.dir)
+	rel = filepath.ToSlash(rel)
+	importPath := ""
+	if err == nil && !strings.HasPrefix(rel, "../") && contract.VirtualPath(rel) == rel {
+		// Next route groups and dynamic segments are not importable.
+		importPath = mod.Path + "/" + rel
+	}
+	pkg := r.files[0].Name.Name
+	entries, err := os.ReadDir(r.dir)
+	if err != nil {
+		s.report(s.location(r.dir, 1, 1), "MORPH001", err.Error(), "Check API directory permissions.")
+		return true
+	}
+	for _, e := range entries {
+		path := filepath.Join(r.dir, e.Name())
+		// Go itself ignores files that start with _ or a dot.
+		if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), ".go") || strings.HasPrefix(e.Name(), "_") || strings.HasPrefix(e.Name(), ".") || rewritten[path] {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			s.report(s.location(path, 1, 1), "MORPH001", err.Error(), "Check source permissions.")
+			return true
+		}
+		if !generatedRoute(e.Name(), data) && s.mentions(path, data, old, pkg, importPath, "build constraints exclude it or it is an external test package") {
+			return true
+		}
+	}
+	if importPath == "" || len(exported) == 0 {
+		return false
+	}
+	blocked := false
+	filepath.WalkDir(mod.Dir, func(path string, d fs.DirEntry, err error) error {
+		if blocked {
+			return filepath.SkipAll
+		}
+		if err != nil {
+			return nil
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if path != mod.Dir && (path == r.dir || name == "node_modules" || name == "vendor" || name == "testdata" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")) {
+				return filepath.SkipDir
+			}
+			if _, err := os.Stat(filepath.Join(path, "go.mod")); err == nil && path != mod.Dir {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(name, ".go") || !d.Type().IsRegular() {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, data, parser.ImportsOnly)
+		if err != nil {
+			return nil
+		}
+		for _, i := range f.Imports {
+			if p, _ := strconv.Unquote(i.Path.Value); p == importPath {
+				blocked = s.mentions(path, data, exported, pkg, importPath, "it imports "+importPath)
+				break
+			}
+		}
+		return nil
+	})
+	return blocked
+}
+
+// mentions reports the first reference in a file that the rename would
+// change. It parses without type information, so it ignores build constraints.
+// A file of the route package refers to package-level names it does not
+// declare itself. Any other file refers to them through the route import.
+// Local variables with the same name as an operation are not references.
+func (s *scanState) mentions(path string, data []byte, old map[string]string, pkg, importPath, reason string) bool {
+	fset := token.NewFileSet()
+	// Syntactic object resolution is deprecated in favor of go/types, but
+	// these files cannot be type-checked: build constraints exclude them or
+	// they belong to another package.
+	f, err := parser.ParseFile(fset, path, data, 0)
+	if err != nil {
+		return false
+	}
+	var refs []*ast.Ident
+	if f.Name.Name == pkg {
+		refs = f.Unresolved
+	} else {
+		for _, i := range f.Imports {
+			if p, _ := strconv.Unquote(i.Path.Value); importPath == "" || p != importPath {
+				continue
+			}
+			name := pkg
+			if i.Name != nil {
+				name = i.Name.Name
+			}
+			if name == "." {
+				refs = append(refs, f.Unresolved...)
+				continue
+			}
+			ast.Inspect(f, func(n ast.Node) bool {
+				if sel, ok := n.(*ast.SelectorExpr); ok {
+					if x, ok := sel.X.(*ast.Ident); ok && x.Name == name && x.Obj == nil {
+						refs = append(refs, sel.Sel)
+					}
+				}
+				return true
+			})
+		}
+	}
+	for _, id := range refs {
+		if next, ok := old[id.Name]; ok {
+			p := fset.Position(id.Pos())
+			s.report(s.location(path, p.Line, p.Column), "MORPH109",
+				fmt.Sprintf("Cannot rename %s to %s. Morph does not rewrite %s because %s.", id.Name, next, filepath.Base(path), reason),
+				fmt.Sprintf("Rename %s to %s in this file yourself and generate again, or restore the operation filename.", id.Name, next))
+			return true
+		}
+	}
+	return false
 }
 
 func (s *scanState) renameType(r *route, fn *ast.FuncDecl, t types.Type, next, suffix string, names map[types.Object]string) {

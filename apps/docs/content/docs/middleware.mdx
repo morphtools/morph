@@ -63,9 +63,9 @@ Morph calls `Middleware` one time for each route, when the server starts. It doe
 Morph does these steps for each request, in this order:
 
 1. Your middleware runs.
-2. Morph checks the input against the input struct. If the input is wrong, the response is 400.
+2. Morph checks the input against the input struct. If the input is wrong, the response is 400. See [all error responses](/docs/validation-and-errors#all-error-responses).
 3. Morph calls your `Validate` method, if there is one. If it returns `morph.Invalid`, the response is 422.
-4. Your route function runs.
+4. Your route function runs. If it panics, Morph logs the panic and the response is 500.
 5. Morph sends the result as JSON.
 
 If a step fails, Morph does not do the steps after it. A caller that your middleware stops never gets a 400 or a 422, so it cannot learn which input is correct.
@@ -153,7 +153,7 @@ func rename(r *http.Request, in RenameInput) (posts.Post, error) {
 
 A route that uses `*morph.Context` can pass `ctx` directly: `requestID(ctx)`. `ctx` contains the values from the middleware.
 
-This middleware also sets a response header. Morph keeps the headers that a middleware sets, also on error responses.
+This middleware also sets a response header. Morph keeps the headers that a middleware sets, also on error responses. If the route sets a header with the same name with `ctx.SetHeader`, the value from the route replaces the value from the middleware. Cookies from the route are added.
 
 ## Use one middleware in many folders
 

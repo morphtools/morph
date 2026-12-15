@@ -1,5 +1,11 @@
 import type { Operation } from "@morphtools/core";
-import type { DataTag, DefinedInitialDataOptions, UseMutationOptions, UseQueryOptions } from "@tanstack/react-query";
+import type {
+	DataTag,
+	DefinedInitialDataOptions,
+	QueryFunction,
+	UseMutationOptions,
+	UseQueryOptions,
+} from "@tanstack/react-query";
 
 type ReadKey = ReturnType<Operation<void, unknown, "GET">["readKey"]>;
 type Key<O> = DataTag<ReadKey, O, Error>;
@@ -7,7 +13,7 @@ type Options<O, S> = Omit<UseQueryOptions<O, Error, S, ReadKey>, "queryKey" | "q
 type Defined<O, S> = Omit<DefinedInitialDataOptions<O, Error, S, ReadKey>, "queryKey" | "queryFn">;
 type Query<O> = {
 	queryKey: Key<O>;
-	queryFn: (context: { signal: AbortSignal }) => Promise<O>;
+	queryFn: QueryFunction<O, ReadKey>;
 };
 
 type Read<I, O> = {
@@ -38,6 +44,7 @@ export function tanstack<I, O, M extends string>(op: Operation<I, O, M>): Operat
 		op.method === "GET"
 			? {
 					queryKey: op.readKey,
+					// The key never throws. Invalid input fails in queryFn, so `enabled: false` skips it.
 					queryOptions(first?: I | Options<O, unknown>, second?: Options<O, unknown>) {
 						const input = (op.inputSchema ? first : undefined) as I;
 						const options = op.inputSchema ? second : first;

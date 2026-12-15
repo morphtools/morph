@@ -3,8 +3,10 @@ import type { Operation } from "@morphtools/core";
 type ReadKey = ReturnType<Operation<void, unknown, "GET">["readKey"]>;
 type WriteKey = ReturnType<Operation<void, unknown, "POST">["writeKey"]>;
 
+type Fetcher<O> = (key: ReadKey) => Promise<O>;
 type Read<I, O> = {
-	swr(input: I): readonly [ReadKey, (key: ReadKey) => Promise<O>];
+	swr(input: I): readonly [ReadKey, Fetcher<O>];
+	swr(input: I | null): readonly [ReadKey | null, Fetcher<O>];
 };
 
 type Write<I, O> = {
@@ -18,8 +20,10 @@ export function swr<I, O, M extends string>(op: Operation<I, O, M>): Operation<I
 	const method =
 		op.method === "GET"
 			? {
-					swr(input: I) {
-						return [op.readKey(input), () => op(input)] as const;
+					// A null input gives a null key, so SWR does not fetch. The key never throws:
+					// invalid input fails in the fetcher instead.
+					swr(input: I | null) {
+						return [input === null ? null : op.readKey(input), () => op(input as I)] as const;
 					},
 				}
 			: {

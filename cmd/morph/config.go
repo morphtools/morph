@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -14,6 +15,14 @@ var supportedAdapters = []string{"tanstack", "swr"}
 type appConfig struct {
 	BasePath string
 	Adapters []string
+	// TrailingSlash makes generated client paths end with a slash, for trailingSlash: true in
+	// next.config. Next.js redirects requests without it, and the client does not follow redirects.
+	TrailingSlash bool
+}
+
+// stripBOM removes a UTF-8 byte order mark, which some Windows editors write and JSON rejects.
+func stripBOM(data []byte) []byte {
+	return bytes.TrimPrefix(data, []byte("\xEF\xBB\xBF"))
 }
 
 func loadConfig(root string) (appConfig, error) {
@@ -24,7 +33,7 @@ func loadConfig(root string) (appConfig, error) {
 	}
 	data, err := os.ReadFile(filepath.Join(root, "package.json"))
 	if err == nil {
-		if err := json.Unmarshal(data, &pkg); err != nil {
+		if err := json.Unmarshal(stripBOM(data), &pkg); err != nil {
 			return cfg, fmt.Errorf("package.json: %w", err)
 		}
 		if pkg.Morph != nil {
@@ -42,7 +51,7 @@ func loadConfig(root string) (appConfig, error) {
 		return cfg, err
 	}
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
+	if err := json.Unmarshal(stripBOM(data), &fields); err != nil {
 		return cfg, fmt.Errorf("morph.json: %w", err)
 	}
 	if fields == nil {
@@ -53,6 +62,10 @@ func loadConfig(root string) (appConfig, error) {
 		case "basePath":
 			if string(value) == "null" || json.Unmarshal(value, &cfg.BasePath) != nil || !regexp.MustCompile(`^(/[a-zA-Z0-9_-]+)*$`).MatchString(cfg.BasePath) {
 				return cfg, fmt.Errorf("morph.json: basePath must be an empty string or a prefix such as /docs without a trailing slash")
+			}
+		case "trailingSlash":
+			if json.Unmarshal(value, &cfg.TrailingSlash) != nil || string(value) == "null" {
+				return cfg, fmt.Errorf("morph.json: trailingSlash must be true or false")
 			}
 		case "adapters":
 			if json.Unmarshal(value, &cfg.Adapters) != nil || cfg.Adapters == nil {

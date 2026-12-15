@@ -49,6 +49,7 @@ The schemas use the same rules as the Go side, on TypeScript values:
 - A `time.Time` field is an RFC 3339 string, such as `"2026-12-14T09:30:00Z"`, or a valid `Date` with `morph:"date"`.
 - A fixed array, such as `[3]T`, has the correct length.
 - A path field is not empty, `.` or `..`.
+- Text has no lone UTF-16 surrogate, such as `"\ud800"`. Go does not accept them.
 
 The schemas do not run your Go `Validate` method or other Go code. A schema cannot know that a title must not be empty, or that a post exists. Always handle the 422 error from the server too. See [Validation and errors](/docs/validation-and-errors#handle-errors-in-react).
 
@@ -58,7 +59,7 @@ Each issue has a `path`, a `code` and a `message`. The path has field names and 
 | --- | --- |
 | `required` | A required field is missing |
 | `unknown_field` | The object has a field that is not in the Go struct |
-| `invalid_type` | The value has the wrong type, is out of range or is not an enum value |
+| `invalid_type` | The value has the wrong type, is out of range, is not an enum value or has a lone surrogate |
 | `invalid_path` | A path field is empty, `.` or `..` |
 
 ## Use it in forms

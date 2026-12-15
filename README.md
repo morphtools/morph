@@ -1,6 +1,6 @@
 # Morph
 
-Morph generates native Next.js HTTP handlers and typed TypeScript functions from Go operations. This repository contains a local prototype. The public API can change.
+Morph generates native Next.js HTTP handlers and typed TypeScript functions from Go operations. Morph is on 0.x: minor releases can break the API. Read the [release notes](https://github.com/morphtools/morph/releases) before you update.
 
 [`apps/docs`](apps/docs) is the source of the documentation at [morphtools.dev](https://morphtools.dev). Run `pnpm dev:docs` to work on it.
 
@@ -70,7 +70,7 @@ Pass `api.articles.rename.inputSchema` or `api.articles.rename.outputSchema` to 
 
 Use one annotated function per file. Rename `articles/[id]/byId.go` to `articles/[id]/getArticle.go`. The watcher or `pnpm morph generate` updates the Go function, conventional `ByIdInput` and `ByIdResult` types and their references in active Go files in that package. Shared models keep their names. The method and URL stay the same.
 
-Update TypeScript callers to `api.articles.getArticle({ id: "p1" })`. The operation name is part of the cache key. Use `pnpm morph check --json` to preview affected files without writing. Review the Go diff after generation.
+Update TypeScript callers to `api.articles.getArticle({ id: "p1" })`. The operation name is part of the cache key. Use `pnpm morph check --json` to preview affected files without writing. Review the Go diff after generation. If an old name is in a file that Morph does not rewrite (a file for another platform, an external `_test` package, or a package that imports the route folder), generation stops with MORPH109. Change that file yourself, then run generation again.
 
 ## Update bindings
 
@@ -101,8 +101,6 @@ Only the adapters listed in `morph.json` are generated. An empty or omitted list
 - Use `["tanstack", "swr"]` while migrating between libraries.
 
 Run `pnpm morph generate` after changing the list. Morph removes obsolete generated bindings and leaves dependencies and application imports unchanged. Update imports before disabling an adapter.
-
-To migrate, move the contents of the old `morph` object from `package.json` into `morph.json` and remove that object. Keep package scripts and adapter dependencies in `package.json`.
 
 The SDK limits request bodies to 1 MiB. The [Next acceptance fixture](apps/web/tests/README.md) is disabled by default. Its test sessions are for local use only.
 

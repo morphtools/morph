@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -10,6 +10,12 @@ const bin = join(import.meta.dirname, "../bin/morph.mjs");
 // An app module that declares the Morph tool.
 const app = join(import.meta.dirname, "../../../apps/web");
 const morph = (args, options) => spawnSync(process.execPath, [bin, ...args], { encoding: "utf8", ...options });
+const { version } = JSON.parse(readFileSync(join(import.meta.dirname, "../package.json"), "utf8"));
+// The process IDs of the direct children of a process.
+const children = (pid) =>
+	spawnSync("pgrep", ["-P", String(pid)], { encoding: "utf8" })
+		.stdout.split("\n")
+		.filter(Boolean);
 
 function tempDir(t) {
 	const dir = mkdtempSync(join(tmpdir(), "morph-bin-"));
@@ -42,7 +48,9 @@ test("runs init from the Morph release when the app does not declare the tool", 
 	const env = { ...process.env, GOPROXY: "off", GOFLAGS: "" };
 	const result = morph(["init", "--dry-run"], { cwd: tempDir(t), env });
 	assert.notEqual(result.status, 0);
-	assert.match(result.stderr, /github\.com\/morphtools\/morph\/cmd\/morph@latest/);
+	// Inside the repository the version is 0.0.0, and the Version Packages pull request sets the release.
+	const release = version === "0.0.0" ? "latest" : `v${version}`;
+	assert.ok(result.stderr.includes(`github.com/morphtools/morph/cmd/morph@${release}`), result.stderr);
 	assert.doesNotMatch(result.stderr, /not declared/);
 });
 
@@ -58,16 +66,19 @@ test("explains that Go is missing", (t) => {
 	assert.match(result.stderr, /Go is not installed or not on PATH/);
 });
 
+test("explains that Windows is not supported", () => {
+	const windows = "data:text/javascript,Object.defineProperty(process, 'platform', { value: 'win32' })";
+	const result = spawnSync(process.execPath, ["--import", windows, bin, "init"], { cwd: app, encoding: "utf8" });
+	assert.equal(result.status, 1);
+	assert.match(result.stderr, /Morph supports macOS and Linux/);
+});
+
 test("forwards a termination signal to the CLI", async () => {
 	const child = spawn(process.execPath, [bin, "watch"], { cwd: app, stdio: ["ignore", "ignore", "pipe"] });
 	let stderr = "";
 	child.stderr.on("data", (chunk) => (stderr += chunk));
 	const exited = new Promise((resolve) => child.on("exit", (code, signal) => resolve({ code, signal })));
 	// Wait until `go tool` has started the CLI as its child, then signal only the launcher.
-	const children = (pid) =>
-		spawnSync("pgrep", ["-P", String(pid)], { encoding: "utf8" })
-			.stdout.split("\n")
-			.filter(Boolean);
 	const started = Date.now();
 	while (children(child.pid).flatMap(children).length === 0) {
 		assert.ok(Date.now() - started < 30_000, "the CLI did not start");

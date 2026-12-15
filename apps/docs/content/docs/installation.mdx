@@ -14,7 +14,7 @@ This page adds Morph to an existing Next.js app. After it, you can create your f
 - Next.js 16.5, with the App Router
 - Go 1.27
 - A Node.js version that your Next.js supports. Morph is tested with Node.js 26
-- macOS or Linux
+- macOS or Linux. Windows is not supported: the Morph CLI does not run there
 
 ## Run init
 
@@ -42,7 +42,7 @@ In VS Code, run "Go: Restart Language Server".
 
 You can run `init` again at any time. It does only the steps that are not done yet. Commit all the files that it changes.
 
-If `init` finds a file that it cannot change safely, it does not change that file. It shows the step that you must do by hand and stops with exit code 1. Do the step, then run the command again.
+If `init` finds a file that it cannot change safely, it does not change that file. It shows the step that you must do by hand and stops with exit code 1. Do the step, then run the command again. `init` also does not change a file that is a symbolic link, because the change would affect the linked file too.
 
 | Option | Meaning |
 | --- | --- |
@@ -103,7 +103,7 @@ Morph releases the Go tool and every `@morphtools` package together, with one ve
 
 ### Change the Next.js config
 
-`init` adds `experimental.goRoutes` and keeps your other options.
+`init` adds `experimental.goRoutes` and keeps your other options. If the config already has `goRoutes` with a value other than `true`, `init` does not change it and asks you to do it.
 
 ```ts title="next.config.ts"
 import type { NextConfig } from "next";
@@ -140,6 +140,8 @@ export default nextConfig;
 ### Create morph.json and set up VS Code
 
 `init` creates `morph.json`, the [Morph configuration file](/docs/cli#morphjson). It also configures the Go extension of VS Code, because Go tools do not understand folder names such as `[id]` without help.
+
+If `next.config.ts` sets `trailingSlash: true`, `init` also sets `"trailingSlash": true` in `morph.json`. Then the generated client calls each URL with a slash at the end, as Next.js expects. If you add `trailingSlash` to `next.config.ts` later, add it to `morph.json` too and run `npx morph generate`. `npx morph check` warns you if you forget.
 
 In VS Code, run **Go: Restart Language Server** once.
 

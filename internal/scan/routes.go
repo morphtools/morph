@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/types"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -35,6 +36,10 @@ func derive(rel string) (url, namespace string, params []string, err error) {
 			continue
 		}
 		url += "/" + part
+		if strings.HasPrefix(part, "[...") || strings.HasPrefix(part, "[[...") {
+			err = fmt.Errorf("catch-all segment %q is not supported", part)
+			return
+		}
 		if strings.HasPrefix(part, "[") && strings.HasSuffix(part, "]") {
 			param := part[1 : len(part)-1]
 			if !identifier.MatchString(param) || unsafeName(param) || slices.Contains(params, param) {
@@ -66,6 +71,9 @@ func (s *scanState) collisions() {
 	methods := map[string]contract.Operation{}
 	names := map[string]contract.Operation{}
 	prefixes := map[string]contract.Operation{}
+	urls := map[string]contract.Operation{}
+	segments := map[string]contract.Operation{}
+	dirs := map[string]bool{}
 	for _, op := range s.operations {
 		conflict := func(other contract.Operation, what string) {
 			s.report(op.Location, "MORPH105", fmt.Sprintf("%s conflicts with %s at %s:%d:%d.", what, other.Symbol, other.Source, other.Line, other.Column), "Rename the callback or move it to a different route.")
@@ -76,7 +84,12 @@ func (s *scanState) collisions() {
 				parts[i] = "[]"
 			}
 		}
-		key := op.Method + " " + strings.Join(parts, "/")
+		key := strings.Join(parts, "/")
+		if dir := path.Dir(op.Source); !dirs[dir] {
+			dirs[dir] = true
+			s.routeConflicts(op, key, urls, segments)
+		}
+		key = op.Method + " " + key
 		if other, ok := methods[key]; ok {
 			conflict(other, op.Method+" "+op.Path)
 		}
@@ -94,6 +107,33 @@ func (s *scanState) collisions() {
 				conflict(other, op.Name)
 			}
 			prefixes[prefix] = op
+		}
+	}
+}
+
+// routeConflicts reports directory layouts that Next rejects at build time.
+// It runs once for each route directory. key is the URL with "[]" for each
+// dynamic segment.
+func (s *scanState) routeConflicts(op contract.Operation, key string, urls, segments map[string]contract.Operation) {
+	dir := path.Dir(op.Source)
+	// Route groups let two directories resolve to the same URL.
+	if other, ok := urls[key]; ok {
+		s.report(op.Location, "MORPH105", fmt.Sprintf("Directory %s resolves to %s like %s.", dir, op.Path, path.Dir(other.Source)), "Keep all operations for one URL in a single directory.")
+	} else {
+		urls[key] = op
+	}
+	// Next requires one parameter name for each dynamic position.
+	parts, normalized := strings.Split(op.Path, "/"), strings.Split(key, "/")
+	for i, part := range parts {
+		if normalized[i] != "[]" {
+			continue
+		}
+		prefix := strings.Join(normalized[:i+1], "/")
+		other, ok := segments[prefix]
+		if !ok {
+			segments[prefix] = op
+		} else if name := strings.Split(other.Path, "/")[i]; name != part {
+			s.report(op.Location, "MORPH105", fmt.Sprintf("Segment %s conflicts with %s in %s.", part, name, path.Dir(other.Source)), "Use the same parameter name at this position in every route.")
 		}
 	}
 }
@@ -123,11 +163,14 @@ func (s *scanState) middleware(pkg *types.Package) bool {
 	return false
 }
 
-func (s *scanState) operation(r *route, pkg *types.Package, fn *ast.FuncDecl, url, ns string, params []string, middleware bool) {
+func (s *scanState) operation(r *route, pkg *types.Package, fn *ast.FuncDecl, url, ns string, params []string, generated, middleware bool) {
 	ds, doc := directives(fn.Doc)
 	name := fn.Name.Name
 	loc := s.at(fn.Name.Pos())
 	op := contract.Operation{Location: loc, Name: ns + name, Method: ds[0], Path: url, Symbol: name, Package: pkg.Name(), Doc: doc, Middleware: middleware}
+	if generated {
+		op.Params = params
+	}
 	if unsafeName(name) || !identifier.MatchString(name) || name == "_" {
 		s.report(loc, "MORPH104", "Unsafe callback name "+name+".", "Choose a safe identifier.")
 		return
@@ -168,11 +211,6 @@ func (s *scanState) operation(r *route, pkg *types.Package, fn *ast.FuncDecl, ur
 		model := s.model(n, input.Pos(), n.Obj().Name(), fieldOptions{input: true}, map[types.Type]bool{})
 		model.OperationLocal = s.operationType(r, fn, input.Type(), "Input") != nil
 		op.Input = &model
-		for f := range input.Type().Underlying().(*types.Struct).Fields() {
-			if f.Embedded() && f.Type() == s.pathParams {
-				op.Params = params
-			}
-		}
 		s.validate(n, model, fn)
 	} else {
 		s.validate(nil, contract.Type{}, fn)

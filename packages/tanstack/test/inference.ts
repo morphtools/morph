@@ -1,5 +1,13 @@
 import type { InputOf, Operation, OutputOf } from "@morphtools/core";
-import { QueryClient, useQuery, useMutation } from "@tanstack/react-query";
+import {
+	QueryClient,
+	useMutation,
+	usePrefetchQuery,
+	useQueries,
+	useQuery,
+	useSuspenseQueries,
+	useSuspenseQuery,
+} from "@tanstack/react-query";
 import { tanstack } from "../src/index.ts";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
@@ -73,6 +81,21 @@ greeting.queryOptions();
 const length = useQuery(greeting.queryOptions({ staleTime: 123, select: (value) => value.length }));
 check<Equal<typeof length.data, number | undefined>>();
 useMutation(tanstack(reset).mutationOptions()).mutate();
+declare const chosen: string | undefined;
+const maybe = useQuery(byId.queryOptions({ id: chosen ?? "" }, { enabled: !!chosen }));
+check<Equal<typeof maybe.data, Post | undefined>>();
+const [first, title] = useQueries({
+	queries: [byId.queryOptions(id), byId.queryOptions(id, { select: (post) => post.title })],
+});
+check<Equal<typeof first.data, Post | undefined>>();
+check<Equal<typeof title.data, string | undefined>>();
+const [post, text] = useSuspenseQueries({ queries: [byId.queryOptions(id), greeting.queryOptions()] });
+check<Equal<typeof post.data, Post>>();
+check<Equal<typeof text.data, string>>();
+const suspended = useSuspenseQuery(byId.queryOptions(id));
+check<Equal<typeof suspended.data, Post>>();
+usePrefetchQuery(byId.queryOptions(id));
+usePrefetchQuery(greeting.queryOptions());
 // @ts-expect-error Missing input
 byId.queryOptions();
 // @ts-expect-error Missing ID

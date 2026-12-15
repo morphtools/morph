@@ -292,7 +292,7 @@ def main():
     sp.run(["pnpm", "--filter", "@morphtools/bench", "build"], check=True)
     with tempfile.TemporaryDirectory(prefix="morph-pg-", dir="/tmp") as work:
         tmp = Path(work)
-        sp.run(["go", "build", "-o", tmp / "load", "./benchmarks/load"], check=True)
+        sp.run(["go", "-C", "benchmarks", "build", "-o", tmp / "load", "./load"], check=True)
         with database(tmp, cpus["database"]) as url:
             with server(tmp, url, cpus["app"]) as (_, address):
                 sp.run([tmp / "load", "-port", str(address), "-check"], check=True)

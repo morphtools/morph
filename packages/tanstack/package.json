@@ -42,18 +42,12 @@
 		"lint": "oxlint -c ../../.oxlintrc.base.json .",
 		"test": "node --test test/*.test.mjs"
 	},
-	"dependencies": {
-		"@morphtools/core": "workspace:*"
-	},
 	"peerDependencies": {
-		"@tanstack/react-query": "^5.108.7"
-	},
-	"peerDependenciesMeta": {
-		"@tanstack/react-query": {
-			"optional": true
-		}
+		"@morphtools/core": "workspace:^",
+		"@tanstack/react-query": "^5.62.0"
 	},
 	"devDependencies": {
+		"@morphtools/core": "workspace:*",
 		"@tanstack/react-query": "5.108.7",
 		"@types/react": "catalog:",
 		"react": "catalog:",
@@ -61,6 +55,7 @@
 	},
 	"publishConfig": {
 		"access": "public",
+		"types": "./dist/index.d.ts",
 		"exports": {
 			".": "./dist/index.js",
 			"./package.json": "./package.json"
