@@ -47,6 +47,12 @@ func stripBOM(data []byte) []byte {
 	return bytes.TrimPrefix(data, []byte("\xEF\xBB\xBF"))
 }
 
+// unreadableBasePath explains that the basePath of the Next.js config is not a plain string, so
+// Morph cannot compare it with the base path of morph.config.json.
+func unreadableBasePath(config string) string {
+	return fmt.Sprintf(`%s sets basePath to a value that is not a plain string, so Morph cannot compare it with "basePath" in %s. Keep both equal: if they differ, the generated client calls the wrong URLs and they fail with 404.`, config, configFile)
+}
+
 // diagnosticError is an error with its own MORPH code and fix.
 type diagnosticError struct{ code, message, fix string }
 

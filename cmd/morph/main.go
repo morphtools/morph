@@ -152,7 +152,7 @@ func main() {
 		if err != nil {
 			var r any
 			if wantsJSON(args[1:]) {
-				r = setupReport{Version: 1, App: root, Changes: []string{}, Manual: []string{}, Error: err.Error()}
+				r = setupReport{Version: 1, App: root, Changes: []string{}, Manual: []string{}, Warnings: []string{}, Error: err.Error()}
 			}
 			usageError(c, err, r)
 		}
@@ -372,13 +372,13 @@ func run(root string, args []string, before []byte, r *report) error {
 			ops[i].Path += "/"
 		}
 	}
-	if name, on := nextTrailingSlash(root); on && !cfg.TrailingSlash && args[0] == "check" {
-		r.Warnings = append(r.Warnings, name+" sets trailingSlash: true, but "+configFile+" does not. Next.js redirects client requests without a trailing slash and the calls fail. Set \"trailingSlash\": true in "+configFile+" and run morph generate.")
-	}
-	if name, base, _, literal := nextBasePath(root); literal && !basePathPattern.MatchString(base) && args[0] == "check" {
-		r.Warnings = append(r.Warnings, unsupportedBasePath(name, base))
-	} else if literal && base != cfg.BasePath && args[0] == "check" {
-		r.Warnings = append(r.Warnings, fmt.Sprintf("%s sets basePath: %q, but %s sets \"basePath\": %q. The generated client calls the wrong URLs and they fail with 404. Set \"basePath\": %q in %s and run morph generate.", name, base, configFile, cfg.BasePath, base, configFile))
+	if args[0] == "check" {
+		if name, on := nextTrailingSlash(root); on && !cfg.TrailingSlash {
+			r.Warnings = append(r.Warnings, name+" sets trailingSlash: true, but "+configFile+" does not. Next.js redirects client requests without a trailing slash and the calls fail. Set \"trailingSlash\": true in "+configFile+" and run morph generate.")
+		}
+		if warning := basePathMismatch(root, cfg); warning != "" {
+			r.Warnings = append(r.Warnings, warning)
+		}
 	}
 	if args[0] == "routes" {
 		r.Operations = append(r.Operations, ops...)
@@ -455,6 +455,26 @@ func run(root string, args []string, before []byte, r *report) error {
 		r.Warnings = append(r.Warnings, fmt.Sprintf("Morph moved the generated client from %s to %s. Run npx morph init to update the linter and formatter ignores.", l.Legacy, l.Client))
 	}
 	return nil
+}
+
+// basePathMismatch returns a warning when the basePath of next.config and of morph.config.json
+// can differ, or "".
+func basePathMismatch(root string, cfg appConfig) string {
+	name, base, set, literal := nextBasePath(root)
+	switch {
+	case set && !literal:
+		return unreadableBasePath(name)
+	case literal && !basePathPattern.MatchString(base):
+		return unsupportedBasePath(name, base)
+	case literal && base != cfg.BasePath:
+		return fmt.Sprintf("%s sets basePath: %q, but %s sets \"basePath\": %q. The generated client calls the wrong URLs and they fail with 404. Set \"basePath\": %q in %s and run morph generate.", name, base, configFile, cfg.BasePath, base, configFile)
+	case !set && cfg.BasePath != "":
+		if name == "" {
+			name = "The Next.js config"
+		}
+		return fmt.Sprintf("%s sets \"basePath\": %q, but %s sets no basePath. The generated client calls the wrong URLs and they fail with 404. Set the same basePath in both files, or remove \"basePath\" from %s, and run morph generate.", configFile, cfg.BasePath, name, configFile)
+	}
+	return ""
 }
 
 func (cfg appConfig) filterAdapters(files map[string][]byte, client string) {

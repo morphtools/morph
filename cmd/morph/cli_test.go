@@ -159,6 +159,7 @@ func TestTrailingSlash(t *testing.T) {
 	if len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "trailingSlash") {
 		t.Fatal(r.Warnings)
 	}
+	write(t, root, "next.config.mjs", "export default {\n  basePath: '/docs',\n  trailingSlash: true,\n};\n")
 	write(t, root, "morph.config.json", `{"basePath":"/docs","trailingSlash":true}`)
 	invoke(t, root, "add", "GET", "/books/[id]")
 	if !strings.Contains(read(t, root, "src/morph/operations.ts"), `"path":"/docs/api/books/[id]/"`) {
@@ -191,10 +192,20 @@ func TestCheckBasePath(t *testing.T) {
 	if r := invoke(t, root, "check"); len(r.Warnings) != 1 || r.Warnings[0] != `next.config.ts sets basePath: "/~team", which Morph does not support. Morph supports only basePath segments with letters, digits, "_" and "-", such as "/docs". The generated client calls the wrong URLs and they fail with 404.` {
 		t.Fatal(r.Warnings)
 	}
-	// A value that check cannot read gives no warning.
+	// A value that check cannot read cannot be compared.
 	write(t, root, "next.config.ts", "export default { basePath: process.env.BASE_PATH };\n")
 	write(t, root, "morph.config.json", `{}`)
-	if r := invoke(t, root, "check"); len(r.Warnings) != 0 {
+	if r := invoke(t, root, "check"); len(r.Warnings) != 1 || r.Warnings[0] != `next.config.ts sets basePath to a value that is not a plain string, so Morph cannot compare it with "basePath" in morph.config.json. Keep both equal: if they differ, the generated client calls the wrong URLs and they fail with 404.` {
+		t.Fatal(r.Warnings)
+	}
+	// A base path in morph.config.json only.
+	write(t, root, "next.config.ts", "export default {};\n")
+	write(t, root, "morph.config.json", `{"basePath":"/docs"}`)
+	if r := invoke(t, root, "check"); len(r.Warnings) != 1 || r.Warnings[0] != `morph.config.json sets "basePath": "/docs", but next.config.ts sets no basePath. The generated client calls the wrong URLs and they fail with 404. Set the same basePath in both files, or remove "basePath" from morph.config.json, and run morph generate.` {
+		t.Fatal(r.Warnings)
+	}
+	// generate does not warn about it.
+	if r := invoke(t, root, "generate"); len(r.Warnings) != 0 {
 		t.Fatal(r.Warnings)
 	}
 }

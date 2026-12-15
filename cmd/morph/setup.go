@@ -46,13 +46,15 @@ type setupReport struct {
 	DryRun  bool     `json:"dryRun"`
 	Changes []string `json:"changes"`
 	Manual  []string `json:"manual"`
-	Error   string   `json:"error,omitempty"`
+	// Warnings are problems that init cannot check, so they do not fail init.
+	Warnings []string `json:"warnings"`
+	Error    string   `json:"error,omitempty"`
 }
 
 // setupApp brings a Next.js app to a working Morph setup. Every step checks the current state first,
 // so a second run changes nothing. With dryRun, it only reports the changes.
 func setupApp(root string, opts setupOptions) (setupReport, error) {
-	r := setupReport{Version: 1, App: root, DryRun: opts.dryRun, Changes: []string{}, Manual: []string{}}
+	r := setupReport{Version: 1, App: root, DryRun: opts.dryRun, Changes: []string{}, Manual: []string{}, Warnings: []string{}}
 	pkg, err := readPackage(root)
 	if err != nil {
 		return r, err
@@ -169,9 +171,14 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		return r, err
 	}
 
-	// morph.config.json, with the base path and the trailing slash of next.config, and editor support.
+	// morph.config.json, with the base path and the trailing slash of next.config, and editor
+	// support. A basePath that is not a plain string is a warning on every run, as in morph check:
+	// init cannot read it, so a step by hand would fail every run.
 	_, trailingSlash := nextTrailingSlash(root)
 	config, base, baseSet, baseLiteral := nextBasePath(root)
+	if baseSet && !baseLiteral {
+		r.Warnings = append(r.Warnings, unreadableBasePath(config))
+	}
 	morphJSON, err := os.ReadFile(filepath.Join(root, source))
 	switch {
 	case os.IsNotExist(err):
@@ -185,8 +192,6 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 			basePath = base
 		case baseLiteral:
 			r.Manual = append(r.Manual, unsupportedBasePath(config, base))
-		case baseSet:
-			r.Manual = append(r.Manual, fmt.Sprintf(`Set "basePath" in %s to the same value as basePath in %s. morph init could not copy it.`, configFile, config))
 		}
 		data := "{\n" + unit + "\"basePath\": \"" + basePath + "\",\n"
 		if trailingSlash {
@@ -200,10 +205,16 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		return r, err
 	default:
 		// An existing config does not change its base path, but it must match next.config.
-		if baseLiteral && !basePathPattern.MatchString(base) {
+		switch {
+		case baseLiteral && !basePathPattern.MatchString(base):
 			r.Manual = append(r.Manual, unsupportedBasePath(config, base))
-		} else if baseLiteral && base != cfg.BasePath {
+		case baseLiteral && base != cfg.BasePath:
 			r.Manual = append(r.Manual, fmt.Sprintf(`Set "basePath": %q in %s, because %s sets basePath: %q.`, base, configFile, config, base))
+		case !baseSet && cfg.BasePath != "":
+			if config == "" {
+				config = "next.config"
+			}
+			r.Manual = append(r.Manual, fmt.Sprintf(`Set the same basePath in %s, or remove "basePath" from %s, because %s sets "basePath": %q and %s sets no basePath.`, config, configFile, configFile, cfg.BasePath, config))
 		}
 		if !trailingSlash {
 			break
@@ -739,6 +750,9 @@ func printSetup(r setupReport, failed bool) {
 		for _, m := range r.Manual {
 			fmt.Printf("  - %s\n", m)
 		}
+	}
+	for _, w := range r.Warnings {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", w)
 	}
 	if vscode && !r.DryRun && !failed {
 		fmt.Println("In VS Code, run \"Go: Restart Language Server\".")

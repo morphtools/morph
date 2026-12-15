@@ -763,17 +763,29 @@ func TestSetupBasePath(t *testing.T) {
 		t.Fatal("changed morph.config.json")
 	}
 
-	// A base path that init cannot read gives an empty one and a step by hand.
+	// A base path that init cannot read gives an empty one and a warning, on every run, as in
+	// morph check.
 	if err := os.Remove(filepath.Join(root, "morph.config.json")); err != nil {
 		t.Fatal(err)
 	}
 	write(t, root, "next.config.mjs", "export default {\n  basePath: process.env.BASE_PATH,\n  experimental: { goRoutes: true },\n};\n")
-	r, err = setupApp(root, setupOptions{workspace: root})
-	if err != nil || len(r.Manual) != 1 || r.Manual[0] != `Set "basePath" in morph.config.json to the same value as basePath in next.config.mjs. morph init could not copy it.` {
-		t.Fatal(err, r.Manual)
+	const unreadable = `next.config.mjs sets basePath to a value that is not a plain string, so Morph cannot compare it with "basePath" in morph.config.json. Keep both equal: if they differ, the generated client calls the wrong URLs and they fail with 404.`
+	for range 2 {
+		r, err = setupApp(root, setupOptions{workspace: root})
+		if err != nil || len(r.Manual) != 0 || !slices.Equal(r.Warnings, []string{unreadable}) {
+			t.Fatal(err, r.Manual, r.Warnings)
+		}
+		if !strings.Contains(read(t, root, "morph.config.json"), `"basePath": ""`) {
+			t.Fatal(read(t, root, "morph.config.json"))
+		}
 	}
-	if !strings.Contains(read(t, root, "morph.config.json"), `"basePath": ""`) {
-		t.Fatal(read(t, root, "morph.config.json"))
+
+	// A base path in morph.config.json only needs a step by hand, like a different one.
+	write(t, root, "next.config.mjs", "export default {\n  experimental: { goRoutes: true },\n};\n")
+	write(t, root, "morph.config.json", `{"basePath":"/docs"}`)
+	r, err = setupApp(root, setupOptions{workspace: root})
+	if err != nil || len(r.Warnings) != 0 || !slices.Equal(r.Manual, []string{`Set the same basePath in next.config.mjs, or remove "basePath" from morph.config.json, because morph.config.json sets "basePath": "/docs" and next.config.mjs sets no basePath.`}) {
+		t.Fatal(err, r.Manual, r.Warnings)
 	}
 
 	// A base path that Next.js accepts but morph.config.json does not is not copied, and init does not
