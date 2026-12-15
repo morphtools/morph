@@ -19,7 +19,9 @@ trap 'exit 1' INT TERM HUP
 cd "$app"
 echo "Testing in $PWD"
 export GOWORK=off NEXT_TELEMETRY_DISABLED=1
-npm pack "$root/packages/core" --silent
+# Build and pack core the way the release does: pnpm applies publishConfig, so the tarball exports dist.
+(cd "$root" && pnpm --filter @morphtools/core build >/dev/null)
+(cd "$root/packages/core" && pnpm pack --pack-destination "$app" >/dev/null)
 mv morphtools-core-*.tgz core.tgz
 cat > package.json <<'JSON'
 {
@@ -41,7 +43,7 @@ cat > package.json <<'JSON'
   }
 }
 JSON
-echo 'export default { experimental: { goRoutes: true }, transpilePackages: ["@morphtools/core"] };' > next.config.mjs
+echo 'export default { experimental: { goRoutes: true } };' > next.config.mjs
 cat > tsconfig.json <<'JSON'
 {
   "compilerOptions": {
@@ -51,7 +53,6 @@ cat > tsconfig.json <<'JSON'
     "jsx": "react-jsx",
     "strict": true,
     "skipLibCheck": true,
-    "allowImportingTsExtensions": true,
     "noEmit": true
   },
   "exclude": ["node_modules"]
