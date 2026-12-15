@@ -48,6 +48,8 @@ function markdown(body) {
 			continue;
 		}
 		if (/^\s*<\/?Steps?>\s*$/.test(line)) continue;
+		// Keep one blank line where the removed tags leave more.
+		if (!line.trim() && !lines.at(-1)?.trim()) continue;
 		const open = /^\s*<Callout\b([^>]*)>\s*$/.exec(line);
 		if (open) {
 			const title = /\btitle="([^"]*)"/.exec(open[1])?.[1];
@@ -60,15 +62,16 @@ function markdown(body) {
 			callout = false;
 			continue;
 		}
+		if (/<\/?Callout\b/.test(line)) throw new Error(`unsupported Callout: ${line.trim()}`);
 		const text = line
-			.replace(/\]\(\/docs\/([\w-]+)(#[\w-]+)?\)/g, "]($1.md$2)")
+			.replace(/\]\(\/docs\/([\w-]+)(#[\w-]+)?\)/g, (_, page, hash = "") =>
+				skip.has(page) ? `](https://morphtools.dev/docs/${page}${hash})` : `](${page}.md${hash})`
+			)
 			.replace(/\]\(\/docs\)/g, "](README.md)");
-		lines.push(callout ? `> ${text.trim()}`.trimEnd() : text);
+		// The docs indent the content of a Callout by two spaces.
+		lines.push(callout ? `> ${text.replace(/^ {2}/, "")}`.trimEnd() : text);
 	}
-	return lines
-		.join("\n")
-		.replace(/\n{3,}/g, "\n\n")
-		.trim();
+	return lines.join("\n").trim();
 }
 
 const meta = JSON.parse(readFileSync(join(source, "meta.json"), "utf8"));
@@ -86,7 +89,7 @@ for (const entry of meta.pages) {
 		continue;
 	}
 	if (skip.has(entry)) continue;
-	const page = frontMatter(readFileSync(join(source, `${entry}.mdx`), "utf8"), entry);
+	const page = frontMatter(readFileSync(join(source, `${entry}.mdx`), "utf8").replaceAll("\r\n", "\n"), entry);
 	writeFileSync(join(out, `${entry}.md`), `# ${page.title}\n\n${page.description}\n\n${markdown(page.body)}\n`);
 	index.push(`- [${page.title}](${entry}.md): ${page.description}`);
 }

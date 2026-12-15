@@ -27,6 +27,8 @@ type appConfig struct {
 	// TrailingSlash makes generated client paths end with a slash, for trailingSlash: true in
 	// next.config. Next.js redirects requests without it, and the client does not follow redirects.
 	TrailingSlash bool
+	// NoAgentFiles is "agentFiles": false. Then init and dev do not change AGENTS.md or CLAUDE.md.
+	NoAgentFiles bool
 }
 
 // stripBOM removes a UTF-8 byte order mark, which some Windows editors write and JSON rejects.
@@ -76,6 +78,12 @@ func loadConfig(root string) (appConfig, error) {
 			if json.Unmarshal(value, &cfg.TrailingSlash) != nil || string(value) == "null" {
 				return cfg, fmt.Errorf("morph.json: trailingSlash must be true or false")
 			}
+		case "agentFiles":
+			var on bool
+			if json.Unmarshal(value, &on) != nil || string(value) == "null" {
+				return cfg, fmt.Errorf("morph.json: agentFiles must be true or false")
+			}
+			cfg.NoAgentFiles = !on
 		case "adapters":
 			if json.Unmarshal(value, &cfg.Adapters) != nil || cfg.Adapters == nil {
 				return cfg, fmt.Errorf("morph.json: adapters must be an array of names")

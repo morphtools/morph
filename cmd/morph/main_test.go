@@ -884,6 +884,10 @@ func TestSetupAgentFiles(t *testing.T) {
 		if r := run(t, root, setupOptions{noAgentFiles: true}); len(r.Changes) > 0 {
 			t.Fatal(r.Changes)
 		}
+		write(t, root, "morph.json", `{"basePath":"","agentFiles":false}`)
+		if r := run(t, root, setupOptions{}); len(r.Changes) > 0 {
+			t.Fatal("agentFiles false", r.Changes)
+		}
 		if _, err := os.Stat(filepath.Join(root, "AGENTS.md")); !os.IsNotExist(err) || read(t, root, "CLAUDE.md") != "# Claude rules\n" {
 			t.Fatal("changed the agent files")
 		}
@@ -898,6 +902,43 @@ func TestSetupAgentFiles(t *testing.T) {
 		}
 		if read(t, root, "AGENTS.md") != broken {
 			t.Fatal("changed a broken AGENTS.md")
+		}
+
+		// Markers inside a sentence, a hard link, a read-only file and UTF-16 are not changed.
+		for name, data := range map[string]string{
+			"sentence": "Morph owns `" + agents.Begin + "` to `" + agents.End + "`.\n",
+			"UTF-16":   "\xFF\xFE#\x00\n\x00",
+		} {
+			write(t, root, "AGENTS.md", data)
+			if r := run(t, root, setupOptions{}); len(r.Changes) > 0 || len(r.Manual) != 1 || read(t, root, "AGENTS.md") != data {
+				t.Fatal(name, r.Changes, r.Manual)
+			}
+		}
+		write(t, root, "AGENTS.md", "# Mine\n")
+		if err := os.Link(filepath.Join(root, "AGENTS.md"), filepath.Join(root, "RULES.md")); err != nil {
+			t.Fatal(err)
+		}
+		if r := run(t, root, setupOptions{}); len(r.Changes) > 0 || len(r.Manual) != 1 || !strings.Contains(r.Manual[0], "hard link") {
+			t.Fatal(r.Changes, r.Manual)
+		}
+		os.Remove(filepath.Join(root, "RULES.md"))
+		os.Chmod(filepath.Join(root, "AGENTS.md"), 0444)
+		if r := run(t, root, setupOptions{}); len(r.Changes) > 0 || len(r.Manual) != 1 || !strings.Contains(r.Manual[0], "read-only") {
+			t.Fatal(r.Changes, r.Manual)
+		}
+		if read(t, root, "AGENTS.md") != "# Mine\n" {
+			t.Fatal("changed AGENTS.md")
+		}
+
+		// CLAUDE.md links to an AGENTS.md that init creates: the dry run and the run agree.
+		root = ready(t)
+		if err := os.Symlink("AGENTS.md", filepath.Join(root, "CLAUDE.md")); err != nil {
+			t.Fatal(err)
+		}
+		for _, dryRun := range []bool{true, false} {
+			if r := run(t, root, setupOptions{dryRun: dryRun}); !slices.Equal(r.Changes, []string{"AGENTS.md"}) || len(r.Manual) > 0 {
+				t.Fatal(dryRun, r.Changes, r.Manual)
+			}
 		}
 
 		// AGENTS.md links to CLAUDE.md in the same folder: the section goes to CLAUDE.md, with no import.

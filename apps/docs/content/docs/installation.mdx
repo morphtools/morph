@@ -52,7 +52,7 @@ If `init` finds a file that it cannot change safely, it does not change that fil
 | `--dry-run` | Show the changes, but do not make them |
 | `--module PATH` | The name of the Go module, if `init` creates `go.mod`. You use it to import your own Go packages. By default, `init` uses the `name` in `package.json` |
 | `--workspace DIR` | The folder that you open in the editor. Morph normally finds it. Set it in a monorepo if Morph chooses the wrong folder, for example `--workspace ../..` |
-| `--no-agent-files` | Do not change `AGENTS.md` or `CLAUDE.md` |
+| `--no-agent-files` | Do not change `AGENTS.md` or `CLAUDE.md` in this run |
 | `--json` | Show the result as JSON, with the fields `changes` and `manual` |
 
 ## What init changes
@@ -181,16 +181,16 @@ Morph is new, so coding agents do not know it from their training data. The `@mo
 - If `AGENTS.md` does not exist, `init` creates it.
 - If it exists, `init` adds the section at the end. Next.js writes its own section to the same file, and both stay.
 - The section is between the lines `<!-- BEGIN:morph-agent-rules -->` and `<!-- END:morph-agent-rules -->`. A new run of `init`, and each start of `morph dev`, replaces only the text between these lines. So the section stays the same as the installed version of Morph.
-- If one of these lines is missing or appears twice, `init` changes nothing and adds a step to `manual`.
+- If one of these lines is missing, appears twice or is not on a line of its own, `init` changes nothing and adds a step to `manual`. It does the same if the file is not UTF-8 text, is read-only, or has a second name (a hard link).
 
 Claude Code reads `AGENTS.md` only when the folder has no `CLAUDE.md`:
 
-- If `CLAUDE.md` exists, `init` adds the line `@AGENTS.md` at its end, which makes Claude Code read `AGENTS.md` too. It does not add the line twice.
+- If `CLAUDE.md` exists, `init` adds the line `@AGENTS.md` at its end, which makes Claude Code read `AGENTS.md` too. It does not add the line twice, and it does not add it if `CLAUDE.md` has its own Morph section.
 - If `CLAUDE.md` does not exist, `init` creates it with only this line when Claude Code is in use: when Claude Code runs `init`, or when the app or the editor folder has a `.claude` folder, or the editor folder has a `CLAUDE.md`.
 
 If `AGENTS.md` is a symbolic link to `CLAUDE.md` in the same folder, or the opposite, `init` changes the file that the link points to. It does not change a link to a file in another folder.
 
-To skip this step, run `init` with `--no-agent-files`. To remove the section, delete it with its two lines. `morph dev` does not add it again, but `init` does, unless you use `--no-agent-files`.
+To skip this step once, run `init` with `--no-agent-files`. To turn it off for good, set `"agentFiles": false` in `morph.json`: then neither `init` nor `morph dev` changes these files. If you delete the section, `morph dev` does not add it again, but the next `init` does, unless `agentFiles` is `false`.
 
 </Step>
 
@@ -237,5 +237,7 @@ If your `tsconfig.json` maps `"@/*": ["./src/*"]`, your code imported `@/morph` 
   }
 }
 ```
+
+If you copied the section `## API routes with Morph` from the [AI agents](/docs/ai-agents) page into `AGENTS.md` or `CLAUDE.md`, delete it. `init` now writes a newer section that it keeps up to date.
 
 Now create your first route in the [Quick start](/docs/quick-start).

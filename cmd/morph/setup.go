@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/morphtools/morph/internal/agents"
 	"github.com/morphtools/morph/internal/editor"
@@ -208,7 +210,7 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	if err := ignores(root, pkg, &r, change); err != nil {
 		return r, err
 	}
-	if opts.noAgentFiles {
+	if opts.noAgentFiles || cfg.NoAgentFiles {
 		return r, nil
 	}
 	return r, agentFiles(root, opts.workspace, &r, change)
@@ -216,28 +218,27 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 
 // agentFiles writes the Morph section to AGENTS.md and makes Claude Code read AGENTS.md. It never
 // replaces text that the user wrote: it changes only the text between the Morph markers, adds the
-// section at the end, or adds one import line to CLAUDE.md.
+// section at the end, or adds one import line to CLAUDE.md. When it cannot do that safely, it adds a
+// step to manual and changes nothing.
 func agentFiles(root, workspace string, r *setupReport, change func(string, func() error) error) error {
+	const copySection = "Copy the Morph section from https://morphtools.dev/docs/ai-agents.md into it yourself, or set \"agentFiles\": false in morph.json."
 	agentsPath, err := agents.Target(root, "AGENTS.md")
-	var raw []byte
 	switch {
 	case errors.Is(err, agents.ErrLink):
-		r.Manual = append(r.Manual, "AGENTS.md is a symbolic link to a file in another folder, or to something that is not a file, so morph init did not change it. Copy the Morph section from https://morphtools.dev/docs/ai-agents.md into the file that it links to.")
-		return nil
+		r.Manual = append(r.Manual, "AGENTS.md is a symbolic link to a file in another folder, or not a regular file, so morph init did not change it. "+copySection)
 	case errors.Is(err, os.ErrNotExist):
+		data := agents.Block(layout.Detect(root)) + "\n"
+		if err := change("AGENTS.md", func() error { return writeNew(agentsPath, data) }); err != nil {
+			return err
+		}
 	case err != nil:
 		return err
 	default:
-		if raw, err = os.ReadFile(agentsPath); err != nil {
+		if err := updateAgentFile(root, agentsPath, r, change, func(raw []byte) ([]byte, error) {
+			return agents.Apply(raw, agents.Block(layout.Detect(root)))
+		}); err != nil {
 			return err
 		}
-	}
-	name := relative(root, agentsPath)
-	updated, ok := agents.Apply(raw, agents.Block(layout.Detect(root)))
-	if !ok {
-		r.Manual = append(r.Manual, fmt.Sprintf("%s has a broken Morph section: the lines %s and %s must each appear once, in this order. Remove the broken lines, then run morph init again.", name, agents.Begin, agents.End))
-	} else if err := writeChange(root, name, raw, updated, "Copy the Morph section from https://morphtools.dev/docs/ai-agents.md into it.", r, change); err != nil {
-		return err
 	}
 
 	// Claude Code reads AGENTS.md only when there is no CLAUDE.md, so an existing CLAUDE.md must
@@ -245,7 +246,9 @@ func agentFiles(root, workspace string, r *setupReport, change func(string, func
 	claudePath, err := agents.Target(root, "CLAUDE.md")
 	switch {
 	case errors.Is(err, agents.ErrLink):
-		r.Manual = append(r.Manual, fmt.Sprintf("CLAUDE.md is a symbolic link to a file in another folder, so morph init did not change it. Add the line %s to the file that it links to.", agents.Import))
+		if !agents.LinksTo(root, "CLAUDE.md", "AGENTS.md") {
+			r.Manual = append(r.Manual, fmt.Sprintf("CLAUDE.md is a symbolic link that morph init does not follow, or not a regular file, so morph init did not change it. Add the line %s to the file that it links to.", agents.Import))
+		}
 		return nil
 	case errors.Is(err, os.ErrNotExist):
 		if !usesClaude(root, workspace) {
@@ -260,14 +263,45 @@ func agentFiles(root, workspace string, r *setupReport, change func(string, func
 			return nil
 		}
 	}
-	if raw, err = os.ReadFile(claudePath); err != nil {
+	return updateAgentFile(root, claudePath, r, change, func(raw []byte) ([]byte, error) {
+		if !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0 {
+			return raw, agents.ErrEncoding
+		}
+		// A CLAUDE.md with its own copy of the section needs no import.
+		if agents.HasBlock(raw) {
+			return raw, nil
+		}
+		return agents.AddImport(raw), nil
+	})
+}
+
+// updateAgentFile changes the existing instruction file at path with update. When update fails or
+// the file cannot be replaced safely, it adds a step to manual instead.
+func updateAgentFile(root, path string, r *setupReport, change func(string, func() error) error, update func([]byte) ([]byte, error)) error {
+	name := relative(root, path)
+	raw, err := os.ReadFile(path)
+	if err != nil {
 		return err
 	}
-	if agents.HasBlock(raw) {
-		return nil
+	updated, err := update(raw)
+	if err == nil && !bytes.Equal(raw, updated) {
+		err = agents.Writable(path)
 	}
-	fix := fmt.Sprintf("Add the line %s to it.", agents.Import)
-	return writeChange(root, relative(root, claudePath), raw, agents.AddImport(raw), fix, r, change)
+	switch {
+	case errors.Is(err, agents.ErrBroken):
+		r.Manual = append(r.Manual, fmt.Sprintf("%s has a broken Morph section: the lines %s and %s must each appear once, on a line of their own, in this order. Fix or remove them, then run morph init again.", name, agents.Begin, agents.End))
+	case errors.Is(err, agents.ErrEncoding):
+		r.Manual = append(r.Manual, fmt.Sprintf("%s is not UTF-8 text, so morph init did not change it. Save it as UTF-8, then run morph init again.", name))
+	case errors.Is(err, agents.ErrHardLink):
+		r.Manual = append(r.Manual, fmt.Sprintf("%s has more than one name (a hard link), so morph init did not change it. Replace the hard link with a symbolic link, then run morph init again.", name))
+	case errors.Is(err, agents.ErrReadOnly):
+		r.Manual = append(r.Manual, fmt.Sprintf("%s is read-only, so morph init did not change it. Make it writable, then run morph init again.", name))
+	case err != nil:
+		return err
+	default:
+		return writeChange(root, name, raw, updated, "", r, change)
+	}
+	return nil
 }
 
 // usesClaude reports whether Claude Code works on the app: it runs this command, or the app or

@@ -12,8 +12,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+	"syscall"
+	"unicode/utf8"
 
 	"github.com/morphtools/morph/internal/layout"
 	"github.com/morphtools/morph/internal/output"
@@ -98,49 +101,85 @@ func Block(l layout.Layout) string {
 	return b.String()
 }
 
+var (
+	// ErrBroken reports markers that are missing, repeated, out of order or not on a line of their
+	// own. Then Morph does not guess which text is its own.
+	ErrBroken = errors.New("broken Morph section")
+	// ErrEncoding reports a file that is not UTF-8 text, such as a UTF-16 file from a Windows editor.
+	ErrEncoding = errors.New("not UTF-8 text")
+	// ErrLink reports an instruction file that is a symbolic link to a file outside its own folder, or
+	// that is not a regular file. Morph does not change such a file, because the change would reach a
+	// file that it was not asked to change.
+	ErrLink = errors.New("symbolic link")
+	// ErrHardLink reports a file with more than one name. Morph replaces a file with a new one, which
+	// would split the names.
+	ErrHardLink = errors.New("hard link")
+	// ErrReadOnly reports a file without write permission.
+	ErrReadOnly = errors.New("read-only file")
+
+	beginLine = regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(Begin) + `\r?$`)
+	endLine   = regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(End) + `\r?$`)
+)
+
+// find returns where the Morph section of src starts and ends, and whether src has one. Each
+// marker must appear once, on a line of its own, BEGIN before END. A marker inside a sentence
+// makes the section broken.
+func find(src []byte) (begin, end int, found bool, err error) {
+	begins, ends := bytes.Count(src, []byte(Begin)), bytes.Count(src, []byte(End))
+	if begins == 0 && ends == 0 {
+		return 0, 0, false, nil
+	}
+	b, e := beginLine.FindAllIndex(src, -1), endLine.FindAllIndex(src, -1)
+	if begins != 1 || ends != 1 || len(b) != 1 || len(e) != 1 || e[0][0] < b[0][0] {
+		return 0, 0, true, ErrBroken
+	}
+	return b[0][0], e[0][0] + len(End), true, nil
+}
+
 // Apply returns src with block in place of its Morph section, or with block added at the end when
-// src has no section. It keeps CRLF line endings. It returns false when the markers are broken: a
-// marker is missing, repeated or out of order. Then it does not guess which text is Morph's.
-func Apply(src []byte, block string) ([]byte, bool) {
+// src has no section. It keeps CRLF line endings and changes no other text.
+func Apply(src []byte, block string) ([]byte, error) {
+	if !utf8.Valid(src) || bytes.IndexByte(src, 0) >= 0 {
+		return src, ErrEncoding
+	}
 	if bytes.Contains(src, []byte("\r\n")) {
 		block = strings.ReplaceAll(block, "\n", "\r\n")
 	}
-	begins, ends := bytes.Count(src, []byte(Begin)), bytes.Count(src, []byte(End))
-	if begins == 0 && ends == 0 {
-		out := bytes.Clone(src)
-		if len(bytes.TrimSpace(out)) > 0 {
-			out = append(bytes.TrimRight(out, "\r\n"), []byte(newline(src)+newline(src))...)
-		} else {
-			out = nil
-		}
-		return append(append(out, block...), newline(src)...), true
+	begin, end, found, err := find(src)
+	if err != nil {
+		return src, err
 	}
-	begin, end := bytes.Index(src, []byte(Begin)), bytes.Index(src, []byte(End))
-	if begins != 1 || ends != 1 || end < begin {
-		return src, false
+	if found {
+		out := append(bytes.Clone(src[:begin]), block...)
+		return append(out, src[end:]...), nil
 	}
-	out := append(bytes.Clone(src[:begin]), block...)
-	return append(out, src[end+len(End):]...), true
+	var out []byte
+	if len(bytes.TrimSpace(bytes.TrimPrefix(src, bom))) > 0 {
+		out = append(bytes.TrimRight(bytes.Clone(src), "\r\n"), newline(src)+newline(src)...)
+	}
+	return append(append(out, block...), newline(src)...), nil
 }
 
-// HasBlock reports whether src has exactly one complete Morph section.
+// HasBlock reports whether src has a complete Morph section.
 func HasBlock(src []byte) bool {
-	begin, end := bytes.Index(src, []byte(Begin)), bytes.Index(src, []byte(End))
-	return bytes.Count(src, []byte(Begin)) == 1 && bytes.Count(src, []byte(End)) == 1 && begin < end
+	_, _, found, err := find(src)
+	return found && err == nil
 }
 
 // AddImport returns src with a line that imports AGENTS.md, unless src already has one.
 func AddImport(src []byte) []byte {
-	for _, line := range strings.Split(string(src), "\n") {
+	for _, line := range strings.Split(string(bytes.TrimPrefix(src, bom)), "\n") {
 		if l := strings.TrimSpace(line); l == Import || l == "@./AGENTS.md" {
 			return src
 		}
 	}
-	if len(bytes.TrimSpace(src)) == 0 {
+	if len(bytes.TrimSpace(bytes.TrimPrefix(src, bom))) == 0 {
 		return []byte(Import + newline(src))
 	}
-	return append(bytes.TrimRight(bytes.Clone(src), "\r\n"), []byte(newline(src)+newline(src)+Import+newline(src))...)
+	return append(bytes.TrimRight(bytes.Clone(src), "\r\n"), newline(src)+newline(src)+Import+newline(src)...)
 }
+
+var bom = []byte("\xEF\xBB\xBF")
 
 func newline(src []byte) string {
 	if bytes.Contains(src, []byte("\r\n")) {
@@ -148,11 +187,6 @@ func newline(src []byte) string {
 	}
 	return "\n"
 }
-
-// ErrLink reports an instruction file that is a symbolic link to a file outside its own folder, or
-// to something that is not a regular file. Morph does not change such a file, because the change
-// would reach a file that it was not asked to change.
-var ErrLink = errors.New("symbolic link")
 
 // Target returns the file that Morph changes for the instruction file root/name. That is the file
 // itself, or the file that it links to when the link stays in the same folder, as with an AGENTS.md
@@ -183,6 +217,28 @@ func Target(root, name string) (string, error) {
 	return filepath.Join(root, filepath.Base(target)), nil
 }
 
+// LinksTo reports whether root/name is a symbolic link to the file other in the same folder, even
+// when other does not exist yet.
+func LinksTo(root, name, other string) bool {
+	target, err := os.Readlink(filepath.Join(root, name))
+	return err == nil && filepath.Clean(target) == other
+}
+
+// Writable checks that Morph can replace the existing file at path without a side effect.
+func Writable(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if info.Mode().Perm()&0200 == 0 {
+		return ErrReadOnly
+	}
+	if stat, ok := info.Sys().(*syscall.Stat_t); ok && stat.Nlink > 1 {
+		return ErrHardLink
+	}
+	return nil
+}
+
 // Names are the instruction files that can hold the Morph section.
 var Names = []string{"AGENTS.md", "CLAUDE.md"}
 
@@ -192,6 +248,7 @@ var Names = []string{"AGENTS.md", "CLAUDE.md"}
 func Refresh(root string, l layout.Layout) ([]string, error) {
 	var changed []string
 	var seen []os.FileInfo
+	var errs []error
 	block := Block(l)
 	for _, name := range Names {
 		path, err := Target(root, name)
@@ -205,19 +262,25 @@ func Refresh(root string, l layout.Layout) ([]string, error) {
 		seen = append(seen, info)
 		src, err := os.ReadFile(path)
 		if err != nil {
-			return changed, err
+			errs = append(errs, err)
+			continue
 		}
 		if !HasBlock(src) {
 			continue
 		}
-		updated, _ := Apply(src, block)
-		if bytes.Equal(src, updated) {
-			continue
+		updated, err := Apply(src, block)
+		if err == nil && !bytes.Equal(src, updated) {
+			err = Writable(path)
+			if err == nil {
+				err = output.Replace(path, updated, info.Mode().Perm())
+			}
+			if err == nil {
+				changed = append(changed, filepath.Base(path))
+			}
 		}
-		if err := output.Replace(path, updated, info.Mode().Perm()); err != nil {
-			return changed, err
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", filepath.Base(path), err))
 		}
-		changed = append(changed, filepath.Base(path))
 	}
-	return changed, nil
+	return changed, errors.Join(errs...)
 }

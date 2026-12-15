@@ -28,7 +28,7 @@ func TestBlock(t *testing.T) {
 	if !strings.Contains(s, "`src/app/api` are Go functions") || strings.Contains(s, "Never put Go routes") || !strings.Contains(s, "files in `src/morph`") {
 		t.Fatal(s)
 	}
-	if strings.ContainsRune(b, '—') {
+	if strings.ContainsRune(b, '\u2014') {
 		t.Fatal("em dash in the block")
 	}
 }
@@ -43,12 +43,12 @@ func TestApply(t *testing.T) {
 		{"replace and keep the rest", "# Mine\n\n" + Begin + "\nold\n" + End + "\n\nMore of mine\n", "# Mine\n\n" + block + "\n\nMore of mine\n"},
 		{"CRLF", "# Mine\r\n", "# Mine\r\n\r\n" + strings.ReplaceAll(block, "\n", "\r\n") + "\r\n"},
 	} {
-		got, ok := Apply([]byte(tc.in), block)
-		if !ok || string(got) != tc.want {
-			t.Errorf("%s: %v\n%q\nwant\n%q", tc.name, ok, got, tc.want)
+		got, err := Apply([]byte(tc.in), block)
+		if err != nil || string(got) != tc.want {
+			t.Errorf("%s: %v\n%q\nwant\n%q", tc.name, err, got, tc.want)
 		}
 		// A second run changes nothing.
-		if again, ok := Apply(got, block); !ok || string(again) != string(got) {
+		if again, err := Apply(got, block); err != nil || string(again) != string(got) {
 			t.Errorf("%s: second run changed the file", tc.name)
 		}
 	}
@@ -57,9 +57,12 @@ func TestApply(t *testing.T) {
 		"no begin\n" + End + "\n",
 		End + "\n" + Begin + "\n",
 		Begin + "\n" + End + "\n" + Begin + "\n" + End + "\n",
+		// Markers inside a sentence are text, not a section.
+		"Morph owns the text between `" + Begin + "` and `" + End + "`.\n",
+		"See " + Begin + "\nold\n" + End + "\n",
 	} {
-		if got, ok := Apply([]byte(broken), block); ok || string(got) != broken {
-			t.Errorf("broken markers %q: %v %q", broken, ok, got)
+		if got, err := Apply([]byte(broken), block); err != ErrBroken || string(got) != broken {
+			t.Errorf("broken markers %q: %v %q", broken, err, got)
 		}
 		if HasBlock([]byte(broken)) {
 			t.Errorf("HasBlock(%q)", broken)
@@ -67,14 +70,48 @@ func TestApply(t *testing.T) {
 	}
 }
 
+func TestApplyEncoding(t *testing.T) {
+	for _, in := range []string{"\xFF\xFE#\x00 \x00M\x00", "# a\x00b\n"} {
+		if got, err := Apply([]byte(in), Block(src)); err != ErrEncoding || string(got) != in {
+			t.Errorf("%q: %v", in, err)
+		}
+	}
+	// A UTF-8 byte order mark stays in front.
+	if got, err := Apply([]byte("\xEF\xBB\xBF# Mine\n"), "B"); err != nil || string(got) != "\xEF\xBB\xBF# Mine\n\nB\n" {
+		t.Errorf("%q %v", got, err)
+	}
+}
+
+func TestWritable(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "AGENTS.md", "")
+	if err := Writable(filepath.Join(dir, "AGENTS.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(dir, "AGENTS.md"), filepath.Join(dir, "CLAUDE.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Writable(filepath.Join(dir, "AGENTS.md")); err != ErrHardLink {
+		t.Fatal(err)
+	}
+	write(t, dir, "README.md", "")
+	if err := os.Chmod(filepath.Join(dir, "README.md"), 0444); err != nil {
+		t.Fatal(err)
+	}
+	if err := Writable(filepath.Join(dir, "README.md")); err != ErrReadOnly {
+		t.Fatal(err)
+	}
+}
+
 func TestAddImport(t *testing.T) {
 	for in, want := range map[string]string{
-		"":                        "@AGENTS.md\n",
-		"# Claude\n":              "# Claude\n\n@AGENTS.md\n",
-		"# Claude":                "# Claude\n\n@AGENTS.md\n",
-		"# Claude\r\n":            "# Claude\r\n\r\n@AGENTS.md\r\n",
-		"@AGENTS.md\n":            "@AGENTS.md\n",
-		"# Claude\n @./AGENTS.md": "# Claude\n @./AGENTS.md",
+		"":                         "@AGENTS.md\n",
+		"# Claude\n":               "# Claude\n\n@AGENTS.md\n",
+		"# Claude":                 "# Claude\n\n@AGENTS.md\n",
+		"# Claude\r\n":             "# Claude\r\n\r\n@AGENTS.md\r\n",
+		"@AGENTS.md\n":             "@AGENTS.md\n",
+		"# Claude\n @./AGENTS.md":  "# Claude\n @./AGENTS.md",
+		"\xEF\xBB\xBF@AGENTS.md\n": "\xEF\xBB\xBF@AGENTS.md\n",
 	} {
 		if got := string(AddImport([]byte(in))); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)

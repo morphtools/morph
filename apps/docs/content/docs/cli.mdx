@@ -56,7 +56,7 @@ It does only the steps that are not done yet, so you can run it again safely. It
 | `--dry-run` | Show the changes, but do not make them |
 | `--module PATH` | The name of the Go module, if `init` creates `go.mod`. By default, the `name` in `package.json` |
 | `--workspace DIR` | The folder that you open in the editor. Morph normally finds it. Set it in a monorepo if Morph chooses the wrong folder, for example `--workspace ../..` |
-| `--no-agent-files` | Do not change `AGENTS.md` or `CLAUDE.md`. See [Installation](/docs/installation#write-the-instructions-for-coding-agents) |
+| `--no-agent-files` | Do not change `AGENTS.md` or `CLAUDE.md` in this run. To turn this off for good, set `"agentFiles": false` in [morph.json](#morphjson) |
 | `--json` | Show the result as JSON |
 
 To find the editor folder, Morph looks for `.vscode`, `.git` or `pnpm-workspace.yaml` in the app folder and then in its parent folders. It stops at the Git root and never uses your home folder or a folder above it. If it finds nothing, it uses the app folder.
@@ -190,7 +190,7 @@ All options go to `next dev`:
 - Start it with `npm run dev` or `npx morph dev`. Both find `next` in `node_modules`. `go tool morph dev` in a plain terminal can fail with `exec: "next": executable file not found in $PATH`.
 - It watches `.go` files, `go.mod` and `go.sum` in the app folder, and `package.json` and `morph.json` in its root. If you change Go code in another folder of a monorepo, run `npx morph generate`.
 - If you delete a generated file or the client folder, it creates it again.
-- When it starts, it updates the Morph section of `AGENTS.md` or `CLAUDE.md` to the installed version, and prints the name of the file. It only replaces a section that is there. It never adds one.
+- When it starts, it updates the Morph section of `AGENTS.md` or `CLAUDE.md` to the installed version, and prints the name of the file. It only replaces a section that is there. It never adds one. `"agentFiles": false` in `morph.json` turns this off.
 - It skips folders that it cannot read, such as the data folder of a database container.
 - After an error, it prints `Errors fixed. Bindings are up to date.` when your next save fixes the error.
 - When `next dev` stops, `dev` stops with the same exit code.
@@ -388,6 +388,7 @@ Without `--json`, errors go to standard error and everything else goes to standa
 | `basePath` | The same value as `basePath` in `next.config.ts`, for example `"/blog"`. No slash at the end. Each segment has only letters, digits, `_` and `-`. `init` copies it from `next.config.ts` if it is a string. `check` warns if the two values are different |
 | `trailingSlash` | `true` if `next.config.ts` sets `trailingSlash: true`. The generated client then adds a slash at the end of each URL. Without it, Next.js redirects each call and the call fails. `init` sets it when it finds `trailingSlash: true` |
 | `adapters` | Extra TypeScript helpers: `"tanstack"` for [TanStack Query](/docs/tanstack-query), `"swr"` for [SWR](/docs/swr), or both. Install the npm package first |
+| `agentFiles` | `false` to stop `init` and `dev` from changing `AGENTS.md` and `CLAUDE.md`. The default is `true`. See [Installation](/docs/installation#write-the-instructions-for-coding-agents) |
 
 Run `npx morph generate` after a change. If you remove an adapter from the list, Morph deletes its files from the client folder.
 
