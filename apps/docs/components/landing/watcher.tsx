@@ -114,8 +114,8 @@ export function Watcher() {
 	return (
 		<section id="watch" className="landing-container landing-section scroll-mt-0">
 			<h2 className="display text-4xl sm:text-[3.25rem]">
-				Save a file. <br />
-				The rest keeps up.
+				Save a file and <br />
+				the rest keeps up
 			</h2>
 			<p className="lede">
 				<code>morph dev</code> starts Next.js and watches your Go files. When you save, the route, the types and the

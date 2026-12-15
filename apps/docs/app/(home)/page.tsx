@@ -50,7 +50,7 @@ export default function HomePage() {
 			<Benchmarks />
 
 			<section className="landing-container landing-section">
-				<h2 className="display text-4xl sm:text-[3.25rem]">What you stop writing.</h2>
+				<h2 className="display text-4xl sm:text-[3.25rem]">What you stop writing</h2>
 				<dl className="mt-12 grid gap-x-12 gap-y-10 sm:mt-14 sm:grid-cols-2 lg:grid-cols-3">
 					{facts.map(({ title, text }) => (
 						<div key={title}>
@@ -62,7 +62,7 @@ export default function HomePage() {
 			</section>
 
 			<section className="landing-container landing-section pb-28 sm:pb-36">
-				<h2 className="display text-4xl sm:text-[3.25rem]">Start with one route.</h2>
+				<h2 className="display text-4xl sm:text-[3.25rem]">Start with one route</h2>
 				<Terminal
 					className="mt-10 rounded-[2rem_5px_5px_2rem] px-7 py-6 sm:text-[0.9375rem]"
 					text={"$ go tool morph init\n$ go tool morph add GET '/posts/[id]'\n$ npm run dev"}

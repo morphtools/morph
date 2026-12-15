@@ -37,11 +37,11 @@ export function Hero() {
 				<h1 className="display contents text-[clamp(3rem,13.5vw,5.25rem)] leading-[0.98] lg:text-[clamp(4rem,7vw,5.25rem)]">
 					<span className="lg:col-start-1">
 						Write it <br className="max-lg:hidden" />
-						in Go.
+						in Go
 					</span>{" "}
 					<span className="lg:col-start-3">
 						Call it in <br className="max-lg:hidden" />
-						TypeScript.
+						TypeScript
 					</span>
 				</h1>
 				<p className="mt-7 max-w-[31em] text-lg leading-relaxed text-pretty text-muted-foreground lg:col-start-1">

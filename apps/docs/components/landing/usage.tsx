@@ -54,7 +54,7 @@ export function Usage() {
 	return (
 		<section className="landing-container landing-section grid gap-x-14 gap-y-10 lg:grid-cols-[21rem_1fr]">
 			<div>
-				<h2 className="display text-4xl sm:text-[2.75rem]">Use it the way you fetch today.</h2>
+				<h2 className="display text-4xl sm:text-[2.75rem]">Use it the way you fetch today</h2>
 				<p className="lede">
 					Call it directly, or hand it to TanStack Query or SWR. Morph builds the cache key and the fetcher.
 				</p>

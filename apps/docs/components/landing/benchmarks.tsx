@@ -26,7 +26,7 @@ export function Benchmarks() {
 		<section id="benchmarks" className="landing-container landing-section">
 			<div className="grid items-end gap-x-[4.5rem] gap-y-5 lg:grid-cols-2">
 				<h2 className="display text-4xl sm:text-[3.25rem]">
-					{(headline.go.rps / headline.ts.rps).toFixed(1)} times the requests, from the same Next.js app.
+					{(headline.go.rps / headline.ts.rps).toFixed(1)} times the requests, from the same Next.js app
 				</h2>
 				<p className="lede mt-0!">
 					Two routes do the same job behind the same Next.js server. One is Go with Morph, the other is a TypeScript

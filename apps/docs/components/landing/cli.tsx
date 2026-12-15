@@ -14,7 +14,7 @@ export function Cli() {
 			<div className="landing-container">
 				<h2 className="display text-4xl sm:text-[3.25rem]">
 					One CLI, for you <br />
-					and your agent.
+					and your agent
 				</h2>
 				<p className="lede">
 					You read plain text. Your agent adds <code>--json</code> and reads data: every route with its types, and every
