@@ -286,6 +286,12 @@ func TestPanic(t *testing.T) {
 	if !strings.HasPrefix(logs.String(), "morph: PATCH /posts/p1: panic: private boom\ngoroutine ") || !strings.Contains(logs.String(), "morph_test.TestPanic") {
 		t.Fatalf("log %q", logs)
 	}
+	// Text from the request cannot add lines to the log.
+	logs.Reset()
+	check(t, serve(middleware, "", "", `{"title":"x\nmorph: forged"}`), 500, internal)
+	if !strings.HasPrefix(logs.String(), `morph: PATCH /posts/p1: panic: "private x\nmorph: forged"`+"\ngoroutine ") {
+		t.Fatalf("log %q", logs)
+	}
 	// A panic in Validate is recovered the same way.
 	logs.Reset()
 	check(t, serve(morph.Handler(func(*http.Request, panicCheck) (bool, error) { return true, nil }), "", "", `{"title":"x"}`), 500, internal)

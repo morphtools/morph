@@ -9,6 +9,9 @@ import (
 	"net/http"
 	"reflect"
 	"runtime/debug"
+	"strconv"
+	"strings"
+	"unicode"
 )
 
 // Option configures input decoding for a handler. Generated route.go files
@@ -92,7 +95,7 @@ func run[I, O any](c *Context, schema input, fn func(*Context, I) (O, error)) (d
 		if p == http.ErrAbortHandler {
 			panic(p)
 		}
-		logf(c.Request, "panic: %v\n%s", p, debug.Stack())
+		logf(c.Request, "panic: %s\n%s", printable(fmt.Sprint(p)), debug.Stack())
 		data, err = nil, errInternal
 	}()
 	var in I
@@ -114,14 +117,23 @@ func run[I, O any](c *Context, schema input, fn func(*Context, I) (O, error)) (d
 	}
 	data, err = json.Marshal(out)
 	if err != nil {
-		logf(c.Request, "cannot encode the result as JSON, sent 500: %v", err)
+		logf(c.Request, "cannot encode the result as JSON, sent 500: %s", printable(err.Error()))
 		return nil, errInternal
 	}
 	return data, nil
 }
 
 func logf(r *http.Request, format string, args ...any) {
-	log.Printf("morph: %s %s: %s", r.Method, r.URL.Path, fmt.Sprintf(format, args...))
+	log.Printf("morph: %s %s: %s", printable(r.Method), printable(r.URL.Path), fmt.Sprintf(format, args...))
+}
+
+// printable quotes text from the request or the operation when it contains
+// control characters, so it cannot forge log lines or terminal escapes.
+func printable(s string) string {
+	if strings.IndexFunc(s, unicode.IsControl) < 0 {
+		return s
+	}
+	return strconv.Quote(s)
 }
 
 type publicError struct {
