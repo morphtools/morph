@@ -96,7 +96,7 @@ export default function HomePage() {
 					<p className="me-auto flex items-center gap-2.5">
 						<Logo className="w-6 text-foreground" />
 						<span>
-							&copy; {year} {site.name}.{" "}
+							&copy; {year} {site.author}.{" "}
 							<a href={`${site.github}/blob/main/LICENSE`} className="underline underline-offset-4">
 								MIT License
 							</a>
