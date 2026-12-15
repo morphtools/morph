@@ -13,7 +13,7 @@ unset MORPH_FIXTURE MORPH_ORIGIN
 pnpm install --frozen-lockfile
 cd apps/web
 go mod download
-go tool morph check --json
+pnpm morph check --json
 pnpm build
 ```
 

@@ -17,7 +17,7 @@ go mod download
 npm run build
 ```
 
-With the `build` script from [Installation](/docs/installation), this first runs `go tool morph check`. If it fails, run `go tool morph generate` on your own machine, commit the changes and build again. Do not fix it on the server.
+With the `build` script from [Installation](/docs/installation), this first runs `npx morph check`. If it fails, run `npx morph generate` on your own machine, commit the changes and build again. Do not fix it on the server.
 
 Next.js compiles Go with CGO turned off. Use Go packages that work without it. For example, choose a SQLite driver that is written in Go.
 
@@ -41,7 +41,7 @@ curl --fail --show-error http://127.0.0.1:3000/api/posts/p1
 
 ## Base path
 
-If Next.js uses `basePath`, set the same value in `morph.json` and run `go tool morph generate`. The origin for server calls stays without a path.
+If Next.js uses `basePath`, set the same value in `morph.json` and run `npx morph generate`. The origin for server calls stays without a path.
 
 ```json title="morph.json"
 {

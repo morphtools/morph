@@ -42,7 +42,7 @@ Replace `example.com/app` with your own module name. You use it later to import 
 go get -tool github.com/morphtools/morph/cmd/morph@latest
 ```
 
-This adds Morph to `go.mod`, so everyone on the project uses the same version. You run it as `go tool morph`. There is no global install.
+This adds the Morph CLI to `go.mod`, so everyone on the project uses the same version. There is no global install.
 
 </Step>
 
@@ -53,6 +53,8 @@ This adds Morph to `go.mod`, so everyone on the project uses the same version. Y
 ```package-install
 npm install @morphtools/core
 ```
+
+This package contains the TypeScript runtime and the `morph` command. `npx morph` runs the Morph CLI that `go.mod` declares, so the CLI version always comes from `go.mod`.
 
 Morph releases the Go tool and every `@morphtools` package together, with one version number. Keep them on the same version.
 
@@ -83,8 +85,8 @@ export default nextConfig;
 ```json title="package.json"
 {
   "scripts": {
-    "dev": "go tool morph dev",
-    "build": "go tool morph check && next build",
+    "dev": "morph dev",
+    "build": "morph check && next build",
     "start": "next start"
   }
 }
@@ -99,7 +101,7 @@ export default nextConfig;
 ### Run init
 
 ```bash
-go tool morph init
+npx morph init
 ```
 
 ```text title="Output"

@@ -17,7 +17,7 @@ pnpm lint
 pnpm typecheck
 pnpm build
 cd apps/web
-go tool morph check --json
+pnpm morph check --json
 pnpm exec tsc --noEmit --exactOptionalPropertyTypes
 pnpm exec playwright install chromium --only-shell
 ```

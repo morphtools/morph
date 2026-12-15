@@ -7,10 +7,12 @@ This page shows how a coding agent works in a project with Morph, and gives you 
 
 The Morph CLI works without a running app, prints JSON with `--json` and never asks questions. Exit code 0 means success.
 
+The commands on this page use `npx --no`. An agent runs without a terminal, and there npx installs a missing package without a question. If `@morphtools/core` or `typescript` is missing, plain `npx morph` or `npx tsc` would download unrelated npm packages with those names. With `--no`, npx stops with an error.
+
 ## Find a route
 
 ```bash
-go tool morph routes --json
+npx --no morph routes --json
 ```
 
 The output lists each route with its TypeScript name, URL, Go file and line, and the types of its input and output. This is one entry, shortened:
@@ -31,7 +33,7 @@ The output lists each route with its TypeScript name, URL, Go file and line, and
 ## Create a route
 
 ```bash
-go tool morph add PATCH '/posts/[id]' --name rename --body title:string --json
+npx --no morph add PATCH '/posts/[id]' --name rename --body title:string --json
 ```
 
 ```json title="Output, formatted"
@@ -63,8 +65,8 @@ Then edit the file in `add.source`. The new function returns status 501 until it
 After each change to a Go route:
 
 ```bash
-go tool morph generate --json
-npx tsc --noEmit
+npx --no morph generate --json
+npx --no tsc --noEmit
 ```
 
 If the Go code has a problem, `diagnostics` has the place and the fix, and the exit code is 1:
@@ -86,7 +88,7 @@ If the Go code has a problem, `diagnostics` has the place and the fix, and the e
 }
 ```
 
-`tsc` then finds the TypeScript code that uses a field or a route that changed. `go tool morph check --json` does the same check as `generate` but writes nothing.
+`tsc` then finds the TypeScript code that uses a field or a route that changed. `npx --no morph check --json` does the same check as `generate` but writes nothing.
 
 ## Instructions for your AGENTS.md
 
@@ -99,10 +101,10 @@ The API routes in `src/app/api` are Go functions. Morph generates the Next.js
 route files and the typed TypeScript client in `src/morph`.
 Docs: https://morphtools.dev/llms.txt
 
-- List all routes: `go tool morph routes --json`. Each entry has the TypeScript name, the Go file and the line.
-- Create a route: `go tool morph add METHOD '/path/[id]' --name NAME --body key:type --query 'key?:type' --json`. Then edit the Go file that it creates.
-- After each change to a Go route, run `go tool morph generate --json`. If `diagnostics` is not empty, apply `fix` and run it again. Then run `npx tsc --noEmit`.
-- Never edit `route.go`, `params.go` or files in `src/morph`. Never format `src/morph`. If a command reports "unowned or modified file", delete that file and run `go tool morph generate`.
+- List all routes: `npx --no morph routes --json`. Each entry has the TypeScript name, the Go file and the line.
+- Create a route: `npx --no morph add METHOD '/path/[id]' --name NAME --body key:type --query 'key?:type' --json`. Then edit the Go file that it creates.
+- After each change to a Go route, run `npx --no morph generate --json`. If `diagnostics` is not empty, apply `fix` and run it again. Then run `npx --no tsc --noEmit`.
+- Never edit `route.go`, `params.go` or files in `src/morph`. Never format `src/morph`. If a command reports "unowned or modified file", delete that file and run `npx --no morph generate`.
 - One route function per file. The file name is the function name. Rename a route by renaming its file.
 - Do not use `int`, `map`, `any` or pointers as return values. Use `int32`, structs and slices. An `int64` field needs `json:"name,string"`.
 - Return errors with `morph.Fail(status, "CODE", "message")`. Return field errors with `morph.Invalid("field", "message")`.

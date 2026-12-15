@@ -16,7 +16,7 @@ The first line has the file, the line and column, the code and the problem. `Pos
 
 The same error can appear more than once if several routes use the same struct. Fix it once.
 
-The last line of the output, `Bindings may be stale`, means that Morph did not update the generated files. After the fix, run `go tool morph generate`, or save the file if `dev` or `watch` is running.
+The last line of the output, `Bindings may be stale`, means that Morph did not update the generated files. After the fix, run `npx morph generate`, or save the file if `dev` or `watch` is running.
 
 ## Go code
 
@@ -51,8 +51,8 @@ The last line of the output, `Bindings may be stale`, means that Morph did not u
 
 | Code | Meaning | Fix |
 | --- | --- | --- |
-| `MORPH301` | A generated file is out of date | Run `go tool morph generate` and commit the result |
-| `MORPH302` | The function name does not match the file name | Run `go tool morph generate` to rename the function, or rename the file |
+| `MORPH301` | A generated file is out of date | Run `npx morph generate` and commit the result |
+| `MORPH302` | The function name does not match the file name | Run `npx morph generate` to rename the function, or rename the file |
 | `MORPH311` | Morph cannot write valid Go for the route | Check the package name and function names |
 | `MORPH313` | Morph cannot write a type in TypeScript | Use a [supported type](/docs/types#supported-types) |
 
@@ -60,7 +60,7 @@ The last line of the output, `Bindings may be stale`, means that Morph did not u
 
 | Code | Meaning | Fix |
 | --- | --- | --- |
-| `MORPH401` | `add` cannot create the route because an argument is wrong or the route already exists | Read the message. Run `go tool morph routes` to see the existing routes |
+| `MORPH401` | `add` cannot create the route because an argument is wrong or the route already exists | Read the message. Run `npx morph routes` to see the existing routes |
 | `MORPH500` | Another problem, such as a wrong `morph.json`, a missing `go.mod` or a generated file that was edited | Follow the message |
 
 The most common `MORPH500` is this one:
@@ -69,6 +69,6 @@ The most common `MORPH500` is this one:
 MORPH500 src/morph/operations.ts: unowned or modified file, move it aside before generation
 ```
 
-A formatter, a merge or a person changed a generated file. Delete the file and run `go tool morph generate`. If the file is your own code, move it out of `src/morph`.
+A formatter, a merge or a person changed a generated file. Delete the file and run `npx morph generate`. If the file is your own code, move it out of `src/morph`.
 
 To read errors from a script or an agent, use [`--json`](/docs/cli#json-output).

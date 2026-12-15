@@ -12,7 +12,7 @@ In about five minutes you create two Go routes, `GET /api/posts/[id]` and `PATCH
 ### Create the GET route
 
 ```bash
-go tool morph add GET '/posts/[id]'
+npx morph add GET '/posts/[id]'
 ```
 
 ```text title="Output"
@@ -123,7 +123,7 @@ Save the file and call the route again:
 ### Add the PATCH route
 
 ```bash
-go tool morph add PATCH '/posts/[id]' --name rename --body title:string
+npx morph add PATCH '/posts/[id]' --name rename --body title:string
 ```
 
 ```text title="Output"

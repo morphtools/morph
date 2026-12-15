@@ -163,7 +163,7 @@ jobs:
       - name: Check bindings and strict optional properties
         working-directory: apps/web
         run: |
-          go tool morph check --json
+          pnpm exec morph check --json
           pnpm exec tsc --noEmit --exactOptionalPropertyTypes
       - name: Install Chromium
         working-directory: apps/web
