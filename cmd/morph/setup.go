@@ -361,7 +361,7 @@ func ignores(root string, pkg packageJSON, r *setupReport, change func(string, f
 		return err
 	}
 	if err == nil || pkg.has("prettier") {
-		return writeChange(root, ".prettierignore", raw, setup.IgnoreFile(raw, dir), "Add "+dir+" to .prettierignore.", r, change)
+		return writeChange(root, ".prettierignore", raw, setup.IgnoreFile(raw, dir), "Add /"+dir+" to .prettierignore.", r, change)
 	}
 	return nil
 }

@@ -202,11 +202,12 @@ func TestIgnores(t *testing.T) {
 		}
 	}
 	for in, want := range map[string]string{
-		"":                    "src/morph\n",
-		"dist":                "dist\nsrc/morph\n",
+		"":                    "/src/morph\n",
+		"dist":                "dist\n/src/morph\n",
 		"dist\n/src/morph/\n": "dist\n/src/morph/\n",
-		"src/morphology\n":    "src/morphology\nsrc/morph\n",
-		"dist\r\n":            "dist\r\nsrc/morph\r\n",
+		"dist\nsrc/morph\n":   "dist\nsrc/morph\n",
+		"src/morphology\n":    "src/morphology\n/src/morph\n",
+		"dist\r\n":            "dist\r\n/src/morph\r\n",
 	} {
 		if got := string(IgnoreFile([]byte(in), "src/morph")); got != want {
 			t.Errorf("ignore file %q: %q", in, got)
@@ -219,7 +220,8 @@ func TestIgnores(t *testing.T) {
 	if got, ok := IgnorePatterns([]byte(`{ "ignorePatterns": ["src/morph/**"] }`), "morph"); !ok || string(got) != `{ "ignorePatterns": ["morph/**", "src/morph/**"] }` {
 		t.Errorf("ignorePatterns root layout: %v %s", ok, got)
 	}
-	if got := string(IgnoreFile([]byte("src/morph\n"), "morph")); got != "src/morph\nmorph\n" {
+	// The entry is anchored: a bare morph would also ignore app/morph/page.tsx.
+	if got := string(IgnoreFile([]byte("src/morph\n"), "morph")); got != "src/morph\n/morph\n" {
 		t.Errorf("ignore file root layout: %q", got)
 	}
 	if got := string(IgnoreFile([]byte("/morph/\n"), "morph")); got != "/morph/\n" {

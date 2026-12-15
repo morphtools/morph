@@ -249,7 +249,8 @@ func IgnorePatterns(src []byte, dir string) ([]byte, bool) {
 	return src, false
 }
 
-// IgnoreFile adds the generated folder dir to a file such as .prettierignore.
+// IgnoreFile adds the generated folder dir to a file such as .prettierignore. The entry starts
+// with a slash: in gitignore syntax a bare morph would also ignore app/morph or components/morph.
 func IgnoreFile(src []byte, dir string) []byte {
 	for _, line := range strings.Split(string(src), "\n") {
 		if ignored(strings.TrimSpace(line), dir) {
@@ -260,7 +261,7 @@ func IgnoreFile(src []byte, dir string) []byte {
 	if len(src) > 0 && !bytes.HasSuffix(src, []byte("\n")) {
 		src = append(bytes.Clone(src), nl...)
 	}
-	return append(bytes.Clone(src), dir+nl...)
+	return append(bytes.Clone(src), "/"+dir+nl...)
 }
 
 // ignored reports whether an ignore entry is exactly the generated folder dir.

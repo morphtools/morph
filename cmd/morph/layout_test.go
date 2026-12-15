@@ -82,7 +82,7 @@ func TestRootLayoutIgnores(t *testing.T) {
 	if err := ignores(root, packageJSON{}, &r, change); err != nil || len(r.Manual) > 0 {
 		t.Fatal(err, r.Manual)
 	}
-	if !strings.Contains(read(t, root, "eslint.config.mjs"), `"morph/**"`) || read(t, root, ".prettierignore") != "src/morph\nmorph\n" {
+	if !strings.Contains(read(t, root, "eslint.config.mjs"), `"morph/**"`) || read(t, root, ".prettierignore") != "src/morph\n/morph\n" {
 		t.Fatal(read(t, root, "eslint.config.mjs"), read(t, root, ".prettierignore"))
 	}
 }
