@@ -159,7 +159,8 @@ func TestTrailingSlash(t *testing.T) {
 	if len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "trailingSlash") {
 		t.Fatal(r.Warnings)
 	}
-	write(t, root, "morph.json", `{"basePath":"/docs","trailingSlash":true}`)
+	write(t, root, "next.config.mjs", "export default {\n  basePath: '/docs',\n  trailingSlash: true,\n};\n")
+	write(t, root, "morph.config.json", `{"basePath":"/docs","trailingSlash":true}`)
 	invoke(t, root, "add", "GET", "/books/[id]")
 	if !strings.Contains(read(t, root, "src/morph/operations.ts"), `"path":"/docs/api/books/[id]/"`) {
 		t.Fatal("missing trailing slash")
@@ -168,7 +169,7 @@ func TestTrailingSlash(t *testing.T) {
 		t.Fatal(r.Warnings)
 	}
 	for _, data := range []string{`{"trailingSlash":null}`, `{"trailingSlash":"yes"}`} {
-		write(t, root, "morph.json", data)
+		write(t, root, "morph.config.json", data)
 		if _, err := loadConfig(root); err == nil || !strings.Contains(err.Error(), "trailingSlash") {
 			t.Errorf("%s: %v", data, err)
 		}
@@ -179,22 +180,32 @@ func TestCheckBasePath(t *testing.T) {
 	root := app(t)
 	write(t, root, "next.config.ts", "export default {\n  basePath: '/docs',\n};\n")
 	r := invoke(t, root, "check")
-	if len(r.Warnings) != 1 || r.Warnings[0] != `next.config.ts sets basePath: "/docs", but morph.json sets "basePath": "". The generated client calls the wrong URLs and they fail with 404. Set "basePath": "/docs" in morph.json and run morph generate.` {
+	if len(r.Warnings) != 1 || r.Warnings[0] != `next.config.ts sets basePath: "/docs", but morph.config.json sets "basePath": "". The generated client calls the wrong URLs and they fail with 404. Set "basePath": "/docs" in morph.config.json and run morph generate.` {
 		t.Fatal(r.Warnings)
 	}
-	write(t, root, "morph.json", `{"basePath":"/docs"}`)
+	write(t, root, "morph.config.json", `{"basePath":"/docs"}`)
 	if r := invoke(t, root, "check"); len(r.Warnings) != 0 {
 		t.Fatal(r.Warnings)
 	}
-	// A value that morph.json does not accept gives no advice to copy it.
+	// A value that morph.config.json does not accept gives no advice to copy it.
 	write(t, root, "next.config.ts", "export default { basePath: '/~team' };\n")
 	if r := invoke(t, root, "check"); len(r.Warnings) != 1 || r.Warnings[0] != `next.config.ts sets basePath: "/~team", which Morph does not support. Morph supports only basePath segments with letters, digits, "_" and "-", such as "/docs". The generated client calls the wrong URLs and they fail with 404.` {
 		t.Fatal(r.Warnings)
 	}
-	// A value that check cannot read gives no warning.
+	// A value that check cannot read cannot be compared.
 	write(t, root, "next.config.ts", "export default { basePath: process.env.BASE_PATH };\n")
-	write(t, root, "morph.json", `{}`)
-	if r := invoke(t, root, "check"); len(r.Warnings) != 0 {
+	write(t, root, "morph.config.json", `{}`)
+	if r := invoke(t, root, "check"); len(r.Warnings) != 1 || r.Warnings[0] != `next.config.ts sets basePath to a value that is not a plain string, so Morph cannot compare it with "basePath" in morph.config.json. Keep both equal: if they differ, the generated client calls the wrong URLs and they fail with 404.` {
+		t.Fatal(r.Warnings)
+	}
+	// A base path in morph.config.json only.
+	write(t, root, "next.config.ts", "export default {};\n")
+	write(t, root, "morph.config.json", `{"basePath":"/docs"}`)
+	if r := invoke(t, root, "check"); len(r.Warnings) != 1 || r.Warnings[0] != `morph.config.json sets "basePath": "/docs", but next.config.ts sets no basePath. The generated client calls the wrong URLs and they fail with 404. Set the same basePath in both files, or remove "basePath" from morph.config.json, and run morph generate.` {
+		t.Fatal(r.Warnings)
+	}
+	// generate does not warn about it.
+	if r := invoke(t, root, "generate"); len(r.Warnings) != 0 {
 		t.Fatal(r.Warnings)
 	}
 }
@@ -257,7 +268,7 @@ func TestSetupEdgeCases(t *testing.T) {
 	if !strings.HasPrefix(pkg, "\xEF\xBB\xBF{\r\n  \"name\": \"web\",\r\n  \"scripts\": {\r\n    \"dev\": \"morph dev\",") {
 		t.Fatalf("%q", pkg)
 	}
-	if got := read(t, root, "morph.json"); got != "{\n  \"basePath\": \"\",\n  \"trailingSlash\": true,\n  \"adapters\": []\n}\n" {
+	if got := read(t, root, "morph.config.json"); got != "{\n  \"basePath\": \"\",\n  \"trailingSlash\": true,\n  \"adapters\": []\n}\n" {
 		t.Fatalf("%q", got)
 	}
 	if !strings.Contains(read(t, root, ".vscode/settings.json"), "GOPACKAGESDRIVER") {
@@ -267,12 +278,12 @@ func TestSetupEdgeCases(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// An existing morph.json gets the trailing slash too.
-	write(t, root, "morph.json", "{\n  \"adapters\": []\n}\n")
+	// An existing morph.config.json gets the trailing slash too.
+	write(t, root, "morph.config.json", "{\n  \"adapters\": []\n}\n")
 	if _, err := setupApp(root, setupOptions{workspace: root}); err != nil {
 		t.Fatal(err)
 	}
-	if got := read(t, root, "morph.json"); got != "{\n  \"trailingSlash\": true,\n  \"adapters\": []\n}\n" {
+	if got := read(t, root, "morph.config.json"); got != "{\n  \"trailingSlash\": true,\n  \"adapters\": []\n}\n" {
 		t.Fatalf("%q", got)
 	}
 }

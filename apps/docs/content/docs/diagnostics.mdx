@@ -64,6 +64,7 @@ The last line of the output, `Bindings may be stale`, means that Morph did not u
 | --- | --- | --- |
 | `MORPH401` | `add` cannot create the route because an argument is wrong or the route already exists | Read the message. Run `npx morph routes` to see the existing routes. Wrong arguments exit with code 2. With `--json`, the report has this diagnostic |
 | `MORPH500` | Another problem, such as a wrong `morph.json`, a missing `go.mod` or a generated file that was edited | Follow the message |
+| `MORPH501` | The app has `morph.json`, the old name of the Morph config file, and no `morph.config.json`. Morph reads only `morph.config.json`. In an app without a `src` folder, the error also shows when both files exist: Next.js resolves `@/morph` to `morph.json` instead of the generated client, so `api` is undefined at runtime | Run `npx morph init` to rename `morph.json` to `morph.config.json`. If both files exist, move the options that you need to `morph.config.json` and delete `morph.json` |
 
 The most common `MORPH500` is this one:
 
