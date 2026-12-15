@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { buttonVariants } from "@/components/ui/button";
+import { site } from "@/lib/site";
 import { cn } from "@/lib/utils";
 import { AgentPromptButton } from "./agent-prompt";
 import { InstallCommand } from "./install-command";
@@ -23,6 +24,9 @@ export function Hero() {
 				<AgentPromptButton className="h-11 px-5 text-[0.9375rem]" />
 			</div>
 			<InstallCommand className="mt-4" />
+			<p className="mt-2.5 text-[0.8125rem] text-muted-foreground">
+				Requires Next.js {site.minNext} or later, with experimental Go routes
+			</p>
 			<Playground />
 		</section>
 	);

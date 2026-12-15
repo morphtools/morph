@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/morphtools/morph/internal/editor"
@@ -50,6 +52,9 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	}
 	if !pkg.has("next") {
 		return r, fmt.Errorf("package.json does not list next. Run morph init from the root of a Next.js app")
+	}
+	if err := checkNext(root, pkg); err != nil {
+		return r, err
 	}
 	if _, err := loadConfig(root); err != nil {
 		return r, err
@@ -172,6 +177,76 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 
 	// Linters and formatters skip the generated folder.
 	return r, ignores(root, pkg, &r, change)
+}
+
+// minNext is the first Next.js release with experimental Go routes (experimental.goRoutes).
+const minNext = "16.5.0"
+
+// checkNext stops init, before any change, in an app whose Next.js has no Go routes. The installed
+// next package decides, because it is the version that runs. Without one, the lowest version that
+// package.json allows decides. A range that this check cannot read, such as "latest" or "catalog:",
+// does not stop init.
+func checkNext(root string, pkg packageJSON) error {
+	version := installedNext(root)
+	found := "Next.js " + version + " is installed"
+	if version == "" {
+		version = pkg.Dependencies["next"]
+		if version == "" {
+			version = pkg.DevDependencies["next"]
+		}
+		found = fmt.Sprintf("package.json allows next %q", version)
+	}
+	if !olderThanMinNext(version) {
+		return nil
+	}
+	return fmt.Errorf("%s, but Morph needs Next.js %s or later, the first version with experimental Go routes (experimental.goRoutes). morph init made no changes. Upgrade Next.js to %s or later, then run morph init again", found, minNext, minNext)
+}
+
+// installedNext returns the version of the next package that Node.js resolves from root, or "".
+func installedNext(root string) string {
+	for dir := root; ; dir = filepath.Dir(dir) {
+		data, err := os.ReadFile(filepath.Join(dir, "node_modules", "next", "package.json"))
+		if err == nil {
+			var pkg struct{ Version string }
+			json.Unmarshal(stripBOM(data), &pkg)
+			return pkg.Version
+		}
+		if filepath.Dir(dir) == dir {
+			return ""
+		}
+	}
+}
+
+// npmVersion matches one npm version, or a range with one lower bound such as ^16.5.1, ~16.5, >=16.5.0 or 16.x.
+var npmVersion = regexp.MustCompile(`^(?:\^|~|>=|=)?\s*v?(\d+)(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(-[0-9A-Za-z.-]+)?$`)
+
+// olderThanMinNext reports whether the lowest version that an npm version or range allows is older
+// than minNext. A prerelease of minNext, such as 16.5.0-canary.1, is older. It returns false when it
+// cannot read the range.
+func olderThanMinNext(version string) bool {
+	got, prerelease, ok := lowestVersion(version)
+	if !ok {
+		return false
+	}
+	want, _, _ := lowestVersion(minNext)
+	if c := slices.Compare(got, want); c != 0 {
+		return c < 0
+	}
+	return prerelease
+}
+
+// lowestVersion returns the major, minor and patch numbers of the lowest version that an npm version
+// or range allows, and whether that version is a prerelease.
+func lowestVersion(version string) (numbers []int, prerelease, ok bool) {
+	m := npmVersion.FindStringSubmatch(strings.TrimSpace(version))
+	if m == nil {
+		return nil, false, false
+	}
+	for _, part := range m[1:4] {
+		n, _ := strconv.Atoi(part) // A missing part or a wildcard is 0.
+		numbers = append(numbers, n)
+	}
+	return numbers, m[4] != "", true
 }
 
 var nextConfigNames = []string{"next.config.ts", "next.config.mts", "next.config.mjs", "next.config.js", "next.config.cjs"}
