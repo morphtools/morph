@@ -25,6 +25,8 @@
 		".claude",
 		"next-env.d.ts",
 		"**/src/morph/**",
-		"*.md"
+		"*.md",
+		"*.mdx",
+		"apps/docs/components/ui"
 	]
 }

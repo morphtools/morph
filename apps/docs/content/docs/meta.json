@@ -1,0 +1,25 @@
+{
+	"pages": [
+		"---Get started---",
+		"introduction",
+		"installation",
+		"quick-start",
+		"how-it-works",
+		"---Guides---",
+		"writing-routes",
+		"calling-routes",
+		"tanstack-query",
+		"swr",
+		"validation-and-errors",
+		"authentication",
+		"types",
+		"deployment",
+		"---CLI---",
+		"cli",
+		"diagnostics",
+		"---More---",
+		"ai-agents",
+		"benchmarks",
+		"limits"
+	]
+}

@@ -1,0 +1,62 @@
+---
+title: Deployment
+description: Build and run a Next.js app with Go routes on your own server.
+---
+
+This page shows how to build and run your app on a server that you control.
+
+Next.js compiles Go routes into programs for one operating system and one processor type. Use the same kind of machine to build and to run the app. For example, a build from macOS does not run on Linux.
+
+## Build
+
+The build machine needs Go 1.27 and Node.js. From a clean checkout, in the root of the Next.js app:
+
+```bash
+npm ci
+go mod download
+npm run build
+```
+
+With the `build` script from [Installation](/docs/installation), this first runs `go tool morph check`. If it fails, run `go tool morph generate` on your own machine, commit the changes and build again. Do not fix it on the server.
+
+Next.js compiles Go with CGO turned off. Use Go packages that work without it. For example, choose a SQLite driver that is written in Go.
+
+## Run
+
+```bash
+npm run start -- --hostname 127.0.0.1 --port 3000
+```
+
+- If you copy the build to another folder or machine, copy the complete project with `node_modules` and the hidden `.next` folder, and keep the file permissions. The compiled Go programs must stay executable.
+- Let the user that runs the app write to `.next`.
+- Run the command with a process manager that restarts it, such as systemd.
+- Put a reverse proxy with HTTPS in front of it.
+- If you call routes [from server code](/docs/calling-routes#from-the-server), set the origin variable, for example `APP_ORIGIN=http://127.0.0.1:3000`.
+
+Before you send users to a new version, call a `GET` route:
+
+```bash
+curl --fail --show-error http://127.0.0.1:3000/api/posts/p1
+```
+
+## Base path
+
+If Next.js uses `basePath`, set the same value in `morph.json` and run `go tool morph generate`. The origin for server calls stays without a path.
+
+```json title="morph.json"
+{
+  "basePath": "/blog",
+  "adapters": []
+}
+```
+
+## What is tested
+
+| Environment | Status |
+| --- | --- |
+| Your own server, Linux | Tested with a production build |
+| Your own server, macOS | Tested with a production build |
+| Vercel, Netlify and other managed platforms | Not tested. The platform must be able to run the Go programs that Next.js builds |
+| Windows | Not tested. The Morph CLI uses features of macOS and Linux |
+
+See [Limits](/docs/limits) for what else to know before you go to production.

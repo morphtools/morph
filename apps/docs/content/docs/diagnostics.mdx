@@ -1,0 +1,74 @@
+---
+title: Diagnostics
+description: Every MORPH error code, what it means and how to fix it.
+---
+
+This page helps you fix an error that Morph prints. Find the code in the table.
+
+## How to read an error
+
+```text
+src/app/api/posts/[id]/byId.go:13:2 MORPH201 Post.Views: unsupported scalar int.
+Use a supported fixed-width scalar.
+```
+
+The first line has the file, the line and column, the code and the problem. `Post.Views` is the field `Views` in the struct `Post`. The second line tells you how to fix it.
+
+The same error can appear more than once if several routes use the same struct. Fix it once.
+
+The last line of the output, `Bindings may be stale`, means that Morph did not update the generated files. After the fix, run `go tool morph generate`, or save the file if `dev` or `watch` is running.
+
+## Go code
+
+| Code | Meaning | Fix |
+| --- | --- | --- |
+| `MORPH001` | Morph cannot read a file or load a Go package | Check file permissions, `go.mod` and your dependencies |
+| `MORPH002` | The Go code has a syntax, import or type error | Fix the Go error in the message |
+
+## Routes
+
+| Code | Meaning | Fix |
+| --- | --- | --- |
+| `MORPH101` | The `// morph:` comment or the function signature is wrong | Use one upper-case method, and `func name(r *http.Request, in Input) (Output, error)`. The input is optional |
+| `MORPH102` | The path fields do not match the folder, or a `GET` route has a `json` field | Embed `PathParams` in the input. For `GET`, use `query` fields |
+| `MORPH103` | The folder has a `route.go` that Morph did not write, or your code uses a name that Morph needs, such as `GET` | Move one of the routes to another folder, or rename your declaration |
+| `MORPH104` | The folder name or file name cannot be used | Use folders such as `blog-posts`, `(group)` or `[id]`, and file names such as `getPost.go`. `[...slug]` is not supported |
+| `MORPH105` | A file has two routes, or two routes have the same method and URL, or the same TypeScript name | Put each route in its own file, or rename one |
+| `MORPH106` | `Middleware` has the wrong signature | Use `func Middleware(next http.Handler) http.Handler` |
+| `MORPH107` | `Validate` has the wrong signature, or `morph.Invalid` uses a field that does not exist | Use `func (in Input) Validate() error`, and the JSON name of an input field |
+| `MORPH108` | Morph cannot rename a function after you renamed its file | Choose another file name, or rename the declaration that has the same name |
+
+## Types
+
+| Code | Meaning | Fix |
+| --- | --- | --- |
+| `MORPH201` | A Go type is not supported | See [Types](/docs/types#not-supported) for what to use |
+| `MORPH202` | `// morph:enum` is in the wrong place, or the type has no constants | Put it above a single `type Name string`, and add typed constants in the same package |
+| `MORPH203` | A field has a missing, wrong or repeated tag, or a struct is embedded | Give each exported field one tag, such as `json:"title"`. Only `PathParams` can be embedded |
+| `MORPH312` | Two types get the same name in TypeScript, for example because two folders define `Post` | [Share one struct](/docs/writing-routes#share-types-between-folders), or rename one of them |
+
+## Generated files
+
+| Code | Meaning | Fix |
+| --- | --- | --- |
+| `MORPH301` | A generated file is out of date | Run `go tool morph generate` and commit the result |
+| `MORPH302` | The function name does not match the file name | Run `go tool morph generate` to rename the function, or rename the file |
+| `MORPH311` | Morph cannot write valid Go for the route | Check the package name and function names |
+| `MORPH313` | Morph cannot write a type in TypeScript | Use a [supported type](/docs/types#supported-types) |
+
+## Commands
+
+| Code | Meaning | Fix |
+| --- | --- | --- |
+| `MORPH401` | `add` cannot create the route because an argument is wrong or the route already exists | Read the message. Run `go tool morph routes` to see the existing routes |
+| `MORPH500` | Another problem, such as a wrong `morph.json`, a missing `go.mod` or a generated file that was edited | Follow the message |
+
+The most common `MORPH500` is this one:
+
+```text
+MORPH500 src/morph/operations.ts: unowned or modified file, move it aside before generation
+```
+
+A formatter, a merge or a person changed a generated file. Delete the file and run `go tool morph generate`. If the file is your own code, move it out of `src/morph`.
+
+To read errors from a script or an agent, use [`--json`](/docs/cli#json-output).

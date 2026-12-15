@@ -1,0 +1,107 @@
+---
+title: TanStack Query
+description: Use your Go routes with useQuery and useMutation, and update the cache after a write.
+---
+
+Morph can write the TanStack Query options for your routes, so you do not write query keys or fetch functions.
+
+## Enable it
+
+Install the packages:
+
+```package-install
+npm install @morphtools/tanstack @tanstack/react-query
+```
+
+Add the new Morph package to the Next.js config:
+
+```ts title="next.config.ts"
+transpilePackages: ["@morphtools/core", "@morphtools/tanstack"],
+```
+
+Add the adapter to `morph.json`:
+
+```json title="morph.json"
+{
+  "basePath": "",
+  "adapters": ["tanstack"]
+}
+```
+
+```bash
+go tool morph generate
+```
+
+```text title="Output"
+src/morph/tanstack.ts
+src/morph/tanstack/server.ts
+```
+
+If your app does not have a `QueryClientProvider` yet, add one and put it around your page or layout:
+
+```tsx title="src/app/providers.tsx"
+"use client";
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useState } from "react";
+
+export function Providers({ children }: { children: React.ReactNode }) {
+  const [client] = useState(() => new QueryClient());
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
+```
+
+## Read and write
+
+Import `api` from `@/morph/tanstack`. `GET` routes have `queryOptions` and `queryKey`. All other routes have `mutationOptions`.
+
+```tsx title="src/app/post-title.tsx"
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "@/morph/tanstack";
+
+export function PostTitle({ id }: { id: string }) {
+  const client = useQueryClient();
+  const post = useQuery(api.posts.byId.queryOptions({ id }));
+  const rename = useMutation(
+    api.posts.rename.mutationOptions({
+      onSuccess: (saved) => {
+        client.setQueryData(api.posts.byId.queryKey({ id }), saved);
+      },
+    }),
+  );
+
+  if (post.isPending) return <p>Loading</p>;
+  if (post.error) return <p>{post.error.message}</p>;
+
+  return (
+    <>
+      <h1>{post.data.title}</h1>
+      <button disabled={rename.isPending} onClick={() => rename.mutate({ id, title: "Second" })}>
+        Rename
+      </button>
+    </>
+  );
+}
+```
+
+`rename` returns the full post, so `setQueryData` can put it directly in the cache. If a write does not return the full data, load it again:
+
+```ts
+onSuccess: () => client.invalidateQueries({ queryKey: api.posts.byId.queryKey({ id }) }),
+```
+
+Pass other TanStack Query options as the second argument:
+
+```ts
+useQuery(api.posts.byId.queryOptions({ id }, { staleTime: 30_000 }));
+```
+
+You can still call `api.posts.byId({ id })` directly from this import.
+
+## On the server
+
+`createServerApi` from `@/morph/tanstack/server` has the same options. Use it to load data in a Server Component and pass it to the browser with `dehydrate` and `HydrationBoundary`. It takes the same `origin` and `headers` as in [Calling routes](/docs/calling-routes#from-the-server).
+
+To show a validation message when a write fails, see [Validation and errors](/docs/validation-and-errors).

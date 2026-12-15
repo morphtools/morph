@@ -1,0 +1,53 @@
+---
+title: Limits
+description: What Morph does not support yet, and what you can do instead.
+---
+
+This page lists what to know before you use Morph in a real project.
+
+## Status
+
+Morph is an early release and its API can change between versions. It needs Next.js 16.5 with experimental Go routes, and Next.js can change that feature.
+
+Morph is tested with production builds on macOS and Linux. It is not tested on Windows or on managed platforms such as Vercel. See [Deployment](/docs/deployment).
+
+## Routes
+
+| Limit | What to do |
+| --- | --- |
+| Routes receive and return JSON only. No streaming, WebSockets, files or form uploads | Write a `route.ts` or your own `route.go` in another folder |
+| The request body can be up to 1 MiB | Upload large files directly to your file storage |
+| `[...slug]` and `[[...slug]]` folders are not supported | Use a query field, or write that route by hand |
+| `GET`, `POST`, `PUT`, `PATCH` and `DELETE` only | Write other methods by hand in another folder |
+| The success status is 200 or 201 | Use another field in the result if the caller must know more |
+| A query field can appear only once, so `?tag=a&tag=b` is an error | Use one field with commas, or a JSON body |
+| One route returns one type | Create two routes, or one struct with optional fields |
+
+[Types](/docs/types#not-supported) lists the Go types that are not supported.
+
+## Go tools
+
+Go does not accept folder names such as `[id]`. Commands that read all packages of the app fail:
+
+```text
+$ go test ./...
+malformed import path "example.com/app/src/app/api/posts/[id]": invalid char '['
+```
+
+This also affects `go build ./...`, `go vet ./...` and `go mod tidy`.
+
+- Put most of your code in normal packages such as `internal/posts`, and test it with `go test ./internal/...`.
+- Use `go tool morph check` and `npm run build` to check the route folders.
+- Add dependencies with `go get`. `go mod tidy` does not work in the app.
+
+In VS Code, `go tool morph init` fixes this problem for the editor.
+
+## Behavior to know
+
+- `next dev` and `next build` alone do not update the TypeScript types. Use the scripts from [Installation](/docs/installation).
+- The watcher only sees Go files inside the app folder. If you change a Go package in another folder, run `go tool morph generate`.
+- The client for your routes contains all routes, also the ones that a page does not use. Do not put secrets in route names or enum values.
+- After a deploy, an open browser tab still runs the old client. A new field in a result is safe. If you remove or rename a field, or add an enum value, calls from the old client can fail until the user reloads the page.
+- In a load test with 1,000 clients on macOS, the system ran out of network ports and requests failed. The same test passed on Linux. Test your expected load on the machine that you will use.
+
+Morph does not include authentication, protection against cross-site requests or a database. You add them in Go, as in [Authentication](/docs/authentication).

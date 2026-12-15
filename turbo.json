@@ -9,6 +9,10 @@
 			"outputs": [".next/**", "!.next/cache/**", "!.next/dev/**"],
 			"passThroughEnv": ["TURBOPACK_GO"]
 		},
+		"@morphtools/docs#build": {
+			"outputs": [".next/**", "!.next/cache/**", "!.next/dev/**"],
+			"env": ["UMAMI_URL", "UMAMI_WEBSITE_ID"]
+		},
 		// Has no script anywhere. It makes a change in a workspace package invalidate the tasks of its dependents,
 		// which import its TypeScript source directly, while those tasks still run in parallel.
 		"transit": {

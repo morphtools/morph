@@ -1,0 +1,61 @@
+---
+title: Introduction
+description: Write a Next.js API route as a Go function and call it from TypeScript with full types.
+---
+
+Morph lets you write a Next.js API route as a Go function and call it from TypeScript as a typed async function.
+
+You write this Go function:
+
+```go title="src/app/api/posts/[id]/byId.go"
+// morph:GET
+func byId(r *http.Request, in ByIdInput) (Post, error) {
+	return findPost(r.Context(), in.ID)
+}
+```
+
+You call it like this:
+
+```ts
+import { api } from "@/morph";
+
+const post = await api.posts.byId({ id: "p1" });
+console.log(post.title);
+```
+
+`ByIdInput` and `Post` are Go structs that you define, and `findPost` is your own code. The folder `posts/[id]` gives the URL, `GET /api/posts/[id]`. The file name gives the function name, `byId`.
+
+If you rename or remove a field in the Go struct, TypeScript reports an error in every place that used it.
+
+## What Morph writes for you
+
+- The Next.js route file, `route.go`, that connects your function to the URL.
+- A Go struct with the path parameters, such as `in.ID` for `[id]`.
+- TypeScript functions and types for all your routes, in `src/morph`.
+- Optional helpers for TanStack Query and SWR.
+
+These are normal files in your project. You commit them, but you do not edit them.
+
+Morph does not run a second server. It uses the experimental Go routes of Next.js, so your Go code is part of `next dev`, `next build` and `next start`.
+
+## When to use it
+
+Use Morph when:
+
+- you have a Next.js app and want to write some or all of its API in Go
+- you want TypeScript to know the exact input and output of each Go route
+- you run the app on your own server
+
+Do not use Morph when:
+
+- you need a managed platform today. Go routes have only been tested on self-hosted servers
+- you need streaming, WebSockets, file uploads or requests over 1 MiB. Morph routes receive and return JSON
+- your project cannot depend on an experimental Next.js feature
+
+You can mix Morph with `route.ts` files and with Go routes that you write by hand, if they are in different folders.
+
+## Status
+
+Morph is an early release and its API can change. It needs Next.js 16.5 with experimental Go routes. It is tested on macOS and Linux. See [Limits](/docs/limits) for the full list.
+
+Start with [Installation](/docs/installation), then build your first route in the [Quick start](/docs/quick-start).

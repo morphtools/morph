@@ -2,6 +2,8 @@
 
 Morph generates native Next.js HTTP handlers and typed TypeScript functions from Go operations. This repository contains a local prototype. The public API can change.
 
+[`apps/docs`](apps/docs) is the source of the documentation at [morphtools.dev](https://morphtools.dev). Run `pnpm dev:docs` to work on it.
+
 ## Experimental Go routes under load
 
 With 100 concurrent clients, the Morph Go route served **2.30× as many requests per second** as the TypeScript route across ten paired rounds. Plain Go performed similarly to Morph. Each handler read, validated and transformed 64 PostgreSQL rows per request.
@@ -75,7 +77,7 @@ Update TypeScript callers to `api.articles.getArticle({ id: "p1" })`. The operat
 - Run `go tool morph generate` after changing a contract. Use `go tool morph watch` when working without Next.
 - Use `go tool morph routes --json` to find a function and its source. Use `go tool morph check --json` for diagnostics without writes.
 - Commit the generated `route.go` and `params.go` files and `src/morph` modules. Keep formatters away from these files. If a checksum fails, save any manual work outside the generated file, remove the modified file and regenerate.
-- Run `go test ./...` at the repository root for the SDK and CLI. Run `pnpm typecheck` and `pnpm build` for the workspace. A Next build also compiles dynamic route directories that Go package patterns can skip.
+- Run `go test ./...` at the repository root for the SDK and CLI. Run `pnpm typecheck` and `pnpm build` for the workspace. A Next build also compiles the dynamic route directories, which `go build ./...` in an app does not accept.
 
 Read [the operation specification](docs/spec.md) and [the type rules](docs/type-system.md). Go int64 and uint64 JSON fields need the string option. Their TypeScript representation and that of time.Time default to strings. Use the field tags `morph:"bigint"` and `morph:"date"` only when the application can handle those values across serialization boundaries.
 

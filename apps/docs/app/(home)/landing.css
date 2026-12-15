@@ -1,0 +1,218 @@
+@reference "../global.css";
+
+.landing-container {
+	@apply mx-auto w-full max-w-[75rem] px-4 sm:px-8;
+}
+
+.landing-section {
+	@apply pt-28 sm:pt-[9.5rem];
+}
+
+.display {
+	font-weight: 600;
+	letter-spacing: -0.045em;
+	line-height: 1.04;
+	text-wrap: balance;
+}
+
+.lede {
+	@apply mt-5 max-w-[34em] text-[1.0625rem] leading-relaxed text-pretty text-muted-foreground sm:text-lg;
+}
+
+.landing-link {
+	@apply text-foreground underline underline-offset-4 hover:decoration-2;
+}
+
+:is(.lede, .landing-container p) code {
+	font-size: 0.92em;
+}
+
+/* Code panes */
+
+.landing-code {
+	flex: 1;
+	overflow-x: auto;
+	padding-block: 1.25rem 1.5rem;
+	font-family: var(--font-mono);
+	font-size: 0.8125rem;
+	line-height: 1.75;
+	tab-size: 4;
+	outline-offset: -2px;
+	/* Lets a new line open from no height to its own. */
+	interpolate-size: allow-keywords;
+
+	/* The grid drops the line breaks between the lines, which are blocks already. */
+	& code {
+		display: grid;
+		width: max-content;
+		min-width: 100%;
+	}
+
+	& .line {
+		min-height: 1lh;
+		padding-inline: 1.5rem;
+	}
+
+	& [data-mark="add"] {
+		background: var(--go-soft);
+	}
+
+	&[data-lang="go"] .ink {
+		color: var(--go-ink);
+	}
+
+	&[data-lang="tsx"] .ink {
+		color: var(--ts-ink);
+	}
+}
+
+/* On a small screen the code must fit without much scrolling. */
+@media (width < 40rem) {
+	.landing-code {
+		font-size: 0.6875rem;
+
+		& .line {
+			padding-inline: 1rem;
+		}
+	}
+}
+
+/* The playground */
+
+/* A field name you can type in. The dashed line says it can change. */
+.field-name {
+	padding: 0;
+	border: 0;
+	border-bottom: 1px dashed var(--go-ink);
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	outline: none;
+	cursor: text;
+
+	&:focus-visible {
+		border-bottom-style: solid;
+		background: var(--go-soft);
+	}
+}
+
+.squiggle {
+	text-decoration: underline wavy var(--destructive);
+	text-decoration-skip-ink: none;
+	text-underline-offset: 0.3em;
+}
+
+.diagnostic {
+	background: color-mix(in oklab, var(--destructive) 12%, transparent);
+	color: var(--destructive);
+	white-space: pre-wrap;
+}
+
+.typed {
+	display: inline-block;
+	overflow: hidden;
+	width: calc(var(--chars) * 1ch);
+	vertical-align: bottom;
+	white-space: pre;
+}
+
+/* The flow */
+
+/* A band of color that travels from Go to TypeScript, then rests before the next one. */
+.flow-band {
+	display: none;
+	background: linear-gradient(90deg, transparent, var(--muted-foreground) 35%, var(--foreground) 65%, transparent)
+		no-repeat;
+	/* With a band 45% wide, -82% and 182% put it just outside each end. */
+	background-size: 45% 100%;
+	animation: flow 3s linear 1.6s infinite backwards;
+
+	@media (width < 64rem) {
+		background-image: linear-gradient(
+			180deg,
+			transparent,
+			var(--muted-foreground) 35%,
+			var(--foreground) 65%,
+			transparent
+		);
+		background-size: 100% 45%;
+		animation-name: flow-down;
+	}
+}
+
+/* Without motion there is no band, so the logo keeps the whole gradient. */
+@media (prefers-reduced-motion: reduce) {
+	.flow-glow {
+		display: block;
+		background: linear-gradient(90deg, var(--muted-foreground), var(--foreground)) center / 5rem 100% no-repeat;
+		animation: none;
+	}
+}
+
+@keyframes flow {
+	from {
+		background-position: -82% 0;
+	}
+	75%,
+	to {
+		background-position: 182% 0;
+	}
+}
+
+@keyframes flow-down {
+	from {
+		background-position: 0 -82%;
+	}
+	75%,
+	to {
+		background-position: 0 182%;
+	}
+}
+
+/* Every animation starts from a changed state and ends in the normal one. With reduced motion, the page shows the result. */
+@media (prefers-reduced-motion: no-preference) {
+	/* The line dims and the band takes over. */
+	.flow-line {
+		opacity: 0.35;
+	}
+
+	.flow-band {
+		display: block;
+	}
+
+	.playground {
+		& [data-mark="add"] {
+			animation: open-line 0.25s ease-out backwards;
+		}
+
+		& .typed {
+			animation: reveal-text 0.7s steps(var(--chars)) 0.2s backwards;
+		}
+
+		/* The suggestion that changed shows up as Morph writes it. */
+		& [data-active] {
+			animation: rise 0.25s ease-out backwards;
+		}
+	}
+}
+
+@keyframes reveal-text {
+	from {
+		width: 0;
+	}
+}
+
+@keyframes rise {
+	from {
+		opacity: 0;
+		translate: 0 0.375rem;
+	}
+}
+
+@keyframes open-line {
+	from {
+		min-height: 0;
+		height: 0;
+		opacity: 0;
+	}
+}
