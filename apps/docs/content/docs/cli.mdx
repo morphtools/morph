@@ -29,7 +29,7 @@ The `morph` command comes with `@morphtools/core`. It runs `go tool morph`, the 
 | [`packages`](#packages) | Nothing. Your editor runs it |
 | [`version`](#version) | See the version of the Morph CLI |
 
-The generated files are `route.go`, `params.go` and everything in the client folder: `morph`, or `src/morph` in an app with a `src` folder. See [Folder layout](/docs/installation#folder-layout). The examples on this page show an app with a `src` folder. `npx morph help` prints a short version of this page. `npx morph COMMAND --help` prints the options of one command.
+The generated files are `route.go`, `params.go` and everything in the client folder: `morph` if the root of the app has an `app` or `pages` folder, otherwise `src/morph`. A `src` folder for components does not change this. See [Folder layout](/docs/installation#folder-layout). The examples on this page show an app with `src/app`. `npx morph help` prints a short version of this page. `npx morph COMMAND --help` prints the options of one command.
 
 In daily work you need two commands: `npm run dev`, which runs `morph dev`, and `npx morph add`.
 

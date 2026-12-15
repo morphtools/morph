@@ -136,7 +136,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Release version: $version" >> "$GITHUB_STEP_SUMMARY"
       # The tag comes before npm, so no published package ever points at a missing Go module version:
-      # `npx @morphtools/core@X.Y.Z init` runs `go run github.com/morphtools/morph/cmd/morph@vX.Y.Z`.
+      # `npx @morphtools/core@X.Y.Z init` runs `go install github.com/morphtools/morph/cmd/morph@vX.Y.Z`.
       # If npm then fails, the tag alone is harmless, and a re-run publishes the packages.
       # 0.0.0 is the version before the first release, which has no tag.
       - name: Tag the Go module

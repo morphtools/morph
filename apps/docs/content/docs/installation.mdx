@@ -172,7 +172,7 @@ Lint rules, like the default Next.js ones, can reject the generated TypeScript c
 
 ## Folder layout
 
-Next.js serves your pages from `app` or from `src/app`. If the root of the app has an `app` or a `pages` folder, Next.js uses that folder and ignores `src/app`. Morph uses the same rule:
+Next.js serves your pages from `app` or from `src/app`. If the root of the app has an `app` folder, Next.js uses it and ignores `src/app`. The `pages` and `app` folders must be in the same place: with a `pages` folder in the root and a `src/app` folder, Next.js stops with an error. So Morph uses the root folders when the root has an `app` or a `pages` folder:
 
 | Your app | Go routes | TypeScript code |
 | --- | --- | --- |
