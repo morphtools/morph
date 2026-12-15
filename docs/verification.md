@@ -35,7 +35,7 @@ Follow the [Next fixture instructions](../apps/web/tests/README.md) to run the H
 
 ## Linux container
 
-On 2026-12-14, a Debian Bookworm ARM64 container ran Go 1.27.5, Node 26.15.0 and pnpm 12.18.0. A frozen install, `go test ./...`, both production builds and all seven HTTP tests against the web app passed. The browser test ran separately on macOS. The [Linux workflow](../.github/workflows/linux.yml) targets Ubuntu x86-64. See the [deployment guide](deployment.md) and [external project test](external.md).
+On 2026-12-14, a Debian Bookworm ARM64 container ran Go 1.27.5, Node 26.15.0 and pnpm 12.18.0. A frozen install, `go test ./...`, both production builds and all seven HTTP tests against the web app passed. The browser test ran separately on macOS. The [release verification workflow](../.github/workflows/verify.yml) targets Ubuntu x86-64. See the [deployment guide](deployment.md) and [external project test](external.md).
 
 ## Native macOS load test
 

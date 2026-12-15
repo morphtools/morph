@@ -4,11 +4,16 @@ Morph publishes one version for everything: the Go module `github.com/morphtools
 
 ## Day to day
 
-1. Each pull request that changes behavior adds a changeset with `pnpm changeset`. For a Go-only change, select `@morphtools/core`. The `changesets` job in the Linux workflow checks it, and the changeset bot comments on the pull request.
+1. Each pull request that changes behavior adds a changeset with `pnpm changeset`. For a Go-only change, select `@morphtools/core`. The `changesets` job in the CI workflow checks it, and the changeset bot comments on the pull request.
 2. When changesets reach `main`, the Release workflow opens or updates the **Version Packages** pull request. It bumps the versions and writes each `CHANGELOG.md`.
-3. Merging that pull request runs the Release workflow again. It builds and tests the packages, packs them with `pnpm pack`, and publishes them with npm trusted publishing and provenance. It then creates the `vX.Y.Z` tag on the merge commit, which releases the Go module, and one GitHub release with the notes from `scripts/release-notes.mjs`.
+3. Merging that pull request runs the Release workflow again. It first runs the full verification in `verify.yml`. If that passes, it builds the packages, packs them with `pnpm pack`, and publishes them with npm trusted publishing and provenance. It then creates the `vX.Y.Z` tag on the merge commit, which releases the Go module, and one GitHub release with the notes from `scripts/release-notes.mjs`.
 
-GitHub does not run other workflows on pull requests that `GITHUB_TOKEN` creates, so the Linux workflow does not run on the Version Packages pull request. It only changes versions and changelogs. To run checks there, pass a GitHub App token to the `version` job.
+## Checks
+
+- **CI** (`ci.yml`) runs on every pull request and takes a few minutes: `go vet`, `go test`, the package tests, format, lint and types. A pull request that changes only the docs site or text skips the Go and package checks and builds the docs site instead. `main` has no CI run of its own, because its changes come from checked pull requests.
+- **Release verification** (`verify.yml`) is the full check: race detector, a CGO-free test run, gopls, all production builds, PostgreSQL parity, the external project test, and HTTP and browser tests against a production server. The Release workflow runs it before it publishes, and a failure stops the release. To catch problems before you merge the Version Packages pull request, run it from the Actions tab (**Release verification > Run workflow** on `main`). You can also run it on any branch that needs it.
+
+GitHub does not run other workflows on pull requests that `GITHUB_TOKEN` creates, so CI does not run on the Version Packages pull request. It only changes versions and changelogs. To run checks there, pass a GitHub App token to the `version` job.
 
 Nothing is published while the repository is private, because npm provenance needs a public repository.
 

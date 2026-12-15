@@ -2,7 +2,7 @@
 
 Use the same Linux distribution, CPU architecture and Node version for the build and the server. Next compiles Go routes into native executables. A macOS build cannot run on Linux. Start with a single Linux host and a separate directory for each release.
 
-The [Linux workflow](../.github/workflows/linux.yml) targets Ubuntu 24.04 on x86-64. Check the run for the commit you plan to deploy. A cross-build alone does not test the Linux runtime. This procedure covers self-hosted Next.js with experimental Go routes. Managed platforms need separate verification of native Go execution.
+The [release verification workflow](../.github/workflows/verify.yml) targets Ubuntu 24.04 on x86-64. Check the run for the commit you plan to deploy. A cross-build alone does not test the Linux runtime. This procedure covers self-hosted Next.js with experimental Go routes. Managed platforms need separate verification of native Go execution.
 
 ## Build a release
 
