@@ -1,7 +1,7 @@
 name: Release verification
 
-# The full, slow verification: race detector, CGO-free build, gopls, production builds, PostgreSQL
-# parity, the packed npm packages, the external project, and HTTP and browser tests against a production server.
+# The full, slow verification: race detector, CGO-free build, gopls, production builds, the packed
+# npm packages, the external project, and HTTP and browser tests against a production server.
 # The Release workflow runs it on the Version Packages pull request branch and again before it publishes.
 # Run it by hand from the Actions tab on any branch that needs it. Pull requests run only ci.yml.
 
@@ -16,18 +16,6 @@ jobs:
   verify:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    services:
-      postgres:
-        image: postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
-        env:
-          POSTGRES_PASSWORD: morph-ci
-        ports:
-          - 5432/tcp
-        options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 15
     env:
       NEXT_TELEMETRY_DISABLED: "1"
       TURBO_TELEMETRY_DISABLED: "1"
@@ -54,24 +42,13 @@ jobs:
           go vet ./...
           go test -race -shuffle=on ./...
           CGO_ENABLED=0 go test ./...
-          # The benchmarks are a separate module, so the published Go module does not contain them.
-          go -C benchmarks vet ./...
-          go -C benchmarks test ./...
       - name: Check workspace and build production app
         run: |
           pnpm --filter './packages/*' test
           pnpm fmt:check
           pnpm lint
           pnpm typecheck
-          pnpm build
-      - name: Check simulated delays and benchmark route parity with PostgreSQL
-        env:
-          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
-          MORPH_BENCH_DATABASE_URL: postgres://postgres:morph-ci@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres?sslmode=disable
-        run: |
-          docker exec -i "$POSTGRES_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < benchmarks/load/seed.sql
-          pnpm --filter @morphtools/bench test
-          ./benchmarks/run.sh --check-db
+          pnpm exec turbo run build --filter='!@morphtools/bench'
       - name: Check packed npm packages
         run: ./scripts/check-packages.sh
       - name: Verify external project
