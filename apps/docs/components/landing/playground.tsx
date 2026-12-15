@@ -167,6 +167,8 @@ export function Playground() {
 								<Muted>return</Muted> findPost(r.Context(), in.ID)
 							</Line>
 							<Line>{"}"}</Line>
+							{/* Keeps the room of the Likes line, so the pane does not grow when it comes in. */}
+							{!draft.likes && <Line />}
 						</code>
 					</pre>
 				</Pane>
@@ -194,8 +196,11 @@ export function Playground() {
 							<Line>
 								document.title = post.<span className={cn(broken && "squiggle")}>title</span>;
 							</Line>
-							{broken && (
+							{/* The error takes the place of an empty line, so the pane keeps its height. */}
+							{broken ? (
 								<Line className="diagnostic">Property &apos;title&apos; does not exist on type &apos;Post&apos;.</Line>
+							) : (
+								<Line />
 							)}
 							<Line>post.</Line>
 						</code>
@@ -214,7 +219,11 @@ export function Playground() {
 					className={cn(buttonVariants({ variant: "outline" }))}
 					onClick={() => play([{ ...draft, likes: !draft.likes }])}
 				>
-					{draft.likes ? "Remove the field" : "Add a field"}
+					{/* Both labels share one cell, so the button keeps the width of the longer one. */}
+					<span className="grid">
+						<span className={cn("col-start-1 row-start-1", draft.likes && "invisible")}>Add a field</span>
+						<span className={cn("col-start-1 row-start-1", !draft.likes && "invisible")}>Remove the field</span>
+					</span>
 				</button>
 				<button
 					type="button"
@@ -233,19 +242,22 @@ export function Playground() {
 function Completion({ field, likes }: { field: string; likes: boolean }) {
 	const fields = [["id", "string"], [field, "string"], ...(likes ? [["likes", "number"]] : [])];
 	const active = likes ? "likes" : field;
+	// The wrapper holds room for three suggestions, so the pane does not grow when a field is added.
 	return (
-		<ul className="mx-4 mb-6 w-60 rounded-[4px] border bg-popover py-1 font-mono text-[0.6875rem] leading-relaxed shadow-[0_0.75rem_2rem_-0.75rem_rgb(0_0_0/0.25)] sm:mx-6 sm:text-[0.8125rem] lg:ms-12">
-			{fields.map(([name, type]) => (
-				<li
-					key={name}
-					data-active={name === active || undefined}
-					className="data-active:bg-ts-soft flex justify-between px-3 py-0.5"
-				>
-					{name}
-					<span className="text-ts-ink">{type}</span>
-				</li>
-			))}
-		</ul>
+		<div className="mx-4 mb-6 min-h-[calc(3*(1.625em+0.25rem)+0.5rem+2px)] font-mono text-[0.6875rem] leading-relaxed sm:mx-6 sm:text-[0.8125rem] lg:ms-12">
+			<ul className="w-60 rounded-[4px] border bg-popover py-1 shadow-[0_0.75rem_2rem_-0.75rem_rgb(0_0_0/0.25)]">
+				{fields.map(([name, type]) => (
+					<li
+						key={name}
+						data-active={name === active || undefined}
+						className="data-active:bg-ts-soft flex justify-between px-3 py-0.5"
+					>
+						{name}
+						<span className="text-ts-ink">{type}</span>
+					</li>
+				))}
+			</ul>
+		</div>
 	);
 }
 
