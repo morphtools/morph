@@ -9,11 +9,32 @@ import { Terminal } from "@/components/landing/pane";
 import { Usage } from "@/components/landing/usage";
 import { Logo } from "@/components/logo";
 import { buttonVariants } from "@/components/ui/button";
+import { authorLd, JsonLd, sharedOpenGraph, websiteLd } from "@/lib/metadata";
 import { site } from "@/lib/site";
 import { cn } from "@/lib/utils";
 import "./landing.css";
 
-export const metadata: Metadata = { alternates: { canonical: "/" } };
+export const metadata: Metadata = {
+	alternates: { canonical: "/" },
+	openGraph: { ...sharedOpenGraph, type: "website", url: "/" },
+};
+
+const structuredData = {
+	"@graph": [
+		websiteLd,
+		{
+			"@type": "SoftwareSourceCode",
+			"name": site.name,
+			"description": site.description,
+			"url": site.url,
+			"codeRepository": site.github,
+			"programmingLanguage": ["Go", "TypeScript"],
+			"runtimePlatform": "Next.js",
+			"license": "https://opensource.org/licenses/MIT",
+			"author": authorLd,
+		},
+	],
+};
 
 const facts = [
 	{
@@ -48,6 +69,7 @@ const year = new Date().getFullYear();
 export default function HomePage() {
 	return (
 		<>
+			<JsonLd data={structuredData} />
 			<Hero />
 			<HowItWorks />
 			<Cli />
