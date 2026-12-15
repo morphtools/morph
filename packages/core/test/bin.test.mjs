@@ -100,7 +100,7 @@ test("prints the JSON report of init when go install fails", (t) => {
 	const report = JSON.parse(result.stdout);
 	assert.deepEqual(
 		{ ...report, app: "" },
-		{ version: 1, app: "", dryRun: false, changes: [], manual: [], error: message }
+		{ version: 1, app: "", dryRun: false, changes: [], manual: [], warnings: [], error: message }
 	);
 	assert.equal(
 		existsSync(readFileSync(join(path, "gobin"), "utf8").trim()),
@@ -173,7 +173,10 @@ test("explains that Go is missing", (t) => {
 	assert.equal(init.status, 1);
 	const report = JSON.parse(init.stdout);
 	assert.equal(realpathSync(report.app), realpathSync(cwd));
-	assert.deepEqual({ ...report, app: "" }, { version: 1, app: "", dryRun: true, changes: [], manual: [], error });
+	assert.deepEqual(
+		{ ...report, app: "" },
+		{ version: 1, app: "", dryRun: true, changes: [], manual: [], warnings: [], error }
+	);
 });
 
 test("explains that Windows is not supported", () => {

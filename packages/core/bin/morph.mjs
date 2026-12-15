@@ -33,6 +33,7 @@ function printReport(error, fix) {
 			dryRun: args.includes("--dry-run") || args.includes("-dry-run"),
 			changes: [],
 			manual: [],
+			warnings: [],
 			error,
 		};
 	} else if (["add", "generate", "routes", "check"].includes(args[0])) {
