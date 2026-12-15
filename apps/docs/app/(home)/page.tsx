@@ -1,6 +1,7 @@
 import { Mail } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { AgentPrompt } from "@/components/landing/agent-prompt";
 import { Benchmarks } from "@/components/landing/benchmarks";
 import { Cli } from "@/components/landing/cli";
 import { Hero } from "@/components/landing/hero";
@@ -85,10 +86,13 @@ export default function HomePage() {
 						</Link>
 					</div>
 				</div>
-				<Terminal
-					className="rounded-[2rem_5px_5px_2rem] px-7 py-6 sm:text-[0.9375rem]"
-					text={"$ go tool morph init\n$ go tool morph add GET '/posts/[id]'\n$ npm run dev"}
-				/>
+				<div>
+					<Terminal
+						className="rounded-[2rem_5px_5px_2rem] px-7 py-6 sm:text-[0.9375rem]"
+						text={"$ go tool morph init\n$ go tool morph add GET '/posts/[id]'\n$ npm run dev"}
+					/>
+					<AgentPrompt />
+				</div>
 			</section>
 
 			<footer className="border-t text-sm text-muted-foreground">
