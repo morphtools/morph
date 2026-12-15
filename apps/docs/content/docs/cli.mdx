@@ -190,7 +190,7 @@ All options go to `next dev`:
 - It watches `.go` files, `go.mod` and `go.sum` in the app folder, and `package.json` and `morph.json` in its root. If you change Go code in another folder of a monorepo, run `npx morph generate`.
 - If you delete a generated file or the client folder, it creates it again.
 - It skips folders that it cannot read, such as the data folder of a database container.
-- After an error, it prints a short line when your next save fixes the error.
+- After an error, it prints `Errors fixed. Bindings are up to date.` when your next save fixes the error.
 - When `next dev` stops, `dev` stops with the same exit code.
 - Stop it with Ctrl+C or `SIGTERM`. Then it also stops `next dev` and the Go processes of your routes. `SIGKILL`, as in `kill -9`, stops only `morph dev`, and `next dev` keeps running.
 
