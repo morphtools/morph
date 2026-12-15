@@ -173,7 +173,7 @@ func (s *scanState) model(t types.Type, pos token.Pos, path string, opt fieldOpt
 		}
 		return fail("unexpected JSON string option.", "Use string only for int64 and uint64.")
 	}
-	if opt.codec != "" && (m.Kind == "slice" || m.Kind == "array") {
+	if opt.codec != "" && (m.Kind == "slice" || m.Kind == "array") && codecElements(opt.codec, t) {
 		example := "Value int64 `json:\"value,string\" morph:\"bigint\"`"
 		if opt.codec == "date" {
 			example = "Value time.Time `json:\"value\" morph:\"date\"`"
@@ -181,10 +181,36 @@ func (s *scanState) model(t types.Type, pos token.Pos, path string, opt fieldOpt
 		return fail("conversion "+opt.codec+" does not apply to elements.", "Remove the tag, or use struct elements with a field such as "+example+".")
 	}
 	if opt.codec != "" && !(opt.codec == "bigint" && wide || opt.codec == "date" && m.Kind == "time" && opt.source == "json") {
-		return fail("incompatible conversion "+opt.codec+".", "Use bigint for 64-bit integers or date for JSON time.Time.")
+		switch opt.codec {
+		case "date":
+			return fail(`morph:"date" applies only to a time.Time JSON field.`, "Remove the tag, or change the field type to time.Time.")
+		case "bigint":
+			return fail(`morph:"bigint" applies only to an int64 or uint64 field.`, `Remove the tag, or change the field type to int64 or uint64 with the JSON string option, such as json:"id,string".`)
+		}
+		return fail("unknown conversion "+opt.codec+".", `Use morph:"bigint" or morph:"date".`)
 	}
 	m.Codec = opt.codec
 	return m
+}
+
+// codecElements reports whether the elements of the slice or array t have the type that the
+// conversion needs, so only the missing element tag is wrong.
+func codecElements(codec string, t types.Type) bool {
+	var elem types.Type
+	switch u := t.Underlying().(type) {
+	case *types.Slice:
+		elem = u.Elem()
+	case *types.Array:
+		elem = u.Elem()
+	}
+	if p, ok := types.Unalias(elem).(*types.Pointer); ok {
+		elem = p.Elem()
+	}
+	if codec == "date" {
+		return exact(elem, "time", "Time")
+	}
+	b, ok := elem.Underlying().(*types.Basic)
+	return codec == "bigint" && ok && (b.Kind() == types.Int64 || b.Kind() == types.Uint64)
 }
 
 func (s *scanState) fields(st *types.Struct, path string, input bool, stack map[types.Type]bool) []contract.Field {
@@ -209,7 +235,11 @@ func (s *scanState) fields(st *types.Struct, path string, input bool, stack map[
 				}
 				continue
 			}
-			s.reportModel(loc, "MORPH203", fieldPath, " is embedded.", "Only an untagged generated PathParams value can be embedded in an input.")
+			fix := "Write the fields in the struct. An output cannot embed a struct."
+			if input {
+				fix = "Write the fields in the struct. Only an untagged generated PathParams value can be embedded in an input."
+			}
+			s.reportModel(loc, "MORPH203", fieldPath, " is embedded.", fix)
 			continue
 		}
 		if !f.Exported() {

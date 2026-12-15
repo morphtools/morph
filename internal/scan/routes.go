@@ -91,7 +91,8 @@ func (s *scanState) collisions() {
 			s.routeConflicts(op, key, urls, segments)
 		}
 		key = op.Method + " " + key
-		if other, ok := methods[key]; ok {
+		// Operations in two folders for one URL already have a folder conflict.
+		if other, ok := methods[key]; ok && path.Dir(other.Source) == path.Dir(op.Source) {
 			conflict(other, op.Method+" "+op.Path, "Next.js serves one handler for each method and URL. Change the method or the route folder of one operation, or remove one.")
 		}
 		methods[key] = op
@@ -117,13 +118,8 @@ func (s *scanState) collisions() {
 // dynamic segment.
 func (s *scanState) routeConflicts(op contract.Operation, key string, urls, segments map[string]contract.Operation) {
 	dir := path.Dir(op.Source)
-	// Route groups let two directories resolve to the same URL.
-	if other, ok := urls[key]; ok {
-		s.report(op.Location, "MORPH105", fmt.Sprintf("Directory %s resolves to %s like %s.", dir, op.Path, path.Dir(other.Source)), "Keep all operations for one URL in a single directory.")
-	} else {
-		urls[key] = op
-	}
-	// Next requires one parameter name for each dynamic position.
+	// Next requires one parameter name for each dynamic position. One diagnostic is enough for a
+	// directory, even when the same URL or a later position also conflicts.
 	parts, normalized := strings.Split(op.Path, "/"), strings.Split(key, "/")
 	for i, part := range parts {
 		if normalized[i] != "[]" {
@@ -134,8 +130,15 @@ func (s *scanState) routeConflicts(op contract.Operation, key string, urls, segm
 		if !ok {
 			segments[prefix] = op
 		} else if name := strings.Split(other.Path, "/")[i]; name != part {
-			s.report(op.Location, "MORPH105", fmt.Sprintf("Segment %s conflicts with %s in %s.", part, name, path.Dir(other.Source)), "Use the same parameter name at this position in every route.")
+			s.report(op.Location, "MORPH105", fmt.Sprintf("Segment %s conflicts with %s in %s.", part, name, path.Dir(other.Source)), fmt.Sprintf("Next.js does not allow different names for dynamic segments at the same level. Rename the folder %s to %s, or move its routes.", part, name))
+			return
 		}
+	}
+	// Route groups let two directories resolve to the same URL.
+	if other, ok := urls[key]; ok {
+		s.report(op.Location, "MORPH105", fmt.Sprintf("Directory %s resolves to %s like %s.", dir, op.Path, path.Dir(other.Source)), "Keep all operations for one URL in a single directory.")
+	} else {
+		urls[key] = op
 	}
 }
 

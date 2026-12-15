@@ -54,7 +54,7 @@ func TestParamsSource(t *testing.T) {
 	if _, err := parser.ParseFile(token.NewFileSet(), "params.go", src, 0); err != nil {
 		t.Fatalf("invalid Go: %v\n%s", err, src)
 	}
-	for _, want := range []string{"package posts\n", "type PathParams struct {", "ID     string `path:\"id\"`", "Slug   string `path:\"slug\"`", "UserId string `path:\"userId\"`"} {
+	for _, want := range []string{"package posts\n", "type PathParams struct {", "ID     string `path:\"id\"`", "Slug   string `path:\"slug\"`", "UserID string `path:\"userId\"`"} {
 		if !strings.Contains(string(src), want) {
 			t.Errorf("missing %q in:\n%s", want, src)
 		}
@@ -62,6 +62,19 @@ func TestParamsSource(t *testing.T) {
 	for _, params := range [][]string{{"_x"}, {"pathParams"}, {"id", "iD"}, {"a", "A"}} {
 		if _, err := ParamsSource("posts", params); err == nil {
 			t.Errorf("accepted %v", params)
+		}
+	}
+}
+
+func TestFieldName(t *testing.T) {
+	tests := map[string]string{
+		"id": "ID", "postId": "PostID", "userID": "UserID", "slug": "Slug", "apiUrl": "APIURL",
+		"httpServer": "HTTPServer", "HTTPServer": "HTTPServer", "page2Id": "Page2ID", "idea": "Idea",
+		"uuid": "UUID", "valid": "Valid", "user_id": "User_id", "ids": "Ids",
+	}
+	for name, want := range tests {
+		if got := FieldName(name); got != want {
+			t.Errorf("FieldName(%q) = %q, want %q", name, got, want)
 		}
 	}
 }

@@ -113,6 +113,9 @@ func main() {
 		fmt.Println(usage())
 		return
 	}
+	if args[0] == nextCommand {
+		runNext(args[1:])
+	}
 	if args[0] == "--version" {
 		args[0] = "version"
 	}
@@ -263,18 +266,26 @@ type report struct {
 	Warnings    []string              `json:"warnings,omitempty"`
 }
 
-func (r *report) fail(code string, err error) {
-	r.Diagnostics = append(r.Diagnostics, contract.Diagnostic{Code: code, Message: err.Error(), Fix: "Correct the issue and run morph generate."})
+// watchState is what the watcher keeps between generation runs. The watcher generates again
+// after each change, so its output never asks the user to run morph generate.
+type watchState struct {
+	before   []byte   // The snapshot before this run, or nil for the first run.
+	warnings []string // The warnings of the last run.
 }
 
-func execute(root string, args []string, before []byte) bool {
+// execute runs a command and prints its report. w is nil outside the watcher.
+func execute(root string, args []string, w *watchState) bool {
 	r := report{Version: 1, Operations: []contract.Operation{}}
-	if err := run(root, args, before, &r); err != nil {
+	if err := run(root, args, w, &r); err != nil {
 		var d diagnosticError
 		if errors.As(err, &d) {
 			r.Diagnostics = append(r.Diagnostics, contract.Diagnostic{Code: d.code, Message: d.message, Fix: d.fix})
 		} else {
-			r.fail("MORPH500", err)
+			fix := "Correct the issue and run morph generate."
+			if w != nil {
+				fix = "Correct the issue. The watcher generates again after the next change."
+			}
+			r.Diagnostics = append(r.Diagnostics, contract.Diagnostic{Code: "MORPH500", Message: err.Error(), Fix: fix})
 		}
 	}
 	if r.Diagnostics == nil {
@@ -307,19 +318,27 @@ func execute(root string, args []string, before []byte) bool {
 			}
 			fmt.Fprintf(os.Stderr, "%s %s\n%s\n", d.Code, d.Message, d.Fix)
 		}
-		for _, w := range r.Warnings {
-			fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+		for _, warning := range r.Warnings {
+			// The watcher prints a warning once, not again after each change.
+			if w == nil || !slices.Contains(w.warnings, warning) {
+				fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
+			}
 		}
 		// An add that stops before it writes leaves the bindings as they were.
-		if slices.ContainsFunc(r.Diagnostics, func(d contract.Diagnostic) bool { return d.Code != "MORPH401" }) {
+		if w != nil && len(r.Diagnostics) > 0 {
+			fmt.Fprintln(os.Stderr, "Bindings may be stale. Fix the errors and save to update them.")
+		} else if slices.ContainsFunc(r.Diagnostics, func(d contract.Diagnostic) bool { return d.Code != "MORPH401" }) {
 			fmt.Fprintln(os.Stderr, "Bindings may be stale. Fix errors and run morph generate.")
 		}
+	}
+	if w != nil {
+		w.warnings = r.Warnings
 	}
 	return len(r.Diagnostics) == 0
 }
 
 // run expects arguments that main already checked.
-func run(root string, args []string, before []byte, r *report) error {
+func run(root string, args []string, w *watchState, r *report) error {
 	dir, err := os.Open(root)
 	if err != nil {
 		return err
@@ -398,12 +417,12 @@ func run(root string, args []string, before []byte, r *report) error {
 	}
 	// The watcher passes its snapshot: when a source changed since, it stops and runs again. A
 	// change of generated files only, such as a deleted client file, does not stop it.
-	if before != nil {
+	if w != nil && w.before != nil {
 		after, err := snapshot(root)
 		if err != nil {
 			return err
 		}
-		if !sameSources(before, after) {
+		if !sameSources(w.before, after) {
 			return nil
 		}
 	}
@@ -438,7 +457,8 @@ func run(root string, args []string, before []byte, r *report) error {
 	// Sources change first: EditSources checks every file before it writes one, so the common
 	// failure leaves everything as it was. A later failure needs one more generation.
 	regenerate := func(err error) error {
-		if err != nil && written {
+		// The watcher sees the changed sources and generates again by itself.
+		if err != nil && written && w == nil {
 			return fmt.Errorf("%w. The Go sources are already updated, so run morph generate again", err)
 		}
 		return err

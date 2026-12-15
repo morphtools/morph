@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,14 +18,18 @@ func TestSnapshotSkips(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, seen := range map[string]bool{
-		"app/api/dist/list.go":     true,
-		"app/api/vendor/list.go":   true,
-		"app/api/.hidden/list.go":  true,
-		"dist/main.go":             false,
-		"lib/vendor/main.go":       false,
-		"node_modules/pkg/main.go": false,
-		".next/server/main.go":     false,
-		"lib/.cache/main.go":       false,
+		"app/api/dist/list.go":       true,
+		"app/api/vendor/list.go":     true,
+		"app/api/.hidden/list.go":    true,
+		"dist/main.go":               true,
+		"internal/dist/info.go":      true,
+		"internal/vendor/x/info.go":  true,
+		"lib/.shared/info.go":        true,
+		"lib/_shared/info.go":        true,
+		"node_modules/pkg/main.go":   false,
+		"lib/node_modules/x/main.go": false,
+		".next/server/main.go":       false,
+		".git/hooks/main.go":         false,
 	} {
 		write(t, root, path, "package x\n")
 		after, err := snapshot(root)
@@ -71,7 +76,7 @@ func TestWatchRunRestoresGeneratedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	var r report
-	if err := run(root, []string{"generate"}, before, &r); err != nil || len(r.Diagnostics) > 0 {
+	if err := run(root, []string{"generate"}, &watchState{before: before}, &r); err != nil || len(r.Diagnostics) > 0 {
 		t.Fatal(err, r.Diagnostics)
 	}
 	if !exists(root, "morph/operations.ts") {
@@ -82,7 +87,7 @@ func TestWatchRunRestoresGeneratedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, root, "app/api/posts/list.go", listPosts+"\n")
-	if err := run(root, []string{"generate"}, before, &r); err != nil || exists(root, "morph/operations.ts") {
+	if err := run(root, []string{"generate"}, &watchState{before: before}, &r); err != nil || exists(root, "morph/operations.ts") {
 		t.Fatal(err, "run wrote after a source change")
 	}
 }
@@ -90,16 +95,22 @@ func TestWatchRunRestoresGeneratedFile(t *testing.T) {
 func TestWatchReportsRecovery(t *testing.T) {
 	root := rootApp(t)
 	write(t, root, "app/api/posts/list.go", listPosts)
+	write(t, root, "app/api/admin/middleware.go", "package route\nimport \"net/http\"\nfunc Middleware(next http.Handler) http.Handler { return next }\n")
 	logs := t.TempDir()
 	stdout, err := os.Create(filepath.Join(logs, "stdout"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer stdout.Close()
+	stderr, err := os.Create(filepath.Join(logs, "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stderr.Close()
 	cmd := exec.Command(os.Args[0], "watch")
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "MORPH_TEST_MAIN=1")
-	cmd.Stdout = stdout
+	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -126,5 +137,60 @@ func TestWatchReportsRecovery(t *testing.T) {
 	waitFor("stdout", "Errors fixed. Bindings are up to date.")
 	if b, _ := os.ReadFile(filepath.Join(logs, "stdout")); strings.Count(string(b), "Errors fixed") != 1 {
 		t.Fatal(string(b))
+	}
+	// The watcher prints a warning once, and it never asks to run morph generate.
+	b, _ := os.ReadFile(filepath.Join(logs, "stderr"))
+	if log := string(b); strings.Count(log, "Middleware runs for no route") != 1 || strings.Contains(log, "morph generate") || !strings.Contains(log, "Bindings may be stale. Fix the errors and save to update them.") {
+		t.Fatal(log)
+	}
+}
+
+// When morph dev dies without its cleanup, as on SIGKILL, the helper stops next dev and the
+// processes that next started, even one that ignores SIGTERM.
+func TestDevStopsNextWhenKilled(t *testing.T) {
+	root := app(t)
+	bin := t.TempDir()
+	write(t, bin, "next", "#!/bin/sh\n(trap '' TERM; exec sleep 60) &\necho $! > route\necho $$ > pid\nwait\n")
+	if err := os.Chmod(filepath.Join(bin, "next"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Args[0], "dev")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "MORPH_TEST_MAIN=1", "PATH="+bin+":"+os.Getenv("PATH"))
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var pids []int
+	t.Cleanup(func() {
+		cmd.Process.Kill()
+		cmd.Wait()
+		for _, pid := range pids {
+			syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+	for until := time.Now().Add(20 * time.Second); len(pids) < 2; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(until) {
+			t.Fatal("next did not start")
+		}
+		pids = pids[:0]
+		for _, name := range []string{"pid", "route"} {
+			var pid int
+			if b, err := os.ReadFile(filepath.Join(root, name)); err == nil && strings.HasSuffix(string(b), "\n") {
+				if _, err := fmt.Sscan(string(b), &pid); err == nil {
+					pids = append(pids, pid)
+				}
+			}
+		}
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Wait()
+	for _, pid := range pids {
+		for until := time.Now().Add(15 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(until) {
+				t.Fatalf("process %d is still running", pid)
+			}
+		}
 	}
 }
