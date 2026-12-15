@@ -92,7 +92,7 @@ export function Hero() {
 	);
 }
 
-/** The logo joins both panes and fills from Go to TypeScript. */
+/** The logo joins both panes and fills in from left to right. */
 function Bridge() {
 	return (
 		<div className="relative flex items-center justify-center max-lg:h-32" aria-hidden="true">
@@ -101,13 +101,7 @@ function Bridge() {
 				<svg viewBox="4 22 88 52" className="w-24 fill-foreground/12">
 					<path d={markPath} />
 				</svg>
-				<svg viewBox="4 22 88 52" className="hero-mark absolute inset-1.5 w-24" fill="url(#morph-gradient)">
-					<defs>
-						<linearGradient id="morph-gradient">
-							<stop offset=".3" stopColor="var(--go)" />
-							<stop offset=".62" stopColor="var(--ts)" />
-						</linearGradient>
-					</defs>
+				<svg viewBox="4 22 88 52" className="hero-mark absolute inset-1.5 w-24 fill-foreground">
 					<path d={markPath} />
 				</svg>
 			</div>
