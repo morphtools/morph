@@ -185,8 +185,10 @@ func watch(ctx context.Context, root string, args []string) error {
 	if err != nil {
 		return err
 	}
-	state := &watchState{}
+	// morph dev stops when its first run fails, so that run has the output of morph generate.
+	state := &watchState{final: args[0] == "dev"}
 	ok := execute(root, []string{"generate"}, state)
+	state.final = false
 	failed := !ok
 	prev, _ := settle(root, before, nil, state.packages)
 	var done chan error

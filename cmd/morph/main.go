@@ -275,6 +275,14 @@ type watchState struct {
 	// packages are the folders of the packages that the routes imported in the last run that
 	// loaded them, which the snapshot walk skips. The snapshots watch them too.
 	packages []string
+	// final is true when the command stops if this run fails, as on the first run of morph dev.
+	// The output then has the wording of a command that runs once.
+	final bool
+}
+
+// retries reports whether the watcher runs again after the next change when this run fails.
+func (w *watchState) retries() bool {
+	return w != nil && !w.final
 }
 
 // execute runs a command and prints its report. w is nil outside the watcher.
@@ -286,7 +294,7 @@ func execute(root string, args []string, w *watchState) bool {
 			r.Diagnostics = append(r.Diagnostics, contract.Diagnostic{Code: d.code, Message: d.message, Fix: d.fix})
 		} else {
 			fix := "Correct the issue and run morph generate."
-			if w != nil {
+			if w.retries() {
 				fix = "Correct the issue. The watcher generates again after the next change."
 			}
 			r.Diagnostics = append(r.Diagnostics, contract.Diagnostic{Code: "MORPH500", Message: err.Error(), Fix: fix})
@@ -329,7 +337,7 @@ func execute(root string, args []string, w *watchState) bool {
 			}
 		}
 		// An add that stops before it writes leaves the bindings as they were.
-		if w != nil && len(r.Diagnostics) > 0 {
+		if w.retries() && len(r.Diagnostics) > 0 {
 			fmt.Fprintln(os.Stderr, "Bindings may be stale. Fix the errors and save to update them.")
 		} else if slices.ContainsFunc(r.Diagnostics, func(d contract.Diagnostic) bool { return d.Code != "MORPH401" }) {
 			fmt.Fprintln(os.Stderr, "Bindings may be stale. Fix errors and run morph generate.")
@@ -468,7 +476,7 @@ func run(root string, args []string, w *watchState, r *report) error {
 	// failure leaves everything as it was. A later failure needs one more generation.
 	regenerate := func(err error) error {
 		// The watcher sees the changed sources and generates again by itself.
-		if err != nil && written && w == nil {
+		if err != nil && written && !w.retries() {
 			return fmt.Errorf("%w. The Go sources are already updated, so run morph generate again", err)
 		}
 		return err
