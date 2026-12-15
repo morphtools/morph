@@ -115,6 +115,15 @@
 	}
 }
 
+/* Without motion there is no band, so the logo keeps the whole gradient. */
+@media (prefers-reduced-motion: reduce) {
+	.hero-glow {
+		display: block;
+		background: linear-gradient(90deg, var(--go), var(--ts)) center / 5rem 100% no-repeat;
+		animation: none;
+	}
+}
+
 @keyframes flow {
 	from {
 		background-position: -82% 0;

@@ -93,8 +93,8 @@ export function Hero() {
 }
 
 /**
- * The logo joins both panes. A band of color flows along the line from Go to TypeScript and crosses the logo
- * on its way: both layers share one size and one animation, so the band stays in step.
+ * The logo joins both panes as a faint shape. A band of color flows along the line from Go to TypeScript and
+ * lights the logo as it crosses: both layers share one size and one animation, so the band stays in step.
  */
 function Bridge() {
 	const mask = `url("data:image/svg+xml,${encodeURIComponent(
@@ -105,11 +105,11 @@ function Bridge() {
 			<div className="hero-line from-go to-ts absolute max-lg:inset-y-0 max-lg:w-px max-lg:bg-linear-to-b lg:inset-x-0 lg:h-px lg:bg-linear-to-r" />
 			<div className="hero-flow absolute max-lg:inset-y-0 max-lg:w-0.5 lg:inset-x-0 lg:h-0.5" />
 			<div className="relative bg-background p-1.5">
-				<svg viewBox="4 22 88 52" className="w-20 fill-foreground">
+				<svg viewBox="4 22 88 52" className="w-20 fill-foreground/12">
 					<path d={markPath} />
 				</svg>
 			</div>
-			<div className="hero-flow absolute inset-0" style={{ mask }} />
+			<div className="hero-flow hero-glow absolute inset-0" style={{ mask }} />
 		</div>
 	);
 }
