@@ -233,10 +233,17 @@ These steps update an app that you set up with Morph 0.1.0 or 0.1.1:
    ```
 
 2. Run `npx morph init`. It renames `morph.json` to `morph.config.json`, adds the client folder to the ignored files of your linter and formatter, and updates the Morph section of `AGENTS.md`.
-3. Run `npx morph generate`. It updates the generated code.
-4. Change your imports from `@/src/morph` to `@/morph`.
+3. In your routes, rename the Go fields of path segments that have initialisms, for example `in.PostId` to `in.PostID` and `in.UserId` to `in.UserID`.
+4. Run `npx morph generate`. It updates the generated code.
+5. Change your imports from `@/src/morph` to `@/morph`.
 
-Morph 0.1.0 always put the TypeScript code in `src/morph`. Now, if your app has an `app` or `pages` folder in the root, the code is in `morph`. Step 3 writes the code there and deletes the old files that Morph wrote in `src/morph`. If an ignore file of your linter or formatter does not have `morph` yet, `generate` also tells you to run `npx morph init`.
+Morph now writes Go initialisms in the fields of `PathParams`: `[postId]` becomes `PostID` and `[userId]` becomes `UserID`, like `[id]` already became `ID`. The TypeScript names do not change. Until you do step 3, `generate` stops with an error such as this one, and the generated code stays as it was:
+
+```text
+app/api/users/[userId]/byUserId.go:17:9 MORPH002 in.UserId undefined (type ByUserIdInput has no field or method UserId, but does have field UserID)
+```
+
+Morph 0.1.0 always put the TypeScript code in `src/morph`. Now, if your app has an `app` or `pages` folder in the root, the code is in `morph`. Step 4 writes the code there and deletes the old files that Morph wrote in `src/morph`. If an ignore file of your linter or formatter does not have `morph` yet, `generate` also tells you to run `npx morph init`.
 
 Morph 0.1.0 and 0.1.1 named the configuration file `morph.json`. In an app without a `src` folder, that file is next to the `morph` folder. Next.js then reads `@/morph` as the file `morph.json` and not as the folder, so `api` is `undefined` when the app runs. The new name `morph.config.json` fixes this. Step 2 renames the file for you.
 
