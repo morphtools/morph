@@ -10,7 +10,7 @@ const files = [
 export function HowItWorks() {
 	return (
 		<section id="how-it-works" className="landing-container landing-section scroll-mt-0">
-			<div className="grid items-end gap-x-[4.5rem] gap-y-5 lg:grid-cols-2">
+			<div className="grid items-start gap-x-[4.5rem] gap-y-5 lg:grid-cols-2">
 				<h2 className="display text-4xl sm:text-[3.25rem]">How it works</h2>
 				<p className="lede mt-0!">
 					<code>npm run dev</code> starts Next.js and watches your Go files. When you save, the route, the types and the
