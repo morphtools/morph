@@ -155,9 +155,23 @@ func Apply(src []byte, block string) ([]byte, error) {
 	}
 	var out []byte
 	if len(bytes.TrimSpace(bytes.TrimPrefix(src, bom))) > 0 {
-		out = append(bytes.TrimRight(bytes.Clone(src), "\r\n"), newline(src)+newline(src)...)
+		out = append(bytes.Clone(src), separator(src)...)
 	}
 	return append(append(out, block...), newline(src)...), nil
+}
+
+// separator returns the line breaks that end src with a blank line, so that a new paragraph can
+// follow without a change to the text that is already there.
+func separator(src []byte) string {
+	nl := newline(src)
+	body, ended := bytes.CutSuffix(src, []byte("\n"))
+	if !ended {
+		return nl + nl
+	}
+	if last := body[bytes.LastIndexByte(body, '\n')+1:]; len(bytes.TrimSpace(last)) == 0 {
+		return ""
+	}
+	return nl
 }
 
 // HasBlock reports whether src has a complete Morph section.
@@ -166,17 +180,18 @@ func HasBlock(src []byte) bool {
 	return found && err == nil
 }
 
-// AddImport returns src with a line that imports AGENTS.md, unless src already has one.
+// AddImport returns src with a line that imports AGENTS.md, unless src already imports it, as in
+// a line such as "See @AGENTS.md for the rules".
 func AddImport(src []byte) []byte {
-	for _, line := range strings.Split(string(bytes.TrimPrefix(src, bom)), "\n") {
-		if l := strings.TrimSpace(line); l == Import || l == "@./AGENTS.md" {
+	for _, word := range strings.Fields(string(bytes.TrimPrefix(src, bom))) {
+		if word == Import || word == "@./AGENTS.md" {
 			return src
 		}
 	}
 	if len(bytes.TrimSpace(bytes.TrimPrefix(src, bom))) == 0 {
 		return []byte(Import + newline(src))
 	}
-	return append(bytes.TrimRight(bytes.Clone(src), "\r\n"), newline(src)+newline(src)+Import+newline(src)...)
+	return append(bytes.Clone(src), separator(src)+Import+newline(src)...)
 }
 
 var bom = []byte("\xEF\xBB\xBF")
