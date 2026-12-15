@@ -99,6 +99,42 @@
 	vertical-align: bottom;
 }
 
+/* A band of color that travels from the Go pane to the TypeScript pane, then rests before the next one. */
+.hero-flow {
+	display: none;
+	pointer-events: none;
+	background: linear-gradient(90deg, transparent, var(--go) 35%, var(--ts) 65%, transparent) no-repeat;
+	/* With a band 45% wide, -82% and 182% put it just outside each end. */
+	background-size: 45% 100%;
+	animation: flow 3s linear 1.6s infinite backwards;
+
+	@media (width < 64rem) {
+		background-image: linear-gradient(180deg, transparent, var(--go) 35%, var(--ts) 65%, transparent);
+		background-size: 100% 45%;
+		animation-name: flow-down;
+	}
+}
+
+@keyframes flow {
+	from {
+		background-position: -82% 0;
+	}
+	75%,
+	to {
+		background-position: 182% 0;
+	}
+}
+
+@keyframes flow-down {
+	from {
+		background-position: 0 -82%;
+	}
+	75%,
+	to {
+		background-position: 0 182%;
+	}
+}
+
 /*
  * Every animation starts from a changed state and ends in the normal one. With reduced motion, or without
  * JavaScript, the page shows the result.
@@ -121,12 +157,33 @@
 			animation-delay: 3.6s;
 		}
 
+		/*
+		 * The first band of the flow starts at 1.6s and lights the way: the line and the logo appear behind
+		 * the middle of the band. The band takes 2.25s to cross, so its middle reaches the start of the line
+		 * after 0.35s, the logo (25% to 75% of the width) after 0.74s, and the end of the line after 1.86s.
+		 */
 		& .hero-line {
-			animation: reveal 0.4s 1.6s backwards;
+			opacity: 0.35;
+			animation: wipe 1.51s linear 1.95s backwards;
 		}
 
 		& .hero-mark {
-			animation: wipe 0.9s cubic-bezier(0.65, 0, 0.35, 1) 1.6s backwards;
+			animation: wipe 0.78s linear 2.34s backwards;
+		}
+
+		/* On small screens the flow runs down, and the logo fills 32% to 68% of the height. */
+		@media (width < 64rem) {
+			& .hero-line {
+				animation-name: wipe-down;
+			}
+
+			& .hero-mark {
+				animation: wipe-down 0.57s linear 2.44s backwards;
+			}
+		}
+
+		& .hero-flow {
+			display: block;
 		}
 
 		& .hero-file {
@@ -219,6 +276,12 @@
 @keyframes wipe {
 	from {
 		clip-path: inset(0 100% 0 0);
+	}
+}
+
+@keyframes wipe-down {
+	from {
+		clip-path: inset(0 0 100% 0);
 	}
 }
 
