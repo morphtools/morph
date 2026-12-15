@@ -201,6 +201,14 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		if err := change(configFile, func() error { return writeNew(filepath.Join(root, configFile), data) }); err != nil {
 			return r, err
 		}
+		var set []string
+		if basePath != "" {
+			set = append(set, fmt.Sprintf(`"basePath": %q`, basePath))
+		}
+		if trailingSlash {
+			set = append(set, `"trailingSlash": true`)
+		}
+		staleClient(root, &r, set)
 	case err != nil:
 		return r, err
 	default:
@@ -220,10 +228,14 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 			break
 		}
 		fix := fmt.Sprintf(`Set "trailingSlash": true in %s, because next.config sets trailingSlash: true.`, configFile)
+		changes := len(r.Changes)
 		if updated, ok := setup.MorphTrailingSlash(morphJSON); !ok {
 			r.Manual = append(r.Manual, fix)
 		} else if err := writeChange(root, configFile, morphJSON, updated, fix, &r, change); err != nil {
 			return r, err
+		}
+		if len(r.Changes) > changes {
+			staleClient(root, &r, []string{`"trailingSlash": true`})
 		}
 	}
 	if declared || !opts.dryRun {
@@ -521,6 +533,20 @@ func ignores(root string, pkg packageJSON, r *setupReport, change func(string, f
 		return writeChange(root, ".prettierignore", raw, setup.IgnoreFile(raw, dir), "Add /"+dir+" to .prettierignore.", r, change)
 	}
 	return nil
+}
+
+// staleClient warns when init sets options that change the URLs of an existing generated client.
+// Init does not generate the client itself, and until morph generate runs, morph check fails with
+// MORPH301.
+func staleClient(root string, r *setupReport, set []string) {
+	if len(set) == 0 {
+		return
+	}
+	client := layout.Detect(root).Client
+	if _, err := os.Stat(filepath.Join(root, client, "operations.ts")); err != nil {
+		return
+	}
+	r.Warnings = append(r.Warnings, fmt.Sprintf("morph init sets %s in %s, so the generated client in %s calls the old URLs. Run npx morph generate to update it. Until then, morph check fails with MORPH301.", strings.Join(set, " and "), configFile, client))
 }
 
 // writeChange writes updated to the file when it differs from raw, and keeps the file mode. Like
