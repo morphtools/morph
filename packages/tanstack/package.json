@@ -1,11 +1,43 @@
 {
 	"name": "@morphtools/tanstack",
 	"version": "0.0.0",
-	"private": true,
+	"description": "TanStack Query adapter for Morph, typed Go routes in Next.js.",
+	"keywords": [
+		"morph",
+		"go",
+		"golang",
+		"nextjs",
+		"next",
+		"typescript",
+		"api",
+		"route-handlers",
+		"type-safe",
+		"tanstack-query",
+		"react-query",
+		"react"
+	],
+	"homepage": "https://morphtools.dev",
+	"bugs": {
+		"url": "https://github.com/morphtools/morph/issues"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/morphtools/morph.git",
+		"directory": "packages/tanstack"
+	},
 	"license": "MIT",
+	"author": "Edoardo Ranghieri",
 	"type": "module",
-	"exports": "./src/index.ts",
+	"sideEffects": false,
+	"exports": {
+		".": "./src/index.ts",
+		"./package.json": "./package.json"
+	},
+	"files": [
+		"dist"
+	],
 	"scripts": {
+		"build": "tsdown",
 		"typecheck": "tsc && tsc --exactOptionalPropertyTypes",
 		"lint": "oxlint -c ../../.oxlintrc.base.json .",
 		"test": "node --test test/*.test.mjs"
@@ -23,7 +55,15 @@
 	},
 	"devDependencies": {
 		"@tanstack/react-query": "5.108.7",
+		"@types/react": "catalog:",
 		"react": "catalog:",
-		"@types/react": "catalog:"
+		"tsdown": "catalog:"
+	},
+	"publishConfig": {
+		"access": "public",
+		"exports": {
+			".": "./dist/index.js",
+			"./package.json": "./package.json"
+		}
 	}
 }

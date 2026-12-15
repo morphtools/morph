@@ -54,34 +54,24 @@ This adds Morph to `go.mod`, so everyone on the project uses the same version. Y
 npm install @morphtools/core
 ```
 
+Morph releases the Go tool and every `@morphtools` package together, with one version number. Keep them on the same version.
+
 </Step>
 
 <Step>
 
 ### Change the Next.js config
 
-Add `experimental.goRoutes` and `transpilePackages`, and keep your other options.
+Add `experimental.goRoutes`, and keep your other options.
 
 ```ts title="next.config.ts"
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   experimental: { goRoutes: true },
-  transpilePackages: ["@morphtools/core"],
 };
 
 export default nextConfig;
-```
-
-In `tsconfig.json`, add this option to `compilerOptions`. It needs `noEmit`, which Next.js projects already have.
-
-```json title="tsconfig.json"
-{
-  "compilerOptions": {
-    "noEmit": true,
-    "allowImportingTsExtensions": true
-  }
-}
 ```
 
 </Step>

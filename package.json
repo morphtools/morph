@@ -12,7 +12,9 @@
 		"lint": "turbo run lint",
 		"typecheck": "turbo run typecheck",
 		"fmt": "oxfmt",
-		"fmt:check": "oxfmt --check"
+		"fmt:check": "oxfmt --check",
+		"changeset": "changeset",
+		"release:check": "node scripts/check-release-plan.mjs"
 	},
 	"author": "Edoardo Ranghieri",
 	"engines": {
@@ -23,6 +25,8 @@
 		"url": "https://github.com/morphtools/morph.git"
 	},
 	"devDependencies": {
+		"@changesets/changelog-github": "^2.0.1",
+		"@changesets/cli": "^3.2.0",
 		"oxfmt": "catalog:",
 		"oxlint": "catalog:",
 		"oxlint-tsgolint": "catalog:",

@@ -1,16 +1,56 @@
 {
 	"name": "@morphtools/core",
 	"version": "0.0.0",
-	"private": true,
+	"description": "Typed client runtime and wire codecs for Morph, typed Go routes in Next.js.",
+	"keywords": [
+		"morph",
+		"go",
+		"golang",
+		"nextjs",
+		"next",
+		"typescript",
+		"api",
+		"route-handlers",
+		"type-safe",
+		"client",
+		"runtime",
+		"standard-schema"
+	],
+	"homepage": "https://morphtools.dev",
+	"bugs": {
+		"url": "https://github.com/morphtools/morph/issues"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/morphtools/morph.git",
+		"directory": "packages/core"
+	},
 	"license": "MIT",
+	"author": "Edoardo Ranghieri",
 	"type": "module",
-	"exports": "./src/index.ts",
+	"sideEffects": false,
+	"exports": {
+		".": "./src/index.ts",
+		"./package.json": "./package.json"
+	},
+	"files": [
+		"dist"
+	],
 	"scripts": {
+		"build": "tsdown",
 		"test": "node --test test/*.test.mjs",
 		"typecheck": "tsc && tsc --exactOptionalPropertyTypes",
 		"lint": "oxlint -c ../../.oxlintrc.base.json ."
 	},
 	"devDependencies": {
-		"@standard-schema/spec": "^1.1.0"
+		"@standard-schema/spec": "^1.1.0",
+		"tsdown": "catalog:"
+	},
+	"publishConfig": {
+		"access": "public",
+		"exports": {
+			".": "./dist/index.js",
+			"./package.json": "./package.json"
+		}
 	}
 }
