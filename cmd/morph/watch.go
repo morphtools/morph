@@ -63,7 +63,7 @@ func snapshot(root string) ([]byte, error) {
 			fmt.Fprintf(generated, "%s\x00", path)
 			return nil
 		}
-		config := filepath.Dir(path) == root && (name == "package.json" || name == "morph.json")
+		config := filepath.Dir(path) == root && (name == "package.json" || name == configFile || name == legacyConfigFile)
 		if !config && !strings.HasSuffix(name, ".go") && name != "go.mod" && name != "go.sum" {
 			return nil
 		}

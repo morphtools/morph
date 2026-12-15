@@ -6,7 +6,7 @@
 npm install @morphtools/swr swr
 ```
 
-Then add `"swr"` to `adapters` in `morph.json`. Keep every `@morphtools` package on the same version as the Morph Go tool.
+Then add `"swr"` to `adapters` in `morph.config.json`. Keep every `@morphtools` package on the same version as the Morph Go tool.
 
 Read the [SWR guide](https://morphtools.dev/docs/swr) for details.
 

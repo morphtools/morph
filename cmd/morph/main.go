@@ -29,7 +29,7 @@ import (
 type command struct{ name, args, help string }
 
 var commands = []command{
-	{"init", "[--workspace DIR] [--module PATH] [--no-agent-files] [--dry-run] [--json]", "Set up Morph in a Next.js app: go.mod, packages, next.config, scripts, morph.json, editor, AGENTS.md"},
+	{"init", "[--workspace DIR] [--module PATH] [--no-agent-files] [--dry-run] [--json]", "Set up Morph in a Next.js app: go.mod, packages, next.config, scripts, morph.config.json, editor, AGENTS.md"},
 	{"packages", "[--workspace DIR] [--cwd DIR] [patterns...]", "Serve a go/packages driver request on stdin"},
 	{"add", "METHOD PATH [--name NAME] [--context] [--query 'key?:type'] [--body key:type] [--dry-run] [--json]", "Create a Go operation and update the bindings"},
 	{"generate", "[--json]", "Update owned bindings and HTTP handlers"},
@@ -270,7 +270,12 @@ func (r *report) fail(code string, err error) {
 func execute(root string, args []string, before []byte) bool {
 	r := report{Version: 1, Operations: []contract.Operation{}}
 	if err := run(root, args, before, &r); err != nil {
-		r.fail("MORPH500", err)
+		var d diagnosticError
+		if errors.As(err, &d) {
+			r.Diagnostics = append(r.Diagnostics, contract.Diagnostic{Code: d.code, Message: d.message, Fix: d.fix})
+		} else {
+			r.fail("MORPH500", err)
+		}
 	}
 	if r.Diagnostics == nil {
 		r.Diagnostics = []contract.Diagnostic{}
@@ -326,6 +331,13 @@ func run(root string, args []string, before []byte, r *report) error {
 	if _, err := os.Stat(root + "/go.mod"); err != nil {
 		return fmt.Errorf("expected go.mod at the app root: %w", err)
 	}
+	warning, err := legacyConfig(root)
+	if err != nil {
+		return err
+	}
+	if warning != "" {
+		r.Warnings = append(r.Warnings, warning)
+	}
 	cfg, err := loadConfig(root)
 	if err != nil {
 		return err
@@ -361,12 +373,12 @@ func run(root string, args []string, before []byte, r *report) error {
 		}
 	}
 	if name, on := nextTrailingSlash(root); on && !cfg.TrailingSlash && args[0] == "check" {
-		r.Warnings = append(r.Warnings, name+" sets trailingSlash: true, but morph.json does not. Next.js redirects client requests without a trailing slash and the calls fail. Set \"trailingSlash\": true in morph.json and run morph generate.")
+		r.Warnings = append(r.Warnings, name+" sets trailingSlash: true, but "+configFile+" does not. Next.js redirects client requests without a trailing slash and the calls fail. Set \"trailingSlash\": true in "+configFile+" and run morph generate.")
 	}
 	if name, base, _, literal := nextBasePath(root); literal && !basePathPattern.MatchString(base) && args[0] == "check" {
 		r.Warnings = append(r.Warnings, unsupportedBasePath(name, base))
 	} else if literal && base != cfg.BasePath && args[0] == "check" {
-		r.Warnings = append(r.Warnings, fmt.Sprintf("%s sets basePath: %q, but morph.json sets \"basePath\": %q. The generated client calls the wrong URLs and they fail with 404. Set \"basePath\": %q in morph.json and run morph generate.", name, base, cfg.BasePath, base))
+		r.Warnings = append(r.Warnings, fmt.Sprintf("%s sets basePath: %q, but %s sets \"basePath\": %q. The generated client calls the wrong URLs and they fail with 404. Set \"basePath\": %q in %s and run morph generate.", name, base, configFile, cfg.BasePath, base, configFile))
 	}
 	if args[0] == "routes" {
 		r.Operations = append(r.Operations, ops...)

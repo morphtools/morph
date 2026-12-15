@@ -63,16 +63,40 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	if err := checkNext(root, pkg); err != nil {
 		return r, err
 	}
-	cfg, err := loadConfig(root)
-	if err != nil {
-		return r, err
-	}
 	change := func(text string, apply func() error) error {
 		r.Changes = append(r.Changes, text)
 		if opts.dryRun {
 			return nil
 		}
 		return apply()
+	}
+	// Up to Morph 0.1.1 the config file was morph.json. A rename keeps its content byte for byte.
+	// A dry run does not rename it, so it reads the old file.
+	source := configFile
+	if _, err := os.Stat(filepath.Join(root, legacyConfigFile)); err == nil {
+		_, err := os.Stat(filepath.Join(root, configFile))
+		switch {
+		case os.IsNotExist(err):
+			rename := func() error {
+				return os.Rename(filepath.Join(root, legacyConfigFile), filepath.Join(root, configFile))
+			}
+			if err := change("rename "+legacyConfigFile+" to "+configFile, rename); err != nil {
+				return r, err
+			}
+			if opts.dryRun {
+				source = legacyConfigFile
+			}
+		case err != nil:
+			return r, err
+		default:
+			r.Manual = append(r.Manual, fmt.Sprintf("%s and %s both exist. Morph reads %s and ignores %s. Move the options that you need from %s to %s, then delete %s.", legacyConfigFile, configFile, configFile, legacyConfigFile, legacyConfigFile, configFile, legacyConfigFile))
+		}
+	} else if !os.IsNotExist(err) {
+		return r, err
+	}
+	cfg, err := readConfig(root, source)
+	if err != nil {
+		return r, err
 	}
 	command := func(name string, args ...string) error {
 		return change(strings.Join(append([]string{name}, args...), " "), func() error {
@@ -145,10 +169,10 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		return r, err
 	}
 
-	// morph.json, with the base path and the trailing slash of next.config, and editor support.
+	// morph.config.json, with the base path and the trailing slash of next.config, and editor support.
 	_, trailingSlash := nextTrailingSlash(root)
 	config, base, baseSet, baseLiteral := nextBasePath(root)
-	morphJSON, err := os.ReadFile(filepath.Join(root, "morph.json"))
+	morphJSON, err := os.ReadFile(filepath.Join(root, source))
 	switch {
 	case os.IsNotExist(err):
 		unit := setup.Indent(raw)
@@ -162,32 +186,32 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		case baseLiteral:
 			r.Manual = append(r.Manual, unsupportedBasePath(config, base))
 		case baseSet:
-			r.Manual = append(r.Manual, fmt.Sprintf(`Set "basePath" in morph.json to the same value as basePath in %s. morph init could not copy it.`, config))
+			r.Manual = append(r.Manual, fmt.Sprintf(`Set "basePath" in %s to the same value as basePath in %s. morph init could not copy it.`, configFile, config))
 		}
 		data := "{\n" + unit + "\"basePath\": \"" + basePath + "\",\n"
 		if trailingSlash {
 			data += unit + "\"trailingSlash\": true,\n"
 		}
 		data += unit + "\"adapters\": []\n}\n"
-		if err := change("morph.json", func() error { return writeNew(filepath.Join(root, "morph.json"), data) }); err != nil {
+		if err := change(configFile, func() error { return writeNew(filepath.Join(root, configFile), data) }); err != nil {
 			return r, err
 		}
 	case err != nil:
 		return r, err
 	default:
-		// An existing morph.json does not change its base path, but it must match next.config.
+		// An existing config does not change its base path, but it must match next.config.
 		if baseLiteral && !basePathPattern.MatchString(base) {
 			r.Manual = append(r.Manual, unsupportedBasePath(config, base))
 		} else if baseLiteral && base != cfg.BasePath {
-			r.Manual = append(r.Manual, fmt.Sprintf(`Set "basePath": %q in morph.json, because %s sets basePath: %q.`, base, config, base))
+			r.Manual = append(r.Manual, fmt.Sprintf(`Set "basePath": %q in %s, because %s sets basePath: %q.`, base, configFile, config, base))
 		}
 		if !trailingSlash {
 			break
 		}
-		fix := `Set "trailingSlash": true in morph.json, because next.config sets trailingSlash: true.`
+		fix := fmt.Sprintf(`Set "trailingSlash": true in %s, because next.config sets trailingSlash: true.`, configFile)
 		if updated, ok := setup.MorphTrailingSlash(morphJSON); !ok {
 			r.Manual = append(r.Manual, fix)
-		} else if err := writeChange(root, "morph.json", morphJSON, updated, fix, &r, change); err != nil {
+		} else if err := writeChange(root, configFile, morphJSON, updated, fix, &r, change); err != nil {
 			return r, err
 		}
 	}
@@ -221,7 +245,7 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 // section at the end, or adds one import line to CLAUDE.md. When it cannot do that safely, it adds a
 // step to manual and changes nothing.
 func agentFiles(root, workspace string, r *setupReport, change func(string, func() error) error) error {
-	const copySection = "Copy the Morph section from https://morphtools.dev/docs/ai-agents.md into it yourself, or set \"agentFiles\": false in morph.json."
+	const copySection = "Copy the Morph section from https://morphtools.dev/docs/ai-agents.md into it yourself, or set \"agentFiles\": false in " + configFile + "."
 	agentsPath, err := agents.Target(root, "AGENTS.md")
 	switch {
 	case errors.Is(err, agents.ErrLink):
