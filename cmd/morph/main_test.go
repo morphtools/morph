@@ -517,9 +517,9 @@ func TestSetup(t *testing.T) {
 	}
 	opts := setupOptions{workspace: root, version: "v1.2.3", run: fake}
 	want := []string{
+		"npm install @morphtools/core@1.2.3",
 		"go mod init acme/web-app",
 		"go get -tool github.com/morphtools/morph/cmd/morph@v1.2.3",
-		"npm install @morphtools/core@1.2.3",
 		"next.config.ts", "package.json", "morph.json", ".vscode/morph-packages", ".vscode/settings.json", "eslint.config.mjs",
 	}
 
@@ -645,11 +645,131 @@ func TestSetupOldNext(t *testing.T) {
 	if _, err := setupApp(root, opts); err == nil || !strings.Contains(err.Error(), `package.json allows next "^16.4.0"`) {
 		t.Fatal(err)
 	}
-	for _, version := range []string{"^16.5.1", "latest"} {
-		write(t, root, "package.json", `{"dependencies":{"next":"`+version+`"}}`)
-		if err := checkNext(root, mustPackage(t, root)); err != nil {
-			t.Fatalf("%s: %v", version, err)
+	write(t, root, "package.json", `{"dependencies":{"next":"^16.5.1"}}`)
+	if err := checkNext(root, mustPackage(t, root)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A range that init cannot read stops init before any change, because the package manager could
+// install any version, also one without Go routes.
+func TestSetupUnreadableNext(t *testing.T) {
+	for _, version := range []string{"*", "latest", "github:vercel/next.js", "https://registry.npmjs.org/next/-/next-16.5.1.tgz", "catalog:", ">=16 <17"} {
+		root := t.TempDir()
+		pkg := `{"scripts":{"dev":"next dev"},"dependencies":{"next":"` + version + `"}}`
+		write(t, root, "package.json", pkg)
+		write(t, root, "pnpm-lock.yaml", "")
+		write(t, root, "next.config.mjs", "export default {};\n")
+		var commands []string
+		opts := setupOptions{workspace: root, version: "v1.2.3", run: func(dir, name string, args ...string) error {
+			commands = append(commands, name)
+			return nil
+		}}
+		for _, dryRun := range []bool{true, false} {
+			opts.dryRun = dryRun
+			r, err := setupApp(root, opts)
+			want := fmt.Sprintf("Next.js is not installed, and morph init cannot tell which version package.json allows with next %q.", version)
+			if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "Run pnpm install to install the dependencies, then run morph init again") {
+				t.Fatalf("%s: %v", version, err)
+			}
+			entries, _ := os.ReadDir(root)
+			if len(r.Changes) > 0 || len(commands) > 0 || len(entries) != 3 || read(t, root, "package.json") != pkg {
+				t.Fatalf("%s: changed the app: %q %q %d", version, r.Changes, commands, len(entries))
+			}
 		}
+	}
+}
+
+func TestInstalledNext(t *testing.T) {
+	root := t.TempDir()
+	// The installed version decides, also when package.json has a range that init cannot read.
+	write(t, root, "package.json", `{"dependencies":{"next":"*"}}`)
+	for version, want := range map[string]string{
+		"16.4.6":           "Next.js 16.4.6 is installed, but Morph needs Next.js 16.5.0 or later",
+		"16.5.0-rc.6":      "Prereleases of 16.5.0, such as canary and rc versions, are older than 16.5.0.",
+		"16.5.0-canary.30": "Prereleases of 16.5.0",
+		"16.5.0":           "",
+		"16.6.0-canary.20": "",
+	} {
+		write(t, root, "node_modules/next/package.json", `{"name":"next","version":"`+version+`"}`)
+		err := checkNext(root, mustPackage(t, root))
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%s: %v", version, err)
+		}
+		if version == "16.4.6" && strings.Contains(err.Error(), "Prereleases") {
+			t.Errorf("%s: %v", version, err)
+		}
+	}
+}
+
+// A failing package manager leaves go.mod as it was, because it runs first.
+func TestSetupPackageManagerFails(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "package.json", `{"dependencies":{"next":"16.5.1"}}`)
+	write(t, root, "pnpm-lock.yaml", "")
+	var commands []string
+	opts := setupOptions{workspace: root, version: "v1.2.3", run: func(dir, name string, args ...string) error {
+		commands = append(commands, strings.Join(append([]string{name}, args...), " "))
+		return fmt.Errorf("%s: exit status 1", name)
+	}}
+	if _, err := setupApp(root, opts); err == nil || !slices.Equal(commands, []string{"pnpm add @morphtools/core@1.2.3"}) {
+		t.Fatalf("%v %q", err, commands)
+	}
+	if _, err := os.Stat(filepath.Join(root, "go.mod")); !os.IsNotExist(err) {
+		t.Fatal("created go.mod", err)
+	}
+}
+
+func TestSetupSubfolder(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "package.json", `{"dependencies":{"next":"16.5.1"}}`)
+	write(t, root, "app/page.tsx", "")
+	_, err := setupApp(filepath.Join(root, "app"), setupOptions{workspace: root})
+	want := "package.json not found in " + filepath.Join(root, "app") + ". Run morph init from the root of the Next.js app, the folder with package.json. The Next.js app is in " + root + ": run morph init there"
+	if err == nil || err.Error() != want {
+		t.Fatalf("%v\nwant %s", err, want)
+	}
+	if _, err := setupApp(t.TempDir(), setupOptions{}); err == nil || strings.Contains(err.Error(), "The Next.js app is in") {
+		t.Fatal(err)
+	}
+}
+
+func TestSetupBasePath(t *testing.T) {
+	root := app(t)
+	write(t, root, "go.mod", read(t, root, "go.mod")+"\ntool github.com/morphtools/morph/cmd/morph\n")
+	write(t, root, "package.json", `{"scripts":{"dev":"morph dev","build":"morph check && next build"},"dependencies":{"next":"16.5.1","@morphtools/core":"0.1.0"}}`)
+
+	// A new morph.json gets the base path of next.config.
+	write(t, root, "next.config.mjs", "export default {\n  basePath: \"/docs\",\n  experimental: { goRoutes: true },\n};\n")
+	r, err := setupApp(root, setupOptions{workspace: root})
+	if err != nil || len(r.Manual) > 0 {
+		t.Fatal(err, r.Manual)
+	}
+	if got := read(t, root, "morph.json"); got != "{\n  \"basePath\": \"/docs\",\n  \"adapters\": []\n}\n" {
+		t.Fatalf("%q", got)
+	}
+
+	// An existing morph.json does not change, and init asks to set the base path by hand.
+	write(t, root, "morph.json", `{"basePath":"/old"}`)
+	r, err = setupApp(root, setupOptions{workspace: root})
+	if err != nil || len(r.Manual) != 1 || r.Manual[0] != `Set "basePath": "/docs" in morph.json, because next.config.mjs sets basePath: "/docs".` {
+		t.Fatal(err, r.Manual)
+	}
+	if read(t, root, "morph.json") != `{"basePath":"/old"}` {
+		t.Fatal("changed morph.json")
+	}
+
+	// A base path that init cannot read gives an empty one and a step by hand.
+	if err := os.Remove(filepath.Join(root, "morph.json")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "next.config.mjs", "export default {\n  basePath: process.env.BASE_PATH,\n  experimental: { goRoutes: true },\n};\n")
+	r, err = setupApp(root, setupOptions{workspace: root})
+	if err != nil || len(r.Manual) != 1 || r.Manual[0] != `Set "basePath" in morph.json to the same value as basePath in next.config.mjs. morph init could not copy it.` {
+		t.Fatal(err, r.Manual)
+	}
+	if !strings.Contains(read(t, root, "morph.json"), `"basePath": ""`) {
+		t.Fatal(read(t, root, "morph.json"))
 	}
 }
 

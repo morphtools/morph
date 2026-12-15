@@ -172,6 +172,39 @@ func TestTrailingSlash(t *testing.T) {
 	}
 }
 
+func TestCheckBasePath(t *testing.T) {
+	root := app(t)
+	write(t, root, "next.config.ts", "export default {\n  basePath: '/docs',\n};\n")
+	r := invoke(t, root, "check")
+	if len(r.Warnings) != 1 || r.Warnings[0] != `next.config.ts sets basePath: "/docs", but morph.json sets "basePath": "". The generated client calls the wrong URLs and they fail with 404. Set "basePath": "/docs" in morph.json and run morph generate.` {
+		t.Fatal(r.Warnings)
+	}
+	write(t, root, "morph.json", `{"basePath":"/docs"}`)
+	if r := invoke(t, root, "check"); len(r.Warnings) != 0 {
+		t.Fatal(r.Warnings)
+	}
+	// A value that check cannot read gives no warning.
+	write(t, root, "next.config.ts", "export default { basePath: process.env.BASE_PATH };\n")
+	write(t, root, "morph.json", `{}`)
+	if r := invoke(t, root, "check"); len(r.Warnings) != 0 {
+		t.Fatal(r.Warnings)
+	}
+}
+
+// An init error goes to standard error, or with --json only to the JSON report.
+func TestInitError(t *testing.T) {
+	dir := t.TempDir()
+	stdout, stderr, code := cli(t, dir, "init")
+	if code != 1 || stdout != "" || !strings.Contains(stderr, "Run morph init from the root of the Next.js app") {
+		t.Fatalf("%d %q %q", code, stdout, stderr)
+	}
+	stdout, stderr, code = cli(t, dir, "init", "--json")
+	var r setupReport
+	if code != 1 || stderr != "" || json.Unmarshal([]byte(stdout), &r) != nil || !strings.Contains(r.Error, "package.json not found") {
+		t.Fatalf("%d %q %q", code, stdout, stderr)
+	}
+}
+
 func TestWriteFailureAsksToRegenerate(t *testing.T) {
 	root := app(t)
 	invoke(t, root, "add", "GET", "/books")
