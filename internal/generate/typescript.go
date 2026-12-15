@@ -2,7 +2,6 @@ package generate
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -31,27 +30,97 @@ export function createServerApi(config: ServerConfig) {
 func operations(ops []contract.Operation, all models) []byte {
 	var b bytes.Buffer
 	b.WriteString("import { operation, type ServerConfig } from \"@morphtools/core\";\n\n")
-	for _, id := range slices.Sorted(maps.Keys(all)) {
+	ids := slices.Sorted(maps.Keys(all))
+	for _, id := range ids {
 		m := all[id]
-		fmt.Fprintf(&b, "export type %s = %s;\n\n", m.name, all.definition(m.typ))
+		fmt.Fprintf(&b, "export type %s = %s;\n\n", m.name, all.definition(m.typ, m.input))
+	}
+	// Write each model descriptor once, after the models it refers to.
+	written := map[string]bool{}
+	var write func(contract.Type)
+	write = func(t contract.Type) {
+		m, ok := all[t.Identity]
+		if ok && written[t.Identity] {
+			return
+		}
+		if ok {
+			written[t.Identity] = true
+			t = m.typ
+		}
+		if t.Elem != nil {
+			write(*t.Elem)
+		}
+		for _, f := range t.Fields {
+			write(f.Type)
+		}
+		if ok {
+			if t.Kind != "slice" {
+				t.Nullable = false // Each reference adds its own nullability.
+			}
+			fmt.Fprintf(&b, "const %s = %s as const;\n\n", descriptorName(m), all.descriptor(t, true))
+		}
+	}
+	for _, id := range ids {
+		write(all[id].typ)
 	}
 	b.WriteString("export function createOperations(config?: ServerConfig) {\n\treturn {\n")
 	writeTree(&b, ops, "\t\t", func(op contract.Operation) string {
-		input := "void"
+		input, spec := "void", ""
 		if op.Input != nil {
-			input = all.ref(*op.Input)
+			input = all.ref(*op.Input, true)
+			spec = `,"input":` + all.descriptor(*op.Input, false)
 		}
-		spec, _ := json.Marshal(struct {
-			Name   string         `json:"name"`
-			Method string         `json:"method"`
-			Path   string         `json:"path"`
-			Input  *contract.Type `json:"input,omitempty"`
-			Output contract.Type  `json:"output"`
-		}{op.Name, op.Method, op.Path, op.Input, op.Output})
-		return fmt.Sprintf("operation<%s, %s, %s>(%s, config)", input, all.ref(op.Output), quote(op.Method), spec)
+		spec = fmt.Sprintf(`{"name":%s,"method":%s,"path":%s%s,"output":%s}`, quote(op.Name), quote(op.Method), quote(op.Path), spec, all.descriptor(op.Output, false))
+		return fmt.Sprintf("operation<%s, %s, %s>(%s, config)", input, all.ref(op.Output, false), quote(op.Method), spec)
 	})
 	b.WriteString("\t};\n}\n")
 	return b.Bytes()
+}
+
+// Model names are exported, so a suffix cannot collide with other values here.
+func descriptorName(m model) string { return m.name + "Descriptor" }
+
+// descriptor writes the codec description that the runtime reads. It leaves out
+// Go names and identities. A model is a reference to its constant unless inline.
+func (all models) descriptor(t contract.Type, inline bool) string {
+	if m, ok := all[t.Identity]; ok && !inline {
+		if t.Nullable && t.Kind != "slice" {
+			return "{..." + descriptorName(m) + `,"nullable":true}`
+		}
+		return descriptorName(m)
+	}
+	parts := []string{`"kind":` + quote(t.Kind)}
+	if t.Nullable {
+		parts = append(parts, `"nullable":true`)
+	}
+	if t.Codec != "" {
+		parts = append(parts, `"codec":`+quote(t.Codec))
+	}
+	if len(t.Fields) > 0 {
+		fields := make([]string, len(t.Fields))
+		for i, f := range t.Fields {
+			optional := ""
+			if f.Optional {
+				optional = `,"optional":true`
+			}
+			fields[i] = fmt.Sprintf(`{"name":%s,"source":%s%s,"type":%s}`, quote(f.Name), quote(f.Source), optional, all.descriptor(f.Type, false))
+		}
+		parts = append(parts, `"fields":[`+strings.Join(fields, ",")+"]")
+	}
+	if t.Elem != nil {
+		parts = append(parts, `"elem":`+all.descriptor(*t.Elem, false))
+	}
+	if t.Length != 0 {
+		parts = append(parts, fmt.Sprintf(`"length":%d`, t.Length))
+	}
+	if len(t.Values) > 0 {
+		values := make([]string, len(t.Values))
+		for i, v := range t.Values {
+			values[i] = quote(v)
+		}
+		parts = append(parts, `"values":[`+strings.Join(values, ",")+"]")
+	}
+	return "{" + strings.Join(parts, ",") + "}"
 }
 
 func adapter(ops []contract.Operation, name string, serverOnly bool) []byte {

@@ -161,11 +161,59 @@ func TestModelNames(t *testing.T) {
 	ops[1].Output = other
 	code := render(t, ops)["src/morph/operations.ts"]
 	contains(t, code, "export type ArchivePost =", "export type PostsPost =", "operation<void, ArchivePost,", "operation<ReadInput, PostsPost,", "Array<[PostsPost, PostsPost]>")
+	// Same base package name: qualify with more path segments.
 	ops[1].Output.Identity = "other.com/posts.Post"
+	code = render(t, ops)["src/morph/operations.ts"]
+	contains(t, code, "export type ExampleComPostsPost =", "export type OtherComPostsPost =", "operation<void, OtherComPostsPost,", "operation<ReadInput, ExampleComPostsPost,")
+	// Paths that still map to one name point at the Go type to rename.
+	declared := contract.Location{Source: "other/models.go", Line: 3, Column: 6}
+	ops[1].Output = contract.Type{Kind: "struct", Name: "Post", Identity: "example.com/posts_.Post", Declaration: declared}
 	files, ds := Render(ops)
-	if files != nil || len(ds) != 1 || ds[0].Code != "MORPH312" || ds[0].Source == "" || ds[0].Fix == "" {
+	if files != nil || len(ds) != 1 || ds[0].Code != "MORPH312" || ds[0].Location != declared || !strings.Contains(ds[0].Fix, "Rename the Go type Post") {
 		t.Fatalf("expected ambiguity diagnostic, got %v", ds)
 	}
+	// An operation-local name keeps the diagnostic at the operation.
+	ops = fixture()
+	ops[2].Input.OperationLocal = true
+	ops[1].Output = contract.Type{Kind: "struct", Name: "PostsByIdInput", Identity: "aaa.PostsByIdInput", Declaration: declared}
+	if _, ds := Render(ops); len(ds) != 1 || ds[0].Location != ops[2].Location || !strings.Contains(ds[0].Fix, "Rename the operation") {
+		t.Fatal(ds)
+	}
+}
+
+func TestDescriptors(t *testing.T) {
+	ops := fixture()
+	nullable := ops[0].Output
+	nullable.Nullable = true
+	ops[1].Output = contract.Type{Kind: "slice", Nullable: true, Elem: &nullable}
+	code := string(render(t, ops)["src/morph/operations.ts"])
+	if strings.Contains(code, `"identity"`) || strings.Contains(code, `"name":"Post"`) {
+		t.Errorf("descriptor carries Go names:\n%s", code)
+	}
+	// Each model is written once, after the models it uses, and shared by reference.
+	contains(t, []byte(code),
+		`const StatusDescriptor = {"kind":"enum","values":["draft","published"]} as const;`,
+		`const PostDescriptor = {"kind":"struct","fields":[{"name":"state","source":"json","type":StatusDescriptor},{"name":"title","source":"json","type":{"kind":"string"}}]} as const;`,
+		`"input":UpdateInputDescriptor,"output":PostDescriptor}`,
+		`"output":{"kind":"slice","nullable":true,"elem":{...PostDescriptor,"nullable":true}}}`,
+		`"output":StatusDescriptor}`,
+	)
+	if strings.Count(code, `"kind":"struct","fields":[{"name":"state"`) != 1 || strings.Index(code, "const StatusDescriptor") > strings.Index(code, "const PostDescriptor") {
+		t.Errorf("expected one Post descriptor after Status:\n%s", code)
+	}
+}
+
+func TestOptionalInputsAcceptUndefined(t *testing.T) {
+	optional := contract.Field{Name: "wait", Source: "query", Optional: true, Type: contract.Type{Kind: "bool"}}
+	shared := contract.Type{Kind: "struct", Name: "Filter", Identity: "pkg.Filter", Fields: []contract.Field{optional}}
+	output := contract.Type{Kind: "struct", Name: "Page", Identity: "pkg.Page", Fields: []contract.Field{optional, {Name: "filter", Source: "json", Type: shared}}}
+	input := contract.Type{Kind: "struct", Name: "Input", Identity: "pkg.Input", Fields: []contract.Field{optional, {Name: "filter", Source: "json", Type: shared}}}
+	ops := []contract.Operation{{Location: contract.Location{Source: "app/api/list.go"}, Name: "list", Symbol: "list", Package: "route", Method: "POST", Path: "/api", Input: &input, Output: output}}
+	contains(t, render(t, ops)["src/morph/operations.ts"],
+		`export type Input = { "wait"?: boolean | undefined; "filter": Filter; };`,
+		`export type Filter = { "wait"?: boolean | undefined; };`,
+		`export type Page = { "wait"?: boolean; "filter": Filter; };`,
+	)
 }
 
 func TestWireTypes(t *testing.T) {
@@ -219,7 +267,7 @@ func TestDynamicResourceNames(t *testing.T) {
 	if len(ds) > 0 {
 		t.Fatal(ds)
 	}
-	if all.ref(ops[0].Output) != "PostsRenameInput" || all.ref(ops[1].Output) != "BooksRenameInput" {
+	if all.ref(ops[0].Output, false) != "PostsRenameInput" || all.ref(ops[1].Output, false) != "BooksRenameInput" {
 		t.Fatal(all)
 	}
 }

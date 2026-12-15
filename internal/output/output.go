@@ -80,6 +80,8 @@ func Plan(root string, files map[string][]byte) ([]Change, error) {
 			return nil, err
 		}
 		if err == nil {
+			// A checkout with autocrlf has CRLF endings. Generated files never contain \r.
+			old = bytes.ReplaceAll(old, []byte("\r\n"), []byte("\n"))
 			if !bytes.HasPrefix(old, []byte(Marker)) && !wanted {
 				continue
 			}

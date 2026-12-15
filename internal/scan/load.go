@@ -27,9 +27,11 @@ type packageInfo struct {
 	Error                   *struct{ Err string }
 }
 
+type module struct{ Path, Dir string }
+
 type loader struct {
 	*scanState
-	module   struct{ Path, Dir string }
+	module   module
 	metadata map[string]packageInfo
 	standard types.Importer
 	packages map[string]*types.Package
@@ -54,11 +56,8 @@ func (s *scanState) load(imports map[string]bool) (*loader, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = json.Unmarshal(mod, &l.module); err != nil {
+	if l.module, err = appModule(mod, s.root); err != nil {
 		return nil, err
-	}
-	if l.module.Dir == "" {
-		return nil, fmt.Errorf("no Go module found for the app")
 	}
 	args := []string{"-e", "-deps", "-export", "-json=ImportPath,Dir,GoFiles,Standard,Export,Error", "--"}
 	if len(imports) > 0 {
@@ -79,6 +78,36 @@ func (s *scanState) load(imports map[string]bool) (*loader, error) {
 		return os.Open(l.metadata[path].Export)
 	})
 	return l, nil
+}
+
+// appModule picks the module that contains the app root. With a go.work file,
+// go list prints one JSON object for each workspace module.
+func appModule(data []byte, root string) (module, error) {
+	var modules []module
+	dec := json.NewDecoder(bytes.NewReader(data))
+	for dec.More() {
+		var m module
+		if err := dec.Decode(&m); err != nil {
+			return module{}, err
+		}
+		modules = append(modules, m)
+	}
+	if len(modules) == 1 && modules[0].Dir != "" {
+		return modules[0], nil
+	}
+	root = filepath.Clean(root)
+	var best module
+	for _, m := range modules {
+		dir := filepath.Clean(m.Dir)
+		inside := dir == root || strings.HasPrefix(root, dir+string(filepath.Separator))
+		if m.Dir != "" && inside && len(dir) > len(best.Dir) {
+			best = m
+		}
+	}
+	if best.Dir == "" {
+		return module{}, fmt.Errorf("no Go module found for the app")
+	}
+	return best, nil
 }
 
 func (l *loader) identity(dir string) string {

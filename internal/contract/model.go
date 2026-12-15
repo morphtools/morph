@@ -32,6 +32,7 @@ type Operation struct {
 // Named models are expanded inline. Identity is the unique Go package path plus type name.
 type Type struct {
 	OperationLocal bool     `json:"-"`    // Conventional input or result owned by one operation.
+	Declaration    Location `json:"-"`    // Go type declaration of a named model, if known.
 	Kind           string   `json:"kind"` // Go scalar spelling, time, struct, slice, array or enum
 	Name           string   `json:"name,omitempty"`
 	Identity       string   `json:"identity,omitempty"`

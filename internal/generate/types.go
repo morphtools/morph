@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"go/token"
 	"maps"
-	"path"
 	"slices"
 	"strings"
 	"unicode"
@@ -17,6 +16,7 @@ type model struct {
 	typ      contract.Type
 	name     string
 	location contract.Location
+	input    bool // Reachable from an operation input.
 }
 
 type models map[string]model
@@ -34,8 +34,8 @@ func collectModels(ops []contract.Operation) (models, []contract.Diagnostic) {
 		}
 	}
 	var diagnostics []contract.Diagnostic
-	var visit func(contract.Type, contract.Location)
-	visit = func(t contract.Type, loc contract.Location) {
+	var visit func(contract.Type, contract.Location, bool)
+	visit = func(t contract.Type, loc contract.Location, input bool) {
 		if !supported(t) {
 			diagnostics = append(diagnostics, contract.Diagnostic{Location: loc, Code: "MORPH313",
 				Message: fmt.Sprintf("Cannot emit TypeScript for %q.", t.Kind),
@@ -43,59 +43,108 @@ func collectModels(ops []contract.Operation) (models, []contract.Diagnostic) {
 			})
 			return
 		}
-		if t.Identity != "" && (t.Kind == "struct" || t.Kind == "enum" || t.Kind == "array" || t.Kind == "slice") {
-			if _, ok := all[t.Identity]; ok {
+		if isModel(t) {
+			m, seen := all[t.Identity]
+			if seen && (m.input || !input) {
 				return
 			}
-			name, local := localNames[t.Identity]
-			if !local {
-				name = t.Name
-				counts[name]++
+			if !seen {
+				name, local := localNames[t.Identity]
+				if !local {
+					name = t.Name
+					counts[name]++
+				}
+				m = model{typ: t, name: name, location: loc}
 			}
-			all[t.Identity] = model{t, name, loc}
+			// A model first seen in an output is visited again for an input.
+			m.input = m.input || input
+			all[t.Identity] = m
 		}
 		if t.Elem != nil {
-			visit(*t.Elem, loc)
+			visit(*t.Elem, loc, input)
 		}
 		for _, f := range t.Fields {
-			visit(f.Type, loc)
+			visit(f.Type, loc, input)
 		}
 	}
 	for _, op := range ops {
 		if op.Input != nil {
-			visit(*op.Input, op.Location)
+			visit(*op.Input, op.Location, true)
 		}
-		visit(op.Output, op.Location)
+		visit(op.Output, op.Location, false)
 	}
 
+	// Qualify shared names with as many package path segments as needed.
 	// Resolve names as a set so discovery order never gives one model priority.
-	used := map[string]string{}
+	groups := map[string][]string{}
 	for _, id := range slices.Sorted(maps.Keys(all)) {
 		m := all[id]
 		if !m.typ.OperationLocal && (counts[m.name] > 1 || reserved(m.name) || !token.IsExported(m.name)) {
-			pkg := strings.TrimSuffix(id, "."+m.name)
-			// Virtual dynamic segments repeat across resources. Use their static parent.
-			for strings.HasPrefix(path.Base(pkg), "_morph_") {
-				pkg = path.Dir(pkg)
-			}
-			m.name = modulePrefix(path.Base(pkg)) + m.name
-			all[id] = m
+			groups[m.name] = append(groups[m.name], id)
 		}
+	}
+	for _, ids := range groups {
+		for depth := 1; ; depth++ {
+			names := map[string]bool{}
+			complete := true
+			for _, id := range ids {
+				name, whole := qualify(all[id].typ, depth)
+				names[name] = true
+				complete = complete && whole
+			}
+			if len(names) == len(ids) || complete {
+				for _, id := range ids {
+					m := all[id]
+					m.name, _ = qualify(m.typ, depth)
+					all[id] = m
+				}
+				break
+			}
+		}
+	}
+
+	used := map[string]string{}
+	for _, id := range slices.Sorted(maps.Keys(all)) {
+		m := all[id]
 		if prev, exists := used[m.name]; exists || reserved(m.name) {
 			if exists {
 				prev = fmt.Sprintf("%s at %s", prev, all[prev].location.Source)
 			} else {
 				prev = "a reserved TypeScript name"
 			}
-			diagnostics = append(diagnostics, contract.Diagnostic{
+			d := contract.Diagnostic{
 				Location: m.location, Code: "MORPH312",
 				Message: fmt.Sprintf("TypeScript type %q for %s conflicts with %s.", m.name, id, prev),
 				Fix:     "Rename the operation, route segment or shared model to give it a unique public name.",
-			})
+			}
+			if !m.typ.OperationLocal && m.typ.Declaration.Source != "" {
+				// The package paths cannot tell the models apart, so the Go type must change.
+				d.Location = m.typ.Declaration
+				d.Fix = fmt.Sprintf("Rename the Go type %s to give it a unique TypeScript name.", m.typ.Name)
+			}
+			diagnostics = append(diagnostics, d)
 		}
 		used[m.name] = id
 	}
 	return all, diagnostics
+}
+
+func isModel(t contract.Type) bool {
+	return t.Identity != "" && (t.Kind == "struct" || t.Kind == "enum" || t.Kind == "array" || t.Kind == "slice")
+}
+
+// qualify prefixes a model name with the last depth static segments of its
+// package path. whole reports that no segment is left to add.
+func qualify(t contract.Type, depth int) (name string, whole bool) {
+	var segments []string
+	// Virtual dynamic segments and groups repeat across resources. Skip them.
+	for _, s := range strings.Split(strings.TrimSuffix(t.Identity, "."+t.Name), "/") {
+		if !strings.HasPrefix(s, "_morph_") {
+			segments = append(segments, s)
+		}
+	}
+	depth = min(depth, len(segments))
+	return modulePrefix(strings.Join(segments[len(segments)-depth:], "/")) + t.Name, depth == len(segments)
 }
 
 func supported(t contract.Type) bool {
@@ -145,12 +194,14 @@ func quote(s string) string {
 	return string(data)
 }
 
-func (all models) ref(t contract.Type) string {
+// ref names a model or writes an inline type. input marks a type that callers
+// supply, where an optional property also accepts undefined.
+func (all models) ref(t contract.Type, input bool) string {
 	var value string
 	if m, ok := all[t.Identity]; ok {
 		value = m.name
 	} else {
-		value = all.definition(t)
+		value = all.definition(t, input)
 	}
 	if t.Nullable || t.Kind == "slice" {
 		value += " | null"
@@ -158,7 +209,7 @@ func (all models) ref(t contract.Type) string {
 	return value
 }
 
-func (all models) definition(t contract.Type) string {
+func (all models) definition(t contract.Type, input bool) string {
 	switch t.Kind {
 	case "string", "int64", "uint64", "time":
 		switch t.Codec {
@@ -186,14 +237,19 @@ func (all models) definition(t contract.Type) string {
 			if f.Optional {
 				b.WriteString("?")
 			}
-			b.WriteString(": " + all.ref(f.Type) + ";")
+			b.WriteString(": " + all.ref(f.Type, input))
+			// The client omits undefined, so allow it under exactOptionalPropertyTypes.
+			if f.Optional && input {
+				b.WriteString(" | undefined")
+			}
+			b.WriteString(";")
 		}
 		return b.String() + " }"
 	case "slice":
-		return "Array<" + all.ref(*t.Elem) + ">"
+		return "Array<" + all.ref(*t.Elem, input) + ">"
 	case "array":
 		parts := make([]string, t.Length)
-		elem := all.ref(*t.Elem)
+		elem := all.ref(*t.Elem, input)
 		for i := range parts {
 			parts[i] = elem
 		}

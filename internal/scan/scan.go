@@ -44,6 +44,7 @@ type route struct {
 	files       []*ast.File
 	handlers    []*ast.FuncDecl
 	handwritten bool
+	nextFile    string // A route.ts or page.tsx that Next would serve at the same URL.
 	tests       []string
 }
 
@@ -82,7 +83,7 @@ func Plan(root, source string, code []byte) ([]contract.Operation, []contract.So
 			if err != nil {
 				return err
 			}
-			if d.IsDir() || !strings.HasSuffix(path, ".go") {
+			if d.IsDir() {
 				return nil
 			}
 			parent := filepath.Dir(path)
@@ -90,6 +91,14 @@ func Plan(root, source string, code []byte) ([]contract.Operation, []contract.So
 			if r == nil {
 				r = &route{dir: parent}
 				routes[parent] = r
+			}
+			if !strings.HasSuffix(path, ".go") {
+				// Only these extensions are Next page and route files. route.md and similar files are ignored.
+				ext := filepath.Ext(d.Name())
+				if stem := strings.TrimSuffix(d.Name(), ext); (stem == "route" || stem == "page") && slices.Contains([]string{".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mdx"}, ext) {
+					r.nextFile = d.Name()
+				}
+				return nil
 			}
 			if !d.Type().IsRegular() {
 				if d.Name() == "route.go" {
@@ -122,7 +131,11 @@ func Plan(root, source string, code []byte) ([]contract.Operation, []contract.So
 	}
 	s.collisions()
 	slices.SortStableFunc(s.diagnostics, func(a, b contract.Diagnostic) int {
-		return cmp.Or(cmp.Compare(a.Source, b.Source), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Column, b.Column), cmp.Compare(a.Message, b.Message))
+		return cmp.Or(cmp.Compare(a.Source, b.Source), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Column, b.Column), cmp.Compare(a.Message, b.Message), cmp.Compare(a.Code, b.Code))
+	})
+	// A model shared by several operations is checked once per operation.
+	s.diagnostics = slices.CompactFunc(s.diagnostics, func(a, b contract.Diagnostic) bool {
+		return a.Location == b.Location && a.Code == b.Code && a.Message == b.Message
 	})
 	if len(s.diagnostics) > 0 {
 		return nil, nil, s.diagnostics
@@ -261,6 +274,10 @@ func (s *scanState) checkRoutes(base string, routes map[string]*route) {
 			s.report(s.at(r.handlers[0].Name.Pos()), "MORPH103", "Handwritten route.go in the same directory.", "Move the operation to a separate route directory.")
 			continue
 		}
+		if r.nextFile != "" {
+			s.report(s.at(r.handlers[0].Name.Pos()), "MORPH103", r.nextFile+" in the same directory conflicts with the generated route.go.", "Move the operation or "+r.nextFile+" to a separate route directory.")
+			continue
+		}
 		dirs = append(dirs, dir)
 		if slices.ContainsFunc(r.handlers, func(fn *ast.FuncDecl) bool { return operationName(s.at(fn.Name.Pos()).Source) != fn.Name.Name }) {
 			s.includeTests(r)
@@ -293,6 +310,8 @@ func (s *scanState) checkRoutes(base string, routes map[string]*route) {
 			continue
 		}
 		s.pathParams = nil
+		// The writer emits params.go for every operation that carries Params,
+		// so this one rule decides both the type check and the disk output.
 		generated := len(params) > 0 && embedsParams(r.files)
 		if generated {
 			src, err := contract.ParamsSource(r.files[0].Name.Name, params)
@@ -306,7 +325,7 @@ func (s *scanState) checkRoutes(base string, routes map[string]*route) {
 		if err != nil {
 			continue
 		}
-		if len(s.diagnostics) == 0 && s.rename(r, pkg) {
+		if len(s.diagnostics) == 0 && s.rename(r, pkg, loader.module) {
 			pkg, err = loader.check(loader.identity(dir), r.files)
 			if err != nil {
 				continue
@@ -317,7 +336,7 @@ func (s *scanState) checkRoutes(base string, routes map[string]*route) {
 		}
 		middleware := s.middleware(pkg)
 		for _, fn := range r.handlers {
-			s.operation(r, pkg, fn, url, namespace, params, middleware)
+			s.operation(r, pkg, fn, url, namespace, params, generated, middleware)
 		}
 	}
 }
