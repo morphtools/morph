@@ -33,6 +33,9 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: pnpm exec changeset status --since="origin/$BASE_REF"
+      # Without --since, Changesets compares with the local baseBranch, which a pull request checkout lacks.
+      - name: Create the local main branch
+        run: git show-ref --quiet --verify refs/heads/main || git branch main origin/main
       - name: Check versioning policy
         run: node scripts/check-release-plan.mjs
 

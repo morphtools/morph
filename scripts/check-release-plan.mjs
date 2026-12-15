@@ -27,10 +27,16 @@ const dir = mkdtempSync(join(tmpdir(), "morph-release-plan-"));
 let releases;
 try {
 	const output = join(dir, "status.json");
-	execFileSync("pnpm", ["exec", "changeset", "status", "--allow-no-changes", "--output", output], {
-		cwd: root,
-		stdio: ["ignore", "ignore", "inherit"],
-	});
+	try {
+		execFileSync("pnpm", ["exec", "changeset", "status", "--allow-no-changes", "--output", output], {
+			cwd: root,
+			stdio: ["ignore", "pipe", "inherit"],
+		});
+	} catch (error) {
+		// Changesets prints its errors to standard output, which is otherwise only noise.
+		process.stdout.write(error.stdout ?? "");
+		throw error;
+	}
 	// Changesets writes no file when there are no changesets.
 	releases = existsSync(output) ? JSON.parse(readFileSync(output, "utf8")).releases : [];
 } finally {
