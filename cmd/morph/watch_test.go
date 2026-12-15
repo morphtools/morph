@@ -40,6 +40,53 @@ func TestSnapshotSkips(t *testing.T) {
 	}
 }
 
+func TestRecovered(t *testing.T) {
+	failed := false
+	for i, step := range []struct{ ok, same, want, failed bool }{
+		{ok: true, same: true, want: false, failed: false},
+		// A failed run counts even when a source changed meanwhile.
+		{ok: false, same: false, want: false, failed: true},
+		// A run that saw a source change may not have generated anything.
+		{ok: true, same: false, want: false, failed: true},
+		{ok: true, same: true, want: true, failed: false},
+		{ok: true, same: true, want: false, failed: false},
+	} {
+		if got := recovered(&failed, step.ok, step.same); got != step.want || failed != step.failed {
+			t.Fatalf("step %d: recovered %v, failed %v", i, got, failed)
+		}
+	}
+}
+
+// A watcher run generates a deleted client file again, even if the deletion happened after the
+// snapshot of the watcher.
+func TestWatchRunRestoresGeneratedFile(t *testing.T) {
+	root := rootApp(t)
+	write(t, root, "app/api/posts/list.go", listPosts)
+	invoke(t, root, "generate")
+	before, err := snapshot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "morph/operations.ts")); err != nil {
+		t.Fatal(err)
+	}
+	var r report
+	if err := run(root, []string{"generate"}, before, &r); err != nil || len(r.Diagnostics) > 0 {
+		t.Fatal(err, r.Diagnostics)
+	}
+	if !exists(root, "morph/operations.ts") {
+		t.Fatal("run did not generate morph/operations.ts again")
+	}
+	// A changed source still stops the run before it writes.
+	if err := os.Remove(filepath.Join(root, "morph/operations.ts")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "app/api/posts/list.go", listPosts+"\n")
+	if err := run(root, []string{"generate"}, before, &r); err != nil || exists(root, "morph/operations.ts") {
+		t.Fatal(err, "run wrote after a source change")
+	}
+}
+
 func TestWatchReportsRecovery(t *testing.T) {
 	root := rootApp(t)
 	write(t, root, "app/api/posts/list.go", listPosts)

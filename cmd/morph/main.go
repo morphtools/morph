@@ -381,12 +381,14 @@ func run(root string, args []string, before []byte, r *report) error {
 	if err != nil {
 		return err
 	}
+	// The watcher passes its snapshot: when a source changed since, it stops and runs again. A
+	// change of generated files only, such as a deleted client file, does not stop it.
 	if before != nil {
 		after, err := snapshot(root)
 		if err != nil {
 			return err
 		}
-		if !slices.Equal(before, after) {
+		if !sameSources(before, after) {
 			return nil
 		}
 	}

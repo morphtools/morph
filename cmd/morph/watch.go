@@ -89,6 +89,21 @@ func sameSources(a, b []byte) bool {
 	return len(a) == 2*sha256.Size && len(b) == 2*sha256.Size && bytes.Equal(a[:sha256.Size], b[:sha256.Size])
 }
 
+// recovered records the result of a generation run in failed and reports whether the run fixed
+// the errors of an earlier run. A run that saw a source change may have stopped before it
+// generated, so it fixes nothing yet: the next run decides.
+func recovered(failed *bool, ok, sourcesSame bool) bool {
+	if !ok {
+		*failed = true
+		return false
+	}
+	if !*failed || !sourcesSame {
+		return false
+	}
+	*failed = false
+	return true
+}
+
 func watch(ctx context.Context, root string, args []string) error {
 	before, err := snapshot(root)
 	if err != nil {
@@ -155,15 +170,14 @@ func watch(ctx context.Context, root string, args []string) error {
 			}
 			ok := execute(root, []string{"generate"}, now)
 			// Take in the generated files that this run wrote, unless a source changed meanwhile.
-			// A changed source also means that execute may have stopped before it wrote, so the
-			// next run decides whether the errors are fixed.
+			after, err := snapshot(root)
+			same := err == nil && sameSources(now, after)
 			prev = now
-			if after, err := snapshot(root); err == nil && sameSources(now, after) {
+			if same {
 				prev = after
-				if ok && failed {
-					fmt.Println("Errors fixed. Bindings are up to date.")
-				}
-				failed = !ok
+			}
+			if recovered(&failed, ok, same) {
+				fmt.Println("Errors fixed. Bindings are up to date.")
 			}
 			pending = nil
 		}
