@@ -189,13 +189,13 @@ All options go to `next dev`:
 
 - If there is an error in your Go routes when you start, `dev` prints it and stops. After the start, it prints errors and waits for the next save.
 - Start it with `npm run dev` or `npx morph dev`. Both find `next` in `node_modules`. `go tool morph dev` in a plain terminal can fail with `exec: "next": executable file not found in $PATH`.
-- It watches `.go` files, `go.mod` and `go.sum` in the app folder, and `package.json` and `morph.config.json` in its root. It watches Go files in every folder, also in folders such as `dist` and `vendor`, but not in `node_modules` and not in folders whose name starts with a dot. If you change Go code in another folder of a monorepo, run `npx morph generate`.
+- It watches `.go` files, `go.mod` and `go.sum` in the app folder, and `package.json` and `morph.config.json` in its root. It skips `node_modules`, `vendor` and folders whose name starts with a dot, such as `.git` or `.claude`, at any depth, except in `app/api` and in the client folder. It also watches the folders of the Go packages that your routes import, directly or through other packages, even in a folder that it skips, such as `vendor/example.com/pkg` or a module in `.shared` that `go.mod` replaces. It learns these folders from the last run that loaded the imports of your routes, so a new import is watched after the run that it starts. If you change Go code in another folder of a monorepo, run `npx morph generate`.
 - If you delete a generated file or the client folder, it creates it again.
 - When it starts, it updates the Morph section of `AGENTS.md` or `CLAUDE.md` to the installed version, and prints the name of the file. It only replaces a section that is there. It never adds one. `"agentFiles": false` in `morph.config.json` turns this off.
 - It skips folders that it cannot read, such as the data folder of a database container.
 - After an error, it prints `Errors fixed. Bindings are up to date.` when your next save fixes the error.
 - When `next dev` stops, `dev` stops with the same exit code.
-- When a warning is printed, it is printed again only after the list of warnings changes.
+- After each change, it prints only the warnings that the run before did not have. A warning that stays is not printed again. A warning that goes away and comes back later is printed again.
 - Stop it with Ctrl+C, `SIGTERM` or `SIGKILL`. In all cases, `next dev` and the Go processes of your routes stop too.
 
 ## watch

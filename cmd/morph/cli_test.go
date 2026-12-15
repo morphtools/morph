@@ -116,7 +116,7 @@ func TestWatchRecreatesOutputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(locked, 0755) })
-	first, err := snapshot(root)
+	first, err := snapshot(root, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestWatchRecreatesOutputs(t *testing.T) {
 		if err := os.RemoveAll(filepath.Join(root, path)); err != nil {
 			t.Fatal(err)
 		}
-		after, err := snapshot(root)
+		after, err := snapshot(root, nil)
 		if err != nil || slices.Equal(first, after) || !sameSources(first, after) {
 			t.Fatalf("snapshot did not see the removal of %s: %v", path, err)
 		}

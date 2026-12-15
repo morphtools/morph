@@ -1,38 +1,47 @@
 package main
 
 import (
+	"context"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/morphtools/morph/internal/output"
 )
 
 func TestSnapshotSkips(t *testing.T) {
 	root := rootApp(t)
-	before, err := snapshot(root)
+	before, err := snapshot(root, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for path, seen := range map[string]bool{
-		"app/api/dist/list.go":       true,
-		"app/api/vendor/list.go":     true,
-		"app/api/.hidden/list.go":    true,
-		"dist/main.go":               true,
-		"internal/dist/info.go":      true,
-		"internal/vendor/x/info.go":  true,
-		"lib/.shared/info.go":        true,
-		"lib/_shared/info.go":        true,
-		"node_modules/pkg/main.go":   false,
-		"lib/node_modules/x/main.go": false,
-		".next/server/main.go":       false,
-		".git/hooks/main.go":         false,
+		"app/api/dist/list.go":                      true,
+		"app/api/vendor/list.go":                    true,
+		"app/api/.hidden/list.go":                   true,
+		"src/app/api/.hidden/list.go":               true,
+		"dist/main.go":                              true,
+		"internal/dist/info.go":                     true,
+		"lib/_shared/info.go":                       true,
+		"vendor/example.com/x/x.go":                 false,
+		"internal/vendor/x/info.go":                 false,
+		"lib/.shared/info.go":                       false,
+		"app/.gopath/pkg/mod/example.com/x/x.go":    false,
+		".claude/worktrees/x/app/api/posts/list.go": false,
+		"node_modules/pkg/main.go":                  false,
+		"lib/node_modules/x/main.go":                false,
+		".next/server/main.go":                      false,
+		".git/hooks/main.go":                        false,
 	} {
 		write(t, root, path, "package x\n")
-		after, err := snapshot(root)
+		after, err := snapshot(root, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -43,6 +52,95 @@ func TestSnapshotSkips(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+
+	// The folders of imported packages that the walk skips are watched too, without subfolders.
+	var dirs []string
+	for _, dir := range []string{"lib/.shared", "vendor/example.com/x", "internal/dist", "app/api/.hidden", "."} {
+		dirs = append(dirs, filepath.Join(root, dir))
+	}
+	packages := skippedDirs(root, dirs)
+	if want := []string{filepath.Join(root, "lib/.shared"), filepath.Join(root, "vendor/example.com/x")}; !slices.Equal(packages, want) {
+		t.Fatalf("skipped %q, want %q", packages, want)
+	}
+	before, err = snapshot(root, packages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, seen := range map[string]bool{
+		"lib/.shared/info.go":         true,
+		"vendor/example.com/x/x.go":   true,
+		"lib/.shared/sub/info.go":     false,
+		"vendor/example.com/y/y.go":   false,
+		"lib/.shared/notes.txt":       false,
+		".claude/worktrees/x/main.go": false,
+	} {
+		write(t, root, path, "package x\n")
+		after, err := snapshot(root, packages)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sameSources(before, after) == seen {
+			t.Errorf("%s with packages: seen %v, want %v", path, !seen, seen)
+		}
+		if err := os.Remove(filepath.Join(root, path)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// sharedModule makes the app import example.com/shared, a module in the dot folder .shared, which
+// the snapshot walk skips. It returns the source of its enum.
+func sharedModule(t *testing.T, root string) string {
+	t.Helper()
+	mod := read(t, root, "go.mod")
+	write(t, root, "go.mod", mod+"require example.com/shared v0.0.0\nreplace example.com/shared => ./.shared\n")
+	write(t, root, ".shared/go.mod", "module example.com/shared\n\ngo 1.27\n")
+	const source = "package shared\n// morph:enum\ntype State string\nconst Draft State = \"draft\"\n"
+	write(t, root, ".shared/state.go", source)
+	return source
+}
+
+// Folders that the routes do not import, such as a copy of the app in .claude/worktrees or a Go
+// module cache in the app, do not start a generation run. An imported module in a dot folder does.
+func TestWatchSkipsUnimportedFolders(t *testing.T) {
+	root := rootApp(t)
+	source := sharedModule(t, root)
+	route := "package route\nimport (\"net/http\"; \"example.com/shared\")\n// morph:GET\nfunc list(*http.Request)(shared.State,error){return shared.Draft,nil}\n"
+	write(t, root, "app/api/posts/list.go", route)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- watch(ctx, root, []string{"watch"}) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	waitFor := func(text string, want bool) {
+		t.Helper()
+		for until := time.Now().Add(20 * time.Second); time.Now().Before(until); time.Sleep(100 * time.Millisecond) {
+			if b, _ := os.ReadFile(filepath.Join(root, "morph/operations.ts")); strings.Contains(string(b), text) == want {
+				return
+			}
+		}
+		t.Fatalf("morph/operations.ts: contains %q is not %v", text, want)
+	}
+	waitFor("draft", true)
+	// A generation run would write the file again. It stays a valid generated file, and the
+	// snapshot sees only the paths of generated files.
+	const mark = "// not generated again\n"
+	parts := strings.SplitN(read(t, root, "morph/operations.ts"), "\n", 3)
+	body := parts[2] + mark
+	write(t, root, "morph/operations.ts", fmt.Sprintf("%s\n// SHA256: %x\n%s", output.Marker, sha256.Sum256([]byte(body)), body))
+	write(t, root, ".claude/worktrees/x/app/api/posts/list.go", strings.Replace(route, "Draft", "Other", 2))
+	write(t, root, ".claude/worktrees/x/app/api/posts/other.go", "package route\n")
+	write(t, root, "app/.gopath/pkg/mod/example.com/x@v1.0.0/x.go", "package x\n")
+	write(t, root, ".unused/x.go", "package x\n")
+	time.Sleep(1500 * time.Millisecond)
+	waitFor(mark, true)
+	write(t, root, ".shared/state.go", source+"const Published State = \"published\"\n")
+	waitFor("published", true)
+	waitFor(mark, false)
 }
 
 func TestRecovered(t *testing.T) {
@@ -68,7 +166,7 @@ func TestWatchRunRestoresGeneratedFile(t *testing.T) {
 	root := rootApp(t)
 	write(t, root, "app/api/posts/list.go", listPosts)
 	invoke(t, root, "generate")
-	before, err := snapshot(root)
+	before, err := snapshot(root, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

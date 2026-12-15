@@ -264,6 +264,7 @@ type report struct {
 	Changes     []string              `json:"changes,omitempty"`
 	Add         *scaffold.Result      `json:"add,omitempty"`
 	Warnings    []string              `json:"warnings,omitempty"`
+	packages    []string              // See scan.Result.Packages.
 }
 
 // watchState is what the watcher keeps between generation runs. The watcher generates again
@@ -271,6 +272,9 @@ type report struct {
 type watchState struct {
 	before   []byte   // The snapshot before this run, or nil for the first run.
 	warnings []string // The warnings of the last run.
+	// packages are the folders of the packages that the routes imported in the last run that
+	// loaded them, which the snapshot walk skips. The snapshots watch them too.
+	packages []string
 }
 
 // execute runs a command and prints its report. w is nil outside the watcher.
@@ -333,6 +337,9 @@ func execute(root string, args []string, w *watchState) bool {
 	}
 	if w != nil {
 		w.warnings = r.Warnings
+		if r.packages != nil {
+			w.packages = skippedDirs(root, r.packages)
+		}
 	}
 	return len(r.Diagnostics) == 0
 }
@@ -361,8 +368,10 @@ func run(root string, args []string, w *watchState, r *report) error {
 	if err != nil {
 		return err
 	}
-	ops, edits, ds, warnings := scan.Plan(root, "", nil)
-	r.Warnings = append(r.Warnings, warnings...)
+	scanned := scan.Analyze(root, "", nil)
+	ops, edits, ds := scanned.Operations, scanned.Edits, scanned.Diagnostics
+	r.Warnings = append(r.Warnings, scanned.Warnings...)
+	r.packages = scanned.Packages
 	if len(ds) > 0 {
 		r.Diagnostics = ds
 		return nil
@@ -379,7 +388,8 @@ func run(root string, args []string, w *watchState, r *report) error {
 			break
 		}
 		// The new route can change the warnings, for example a Middleware that now has a route.
-		ops, edits, ds, r.Warnings = scan.Plan(root, result.Source, result.Code)
+		scanned = scan.Analyze(root, result.Source, result.Code)
+		ops, edits, ds, r.Warnings, r.packages = scanned.Operations, scanned.Edits, scanned.Diagnostics, scanned.Warnings, scanned.Packages
 		if len(ds) > 0 {
 			r.Diagnostics = ds
 			return nil
@@ -418,7 +428,7 @@ func run(root string, args []string, w *watchState, r *report) error {
 	// The watcher passes its snapshot: when a source changed since, it stops and runs again. A
 	// change of generated files only, such as a deleted client file, does not stop it.
 	if w != nil && w.before != nil {
-		after, err := snapshot(root)
+		after, err := snapshot(root, w.packages)
 		if err != nil {
 			return err
 		}

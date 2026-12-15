@@ -151,12 +151,12 @@ func TestSnapshotConfigFiles(t *testing.T) {
 		func() { write(t, root, "morph.config.json", `{"basePath":"/docs"}`) },
 		func() { os.Remove(filepath.Join(root, "morph.json")) },
 	} {
-		before, err := snapshot(root)
+		before, err := snapshot(root, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		step()
-		if after, err := snapshot(root); err != nil || sameSources(before, after) {
+		if after, err := snapshot(root, nil); err != nil || sameSources(before, after) {
 			t.Fatal("watcher missed a config change", err)
 		}
 	}

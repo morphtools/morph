@@ -738,3 +738,39 @@ func get(*http.Request)(posts.Post,error){panic(0)}`)
 		t.Fatalf("%+v", ds)
 	}
 }
+
+// The watcher watches the folders of the packages that the routes import, also in folders that it
+// skips otherwise, such as a module in a dot folder.
+func TestPackages(t *testing.T) {
+	root := fixture(t)
+	if r := Analyze(root, "", nil); r.Packages == nil || len(r.Packages) != 0 {
+		t.Fatalf("no routes: %q", r.Packages)
+	}
+	write(t, root, "go.mod", `module example.test/app
+go 1.27
+require (
+	github.com/morphtools/morph v0.0.0
+	example.test/shared v0.0.0
+)
+replace github.com/morphtools/morph => ./sdk
+replace example.test/shared => ./.shared
+`)
+	write(t, root, ".shared/go.mod", "module example.test/shared\ngo 1.27\n")
+	write(t, root, ".shared/state.go", "package shared\nimport \"example.test/app/internal/names\"\ntype State string\nconst Draft State = names.Draft\n")
+	write(t, root, "internal/names/names.go", "package names\nconst Draft = \"draft\"\n")
+	write(t, root, "internal/unused/unused.go", "package unused\n")
+	write(t, root, "app/api/state/list.go", "package route\nimport (\"net/http\"; \"example.test/shared\")\n// morph:GET\nfunc list(*http.Request)(shared.State,error){return shared.Draft,nil}\n")
+	r := Analyze(root, "", nil)
+	if len(r.Diagnostics) > 0 {
+		t.Fatal(r.Diagnostics)
+	}
+	want := []string{filepath.Join(root, ".shared"), filepath.Join(root, "internal/names")}
+	if !slices.Equal(r.Packages, want) {
+		t.Fatalf("packages %q, want %q", r.Packages, want)
+	}
+	// An invalid import stops the scan before it loads the imports.
+	write(t, root, "app/api/state/list.go", "package route\nimport (\"net/http\"; \"all\")\n// morph:GET\nfunc list(*http.Request)(bool,error){return true,nil}\n")
+	if r := Analyze(root, "", nil); len(r.Diagnostics) == 0 || r.Packages != nil {
+		t.Fatalf("invalid import: %q %v", r.Packages, r.Diagnostics)
+	}
+}

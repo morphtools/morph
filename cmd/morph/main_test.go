@@ -387,13 +387,13 @@ func TestAppConfig(t *testing.T) {
 	if cfg, err := loadConfig(root); err != nil || cfg.BasePath != "" {
 		t.Fatal(cfg, err)
 	}
-	before, err := snapshot(root)
+	before, err := snapshot(root, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	const custom = `{"basePath":"/docs"}`
 	write(t, root, "morph.config.json", custom)
-	after, err := snapshot(root)
+	after, err := snapshot(root, nil)
 	if err != nil || slices.Equal(before, after) {
 		t.Fatal("watcher missed morph.config.json", err)
 	}
