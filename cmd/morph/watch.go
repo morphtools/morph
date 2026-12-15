@@ -6,9 +6,11 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -130,11 +132,26 @@ func watch(ctx context.Context, root string, args []string) error {
 		if len(flags) > 0 && flags[0] == "--" {
 			flags = flags[1:]
 		}
-		cmd := exec.Command("next", append([]string{"dev"}, flags...)...)
+		// next dev runs in a process group of its own, which a helper from this binary leads. The
+		// helper holds the read end of a pipe and stops the group at EOF, when this process dies
+		// without the cleanup below, as on SIGKILL.
+		self, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		alive, parent, err := os.Pipe()
+		if err != nil {
+			return err
+		}
+		defer parent.Close()
+		cmd := exec.Command(self, append([]string{nextCommand, "dev"}, flags...)...)
 		cmd.Dir = root
 		cmd.Stdout, cmd.Stderr, cmd.Stdin = os.Stdout, os.Stderr, os.Stdin
+		cmd.ExtraFiles = []*os.File{alive}
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		if err := cmd.Start(); err != nil {
+		err = cmd.Start()
+		alive.Close()
+		if err != nil {
 			return err
 		}
 		done = make(chan error, 1)
@@ -188,5 +205,63 @@ func watch(ctx context.Context, root string, args []string) error {
 			}
 			pending = nil
 		}
+	}
+}
+
+// nextCommand is the hidden command that morph dev runs to start next dev.
+const nextCommand = "__next"
+
+// runNext runs next with args in the process group that this process leads. It ends like next,
+// with its exit code. When the pipe on file descriptor 3 reaches EOF, morph dev has died, so it
+// stops the group: first with SIGTERM, and after a grace period with SIGKILL.
+func runNext(args []string) {
+	// Signals to the group would stop the wrong processes if morph dev did not start this one.
+	if syscall.Getpgrp() != os.Getpid() {
+		fmt.Fprintf(os.Stderr, "morph: %s is internal to morph dev\n", nextCommand)
+		os.Exit(2)
+	}
+	syscall.CloseOnExec(3)
+	alive := os.NewFile(3, "morph dev")
+	// morph dev stops the group, and this process must outlive next to report its exit code. A
+	// handled signal, unlike an ignored one, has its default action again in next.
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	cmd := exec.Command("next", args...)
+	cmd.Stdout, cmd.Stderr, cmd.Stdin = os.Stdout, os.Stderr, os.Stdin
+	done := make(chan error, 1)
+	if err := cmd.Start(); err != nil {
+		done <- err
+	} else {
+		go func() { done <- cmd.Wait() }()
+	}
+	orphaned := make(chan struct{})
+	go func() {
+		if _, err := io.Copy(io.Discard, alive); err == nil {
+			close(orphaned)
+		}
+	}()
+	select {
+	case err := <-done:
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() > 0 {
+			os.Exit(exit.ExitCode())
+		}
+		if err != nil {
+			// morph dev stopped the group, so it expects next to end this way.
+			if len(stop) == 0 {
+				fmt.Fprintln(os.Stderr, err)
+			}
+			os.Exit(1)
+		}
+		os.Exit(0)
+	case <-orphaned:
+		_ = syscall.Kill(0, syscall.SIGTERM)
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+		}
+		// Processes that next started can still be alive. This also ends this process.
+		_ = syscall.Kill(0, syscall.SIGKILL)
+		os.Exit(1)
 	}
 }

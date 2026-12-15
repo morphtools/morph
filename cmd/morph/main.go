@@ -113,6 +113,9 @@ func main() {
 		fmt.Println(usage())
 		return
 	}
+	if args[0] == nextCommand {
+		runNext(args[1:])
+	}
 	if args[0] == "--version" {
 		args[0] = "version"
 	}

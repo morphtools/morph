@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -141,5 +142,55 @@ func TestWatchReportsRecovery(t *testing.T) {
 	b, _ := os.ReadFile(filepath.Join(logs, "stderr"))
 	if log := string(b); strings.Count(log, "Middleware runs for no route") != 1 || strings.Contains(log, "morph generate") || !strings.Contains(log, "Bindings may be stale. Fix the errors and save to update them.") {
 		t.Fatal(log)
+	}
+}
+
+// When morph dev dies without its cleanup, as on SIGKILL, the helper stops next dev and the
+// processes that next started, even one that ignores SIGTERM.
+func TestDevStopsNextWhenKilled(t *testing.T) {
+	root := app(t)
+	bin := t.TempDir()
+	write(t, bin, "next", "#!/bin/sh\n(trap '' TERM; exec sleep 60) &\necho $! > route\necho $$ > pid\nwait\n")
+	if err := os.Chmod(filepath.Join(bin, "next"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Args[0], "dev")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "MORPH_TEST_MAIN=1", "PATH="+bin+":"+os.Getenv("PATH"))
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var pids []int
+	t.Cleanup(func() {
+		cmd.Process.Kill()
+		cmd.Wait()
+		for _, pid := range pids {
+			syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+	for until := time.Now().Add(20 * time.Second); len(pids) < 2; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(until) {
+			t.Fatal("next did not start")
+		}
+		pids = pids[:0]
+		for _, name := range []string{"pid", "route"} {
+			var pid int
+			if b, err := os.ReadFile(filepath.Join(root, name)); err == nil && strings.HasSuffix(string(b), "\n") {
+				if _, err := fmt.Sscan(string(b), &pid); err == nil {
+					pids = append(pids, pid)
+				}
+			}
+		}
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Wait()
+	for _, pid := range pids {
+		for until := time.Now().Add(15 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(until) {
+				t.Fatalf("process %d is still running", pid)
+			}
+		}
 	}
 }

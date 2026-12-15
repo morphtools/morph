@@ -161,6 +161,8 @@ func TestDevSupervision(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	// morph dev starts next through this binary, which must then run main.
+	t.Setenv("MORPH_TEST_MAIN", "1")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
