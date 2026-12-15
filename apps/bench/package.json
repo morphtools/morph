@@ -4,11 +4,11 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"build": "go mod download && go tool morph check && next build",
+		"build": "go mod download && morph check && next build",
 		"start": "next start",
 		"test": "go test -race ./src/app/api/golang/workflow && node --test tests/workflow.mjs",
 		"lint": "oxlint --type-aware .",
-		"typecheck": "go tool morph check && next typegen && tsc --noEmit"
+		"typecheck": "morph check && next typegen && tsc --noEmit"
 	},
 	"dependencies": {
 		"@morphtools/core": "workspace:*",

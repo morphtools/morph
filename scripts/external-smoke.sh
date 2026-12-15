@@ -64,9 +64,13 @@ cp -R "$root"/{go.mod,*.go,cmd,internal} sdk/
 go mod init example.com/external-smoke
 sdk=github.com/morphtools/morph
 go mod edit -require="$sdk@v0.0.0" -replace="$sdk=./sdk" -tool="$sdk/cmd/morph"
-go tool morph init --workspace .
-go tool morph add GET '/articles/[id]'
-go tool morph add GET '/products/[id]'
+pnpm install --prefer-offline
+# Run the CLI through the morph command of the packed @morphtools/core, as the documentation does.
+# --no makes npx fail instead of downloading an unrelated package if the command is missing.
+morph() { npx --no morph "$@"; }
+morph init --workspace .
+morph add GET '/articles/[id]'
+morph add GET '/products/[id]'
 cat > 'src/app/api/products/[id]/byId.go' <<'GO'
 package route
 
@@ -80,8 +84,8 @@ func byId(_ *http.Request, in ByIdInput) (ByIdResult, error) {
 	return ByIdResult{ID: in.ID}, nil
 }
 GO
-go tool morph generate
-go tool morph check
+morph generate
+morph check
 
 cat > src/app/layout.tsx <<'TS'
 import type { ReactNode } from "react";
@@ -98,7 +102,6 @@ export default function Page() {
   return <button onClick={() => api.products.byId({ id: "p1" }).then(product => product.id).catch(console.error)}>Read</button>;
 }
 TS
-pnpm install --prefer-offline
 pnpm exec tsc --noEmit
 pnpm exec next build
 

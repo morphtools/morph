@@ -4,12 +4,11 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"dev": "go tool morph dev",
-		"build": "go tool morph check && next build",
+		"dev": "morph dev",
+		"build": "morph check && next build",
 		"start": "next start",
 		"lint": "oxlint --type-aware .",
-		"typecheck": "go tool morph check && next typegen && tsc --noEmit",
-		"morph": "go tool morph"
+		"typecheck": "morph check && next typegen && tsc --noEmit"
 	},
 	"dependencies": {
 		"@base-ui/react": "^1.9.0",

@@ -1,7 +1,7 @@
 {
 	"name": "@morphtools/core",
 	"version": "0.0.0",
-	"description": "Typed client runtime and wire codecs for Morph, typed Go routes in Next.js.",
+	"description": "Typed client runtime, wire codecs and the morph command for Morph, typed Go routes in Next.js.",
 	"keywords": [
 		"morph",
 		"go",
@@ -33,7 +33,11 @@
 		".": "./src/index.ts",
 		"./package.json": "./package.json"
 	},
+	"bin": {
+		"morph": "./bin/morph.mjs"
+	},
 	"files": [
+		"bin",
 		"dist"
 	],
 	"scripts": {
