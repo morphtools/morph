@@ -5,13 +5,11 @@ root=$(cd "$(dirname "$0")/.." && pwd -P)
 app=$(mktemp -d /tmp/morph-external.XXXXXXXX)
 server=
 cleanup() {
+	local status=$?
 	if [[ -n "$server" ]]; then
 		kill "$server" 2>/dev/null || true
 		wait "$server" || true
-		if ps -p "$server" >/dev/null; then
-			echo "Next server still running" >&2
-			exit 1
-		fi
+		if [[ $status != 0 ]]; then cat "$app/server.log" >&2; fi
 	fi
 	rm -rf "$app"
 }
@@ -120,5 +118,4 @@ for ((i = 0; i < 100; i++)); do
 	fi
 	sleep 0.1
 done
-cat server.log >&2
 exit 1

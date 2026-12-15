@@ -6,13 +6,13 @@ Morph generates native Next.js HTTP handlers and typed TypeScript functions from
 
 ## Experimental Go routes under load
 
-With 100 concurrent clients, Morph handled **2.8× as many requests per second** as TypeScript on a route that reads, validates and transforms 64 PostgreSQL rows. At a fixed 1,000 requests per second, the same workload used **10% less application CPU per request** and **14% less resident memory**.
+With 100 concurrent clients, the Morph Go route served **2.30× as many requests per second** as the TypeScript route across ten paired rounds. Plain Go performed similarly to Morph. Each handler read, validated and transformed 64 PostgreSQL rows per request.
 
-![PostgreSQL throughput and p99 latency for Morph Go and TypeScript](benchmarks/load/summary.svg)
+![Throughput for Morph Go, plain Go and TypeScript with the same two application CPUs](benchmarks/load/v2.svg)
 
-Measured on an Apple M5 Pro in a Linux ARM64 container with one production Next.js instance and a 16-connection pool. Resource measurements include Next.js and its workers and exclude PostgreSQL.
+Each run used one Next.js instance on the same two Linux CPUs with prepared queries and a 16-connection pool. The comparison includes each runtime and database driver. Results vary by workload. In [simulated I/O tests](benchmarks/io.md), throughput was similar.
 
-[Full results and CPU usage](benchmarks/load/results.md) · [Benchmark method and reproduction steps](benchmarks/load/README.md) · [JSON and simulated I/O tests](benchmarks/README.md)
+[Results and uncertainty](benchmarks/load/v2.md) · [Method and limits](benchmarks/load/README.md) · [Earlier tests at 100 to 1,000 clients](benchmarks/load/results.md)
 
 ## Run the example
 

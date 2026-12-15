@@ -8,6 +8,7 @@ import argparse
 import json
 import os
 import platform
+import random
 import secrets
 import signal
 import socket
@@ -39,8 +40,9 @@ def output(*args):
 
 
 @contextmanager
-def managed(command, **kwargs):
-    proc = sp.Popen(command, start_new_session=True, **kwargs)
+def managed(command, cpus, **kwargs):
+    mask = ",".join(map(str, cpus))
+    proc = sp.Popen(["taskset", "-c", mask, *command], start_new_session=True, **kwargs)
     print(command[0], "PID", proc.pid, flush=True)
     try:
         yield proc
@@ -71,7 +73,7 @@ def wait_ready(proc, address, log):
 
 
 @contextmanager
-def database(tmp):
+def database(tmp, cpus):
     db = tmp / "db"
     password = secrets.token_hex(18)
     pw = tmp / "pw"
@@ -100,11 +102,36 @@ def database(tmp):
         log.open("w") as stream,
         managed(
             ["postgres", "-D", db, "-p", str(address), "-h", HOST, "-k", str(tmp)],
+            cpus=cpus,
             stdout=stream,
             stderr=sp.STDOUT,
         ) as proc,
     ):
-        wait_ready(proc, address, log)
+        for _ in range(100):
+            if proc.poll() is not None:
+                raise RuntimeError(log.read_text()[-2000:])
+            if (
+                sp.run(
+                    [
+                        "pg_isready",
+                        "-h",
+                        HOST,
+                        "-p",
+                        str(address),
+                        "-U",
+                        "postgres",
+                        "-t",
+                        "1",
+                    ],
+                    check=False,
+                    stdout=sp.DEVNULL,
+                ).returncode
+                == 0
+            ):
+                break
+            time.sleep(0.1)
+        else:
+            raise TimeoutError("PostgreSQL did not become ready")
         sp.run(
             [
                 "psql",
@@ -123,17 +150,13 @@ def database(tmp):
             env={**os.environ, "PGPASSWORD": password},
             text=True,
             check=True,
-            input="""
-CREATE TABLE bench_products(id integer PRIMARY KEY, price integer NOT NULL, name text NOT NULL);
-INSERT INTO bench_products SELECT id, id % 1000, 'item-' || id FROM generate_series(1,100000) AS id;
-VACUUM ANALYZE bench_products;
-""",
+            input=(HERE / "seed.sql").read_text(),
         )
         yield f"postgres://postgres:{password}@{HOST}:{address}/postgres?sslmode=disable"
 
 
 @contextmanager
-def server(tmp, url):
+def server(tmp, url, cpus):
     address = port()
     log = tmp / "next.log"
     with (
@@ -150,6 +173,7 @@ def server(tmp, url):
             ],
             cwd=APP,
             env={**os.environ, "MORPH_BENCH_DATABASE_URL": url},
+            cpus=cpus,
             stdout=stream,
             stderr=sp.STDOUT,
         ) as proc,
@@ -171,9 +195,7 @@ def snapshot(processes):
     return cpu, rss / 2**20
 
 
-def run(tmp, node, address, route, language, clients, windows=1):
-    seconds = 5 if windows > 1 or not clients else 2
-    mode = ["-clients", str(clients)] if clients else ["-rate", "1000"]
+def run(tmp, node, address, language, cpus):
     command = [
         str(tmp / "load"),
         "-port",
@@ -181,27 +203,25 @@ def run(tmp, node, address, route, language, clients, windows=1):
         "-lang",
         language,
         "-route",
-        route,
+        "mixed",
         "-seconds",
-        str(seconds),
-        "-windows",
-        str(windows),
-        *mode,
+        "30",
+        "-warmup",
+        "5",
+        "-clients",
+        "100",
     ]
-    with managed(command, stdout=sp.PIPE, stdin=sp.PIPE, text=True) as load:
+    with managed(
+        command, cpus["client"], stdout=sp.PIPE, stdin=sp.PIPE, text=True
+    ) as load:
         if load.stdout.readline().strip() != "ready":
             raise RuntimeError("Warm-up failed")
         processes = [node, *node.children(recursive=True)]
-        print(
-            "Measuring",
-            route,
-            language,
-            clients or "1000/s",
-            [(p.pid, p.name()) for p in processes],
-            flush=True,
-        )
-        if language == "golang" and len(processes) < 2:
-            raise RuntimeError("Go worker missing from Next process tree")
+        if len(processes) != (1 if language == "typescript" else 2):
+            raise RuntimeError("Unexpected Next process tree")
+        for proc in processes:
+            if proc.cpu_affinity() != cpus["app"]:
+                raise RuntimeError("Wrong CPU set for application")
         first, idle = snapshot(processes)
         memory = [idle]
         load.stdin.write("1")
@@ -217,75 +237,85 @@ def run(tmp, node, address, route, language, clients, windows=1):
             raise RuntimeError("Load failed")
         if set(node.children(recursive=True)) != set(processes[1:]):
             raise RuntimeError("Next worker set changed during measurement")
-        samples = [json.loads(line) for line in load.stdout]
-        assert len(samples) == windows
-        requests = sum(s["Requests"] for s in samples)
-        result = {
-            "route": route,
+        sample = json.load(load.stdout)
+        return {
             "language": language,
-            "clients": clients,
-            "rate": 0 if clients else 1000,
             "cpuSeconds": last - first,
-            "cpuMsPerRequest": 1000 * (last - first) / requests,
+            "cores": (last - first) / sample["Seconds"],
+            "cpuMsPerRequest": 1000 * (last - first) / sample["Requests"],
             "medianRSSMiB": statistics.median(memory),
             "peakRSSMiB": max(memory),
             "processes": len(processes),
-            "samples": samples,
+            **sample,
         }
-        print(
-            round(samples[0]["RPS"]),
-            "req/s",
-            round(result["medianRSSMiB"]),
-            "MiB",
-            flush=True,
-        )
-        return result
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "--check", action="store_true", help="run a short production smoke test only"
+        "--check", action="store_true", help="check database responses without load"
     )
     args = parser.parse_args()
     os.chdir(ROOT)
-    target = HERE / "results.json"
-    sp.run(["pnpm", "--filter", "@morphtools/bench", "build"], check=True)
+    available = sorted(os.sched_getaffinity(0))
+    if len(available) < 6:
+        raise RuntimeError("Assign at least six logical CPUs to Docker")
+    cpus = {"app": available[:2], "client": available[2:4], "database": available[4:]}
+    seed = 20261214
+    rng = random.Random(seed)
+    languages = ["golang", "plain", "typescript"]
+    order = [rng.sample(languages, k=3) for _ in range(10)]
     report = {
         "date": datetime.now(UTC).isoformat(),
+        "revision": os.environ["BENCH_REVISION"],
+        "dirty": os.environ["BENCH_DIRTY"] == "true",
         "system": platform.system(),
+        "kernel": platform.release(),
         "arch": platform.machine(),
-        "cpu": os.environ.get("BENCH_CPU") or platform.processor() or platform.machine(),
-        "cores": os.cpu_count(),
+        "cpu": os.environ["BENCH_CPU"],
+        "cpus": cpus,
+        "vmMemoryBytes": psutil.virtual_memory().total,
+        "cpuMax": Path("/sys/fs/cgroup/cpu.max").read_text().strip(),
+        "tcpReuse": Path("/proc/sys/net/ipv4/tcp_tw_reuse").read_text().strip(),
         "node": output("node", "-v"),
         "go": output("go", "version"),
         "next": output("node", "-p", "require('next/package.json').version"),
         "postgres": output("postgres", "--version"),
+        "seed": seed,
+        "order": order,
+        "clients": 100,
+        "warmupSeconds": 5,
+        "seconds": 30,
         "runs": [],
     }
+    target = HERE / "v2.json"
+    sp.run(["pnpm", "--filter", "@morphtools/bench", "build"], check=True)
     with tempfile.TemporaryDirectory(prefix="morph-pg-", dir="/tmp") as work:
         tmp = Path(work)
         sp.run(["go", "build", "-o", tmp / "load", "./benchmarks/load"], check=True)
-        with database(tmp) as url:
-            languages = ["golang", "typescript"]
-            for round_id in range(1, 2 if args.check else 4):
-                for route in ["lookup", "mixed", "primes"]:
-                    for lang in languages:
-                        with server(tmp, url) as (node, address):
-                            for clients in (
-                                [1000] if args.check else [0, 100, 500, 1000]
-                            ):
-                                result = run(tmp, node, address, route, lang, clients)
-                                report["runs"].append(dict(round=round_id, **result))
-                    languages.reverse()
+        with database(tmp, cpus["database"]) as url:
+            with server(tmp, url, cpus["app"]) as (_, address):
+                sp.run([tmp / "load", "-port", str(address), "-check"], check=True)
             if args.check:
                 return
-            for lang in languages:
-                with server(tmp, url) as (node, address):
-                    result = run(tmp, node, address, "mixed", lang, 1000, windows=6)
-                    report["runs"].append(dict(round=0, **result))
-    target.write_text(json.dumps(report, indent=2) + "\n")
-    sp.run(["pnpm", "exec", "oxfmt", str(HERE / "results.json")], check=True)
+            for round_id, variants in enumerate(order, 1):
+                for lang in variants:
+                    print("Round", round_id, lang, flush=True)
+                    try:
+                        with server(tmp, url, cpus["app"]) as (node, address):
+                            result = run(tmp, node, address, lang, cpus)
+                    except BaseException as exc:
+                        report["failure"] = {
+                            "round": round_id,
+                            "language": lang,
+                            "error": type(exc).__name__,
+                        }
+                        raise
+                    else:
+                        print(round(result["RPS"]), "req/s", flush=True)
+                        report["runs"].append({"round": round_id, **result})
+                    finally:
+                        target.write_text(json.dumps(report, indent=2) + "\n")
 
 
 if __name__ == "__main__":

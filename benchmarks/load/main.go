@@ -118,14 +118,27 @@ func measure(cases []request, workers []*http.Client, rate int, duration time.Du
 
 func main() {
 	port := flag.Int("port", 0, "Next port")
-	lang := flag.String("lang", "", "golang or typescript")
+	lang := flag.String("lang", "", "golang, plain or typescript")
 	route := flag.String("route", "", "lookup, mixed or primes")
 	clients := flag.Int("clients", 0, "concurrent workers")
 	rate := flag.Int("rate", 0, "scheduled requests per second")
 	seconds := flag.Int("seconds", 3, "measurement duration")
 	windows := flag.Int("windows", 1, "consecutive measurements")
+	check := flag.Bool("check", false, "verify both database modes for all handlers")
+	warmup := flag.Int("warmup", 5, "warm-up seconds")
 	flag.Parse()
-	if (*clients > 0) == (*rate > 0) || *seconds < 1 || *windows < 1 {
+	if *check {
+		for _, language := range []string{"golang", "plain", "typescript"} {
+			for _, mode := range []string{"lookup", "mixed"} {
+				cases := fixtures(fmt.Sprintf("http://127.0.0.1:%d/api/%s/", *port, language), mode)
+				cases[0].check(scheduled)
+				cases[1].check(scheduled)
+				log.Printf("%s %s OK", language, mode)
+			}
+		}
+		return
+	}
+	if *warmup < 1 || *clients < 0 || *rate < 0 || (*clients > 0) == (*rate > 0) || *seconds < 1 || *windows < 1 {
 		log.Fatal("select one positive rate or client count and positive duration")
 	}
 	cases := fixtures(fmt.Sprintf("http://127.0.0.1:%d/api/%s/", *port, *lang), *route)
@@ -141,7 +154,7 @@ func main() {
 		}
 	}
 	warm.Wait()
-	measure(cases, workers, *rate, time.Second)
+	measure(cases, workers, *rate, time.Duration(*warmup)*time.Second)
 	fmt.Println("ready")
 	if _, err := io.ReadFull(os.Stdin, make([]byte, 1)); err != nil {
 		log.Fatal(err)
