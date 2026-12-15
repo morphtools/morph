@@ -44,10 +44,45 @@ func TestSettings(t *testing.T) {
 			t.Fatal("comment lost")
 		}
 	}
-	for _, raw := range []string{`{"go.toolsEnvVars":{"GOPACKAGESDRIVER":"custom"}}`, `{"invalid":`, `{"go.toolsEnvVars":false}`} {
+	for _, raw := range []string{`{"go.toolsEnvVars":{"GOPACKAGESDRIVER":"custom"}}`, `{"invalid":`, `{"go.toolsEnvVars":false}`, `[]`} {
 		if _, err := configure([]byte(raw)); err == nil {
 			t.Fatal("accepted", raw)
 		}
+	}
+	const setting = `"GOPACKAGESDRIVER": "${workspaceFolder}/.vscode/morph-packages"`
+	for raw, want := range map[string]string{
+		"":                                "{\n\t\"go.toolsEnvVars\": {\n\t\t" + setting + "\n\t}\n}\n",
+		" \n\t\n":                         "{\n\t\"go.toolsEnvVars\": {\n\t\t" + setting + "\n\t}\n}\n",
+		"// none\n":                       "// none\n{\n\t\"go.toolsEnvVars\": {\n\t\t" + setting + "\n\t}\n}\n",
+		"{\n  \"editor.tabSize\": 2\n}\n": "{\n  \"go.toolsEnvVars\": {\n    " + setting + "\n  },\n  \"editor.tabSize\": 2\n}\n",
+		"{\n  \"go.toolsEnvVars\": {\n    \"X\": \"1\"\n  }\n}\n": "{\n  \"go.toolsEnvVars\": {\n    " + setting + ",\n    \"X\": \"1\"\n  }\n}\n",
+		"{\n  \"go.toolsEnvVars\": {}\n}\n":                       "{\n  \"go.toolsEnvVars\": {\n    " + setting + "\n  }\n}\n",
+		"{\r\n  \"a\": 1\r\n}\r\n":                                "{\r\n  \"go.toolsEnvVars\": {\r\n    " + setting + "\r\n  },\r\n  \"a\": 1\r\n}\r\n",
+		"\xEF\xBB\xBF{}":                                          "\xEF\xBB\xBF{\n\t\"go.toolsEnvVars\": {\n\t\t" + setting + "\n\t}\n}",
+	} {
+		got, err := configure([]byte(raw))
+		if err != nil || string(got) != want {
+			t.Errorf("configure(%q) = %v\n%q", raw, err, got)
+		}
+	}
+}
+
+func TestWorkspace(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	// VS Code keeps its extensions in ~/.vscode. That folder is not a workspace.
+	write(t, home, ".vscode/extensions/extensions.json", "[]")
+	app := filepath.Join(home, "projects", "app")
+	write(t, app, "package.json", "{}")
+	if got := Workspace(app); got != app {
+		t.Fatalf("app without git: %s", got)
+	}
+	write(t, home, "projects/.git/HEAD", "")
+	if got := Workspace(app); got != filepath.Join(home, "projects") {
+		t.Fatalf("git root: %s", got)
+	}
+	if got := Workspace(home); got != home {
+		t.Fatalf("home app: %s", got)
 	}
 }
 
@@ -99,6 +134,22 @@ func TestDriver(t *testing.T) {
 	}
 	if !query("fmt").NotHandled {
 		t.Fatal("failed to delegate unrelated query")
+	}
+
+	// gopls type-checks the sources itself. A compile error must not become an error without a
+	// position on the package, and the driver builds export data only when the client needs it.
+	broken := write(t, app, "src/app/api/broken/route.go", "package broken\nimport \"strings\"\nvar _ = strings.ToUpper\nfunc f() string { return 1 }\n")
+	overlay.Overlay = nil
+	for _, mode := range []int{needDeps | needTypes, needExportFile} {
+		overlay.Mode = mode
+		for _, p := range query("file=" + broken).Packages {
+			if slices.Contains(p.CompiledGoFiles, broken) && (len(p.Errors) != 0) != (mode == needExportFile) {
+				t.Fatalf("mode %d: %+v", mode, p.Errors)
+			}
+			if (p.ExportFile != "") != (mode == needExportFile) && (p.ID == "strings" || mode != needExportFile) {
+				t.Fatalf("mode %d: export file %q for %s", mode, p.ExportFile, p.ID)
+			}
+		}
 	}
 	if got, err := os.ReadFile(handler); err != nil || bytes.Contains(got, []byte("strings")) {
 		t.Fatal("modified user file")

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -18,25 +19,83 @@ const Ignored = "src/morph"
 var (
 	experimentalObject = regexp.MustCompile(`\bexperimental\s*:\s*\{`)
 	configObject       = regexp.MustCompile(`(?m)^[ \t]*(?:export\s+)?(?:const|let|var)\s+nextConfig\b[^=\n]*=\s*\{|\bexport\s+default\s+\{|\bmodule\.exports\s*=\s*\{`)
+	goRoutes           = regexp.MustCompile(`\bgoRoutes\b`)
+	goRoutesOn         = regexp.MustCompile(`\bgoRoutes\s*:\s*true\b`)
+	trailingSlashOn    = regexp.MustCompile(`\btrailingSlash\s*:\s*true\b`)
 	globalIgnores      = regexp.MustCompile(`\bglobalIgnores\(\s*\[`)
 	ignorePatterns     = regexp.MustCompile(`"ignorePatterns"\s*:\s*\[`)
+	// Strings, comments and commas of JSONC and JavaScript. Strings come first, so a // in a URL
+	// is not a comment.
+	tokens = regexp.MustCompile(`(?s)"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|` + "`(?:[^`\\\\]|\\\\.)*`" + `|//[^\r\n]*|/\*.*?\*/|,`)
+	bom    = []byte("\xEF\xBB\xBF")
 )
 
-// NextConfig enables experimental.goRoutes. It returns false when it cannot find the place for it.
+// Clean returns a copy of JSONC or JavaScript source with comments and trailing commas replaced
+// by spaces. Byte offsets stay the same, so a match in the copy is a position in the original.
+func Clean(src []byte) []byte {
+	clean := bytes.Clone(src)
+	var commas []int
+	for _, span := range tokens.FindAllIndex(src, -1) {
+		switch src[span[0]] {
+		case '/':
+			for i := span[0]; i < span[1]; i++ {
+				clean[i] = ' '
+			}
+		case ',':
+			commas = append(commas, span[0])
+		}
+	}
+	for _, i := range commas {
+		tail := bytes.TrimLeft(clean[i+1:], " \t\n\r")
+		if len(tail) > 0 && (tail[0] == '}' || tail[0] == ']') {
+			clean[i] = ' '
+		}
+	}
+	return clean
+}
+
+// NextConfig enables experimental.goRoutes. It returns false when it cannot find the place for it,
+// or when the file sets goRoutes to something other than true.
 func NextConfig(src []byte) ([]byte, bool) {
-	if bytes.Contains(src, []byte("goRoutes")) {
+	clean := Clean(src)
+	if goRoutesOn.Match(clean) {
 		return src, true
 	}
-	if at := experimentalObject.FindAllIndex(src, -1); len(at) == 1 {
-		return insert(src, at[0][1], "goRoutes: true"), true
-	}
-	if bytes.Contains(src, []byte("experimental")) {
+	if goRoutes.Match(clean) {
 		return src, false
 	}
-	if at := configObject.FindAllIndex(src, -1); len(at) == 1 {
+	if at := experimentalObject.FindAllIndex(clean, -1); len(at) == 1 {
+		return insert(src, at[0][1], "goRoutes: true"), true
+	}
+	if bytes.Contains(clean, []byte("experimental")) {
+		return src, false
+	}
+	if at := configObject.FindAllIndex(clean, -1); len(at) == 1 {
 		return insert(src, at[0][1], "experimental: { goRoutes: true }"), true
 	}
 	return src, false
+}
+
+// TrailingSlash reports whether a Next.js config clearly sets trailingSlash to true.
+func TrailingSlash(src []byte) bool {
+	return trailingSlashOn.Match(Clean(src))
+}
+
+// MorphTrailingSlash sets trailingSlash to true in morph.json. It returns false when the file
+// sets it to another value or is not a JSON object.
+func MorphTrailingSlash(src []byte) ([]byte, bool) {
+	if rest, ok := bytes.CutPrefix(src, bom); ok {
+		out, ok := MorphTrailingSlash(rest)
+		return append(bytes.Clone(bom), out...), ok
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(src, &fields) != nil || fields == nil {
+		return src, false
+	}
+	if value, ok := fields["trailingSlash"]; ok {
+		return src, string(value) == "true"
+	}
+	return insert(src, bytes.IndexByte(src, '{')+1, `"trailingSlash": true`), true
 }
 
 // NewNextConfig is the configuration file for an app that has none.
@@ -57,6 +116,13 @@ export default nextConfig;
 // Scripts makes the dev script run morph dev and the build script run morph check first. It
 // returns one message for each script that it cannot change safely.
 func Scripts(raw []byte) ([]byte, []string, error) {
+	if rest, ok := bytes.CutPrefix(raw, bom); ok {
+		out, manual, err := Scripts(rest)
+		if err != nil {
+			return nil, nil, err
+		}
+		return append(bytes.Clone(bom), out...), manual, nil
+	}
 	var pkg struct{ Scripts map[string]string }
 	if err := json.Unmarshal(raw, &pkg); err != nil {
 		return nil, nil, fmt.Errorf("package.json: %w", err)
@@ -87,15 +153,23 @@ func Scripts(raw []byte) ([]byte, []string, error) {
 		return raw, manual, nil
 	}
 	if pkg.Scripts == nil {
-		unit := indentUnit(raw)
-		prop := `"scripts": {`
+		var entries []string
 		for _, name := range []string{"dev", "build"} {
 			if value, ok := set[name]; ok {
-				prop += "\n" + unit + quote(name) + ": " + quote(value) + ","
+				entries = append(entries, quote(name)+": "+quote(value))
 			}
 		}
-		prop = strings.TrimSuffix(prop, ",") + "\n}"
-		return insert(raw, bytes.IndexByte(raw, '{')+1, prop), manual, nil
+		open := bytes.IndexByte(raw, '{')
+		prop := `"scripts": {` + strings.Join(entries, ", ") + "}"
+		if multiline(raw[open+1:]) {
+			unit := indentUnit(raw)
+			prop = `"scripts": {` + "\n" + unit + strings.Join(entries, ",\n"+unit) + "\n}"
+		}
+		// The new object goes after the package metadata, as npm writes it, or first.
+		if end := lastValue(raw, open, "name", "version", "private", "description"); end > 0 {
+			return insertAfter(raw, open, end, prop), manual, nil
+		}
+		return insert(raw, open+1, prop), manual, nil
 	}
 	start, _, err := valueSpan(raw, 0, "scripts")
 	if err != nil {
@@ -139,10 +213,13 @@ func Scripts(raw []byte) ([]byte, []string, error) {
 
 // ESLint adds the generated folder to the globalIgnores call of a flat config.
 func ESLint(src []byte) ([]byte, bool) {
-	if bytes.Contains(src, []byte(Ignored)) {
-		return src, true
+	clean := Clean(src)
+	for _, span := range tokens.FindAllIndex(clean, -1) {
+		if token := clean[span[0]:span[1]]; len(token) > 1 && strings.ContainsRune("\"'`", rune(token[0])) && ignored(string(token[1:len(token)-1])) {
+			return src, true
+		}
 	}
-	if at := globalIgnores.FindAllIndex(src, -1); len(at) == 1 {
+	if at := globalIgnores.FindAllIndex(clean, -1); len(at) == 1 {
 		return insert(src, at[0][1], quote(Ignored+"/**")), true
 	}
 	return src, false
@@ -150,34 +227,48 @@ func ESLint(src []byte) ([]byte, bool) {
 
 // IgnorePatterns adds the generated folder to the ignorePatterns of an Oxlint or Oxfmt config.
 func IgnorePatterns(src []byte) ([]byte, bool) {
-	if bytes.Contains(src, []byte(Ignored)) {
+	if rest, ok := bytes.CutPrefix(src, bom); ok {
+		out, ok := IgnorePatterns(rest)
+		return append(bytes.Clone(bom), out...), ok
+	}
+	clean := Clean(src)
+	var config struct{ IgnorePatterns *[]string }
+	if json.Unmarshal(clean, &config) != nil || !bytes.HasPrefix(bytes.TrimSpace(clean), []byte("{")) {
+		return src, false
+	}
+	if config.IgnorePatterns == nil {
+		if bytes.Contains(clean, []byte(`"ignorePatterns"`)) {
+			return src, false
+		}
+		return insert(src, bytes.IndexByte(clean, '{')+1, `"ignorePatterns": [`+quote(Ignored+"/**")+`]`), true
+	}
+	if slices.ContainsFunc(*config.IgnorePatterns, ignored) {
 		return src, true
 	}
-	if at := ignorePatterns.FindAllIndex(src, -1); len(at) == 1 {
+	if at := ignorePatterns.FindAllIndex(clean, -1); len(at) == 1 {
 		return insert(src, at[0][1], quote(Ignored+"/**")), true
 	}
-	if bytes.Contains(src, []byte(`"ignorePatterns"`)) {
-		return src, false
-	}
-	at := bytes.IndexByte(src, '{')
-	if at < 0 {
-		return src, false
-	}
-	return insert(src, at+1, `"ignorePatterns": [`+quote(Ignored+"/**")+`]`), true
+	return src, false
 }
 
 // IgnoreFile adds the generated folder to a file such as .prettierignore.
 func IgnoreFile(src []byte) []byte {
 	for _, line := range strings.Split(string(src), "\n") {
-		line = strings.Trim(strings.TrimSpace(line), "/")
-		if line == Ignored || line == Ignored+"/**" {
+		if ignored(strings.TrimSpace(line)) {
 			return src
 		}
 	}
+	nl := Newline(src)
 	if len(src) > 0 && !bytes.HasSuffix(src, []byte("\n")) {
-		src = append(bytes.Clone(src), '\n')
+		src = append(bytes.Clone(src), nl...)
 	}
-	return append(bytes.Clone(src), Ignored+"\n"...)
+	return append(bytes.Clone(src), Ignored+nl...)
+}
+
+// ignored reports whether an ignore entry is exactly the generated folder.
+func ignored(entry string) bool {
+	entry = strings.TrimPrefix(strings.Trim(entry, "/"), "./")
+	return entry == Ignored || entry == Ignored+"/**"
 }
 
 // insert puts item first in the object or array whose opening bracket ends at offset at. It
@@ -187,13 +278,14 @@ func insert(src []byte, at int, item string) []byte {
 	trimmed := bytes.TrimLeft(rest, " \t")
 	empty := len(trimmed) > 0 && (trimmed[0] == '}' || trimmed[0] == ']')
 	var text string
-	if len(trimmed) > 0 && (trimmed[0] == '\n' || trimmed[0] == '\r') {
+	if multiline(rest) {
+		nl := Newline(src)
 		indent, closing := nextIndent(trimmed)
 		if closing {
 			indent += indentUnit(src)
 		}
-		item = strings.ReplaceAll(item, "\n", "\n"+indent)
-		text = "\n" + indent + item
+		item = strings.ReplaceAll(item, "\n", nl+indent)
+		text = nl + indent + item
 		if !closing {
 			text += ","
 		}
@@ -211,6 +303,23 @@ func insert(src []byte, at int, item string) []byte {
 	return join(src[:at], " "+item+",", rest)
 }
 
+// insertAfter puts item after the value that ends at offset end, in the object whose opening
+// bracket is at offset open. It follows the layout of the first item of the object.
+func insertAfter(src []byte, open, end int, item string) []byte {
+	if !multiline(src[open+1:]) {
+		return join(src[:end], ", "+item, src[end:])
+	}
+	nl := Newline(src)
+	indent, _ := nextIndent(src[open+1:])
+	return join(src[:end], ","+nl+indent+strings.ReplaceAll(item, "\n", nl+indent), src[end:])
+}
+
+// multiline reports whether the text after an opening bracket continues on the next line.
+func multiline(rest []byte) bool {
+	trimmed := bytes.TrimLeft(rest, " \t")
+	return len(trimmed) > 0 && (trimmed[0] == '\n' || trimmed[0] == '\r')
+}
+
 // nextIndent returns the indent of the first line that is not empty, and whether that line closes
 // the object or array.
 func nextIndent(src []byte) (string, bool) {
@@ -224,15 +333,55 @@ func nextIndent(src []byte) (string, bool) {
 	return "", true
 }
 
-// indentUnit is the indent of the first indented line, or two spaces.
+// indentUnit is the indent unit of the file, or two spaces.
 func indentUnit(src []byte) string {
+	if unit := Indent(src); unit != "" {
+		return unit
+	}
+	return "  "
+}
+
+// Indent is the indent of the first indented line, or "" when no line is indented.
+func Indent(src []byte) string {
 	for _, line := range strings.Split(string(src), "\n") {
 		content := strings.TrimLeft(line, " \t")
-		if content != "" && len(content) < len(line) {
+		if strings.TrimSpace(content) != "" && len(content) < len(line) {
 			return line[:len(line)-len(content)]
 		}
 	}
-	return "  "
+	return ""
+}
+
+// Newline is the line ending of the file: "\r\n" when it uses CRLF, or "\n".
+func Newline(src []byte) string {
+	if bytes.Contains(src, []byte("\r\n")) {
+		return "\r\n"
+	}
+	return "\n"
+}
+
+// lastValue returns the end offset of the value of the last of keys in the JSON object that starts
+// at offset open of raw, or 0 when none of them is there.
+func lastValue(raw []byte, open int, keys ...string) int {
+	dec := json.NewDecoder(bytes.NewReader(raw[open:]))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return 0
+	}
+	end := 0
+	for dec.More() {
+		name, err := dec.Token()
+		if err != nil {
+			return 0
+		}
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return 0
+		}
+		if key, ok := name.(string); ok && slices.Contains(keys, key) {
+			end = open + int(dec.InputOffset())
+		}
+	}
+	return end
 }
 
 // valueSpan finds the value of key in the JSON object that starts at offset start of raw.

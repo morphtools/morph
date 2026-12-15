@@ -23,9 +23,24 @@ import (
 // The external go/packages protocol supplies the environment to the driver
 // process and sends unsaved buffers as base64-encoded bytes on stdin.
 type request struct {
+	Mode       int      `json:"mode"`
 	BuildFlags []string `json:"build_flags"`
 	Tests      bool
 	Overlay    map[string][]byte
+}
+
+// Bits of the go/packages LoadMode in the request.
+const (
+	needDeps       = 1 << 4
+	needExportFile = 1 << 5
+	needTypes      = 1 << 6
+)
+
+// exportData reports whether the client loads types from compiled export data, as the default
+// go/packages driver decides. gopls does not: it type-checks the sources itself. Building export
+// data compiles every package and turns compile errors into errors without a position.
+func (r request) exportData() bool {
+	return r.Mode&needExportFile != 0 || r.Mode&needTypes != 0 && r.Mode&needDeps == 0
 }
 
 type response struct {
@@ -181,7 +196,10 @@ func Packages(app, workspace, cwd string, patterns []string, in io.Reader, out i
 	result := response{Compiler: runtime.Compiler, Arch: arch, GoVersion: minor}
 	seen := map[string]bool{}
 	for _, dir := range slices.Sorted(maps.Keys(targets)) {
-		args := []string{"list", "-e", "-deps", "-compiled", "-export", "-json=Dir,ImportPath,Name,Export,DepOnly,GoFiles,CompiledGoFiles,IgnoredGoFiles,EmbedFiles,CgoFiles,SFiles,Imports,ImportMap,Error", "-overlay", overlayFile}
+		args := []string{"list", "-e", "-deps", "-compiled", "-json=Dir,ImportPath,Name,Export,DepOnly,GoFiles,CompiledGoFiles,IgnoredGoFiles,EmbedFiles,CgoFiles,SFiles,Imports,ImportMap,Error", "-overlay", overlayFile}
+		if req.exportData() {
+			args = append(args, "-export")
+		}
 		if req.Tests {
 			args = append(args, "-test")
 		}

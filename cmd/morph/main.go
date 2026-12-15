@@ -4,9 +4,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"slices"
@@ -21,23 +24,104 @@ import (
 	"github.com/morphtools/morph/internal/scan"
 )
 
-const usage = `Usage: morph <command> [options]
-  init [--workspace DIR] [--module PATH] [--dry-run] [--json]
-                  Set up Morph in a Next.js app: go.mod, packages, next.config, scripts, morph.json, editor
-  packages        Serve a go/packages driver request on stdin
-  add METHOD PATH [--name NAME] [--context] [--query 'key?:type'] [--body key:type] [--dry-run]
-  generate        Update owned bindings and HTTP handlers
-  routes          List operations from source
-  check           Fail if generated files are stale
-  watch           Regenerate when sources or configuration change
-  dev [args...]   Watch and run next dev
+// command is one CLI command for the usage text.
+type command struct{ name, args, help string }
 
-Use --json with init, add, generate, routes or check. Run from the Next app root.`
+var commands = []command{
+	{"init", "[--workspace DIR] [--module PATH] [--dry-run] [--json]", "Set up Morph in a Next.js app: go.mod, packages, next.config, scripts, morph.json, editor"},
+	{"packages", "[--workspace DIR] [--cwd DIR] [patterns...]", "Serve a go/packages driver request on stdin"},
+	{"add", "METHOD PATH [--name NAME] [--context] [--query 'key?:type'] [--body key:type] [--dry-run] [--json]", "Create a Go operation and update the bindings"},
+	{"generate", "[--json]", "Update owned bindings and HTTP handlers"},
+	{"routes", "[--json]", "List operations from source"},
+	{"check", "[--json]", "Fail if generated files are stale"},
+	{"watch", "", "Regenerate when sources or configuration change"},
+	{"dev", "[--] [next dev options]", "Watch and run next dev with the options"},
+	{"version", "", "Print the Morph version"},
+}
+
+func usage() string {
+	var b strings.Builder
+	b.WriteString("Usage: morph <command> [options]\n")
+	for _, c := range commands {
+		line := strings.TrimSpace(c.name + " " + c.args)
+		if len(line) <= 14 {
+			fmt.Fprintf(&b, "  %-16s%s\n", line, c.help)
+		} else {
+			fmt.Fprintf(&b, "  %s\n%18s%s\n", line, "", c.help)
+		}
+	}
+	b.WriteString("\nUse --json with init, add, generate, routes or check. Run morph <command> --help for one command.\nRun from the Next app root.")
+	return b.String()
+}
+
+func (c command) usage() string {
+	return strings.TrimSpace("Usage: morph "+c.name+" "+c.args) + "\n" + c.help
+}
+
+func findCommand(name string) (command, bool) {
+	for _, c := range commands {
+		if c.name == name {
+			return c, true
+		}
+	}
+	return command{}, false
+}
+
+// wantsHelp reports whether args ask for help. Arguments after -- belong to another program.
+func wantsHelp(args []string) bool {
+	for _, arg := range args {
+		switch arg {
+		case "--":
+			return false
+		case "-h", "-help", "--help":
+			return true
+		}
+	}
+	return false
+}
+
+func wantsJSON(args []string) bool {
+	return slices.Contains(args, "--json") || slices.Contains(args, "-json")
+}
+
+// usageError reports wrong arguments and exits with code 2. With --json, the report is the
+// command's normal JSON object, so scripts can always parse standard output.
+func usageError(c command, err error, jsonReport any) {
+	if jsonReport != nil {
+		json.NewEncoder(os.Stdout).Encode(jsonReport)
+	} else {
+		fmt.Fprintf(os.Stderr, "morph %s: %v\n%s\n", c.name, err, c.usage())
+	}
+	os.Exit(2)
+}
+
+// commandReport is the JSON report of add, generate, routes and check with a single diagnostic.
+func commandReport(code string, err error, fix string) report {
+	return report{Version: 1, Operations: []contract.Operation{}, Diagnostics: []contract.Diagnostic{{Code: code, Message: err.Error(), Fix: fix}}}
+}
 
 func main() {
 	args := os.Args[1:]
-	if len(args) == 0 || args[0] == "--help" || args[0] == "help" {
-		fmt.Println(usage)
+	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
+		if len(args) == 2 {
+			if c, ok := findCommand(args[1]); ok {
+				fmt.Println(c.usage())
+				return
+			}
+		}
+		fmt.Println(usage())
+		return
+	}
+	if args[0] == "--version" {
+		args[0] = "version"
+	}
+	c, ok := findCommand(args[0])
+	if !ok {
+		fmt.Fprintf(os.Stderr, "morph: unknown command %q\n%s\n", args[0], usage())
+		os.Exit(2)
+	}
+	if wantsHelp(args[1:]) {
+		fmt.Println(c.usage())
 		return
 	}
 	root, err := os.Getwd()
@@ -45,18 +129,33 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	switch args[0] {
+	switch c.name {
+	case "version":
+		if len(args) > 1 {
+			usageError(c, fmt.Errorf("unexpected arguments: %v", args[1:]), nil)
+		}
+		fmt.Println("morph", versionString())
 	case "init":
-		flags := flag.NewFlagSet("init", flag.ExitOnError)
+		flags := flag.NewFlagSet("init", flag.ContinueOnError)
+		flags.SetOutput(io.Discard)
 		opts := setupOptions{version: buildVersion(), run: runCommand}
-		flags.StringVar(&opts.workspace, "workspace", editor.Workspace(root), "editor workspace root")
+		flags.StringVar(&opts.workspace, "workspace", "", "editor workspace root")
 		flags.StringVar(&opts.module, "module", "", "Go module path for a new go.mod")
 		flags.BoolVar(&opts.dryRun, "dry-run", false, "report the changes without making them")
 		jsonOut := flags.Bool("json", false, "print a JSON report")
-		flags.Parse(args[1:])
-		if flags.NArg() != 0 {
-			fmt.Fprintln(os.Stderr, "usage: morph init [--workspace DIR] [--module PATH] [--dry-run] [--json]")
-			os.Exit(2)
+		err := flags.Parse(args[1:])
+		if err == nil && flags.NArg() != 0 {
+			err = fmt.Errorf("unexpected arguments: %v", flags.Args())
+		}
+		if err != nil {
+			var r any
+			if wantsJSON(args[1:]) {
+				r = setupReport{Version: 1, App: root, Changes: []string{}, Manual: []string{}, Error: err.Error()}
+			}
+			usageError(c, err, r)
+		}
+		if opts.workspace == "" {
+			opts.workspace = editor.Workspace(root)
 		}
 		opts.workspace, err = filepath.Abs(opts.workspace)
 		var r setupReport
@@ -78,10 +177,16 @@ func main() {
 			os.Exit(1)
 		}
 	case "packages":
-		flags := flag.NewFlagSet("packages", flag.ExitOnError)
-		workspace := flags.String("workspace", editor.Workspace(root), "editor workspace root")
+		flags := flag.NewFlagSet("packages", flag.ContinueOnError)
+		flags.SetOutput(io.Discard)
+		workspace := flags.String("workspace", "", "editor workspace root")
 		cwd := flags.String("cwd", root, "original driver directory")
-		flags.Parse(args[1:])
+		if err := flags.Parse(args[1:]); err != nil {
+			usageError(c, err, nil)
+		}
+		if *workspace == "" {
+			*workspace = editor.Workspace(root)
+		}
 		dir, err := filepath.Abs(*workspace)
 		if err == nil {
 			err = editor.Packages(root, dir, *cwd, flags.Args(), os.Stdin, os.Stdout)
@@ -91,21 +196,57 @@ func main() {
 			os.Exit(1)
 		}
 	case "watch", "dev":
+		if c.name == "watch" && len(args) > 1 {
+			usageError(c, fmt.Errorf("unexpected arguments: %v", args[1:]), nil)
+		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 		err = watch(ctx, root, args)
 		stop()
+		// morph dev ends with the exit code of next dev.
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() > 0 {
+			os.Exit(exit.ExitCode())
+		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-	case "generate", "routes", "check", "add":
+	case "add":
+		if err := scaffold.Check(args[1:]); err != nil {
+			var r any
+			if wantsJSON(args[1:]) {
+				r = commandReport("MORPH401", err, "Run morph add --help.")
+			}
+			usageError(c, err, r)
+		}
 		if !execute(root, args, nil) {
 			os.Exit(1)
 		}
-	default:
-		fmt.Fprintln(os.Stderr, usage)
-		os.Exit(2)
+	case "generate", "routes", "check":
+		if len(args) > 2 || len(args) == 2 && !wantsJSON(args[1:]) {
+			err := fmt.Errorf("unexpected arguments: %v", args[1:])
+			var r any
+			if wantsJSON(args[1:]) {
+				r = commandReport("MORPH500", err, "Run morph "+c.name+" --help.")
+			}
+			usageError(c, err, r)
+		}
+		if !execute(root, args, nil) {
+			os.Exit(1)
+		}
 	}
+}
+
+// versionString is the Morph version of this binary, as Go recorded it in the build.
+func versionString() string {
+	m := morphModule()
+	switch {
+	case m == nil:
+		return "unknown"
+	case m.Replace != nil:
+		return m.Version + " => " + m.Replace.Path
+	}
+	return m.Version
 }
 
 type report struct {
@@ -114,6 +255,7 @@ type report struct {
 	Diagnostics []contract.Diagnostic `json:"diagnostics"`
 	Changes     []string              `json:"changes,omitempty"`
 	Add         *scaffold.Result      `json:"add,omitempty"`
+	Warnings    []string              `json:"warnings,omitempty"`
 }
 
 func (r *report) fail(code string, err error) {
@@ -128,7 +270,7 @@ func execute(root string, args []string, before []byte) bool {
 	if r.Diagnostics == nil {
 		r.Diagnostics = []contract.Diagnostic{}
 	}
-	if slices.Contains(args, "--json") {
+	if wantsJSON(args) {
 		if err := json.NewEncoder(os.Stdout).Encode(r); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return false
@@ -155,17 +297,19 @@ func execute(root string, args []string, before []byte) bool {
 			}
 			fmt.Fprintf(os.Stderr, "%s %s\n%s\n", d.Code, d.Message, d.Fix)
 		}
-		if len(r.Diagnostics) > 0 {
+		for _, w := range r.Warnings {
+			fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+		}
+		// An add that stops before it writes leaves the bindings as they were.
+		if slices.ContainsFunc(r.Diagnostics, func(d contract.Diagnostic) bool { return d.Code != "MORPH401" }) {
 			fmt.Fprintln(os.Stderr, "Bindings may be stale. Fix errors and run morph generate.")
 		}
 	}
 	return len(r.Diagnostics) == 0
 }
 
+// run expects arguments that main already checked.
 func run(root string, args []string, before []byte, r *report) error {
-	if args[0] != "add" && (len(args) > 2 || len(args) == 2 && args[1] != "--json") {
-		return fmt.Errorf("unexpected arguments: %v", args[1:])
-	}
 	dir, err := os.Open(root)
 	if err != nil {
 		return err
@@ -205,6 +349,12 @@ func run(root string, args []string, before []byte, r *report) error {
 	}
 	for i := range ops {
 		ops[i].Path = cfg.BasePath + ops[i].Path
+		if cfg.TrailingSlash {
+			ops[i].Path += "/"
+		}
+	}
+	if name, on := nextTrailingSlash(root); on && !cfg.TrailingSlash && args[0] == "check" {
+		r.Warnings = append(r.Warnings, name+" sets trailingSlash: true, but morph.json does not. Next.js redirects client requests without a trailing slash and the calls fail. Set \"trailingSlash\": true in morph.json and run morph generate.")
 	}
 	if args[0] == "routes" {
 		r.Operations = append(r.Operations, ops...)
@@ -244,6 +394,7 @@ func run(root string, args []string, before []byte, r *report) error {
 		}
 		return nil
 	}
+	written := false
 	if r.Add != nil {
 		if !r.Add.Existing {
 			r.Changes = append([]string{r.Add.Source}, r.Changes...)
@@ -254,11 +405,21 @@ func run(root string, args []string, before []byte, r *report) error {
 		if err := r.Add.Write(root); err != nil {
 			return err
 		}
+		written = !r.Add.Existing
 	}
-	if err := output.EditSources(root, edits); err != nil {
+	// Sources change first: EditSources checks every file before it writes one, so the common
+	// failure leaves everything as it was. A later failure needs one more generation.
+	regenerate := func(err error) error {
+		if err != nil && written {
+			return fmt.Errorf("%w. The Go sources are already updated, so run morph generate again", err)
+		}
 		return err
 	}
-	return output.Apply(root, changes)
+	if err := output.EditSources(root, edits); err != nil {
+		return regenerate(err)
+	}
+	written = written || len(edits) > 0
+	return regenerate(output.Apply(root, changes))
 }
 
 func (cfg appConfig) filterAdapters(files map[string][]byte) {

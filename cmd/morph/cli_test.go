@@ -1,0 +1,237 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestMain runs the command itself when a test starts the test binary as morph.
+func TestMain(m *testing.M) {
+	if os.Getenv("MORPH_TEST_MAIN") == "1" {
+		main()
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+// cli runs morph with args in dir and returns standard output, standard error and the exit code.
+func cli(t *testing.T, dir string, args ...string) (string, string, int) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "MORPH_TEST_MAIN=1")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	code := 0
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		code = exit.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	return stdout.String(), stderr.String(), code
+}
+
+func TestUsage(t *testing.T) {
+	root := app(t)
+	for _, tc := range []struct {
+		args   []string
+		code   int
+		stdout string
+	}{
+		{[]string{"version"}, 0, "morph "},
+		{[]string{"--version"}, 0, "morph "},
+		{[]string{"help", "check"}, 0, "Usage: morph check [--json]"},
+		{[]string{"watch", "--help"}, 0, "Usage: morph watch"},
+		{[]string{"dev", "-h"}, 0, "Usage: morph dev"},
+		{[]string{"add", "--help"}, 0, "Usage: morph add METHOD PATH"},
+		{[]string{"init", "--help"}, 0, "Usage: morph init"},
+		{[]string{"generate", "--help"}, 0, "Usage: morph generate"},
+		{[]string{"watch", "extra"}, 2, ""},
+		{[]string{"version", "extra"}, 2, ""},
+		{[]string{"generate", "--dry-run"}, 2, ""},
+		{[]string{"routes", "extra"}, 2, ""},
+		{[]string{"add", "GET"}, 2, ""},
+		{[]string{"add", "GET", "/books", "--body", "title:string"}, 2, ""},
+		{[]string{"init", "--bogus"}, 2, ""},
+		{[]string{"bogus"}, 2, ""},
+	} {
+		stdout, stderr, code := cli(t, root, tc.args...)
+		if code != tc.code || !strings.HasPrefix(stdout, tc.stdout) || strings.Contains(stderr, "MORPH") || strings.Contains(stderr, "Bindings may be stale") {
+			t.Errorf("%v: exit %d\nstdout: %s\nstderr: %s", tc.args, code, stdout, stderr)
+		}
+		if code == 2 && !strings.Contains(stderr, "Usage: morph") {
+			t.Errorf("%v: no usage on standard error: %s", tc.args, stderr)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "src/morph")); !os.IsNotExist(err) {
+		t.Fatal("a usage error generated files")
+	}
+
+	// With --json, a usage error is still one JSON object on standard output.
+	for _, args := range [][]string{{"init", "--json", "--bogus"}, {"init", "--bogus", "--json"}, {"generate", "--dry-run", "--json"}, {"add", "GET", "--json"}} {
+		stdout, _, code := cli(t, root, args...)
+		var r struct {
+			Error       string
+			Diagnostics []struct{ Code, Message string }
+		}
+		if err := json.Unmarshal([]byte(stdout), &r); err != nil || code != 2 || r.Error == "" && len(r.Diagnostics) != 1 {
+			t.Errorf("%v: exit %d, %v: %s", args, code, err, stdout)
+		}
+	}
+}
+
+func TestDevExitCode(t *testing.T) {
+	root := app(t)
+	bin := t.TempDir()
+	write(t, bin, "next", "#!/bin/sh\nexit 3\n")
+	if err := os.Chmod(filepath.Join(bin, "next"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	if _, stderr, code := cli(t, root, "dev"); code != 3 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+}
+
+func TestWatchRecreatesOutputs(t *testing.T) {
+	root := app(t)
+	invoke(t, root, "add", "GET", "/books/[id]")
+	// A database container can own a folder that the user cannot read.
+	locked := filepath.Join(root, "postgres-data")
+	if err := os.Mkdir(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0755) })
+	first, err := snapshot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- watch(ctx, root, []string{"watch"}) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	waitFor := func(path string) {
+		t.Helper()
+		for until := time.Now().Add(20 * time.Second); time.Now().Before(until); time.Sleep(100 * time.Millisecond) {
+			if _, err := os.Stat(filepath.Join(root, path)); err == nil {
+				return
+			}
+		}
+		t.Fatalf("watch did not create %s again", path)
+	}
+	for _, path := range []string{"src/app/api/books/[id]/route.go", "src/morph"} {
+		if err := os.RemoveAll(filepath.Join(root, path)); err != nil {
+			t.Fatal(err)
+		}
+		after, err := snapshot(root)
+		if err != nil || slices.Equal(first, after) || !sameSources(first, after) {
+			t.Fatalf("snapshot did not see the removal of %s: %v", path, err)
+		}
+		waitFor(path)
+	}
+	invoke(t, root, "check")
+}
+
+func TestTrailingSlash(t *testing.T) {
+	root := app(t)
+	write(t, root, "next.config.mjs", "export default {\n  trailingSlash: true,\n};\n")
+	r := invoke(t, root, "check")
+	if len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "trailingSlash") {
+		t.Fatal(r.Warnings)
+	}
+	write(t, root, "morph.json", `{"basePath":"/docs","trailingSlash":true}`)
+	invoke(t, root, "add", "GET", "/books/[id]")
+	if !strings.Contains(read(t, root, "src/morph/operations.ts"), `"path":"/docs/api/books/[id]/"`) {
+		t.Fatal("missing trailing slash")
+	}
+	if r := invoke(t, root, "check"); len(r.Warnings) != 0 {
+		t.Fatal(r.Warnings)
+	}
+	for _, data := range []string{`{"trailingSlash":null}`, `{"trailingSlash":"yes"}`} {
+		write(t, root, "morph.json", data)
+		if _, err := loadConfig(root); err == nil || !strings.Contains(err.Error(), "trailingSlash") {
+			t.Errorf("%s: %v", data, err)
+		}
+	}
+}
+
+func TestWriteFailureAsksToRegenerate(t *testing.T) {
+	root := app(t)
+	invoke(t, root, "add", "GET", "/books")
+	dir := filepath.Join(root, "src/morph")
+	if err := os.Chmod(dir, 0555); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0755)
+	var r report
+	err := run(root, []string{"add", "GET", "/authors"}, nil, &r)
+	if err == nil || !strings.Contains(err.Error(), "run morph generate again") {
+		t.Fatal(err)
+	}
+}
+
+func TestSetupEdgeCases(t *testing.T) {
+	root := app(t)
+	write(t, root, "go.mod", read(t, root, "go.mod")+"\ntool github.com/morphtools/morph/cmd/morph\n")
+	// A byte order mark, CRLF line endings and no scripts object.
+	write(t, root, "package.json", "\xEF\xBB\xBF{\r\n  \"name\": \"web\",\r\n  \"dependencies\": {\r\n    \"next\": \"16.5.1\",\r\n    \"@morphtools/core\": \"0.1.0\"\r\n  }\r\n}\r\n")
+	write(t, root, "next.config.mjs", "export default {\n  trailingSlash: true,\n  experimental: { goRoutes: false },\n};\n")
+	write(t, root, ".vscode/settings.json", " \n")
+	shared := filepath.Join(t.TempDir(), "prettierignore")
+	write(t, filepath.Dir(shared), "prettierignore", "dist\n")
+	if err := os.Symlink(shared, filepath.Join(root, ".prettierignore")); err != nil {
+		t.Fatal(err)
+	}
+	r, err := setupApp(root, setupOptions{workspace: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Manual) != 2 || !strings.Contains(r.Manual[0], "goRoutes") || !strings.Contains(r.Manual[1], "symbolic link") {
+		t.Fatalf("%q", r.Manual)
+	}
+	if read(t, root, ".prettierignore") != "dist\n" || !strings.HasPrefix(read(t, root, ".prettierignore"), "dist") {
+		t.Fatal("changed the shared target")
+	}
+	if info, err := os.Lstat(filepath.Join(root, ".prettierignore")); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("replaced the symbolic link")
+	}
+	pkg := read(t, root, "package.json")
+	if !strings.HasPrefix(pkg, "\xEF\xBB\xBF{\r\n  \"name\": \"web\",\r\n  \"scripts\": {\r\n    \"dev\": \"morph dev\",") {
+		t.Fatalf("%q", pkg)
+	}
+	if got := read(t, root, "morph.json"); got != "{\n  \"basePath\": \"\",\n  \"trailingSlash\": true,\n  \"adapters\": []\n}\n" {
+		t.Fatalf("%q", got)
+	}
+	if !strings.Contains(read(t, root, ".vscode/settings.json"), "GOPACKAGESDRIVER") {
+		t.Fatal("settings.json not configured")
+	}
+	if _, err := loadConfig(root); err != nil {
+		t.Fatal(err)
+	}
+
+	// An existing morph.json gets the trailing slash too.
+	write(t, root, "morph.json", "{\n  \"adapters\": []\n}\n")
+	if _, err := setupApp(root, setupOptions{workspace: root}); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, root, "morph.json"); got != "{\n  \"trailingSlash\": true,\n  \"adapters\": []\n}\n" {
+		t.Fatalf("%q", got)
+	}
+}
