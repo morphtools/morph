@@ -121,13 +121,20 @@
 /* A band of color that travels from Go to TypeScript, then rests before the next one. */
 .flow-band {
 	display: none;
-	background: linear-gradient(90deg, transparent, var(--go) 35%, var(--ts) 65%, transparent) no-repeat;
+	background: linear-gradient(90deg, transparent, var(--muted-foreground) 35%, var(--foreground) 65%, transparent)
+		no-repeat;
 	/* With a band 45% wide, -82% and 182% put it just outside each end. */
 	background-size: 45% 100%;
 	animation: flow 3s linear 1.6s infinite backwards;
 
 	@media (width < 64rem) {
-		background-image: linear-gradient(180deg, transparent, var(--go) 35%, var(--ts) 65%, transparent);
+		background-image: linear-gradient(
+			180deg,
+			transparent,
+			var(--muted-foreground) 35%,
+			var(--foreground) 65%,
+			transparent
+		);
 		background-size: 100% 45%;
 		animation-name: flow-down;
 	}
@@ -137,7 +144,7 @@
 @media (prefers-reduced-motion: reduce) {
 	.flow-glow {
 		display: block;
-		background: linear-gradient(90deg, var(--go), var(--ts)) center / 5rem 100% no-repeat;
+		background: linear-gradient(90deg, var(--muted-foreground), var(--foreground)) center / 5rem 100% no-repeat;
 		animation: none;
 	}
 }
