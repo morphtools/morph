@@ -183,7 +183,7 @@ func (s *scanState) unserved(l layout.Layout) {
 				if ds, _ := directives(fn.Doc); len(ds) > 0 {
 					rel, _ := filepath.Rel(dir, filepath.Dir(path))
 					to := filepath.ToSlash(filepath.Join(l.API, rel))
-					s.report(s.at(fn.Name.Pos()), "MORPH110", fmt.Sprintf("Next.js does not serve %s, because the app has a root app or pages folder.", l.Unserved), "Move the route folder to "+to+".")
+					s.report(s.at(fn.Name.Pos()), "MORPH110", fmt.Sprintf("Next.js does not serve %s in an app with a root app or pages folder: it ignores src/app next to a root app folder, and stops with an error when pages and app are in different folders.", l.Unserved), "Move the route folder to "+to+".")
 					return nil
 				}
 			}

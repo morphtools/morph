@@ -620,7 +620,7 @@ func TestUnservedRoutes(t *testing.T) {
 	want := contract.Diagnostic{
 		Location: contract.Location{Source: "src/app/api/(blog)/posts/list.go", Line: 4, Column: 6},
 		Code:     "MORPH110",
-		Message:  "Next.js does not serve src/app/api, because the app has a root app or pages folder.",
+		Message:  "Next.js does not serve src/app/api in an app with a root app or pages folder: it ignores src/app next to a root app folder, and stops with an error when pages and app are in different folders.",
 		Fix:      "Move the route folder to app/api/(blog)/posts.",
 	}
 	if len(ds) != 1 || ds[0] != want {

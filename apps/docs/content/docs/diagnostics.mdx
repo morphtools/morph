@@ -38,7 +38,7 @@ The last line of the output, `Bindings may be stale`, means that Morph did not u
 | `MORPH107` | `Validate` has the wrong signature, or `morph.Invalid` uses a field that does not exist | Use `func (in Input) Validate() error`, and the JSON name of an input field |
 | `MORPH108` | Morph cannot rename a function after you renamed its file | Choose another file name, or rename the declaration that has the same name |
 | `MORPH109` | Morph cannot rename a function after you renamed its file, because the old name is in a file that Morph does not change. This is a file for another platform, such as `helper_linux.go`, a test in a `_test` package, or a package that imports the folder | Change the old name in that file yourself, then run `npx morph generate`. Or give the file its old name again |
-| `MORPH110` | A route is in `src/app/api`, but the app has a root `app` or `pages` folder. Next.js then uses only the root folders, so it does not serve the route | Move the route folder to `app/api`, at the same path |
+| `MORPH110` | A route is in `src/app/api`, but the app has a root `app` or `pages` folder. Next.js does not serve the route: it ignores `src/app` next to a root `app` folder, and stops with an error when `pages` and `app` are in different folders | Move the route folder to `app/api`, at the same path |
 
 ## Types
 
