@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { counters, request } from "./fixture.mjs";
+import { counters, origin, request } from "./fixture.mjs";
 
 const path = "/api/posts/p1";
 
@@ -74,6 +74,41 @@ test("middleware, validation and permission failures leave the post unchanged", 
 	await failure(await patch("bob", '{"title":"Denied"}'), 403, "FORBIDDEN");
 	await failure(await patch("alice", '{"title":"Invalid date"}', "/api/posts/encoding-error"), 500);
 	assert.deepEqual(await read("alice"), before);
+});
+
+test("cross-origin browser writes fail before the operation runs", async () => {
+	const before = await read("alice");
+	const { writes } = await counters();
+	const body = JSON.stringify({ title: "Cross-origin" });
+	for (const headers of [
+		{ "Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example" },
+		{ "Sec-Fetch-Site": "same-site", "Origin": "https://app.example.com" },
+		{ Origin: "https://evil.example" },
+	]) {
+		const response = await request(path, "alice", {
+			method: "PATCH",
+			headers: { ...headers, "Content-Type": "application/json" },
+			body,
+		});
+		await failure(response, 403, "CROSS_ORIGIN_REQUEST");
+	}
+	assert.equal((await counters()).writes, writes);
+	assert.deepEqual(await read("alice"), before);
+	// Same-origin writes reach input validation. Next forwards the client Host to
+	// Go, so an Origin without Sec-Fetch-Site matches it. A proxy rewrite changes
+	// Host to localhost, so after a rewrite only Sec-Fetch-Site is checked here.
+	for (const [url, headers] of [
+		[path, { "Sec-Fetch-Site": "same-origin", "Origin": origin }],
+		[path, { Origin: origin }],
+		["/morph-test/rewrite", { "Sec-Fetch-Site": "same-origin", "Origin": origin }],
+	]) {
+		const response = await request(url, "alice", {
+			method: "PATCH",
+			headers: { ...headers, "Content-Type": "application/json" },
+			body: "{}",
+		});
+		await failure(response, 400, "INVALID_INPUT");
+	}
 });
 
 test("authorized PATCH stages two cookies and persists the new title", async () => {

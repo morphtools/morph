@@ -98,6 +98,9 @@ func run[I, O any](c *Context, schema input, fn func(*Context, I) (O, error)) (d
 		logf(c.Request, "panic: %s\n%s", printable(fmt.Sprint(p)), debug.Stack())
 		data, err = nil, errInternal
 	}()
+	if err := checkOrigin(c.Request); err != nil {
+		return nil, err
+	}
 	var in I
 	if err := schema.decode(c.Request, reflect.ValueOf(&in).Elem()); err != nil {
 		return nil, err
