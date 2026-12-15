@@ -322,9 +322,14 @@ func runNext(args []string) {
 			os.Exit(exit.ExitCode())
 		}
 		if err != nil {
-			// morph dev stopped the group, so it expects next to end this way.
-			if len(stop) == 0 {
-				fmt.Fprintln(os.Stderr, err)
+			// When morph dev stops the group, or has died, it expects next to end this way. next can
+			// end before this process sees the signal, so the signal that ended next counts too.
+			select {
+			case <-orphaned:
+			default:
+				if len(stop) == 0 && !stopSignal(err) {
+					fmt.Fprintln(os.Stderr, err)
+				}
 			}
 			os.Exit(1)
 		}
@@ -339,4 +344,22 @@ func runNext(args []string) {
 		_ = syscall.Kill(0, syscall.SIGKILL)
 		os.Exit(1)
 	}
+}
+
+// stopSignal reports whether a process ended by err was stopped by SIGTERM, SIGINT or SIGHUP, the
+// signals that stop morph dev.
+func stopSignal(err error) bool {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		return false
+	}
+	status, ok := exit.Sys().(syscall.WaitStatus)
+	if !ok || !status.Signaled() {
+		return false
+	}
+	switch status.Signal() {
+	case syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP:
+		return true
+	}
+	return false
 }

@@ -292,3 +292,16 @@ func TestDevStopsNextWhenKilled(t *testing.T) {
 		}
 	}
 }
+
+// The helper of morph dev prints no error when next ends by the signals that stop morph dev.
+func TestStopSignal(t *testing.T) {
+	for signal, want := range map[string]bool{"TERM": true, "INT": true, "HUP": true, "KILL": false} {
+		err := exec.Command("sh", "-c", "kill -"+signal+" $$").Run()
+		if err == nil || stopSignal(err) != want {
+			t.Errorf("%s: %v, stop signal %v", signal, err, !want)
+		}
+	}
+	if err := exec.Command("sh", "-c", "exit 1").Run(); stopSignal(err) {
+		t.Error("exit 1 is not a stop signal")
+	}
+}
