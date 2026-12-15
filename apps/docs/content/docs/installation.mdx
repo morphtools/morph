@@ -126,19 +126,31 @@ In VS Code, run **Go: Restart Language Server** once.
 
 ## Optional settings
 
-**ESLint.** Ignore the generated TypeScript, because the default Next.js rules can reject it:
+**Linter.** Ignore the generated TypeScript, because lint rules, like the default Next.js ones, can reject it:
 
-```js title="eslint.config.mjs"
+```js title="eslint.config.mjs" tab="ESLint"
 globalIgnores([
   "src/morph/**",
   // Keep your other ignores here.
 ]),
 ```
 
-**Prettier or another formatter.** Ignore the same folder. Morph refuses to overwrite a generated file that something else changed.
+```json title=".oxlintrc.json" tab="Oxlint"
+{
+  "ignorePatterns": ["src/morph/**"]
+}
+```
 
-```text title=".prettierignore"
+**Formatter.** Ignore the same folder. Morph refuses to overwrite a generated file that something else changed.
+
+```text title=".prettierignore" tab="Prettier"
 src/morph
+```
+
+```json title=".oxfmtrc.json" tab="Oxfmt"
+{
+  "ignorePatterns": ["src/morph/**"]
+}
 ```
 
 **No `src` folder.** Morph finds `app/api` and puts your routes there, but the TypeScript code always goes to `src/morph`. If your `@/*` alias points to the app root, import from `@/src/morph` instead of `@/morph`.
