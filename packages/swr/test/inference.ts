@@ -52,6 +52,14 @@ useSWRMutation(...rename.swrMutation(), {
 	},
 });
 useSWR(...greeting.swr());
+declare const selected: string | undefined;
+const maybe = useSWR(...byId.swr(selected ? { id: selected } : null));
+check<Equal<typeof maybe.data, Post | undefined>>();
+const [nullable] = byId.swr(selected ? { id: selected } : null);
+check<Equal<typeof nullable, ReturnType<typeof read.readKey> | null>>();
+const [always] = byId.swr(id);
+check<Equal<typeof always, ReturnType<typeof read.readKey>>>();
+useSWR(...greeting.swr(null));
 useSWRMutation(...swr(reset).swrMutation()).trigger();
 // @ts-expect-error Missing ID
 byId.swr({});

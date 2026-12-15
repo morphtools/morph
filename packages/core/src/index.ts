@@ -1,5 +1,7 @@
 import { convert, type Descriptor, type Issue } from "./codec.ts";
 
+export type { Descriptor, Issue } from "./codec.ts";
+
 export interface ServerConfig {
 	origin: string;
 	headers?: HeadersInit;
@@ -9,13 +11,17 @@ interface Spec<M extends string> {
 	name: string;
 	method: M;
 	path: string;
-	basePath?: string;
 	input?: Descriptor;
 	output: Descriptor;
 }
 
 type ParseResult<I> = { success: true; data: I } | { success: false; issues: Issue[] };
-type ValidationError<I> = MorphError & { status: 422; code: "VALIDATION_FAILED"; field: Extract<keyof I, string> };
+type ValidationError<I> = MorphError & {
+	kind: "http";
+	status: 422;
+	code: "VALIDATION_FAILED";
+	field: Extract<keyof I, string>;
+};
 
 export interface Schema<T> {
 	readonly "~standard": {
@@ -43,12 +49,14 @@ function schema<T>(descriptor: Descriptor): Schema<T> {
 	};
 }
 
+type ReadKey = readonly ["morph", "read", string, string];
+
 export interface Operation<I, O, M extends string> {
 	(input: I, options?: { signal?: AbortSignal }): Promise<O>;
 	readonly method: M;
 	readonly inputSchema: [I] extends [void] ? undefined : Schema<I>;
 	readonly outputSchema: Schema<O>;
-	readKey(input: I): readonly ["morph", "read", string, string];
+	readKey(input: I): ReadKey;
 	writeKey(): readonly ["morph", "write", string];
 	isValidationError(error: unknown): error is ValidationError<I>;
 }
@@ -56,12 +64,15 @@ export interface Operation<I, O, M extends string> {
 export type InputOf<T> = T extends (input: infer I, ...args: never[]) => unknown ? I : never;
 export type OutputOf<T> = T extends (...args: never[]) => Promise<infer O> ? O : never;
 
+// A registered symbol, so that copies of this module recognize each other's errors.
+const brand = Symbol.for("morphtools.error");
+
 export class MorphError extends Error {
-	readonly kind: "input" | "transport" | "http" | "decode";
-	readonly status?: number;
-	readonly code?: string;
-	readonly field?: string;
-	readonly issues?: Issue[];
+	declare readonly kind: "input" | "transport" | "http" | "decode";
+	declare readonly status?: number;
+	declare readonly code?: string;
+	declare readonly field?: string;
+	declare readonly issues?: Issue[];
 
 	constructor(
 		kind: MorphError["kind"],
@@ -71,13 +82,27 @@ export class MorphError extends Error {
 		super(message, details);
 		this.name = "MorphError";
 		this.kind = kind;
-		Object.assign(this, details);
+		if (details.status !== undefined) this.status = details.status;
+		if (details.code !== undefined) this.code = details.code;
+		if (details.field !== undefined) this.field = details.field;
+		if (details.issues !== undefined) this.issues = details.issues;
+		Object.defineProperty(this, brand, { value: true });
 	}
 }
 
-export function isMorphError(error: unknown): error is MorphError {
-	return error instanceof MorphError;
+// The errors that Morph creates. Checking `kind` narrows the other properties.
+export type MorphFailure =
+	| (MorphError & { readonly kind: "input"; readonly issues: Issue[] })
+	| (MorphError & { readonly kind: "transport" })
+	| (MorphError & { readonly kind: "http"; readonly status: number })
+	| (MorphError & { readonly kind: "decode"; readonly status: number });
+
+export function isMorphError(error: unknown): error is MorphFailure {
+	return typeof error === "object" && error !== null && (error as { [brand]?: unknown })[brand] === true;
 }
+
+// HTTP errors received by an operation, mapped to its name. Only these can be validation errors.
+const received = new WeakMap<MorphError, string>();
 
 function serverOrigin(origin: string): string {
 	const url = new URL(origin);
@@ -87,7 +112,13 @@ function serverOrigin(origin: string): string {
 	return url.origin;
 }
 
-function httpError(status: number, payload: unknown): MorphError {
+function httpError(status: number, text: string): MorphError {
+	let payload: unknown;
+	try {
+		payload = JSON.parse(text);
+	} catch {
+		// A proxy or the platform can answer with a body that is not JSON.
+	}
 	if (payload && typeof payload === "object" && "error" in payload) {
 		const error = payload.error;
 		if (
@@ -108,34 +139,32 @@ function httpError(status: number, payload: unknown): MorphError {
 }
 
 async function send(url: string, init: RequestInit) {
-	let response: Response;
-	let text: string;
 	try {
-		response = await fetch(url, init);
-		text = await response.text();
+		const response = await fetch(url, init);
+		return { status: response.status, ok: response.ok, text: await response.text() };
 	} catch (cause) {
 		init.signal?.throwIfAborted();
 		if (cause instanceof Error && cause.name === "AbortError") throw cause;
 		throw new MorphError("transport", "Request failed", { cause });
 	}
-	const { status } = response;
-	let payload: unknown;
-	try {
-		payload = JSON.parse(text);
-	} catch (cause) {
-		if (response.ok) throw new MorphError("decode", "Invalid JSON response", { status, cause });
-	}
+}
 
-	return { status, payload, ok: response.ok };
+// A stable cache key for input that does not pass validation. It never starts with "/".
+function invalidKey(input: unknown): string {
+	try {
+		return (
+			"invalid:" + JSON.stringify(input, (_key, value: unknown) => (typeof value === "bigint" ? `${value}n` : value))
+		);
+	} catch {
+		return "invalid:";
+	}
 }
 
 export function operation<I, O, M extends string>(spec: Spec<M>, config?: ServerConfig): Operation<I, O, M> {
 	const origin = config ? serverOrigin(config.origin) : "";
-	const route = (spec.basePath ?? "").replace(/\/+$/, "") + spec.path;
-	if (!/^\/(?![/\\])/.test(route)) throw new TypeError("Expected an absolute route path");
+	if (!/^\/(?![/\\])/.test(spec.path)) throw new TypeError("Expected an absolute route path");
 	const fields = spec.input?.fields ?? [];
 	const hasBody = fields.some((field) => field.source === "json");
-	const failures = new WeakSet<MorphError>();
 
 	function encode(value: unknown, issues: Issue[]) {
 		if (spec.input) return convert(spec.input, value, "encode", issues) as Record<string, unknown>;
@@ -143,13 +172,13 @@ export function operation<I, O, M extends string>(spec: Spec<M>, config?: Server
 		return {};
 	}
 
-	function request(input: I) {
+	function request(input: I): { issues: Issue[] } | { path: string; body: Record<string, unknown> } {
 		const issues: Issue[] = [];
 		const data = encode(input, issues);
-		if (issues.length) throw new MorphError("input", "Invalid input", { issues });
+		if (issues.length) return { issues };
 		const query = new URLSearchParams();
 		const body: Record<string, unknown> = Object.create(null);
-		let path = route;
+		let path = spec.path;
 		for (const { name, source } of fields) {
 			if (!Object.hasOwn(data, name)) continue;
 			const value = data[name];
@@ -158,28 +187,42 @@ export function operation<I, O, M extends string>(spec: Spec<M>, config?: Server
 			if (source === "json") body[name] = value;
 		}
 		query.sort();
-		if (query.size) path += "?" + query.toString();
+		const search = query.toString();
+		if (search) path += "?" + search;
 		return { path, body };
 	}
 
 	async function call(input: I, options?: { signal?: AbortSignal }): Promise<O> {
-		const { path, body } = request(input);
+		const built = request(input);
+		if ("issues" in built) throw new MorphError("input", "Invalid input", { issues: built.issues });
+		if (!config && typeof location === "undefined") {
+			throw new MorphError(
+				"transport",
+				"This api uses relative URLs, so it runs only in the browser. In server code, call createServerApi with your origin"
+			);
+		}
 		const headers = new Headers(config?.headers);
 		const init: RequestInit = { method: spec.method, headers, redirect: "error" };
 		if (config) init.cache = "no-store";
 		if (options?.signal) init.signal = options.signal;
 		if (hasBody) {
 			headers.set("Content-Type", "application/json");
-			init.body = JSON.stringify(body);
+			init.body = JSON.stringify(built.body);
 		}
-		const { payload, status, ok } = await send(origin + path, init);
+		const { status, ok, text } = await send(origin + built.path, init);
 		if (!ok) {
-			const error = httpError(status, payload);
-			failures.add(error);
+			const error = httpError(status, text);
+			received.set(error, spec.name);
 			throw error;
 		}
 		if (status !== 200 && status !== 201) {
 			throw new MorphError("decode", "Unexpected response status", { status });
+		}
+		let payload: unknown;
+		try {
+			payload = JSON.parse(text);
+		} catch (cause) {
+			throw new MorphError("decode", "Invalid JSON response", { status, cause });
 		}
 		const issues: Issue[] = [];
 		const output = convert(spec.output, payload, "decode", issues);
@@ -191,12 +234,15 @@ export function operation<I, O, M extends string>(spec: Spec<M>, config?: Server
 		method: spec.method,
 		inputSchema: (spec.input ? schema<I>(spec.input) : undefined) as Operation<I, O, M>["inputSchema"],
 		outputSchema: schema<O>(spec.output),
-		readKey: (input: I) => ["morph", "read", spec.name, request(input).path] as const,
+		readKey(input: I): ReadKey {
+			const built = request(input);
+			return ["morph", "read", spec.name, "path" in built ? built.path : invalidKey(input)];
+		},
 		writeKey: () => ["morph", "write", spec.name] as const,
 		isValidationError(error: unknown): error is ValidationError<I> {
 			return (
 				isMorphError(error) &&
-				failures.has(error) &&
+				received.get(error) === spec.name &&
 				error.kind === "http" &&
 				error.status === 422 &&
 				error.code === "VALIDATION_FAILED" &&

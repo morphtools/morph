@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { operation } from "@morphtools/core";
 import { QueryClient } from "@tanstack/react-query";
 import { tanstack } from "../src/index.ts";
 
@@ -66,4 +67,21 @@ test("the mutation keeps callbacks and passes only variables to core", async () 
 	assert.equal(options.onSuccess, onSuccess);
 	const input = { id: "p1", title: "Draft" };
 	assert.deepEqual(await options.mutationFn(input, {}), [input]);
+});
+
+test("invalid input builds options without throwing, and the query reports the input error", async (t) => {
+	const fetch = t.mock.method(globalThis, "fetch", async () => Response.json("ok"));
+	const input = { kind: "struct", fields: [{ name: "id", source: "path", type: { kind: "string" } }] };
+	const spec = { name: "posts.byId", method: "GET", path: "/api/posts/[id]", input, output: { kind: "string" } };
+	const read = tanstack(operation(spec));
+	const options = read.queryOptions({ id: "" }, { enabled: false });
+	assert.equal(options.enabled, false);
+	assert.deepEqual(options.queryKey, ["morph", "read", "posts.byId", 'invalid:{"id":""}']);
+	const client = new QueryClient();
+	try {
+		await assert.rejects(client.fetchQuery({ ...options, retry: false }), { kind: "input" });
+	} finally {
+		client.clear();
+	}
+	assert.equal(fetch.mock.callCount(), 0);
 });

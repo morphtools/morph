@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { operation } from "@morphtools/core";
 import { swr } from "../src/index.ts";
 
 test("the read tuple captures input without sending a request", async () => {
@@ -39,4 +40,24 @@ test("the mutation tuple uses the write key and forwards only arg", async () => 
 	const arg = { id: "p1", title: "Draft" };
 	assert.equal(cacheKey, key);
 	assert.deepEqual(await fetcher(cacheKey, { arg }), [arg]);
+});
+
+test("a null input gives a null key, so SWR does not fetch", () => {
+	let keys = 0;
+	const op = Object.assign(async () => "ok", { method: "GET", readKey: () => keys++ });
+	const [key, fetcher] = swr(op).swr(null);
+	assert.equal(key, null);
+	assert.equal(typeof fetcher, "function");
+	assert.equal(keys, 0);
+});
+
+test("invalid input gives a stable key and the fetcher reports the input error", async (t) => {
+	const fetch = t.mock.method(globalThis, "fetch", async () => Response.json("ok"));
+	const input = { kind: "struct", fields: [{ name: "id", source: "path", type: { kind: "string" } }] };
+	const read = swr(operation({ name: "posts.byId", method: "GET", path: "/api/posts/[id]", input, output: input }));
+	const [key, fetcher] = read.swr({ id: "" });
+	assert.deepEqual(key, ["morph", "read", "posts.byId", 'invalid:{"id":""}']);
+	assert.deepEqual(read.swr({ id: "" })[0], key);
+	await assert.rejects(fetcher(key), { kind: "input" });
+	assert.equal(fetch.mock.callCount(), 0);
 });

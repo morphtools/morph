@@ -1,7 +1,18 @@
-import { operation, isMorphError, type InputOf, type OutputOf, type Operation } from "@morphtools/core";
+import {
+	operation,
+	isMorphError,
+	MorphError,
+	type Descriptor,
+	type InputOf,
+	type Issue,
+	type MorphFailure,
+	type OutputOf,
+	type Operation,
+} from "@morphtools/core";
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 
-type Input = { id: string; title?: string };
+// The generator writes optional input properties as `?: T | undefined`.
+type Input = { id: string; title?: string | undefined };
 type Post = { id: bigint; at: Date };
 const update = operation<Input, Post, "PATCH">({
 	name: "posts.update",
@@ -46,13 +57,19 @@ export type Checks = [
 	Assert<Equal<typeof update.method, "PATCH">>,
 	Assert<Equal<ReturnType<typeof update.writeKey>, readonly ["morph", "write", string]>>,
 	Assert<Equal<ReturnType<typeof hello.readKey>, readonly ["morph", "read", string, string]>>,
+	Assert<Equal<Extract<ReturnType<typeof update.inputSchema.safeParse>, { success: false }>["issues"], Issue[]>>,
 ];
+
+const descriptor: Descriptor = { kind: "slice", elem: { kind: "string" } };
+void descriptor;
 
 export function check(value: unknown, signal: AbortSignal) {
 	hello();
 	hello.readKey();
 	hello(undefined, { signal });
 	update({ id: "p1" }, { signal });
+	update({ id: "p1", title: undefined });
+	update.inputSchema.safeParse(value).success satisfies boolean;
 	// @ts-expect-error input required
 	update();
 	// @ts-expect-error missing id
@@ -69,7 +86,16 @@ export function check(value: unknown, signal: AbortSignal) {
 	const result = update.inputSchema.safeParse(value);
 	if (result.success) update(result.data);
 	else result.issues.map((issue) => issue.path);
-	if (isMorphError(value)) value.kind satisfies string;
+	if (isMorphError(value)) {
+		value satisfies MorphFailure;
+		value satisfies MorphError;
+		if (value.kind === "http") value.status satisfies number;
+		if (value.kind === "decode") value.status satisfies number;
+		if (value.kind === "input") value.issues satisfies Issue[];
+		// @ts-expect-error a transport error has no status
+		if (value.kind === "transport") value.status satisfies number;
+	}
+	if (value instanceof MorphError) value.status satisfies number | undefined;
 	if (update.isValidationError(value)) {
 		value.field satisfies "id" | "title";
 		// @ts-expect-error not narrowed to a single field
