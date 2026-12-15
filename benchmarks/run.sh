@@ -23,9 +23,9 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
-go build -o "$tmp/load" ./benchmarks
+go -C benchmarks build -o "$tmp/load" .
 if [[ $mode == --check-db ]]; then
-	go build -o "$tmp/database-check" ./benchmarks/load
+	go -C benchmarks build -o "$tmp/database-check" ./load
 fi
 cd apps/bench
 if [[ $mode != --check && $mode != --check-db ]]; then pnpm build; fi

@@ -2,9 +2,11 @@ name: Release
 
 # Every published package and the Go module share one version.
 # - With pending changesets, this workflow opens or updates the "Version Packages" pull request.
-# - After that pull request is merged, it runs the full verification (verify.yml), builds and publishes the
-#   npm packages with npm trusted publishing, then creates the vX.Y.Z tag (the Go module version) and one
-#   GitHub release.
+#   GitHub does not run workflows for pull requests that GITHUB_TOKEN creates, so the version job starts
+#   the full verification (verify.yml) on the pull request branch itself.
+# - After that pull request is merged, it runs the full verification again, builds the npm packages, creates
+#   the vX.Y.Z tag (the Go module version), publishes the packages with npm trusted publishing and creates
+#   one GitHub release. Each of these steps skips work that is already done, so a failed run can be re-run.
 
 on:
   push:
@@ -48,6 +50,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      actions: write # to start verify.yml on the pull request branch
       contents: write
       pull-requests: write
     steps:
@@ -70,6 +73,12 @@ jobs:
         env:
           # @changesets/changelog-github reads it to link pull requests and authors.
           GITHUB_TOKEN: ${{ github.token }}
+      # A workflow_dispatch event from GITHUB_TOKEN does start a run. Its result shows on the branch commit.
+      - name: Verify the Version Packages pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: changeset-release/${{ github.ref_name }}
+        run: gh workflow run verify.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
 
   # The full verification runs once per release, here, instead of on every pull request.
   verify:
@@ -120,26 +129,54 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Read the release version
+        id: version
+        run: |
+          version=$(jq -r .version packages/core/package.json)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Release version: $version" >> "$GITHUB_STEP_SUMMARY"
+      # The tag comes before npm, so no published package ever points at a missing Go module version:
+      # `npx @morphtools/core@X.Y.Z init` runs `go run github.com/morphtools/morph/cmd/morph@vX.Y.Z`.
+      # If npm then fails, the tag alone is harmless, and a re-run publishes the packages.
+      # 0.0.0 is the version before the first release, which has no tag.
+      - name: Tag the Go module
+        if: steps.version.outputs.version != '0.0.0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ steps.version.outputs.version }}
+        run: |
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" --silent 2>/dev/null; then
+            echo "$TAG already exists."
+          else
+            gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --silent
+            echo "Created $TAG on $GITHUB_SHA."
+          fi
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
-      - run: pnpm install --frozen-lockfile
+      # Publishing needs only the Changesets CLI from the root package, and no install scripts.
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter morph-monorepo
+      # Changesets skips the versions that npm already has, so a re-run publishes only what is missing.
       - name: Publish packages to npm
-        id: publish
         uses: changesets/action/publish@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
         with:
           pack-dir-artifact-id: ${{ needs.pack.outputs.pack-dir-artifact-id }}
           # One vX.Y.Z tag and release for the whole repository instead of one per package.
           create-github-releases: false
           push-git-tags: false
-      - name: Tag the Go module and create the GitHub release
-        if: steps.publish.outputs.published == 'true'
+      - name: Create the GitHub release
+        if: steps.version.outputs.version != '0.0.0'
         env:
           GH_TOKEN: ${{ github.token }}
-          PUBLISHED: ${{ steps.publish.outputs.published-packages }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          version=$(jq -r '[.[].version] | unique | if length == 1 then .[0] else error("published versions differ") end' <<<"$PUBLISHED")
-          node scripts/release-notes.mjs "$version" > "$RUNNER_TEMP/notes.md"
-          gh release create "v$version" --target "$GITHUB_SHA" --title "v$version" --notes-file "$RUNNER_TEMP/notes.md"
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "The v$VERSION release already exists."
+          else
+            node scripts/release-notes.mjs "$VERSION" > "$RUNNER_TEMP/notes.md"
+            gh release create "v$VERSION" --verify-tag --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          fi

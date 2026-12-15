@@ -42,18 +42,12 @@
 		"lint": "oxlint -c ../../.oxlintrc.base.json .",
 		"test": "node --test test/*.test.mjs"
 	},
-	"dependencies": {
-		"@morphtools/core": "workspace:*"
-	},
 	"peerDependencies": {
-		"swr": "^2.5.1"
-	},
-	"peerDependenciesMeta": {
-		"swr": {
-			"optional": true
-		}
+		"@morphtools/core": "workspace:^",
+		"swr": "^2.3.0"
 	},
 	"devDependencies": {
+		"@morphtools/core": "workspace:*",
 		"@types/react": "catalog:",
 		"react": "catalog:",
 		"swr": "2.5.1",
@@ -61,6 +55,7 @@
 	},
 	"publishConfig": {
 		"access": "public",
+		"types": "./dist/index.d.ts",
 		"exports": {
 			".": "./dist/index.js",
 			"./package.json": "./package.json"

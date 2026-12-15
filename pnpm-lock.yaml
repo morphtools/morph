@@ -426,11 +426,10 @@ importers:
         version: 0.23.10(typescript@7.0.2)
 
   packages/swr:
-    dependencies:
+    devDependencies:
       '@morphtools/core':
         specifier: workspace:*
         version: link:../core
-    devDependencies:
       '@types/react':
         specifier: 'catalog:'
         version: 19.3.3
@@ -445,11 +444,10 @@ importers:
         version: 0.23.10(typescript@7.0.2)
 
   packages/tanstack:
-    dependencies:
+    devDependencies:
       '@morphtools/core':
         specifier: workspace:*
         version: link:../core
-    devDependencies:
       '@tanstack/react-query':
         specifier: 5.108.7
         version: 5.108.7(@types/react@19.3.3)(react@19.3.1)
