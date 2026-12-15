@@ -2,10 +2,10 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 const steps = [
-	{ title: "Find the function", detail: <code>go tool morph routes --json</code> },
+	{ title: "Find the function", detail: <code>npx morph routes --json</code> },
 	{ title: "Edit the Go file", detail: "Plain Go, one function per file." },
-	{ title: "Write the bindings", detail: <code>go tool morph generate --json</code> },
-	{ title: "Prove it is done", detail: <code>go tool morph check --json</code> },
+	{ title: "Write the bindings", detail: <code>npx morph generate --json</code> },
+	{ title: "Prove it is done", detail: <code>npx morph check --json</code> },
 ];
 
 export function Cli() {
@@ -21,7 +21,7 @@ export function Cli() {
 					error with a code and a fix. Errors in your code also give the exact line. No server has to run.
 				</p>
 				<div className="mt-12 grid gap-5 sm:mt-14 lg:grid-cols-2">
-					<Transcript title="You" command="go tool morph routes" className="rounded-[2rem]">
+					<Transcript title="You" command="npx morph routes" className="rounded-[2rem]">
 						{["GET  ", "PATCH"].map((method, index) => (
 							<span key={method} className="block ps-[3ch] -indent-[3ch] sm:ps-[7ch] sm:-indent-[7ch]">
 								<span className="text-go-ink">{method}</span>
@@ -31,7 +31,7 @@ export function Cli() {
 							</span>
 						))}
 					</Transcript>
-					<Transcript title="Your agent" command="go tool morph routes --json" className="rounded-[5px]">
+					<Transcript title="Your agent" command="npx morph routes --json" className="rounded-[5px]">
 						{"{ "}
 						<Key name="version" />
 						1, <Key name="operations" />

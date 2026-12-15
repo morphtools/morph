@@ -29,7 +29,7 @@ Here `Post` and `renamePost` are your own code.
 - The folder gives the URL. `src/app/api/posts/[id]` is `/api/posts/[id]`.
 - A folder can contain other Go files with helpers. All files in a folder use the same `package` name.
 
-You can write these files by hand or create them with [`go tool morph add`](/docs/cli#add).
+You can write these files by hand or create them with [`npx morph add`](/docs/cli#add).
 
 ## Names in TypeScript
 
@@ -191,7 +191,7 @@ Do not copy the same struct into two folders. Two structs with the name `Post` c
 
 ## Rename a route
 
-Rename the file. With `npm run dev` running, or after `go tool morph generate`, Morph renames the function and its input type to match:
+Rename the file. With `npm run dev` running, or after `npx morph generate`, Morph renames the function and its input type to match:
 
 ```diff title="byId.go renamed to getPost.go"
 -type ByIdInput struct{ PathParams }

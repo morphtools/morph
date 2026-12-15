@@ -6,11 +6,19 @@ Typed client runtime and wire codecs for [Morph](https://morphtools.dev). Write 
 npm install @morphtools/core
 ```
 
-The Morph CLI generates the client that imports this package. Keep it on the same version as the Morph Go tool:
+The Morph CLI generates the client that imports this package. Add it to the app's `go.mod` as a Go tool, and keep it on the same version as this package:
 
 ```sh
 go get -tool github.com/morphtools/morph/cmd/morph@latest
 ```
+
+This package also installs the `morph` command. It runs `go tool morph`, so the CLI version always comes from `go.mod`:
+
+```sh
+npx morph add GET '/posts/[id]'
+```
+
+In `package.json` scripts, write `morph dev` and `morph check && next build`.
 
 Read the [documentation](https://morphtools.dev/docs) to get started.
 

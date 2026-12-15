@@ -87,7 +87,7 @@ export default function HomePage() {
 				</div>
 				<Terminal
 					className="rounded-[2rem_5px_5px_2rem] px-7 py-6 sm:text-[0.9375rem]"
-					text={"$ go tool morph init\n$ go tool morph add GET '/posts/[id]'\n$ npm run dev"}
+					text={"$ npx morph init\n$ npx morph add GET '/posts/[id]'\n$ npm run dev"}
 				/>
 			</section>
 

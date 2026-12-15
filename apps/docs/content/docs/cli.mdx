@@ -5,7 +5,17 @@ description: All Morph commands with examples, real output, options, JSON format
 
 The Morph CLI creates Go routes, keeps the generated files up to date and lists the routes of your app.
 
-Run it with `go tool morph` from the root of the Next.js app, the folder that contains `go.mod`.
+Run it with `npx morph` from the root of the Next.js app, the folder that contains `go.mod`.
+
+The `morph` command comes with `@morphtools/core`. It runs `go tool morph`, the Morph CLI that `go.mod` declares, with the same options. So the CLI always has the version in `go.mod`.
+
+- With pnpm or Yarn, use `pnpm morph` or `yarn morph`.
+- In `package.json` scripts, write only `morph`, as in `"dev": "morph dev"`.
+- Without Node.js, for example in a CI step that runs only Go, use `go tool morph`. It is the same CLI.
+
+<Callout type="warn">
+  Install `@morphtools/core` before you use `npx morph`. Without it, npx offers to download an unrelated npm package that is also named `morph`. Do not accept.
+</Callout>
 
 | Command | Use it when you want to |
 | --- | --- |
@@ -18,16 +28,16 @@ Run it with `go tool morph` from the root of the Next.js app, the folder that co
 | [`routes`](#routes) | See all routes and where their code is |
 | [`packages`](#packages) | Nothing. Your editor runs it |
 
-The generated files are `route.go`, `params.go` and everything in `src/morph`. `go tool morph help` prints a short version of this page.
+The generated files are `route.go`, `params.go` and everything in `src/morph`. `npx morph help` prints a short version of this page.
 
-In daily work you need two commands: `npm run dev`, which runs `morph dev`, and `go tool morph add`.
+In daily work you need two commands: `npm run dev`, which runs `morph dev`, and `npx morph add`.
 
 ## init
 
 Creates `morph.json` and sets up Go support in VS Code.
 
 ```bash
-go tool morph init [--workspace DIR]
+npx morph init [--workspace DIR]
 ```
 
 ```text title="Output"
@@ -53,13 +63,13 @@ It keeps your existing settings and comments, so you can run it again safely. It
 Creates the Go file for a new route and updates the generated files.
 
 ```bash
-go tool morph add METHOD PATH [options]
+npx morph add METHOD PATH [options]
 ```
 
 `METHOD` is `GET`, `POST`, `PUT`, `PATCH` or `DELETE`. `PATH` starts after `/api`, so `/posts/[id]` means `/api/posts/[id]`. Put the path in quotes, because the shell gives `[` and `?` a special meaning.
 
 ```bash
-go tool morph add PATCH '/posts/[id]' --name rename --body title:string
+npx morph add PATCH '/posts/[id]' --name rename --body title:string
 ```
 
 ```text title="Output"
@@ -115,13 +125,13 @@ More examples:
 
 ```bash
 # GET /api/posts?limit=10, called as api.posts.list({ limit: 10 })
-go tool morph add GET /posts --query 'limit?:int32'
+npx morph add GET /posts --query 'limit?:int32'
 
 # POST /api/posts, able to return status 201
-go tool morph add POST /posts --context --body title:string
+npx morph add POST /posts --context --body title:string
 
 # Show the result first, write nothing
-go tool morph add DELETE '/posts/[id]' --dry-run
+npx morph add DELETE '/posts/[id]' --dry-run
 ```
 
 `add` never overwrites your code. If you run the same command again, it prints `Operation already exists.` and exits with code 0. If another route already uses the same method and URL, it fails with [`MORPH401`](/docs/diagnostics).
@@ -133,7 +143,7 @@ If the name has an underscore or is `params`, the file name ends in `.operation.
 Runs `next dev` and updates the generated files when you save a Go file. Use it in the `dev` script of `package.json`:
 
 ```json title="package.json"
-"dev": "go tool morph dev"
+"dev": "morph dev"
 ```
 
 ```bash
@@ -154,19 +164,19 @@ The line `src/morph/operations.ts` means that Morph updated this file after a sa
 All options go to `next dev`:
 
 ```json title="package.json"
-"dev": "go tool morph dev --port 3001"
+"dev": "morph dev --port 3001"
 ```
 
 - If there is an error in your Go routes when you start, `dev` prints it and stops. After the start, it prints errors and waits for the next save.
-- Start it from a `package.json` script. In a plain terminal it can fail with `exec: "next": executable file not found in $PATH`.
-- It watches `.go` files, `go.mod` and `go.sum` in the app folder, and `package.json` and `morph.json` in its root. If you change Go code in another folder of a monorepo, run `go tool morph generate`.
+- Start it with `npm run dev` or `npx morph dev`. Both find `next` in `node_modules`. `go tool morph dev` in a plain terminal can fail with `exec: "next": executable file not found in $PATH`.
+- It watches `.go` files, `go.mod` and `go.sum` in the app folder, and `package.json` and `morph.json` in its root. If you change Go code in another folder of a monorepo, run `npx morph generate`.
 
 ## watch
 
 Does the same as `dev` but does not start Next.js. Use it when Next.js already runs in another way.
 
 ```bash
-go tool morph watch
+npx morph watch
 ```
 
 It prints the path of each file that it updates. Stop it with Ctrl+C. It has no options.
@@ -176,7 +186,7 @@ It prints the path of each file that it updates. Stop it with Ctrl+C. It has no 
 Reads your Go routes once and updates the generated files.
 
 ```bash
-go tool morph generate [--json]
+npx morph generate [--json]
 ```
 
 ```text title="Output"
@@ -202,7 +212,7 @@ Delete the file and run `generate` again. If a formatter caused this, [exclude `
 Checks that your Go routes are correct and that the generated files match them. It writes nothing.
 
 ```bash
-go tool morph check [--json]
+npx morph check [--json]
 ```
 
 If everything is up to date, it prints nothing and exits with code 0. If not, it lists the files that `generate` would change and exits with code 1:
@@ -217,7 +227,7 @@ Bindings may be stale. Fix errors and run morph generate.
 Use it in CI and before the production build:
 
 ```json title="package.json"
-"build": "go tool morph check && next build"
+"build": "morph check && next build"
 ```
 
 `next build` alone does not see that the TypeScript types are out of date.
@@ -227,7 +237,7 @@ Use it in CI and before the production build:
 Lists all Morph routes from your Go code. The app does not need to run.
 
 ```bash
-go tool morph routes [--json]
+npx morph routes [--json]
 ```
 
 ```text title="Output"
@@ -246,7 +256,7 @@ Your editor runs this command to load Go packages from folders such as `[id]`. Y
 `add`, `generate`, `check` and `routes` accept `--json`. They print one JSON object on one line to standard output. Here it is formatted:
 
 ```bash
-go tool morph check --json
+npx morph check --json
 ```
 
 ```json title="Output"
@@ -316,7 +326,9 @@ This is one entry of `operations` from `routes --json`:
 | 1 | There is an error, or `check` found files that are out of date |
 | 2 | The command does not exist, or Go cannot find the tool |
 
-`go: no such tool "morph"` means that this module does not have the Go tool. Go to the root of the Next.js app, or add it as shown in [Installation](/docs/installation#add-the-morph-cli).
+`go: no such tool "morph"` means that this module does not have the Go tool. Go to the root of the Next.js app, or add it as shown in [Installation](/docs/installation#add-the-morph-cli). `npx morph` then also prints the command that adds the tool.
+
+`morph: Go is not installed or not on PATH` means that the `morph` command cannot find Go. Install Go 1.27 and open a new terminal. The exit code is 1.
 
 Without `--json`, errors go to standard error and everything else goes to standard output.
 
@@ -336,6 +348,6 @@ Without `--json`, errors go to standard error and everything else goes to standa
 | `basePath` | The same value as `basePath` in `next.config.ts`, for example `"/blog"`. No slash at the end |
 | `adapters` | Extra TypeScript helpers: `"tanstack"` for [TanStack Query](/docs/tanstack-query), `"swr"` for [SWR](/docs/swr), or both. Install the npm package first |
 
-Run `go tool morph generate` after a change. If you remove an adapter from the list, Morph deletes its files from `src/morph`.
+Run `npx morph generate` after a change. If you remove an adapter from the list, Morph deletes its files from `src/morph`.
 
 If a command prints an error code that you do not know, look it up in [Diagnostics](/docs/diagnostics).
