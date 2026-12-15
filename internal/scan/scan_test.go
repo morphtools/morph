@@ -690,3 +690,51 @@ func TestIdleMiddlewareWarning(t *testing.T) {
 		t.Fatalf("%+v %q", ds, warnings)
 	}
 }
+
+func TestBrokenSharedPackageReportedOnce(t *testing.T) {
+	root := fixture(t)
+	for _, dir := range []string{"a", "b", "c"} {
+		write(t, root, "app/api/"+dir+"/get.go", `package route
+import "net/http"
+import "example.test/app/internal/posts"
+// morph:GET
+func get(*http.Request)(posts.Post,error){panic(0)}`)
+	}
+	write(t, root, "internal/posts/posts.go", `package posts
+type Post struct{ ID string §json:"id"§; Likes int §json:"likes"§ }
+var store = []Post{{"p1"}}`)
+	_, ds := Scan(root)
+	var own, pointers int
+	for _, d := range ds {
+		if strings.Contains(d.Message, "cyclic") {
+			t.Fatalf("misleading cycle diagnostic: %+v", d)
+		}
+		if strings.Contains(d.Message, "too few values") {
+			own++
+			if d.Source != "internal/posts/posts.go" {
+				t.Fatalf("compile error outside its own file: %+v", d)
+			}
+		}
+		if strings.Contains(d.Message, "has errors, see internal/posts/posts.go:3:") {
+			pointers++
+		}
+	}
+	if own != 1 || pointers != 3 || len(ds) != 4 {
+		t.Fatalf("want the compile error once and one pointer per route folder: %+v", ds)
+	}
+}
+
+func TestBrokenSharedPackageSyntax(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "app/api/get.go", `package route
+import "net/http"
+import "example.test/app/internal/posts"
+// morph:GET
+func get(*http.Request)(posts.Post,error){panic(0)}`)
+	write(t, root, "internal/posts/posts.go", "package posts\ntype Post struct{ ID string §json:\"id\"§ }\n")
+	write(t, root, "internal/posts/broken.go", "package posts\nfunc broken( {\n")
+	_, ds := Scan(root)
+	if len(ds) != 2 || ds[0].Source != "app/api/get.go" || !strings.Contains(ds[0].Message, "has errors, see internal/posts/broken.go:2:") || ds[1].Source != "internal/posts/broken.go" {
+		t.Fatalf("%+v", ds)
+	}
+}
