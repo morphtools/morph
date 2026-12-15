@@ -60,7 +60,7 @@ The input is a struct. The tag on each field tells Morph where the value comes f
 
 | Source | In Go | Notes |
 | --- | --- | --- |
-| Path | `PathParams` | Morph writes this struct. `[id]` becomes `in.ID`, `[slug]` becomes `in.Slug` |
+| Path | `PathParams` | Morph writes this struct. `[id]` becomes `in.ID`, `[slug]` becomes `in.Slug`, `[postId]` becomes `in.PostID` |
 | Query string | `` Limit int32 `query:"limit"` `` | All methods |
 | JSON body | `` Title string `json:"title"` `` | All methods except `GET` |
 
