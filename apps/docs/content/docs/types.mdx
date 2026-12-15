@@ -72,6 +72,8 @@ Use the last form for optional fields in a `PATCH` route. `nil` means that the c
 
 In an input type, an optional property also accepts `undefined`, for example `wait?: boolean | undefined`. The client does not send a field that is `undefined`. So `{ wait: flag ? true : undefined }` works, also with `exactOptionalPropertyTypes`.
 
+Morph writes each named type once. If an input also uses a type, the type gets `| undefined` everywhere, also where an output uses it. In the example above, `Post` is only an output, so it has `summary?: string`. If an input also used `Post`, it would have `summary?: string | undefined`.
+
 `omitempty` only works with pointers.
 
 A Go slice can be `nil`, and Go writes that as `null`. This is why TypeScript shows `Array<string> | null`. If you want an empty array, return `[]string{}`.

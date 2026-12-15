@@ -148,7 +148,7 @@ src/app/api/posts/[id]/
 src/morph/      generated TypeScript bindings (morph/ when the app uses a root app/)
 ```
 
-Dynamic routes share a generated `PathParams` struct. Each scaffold embeds it by value in its input. The scanner derives this type from the directory in memory, even when the previous generated file is missing or stale. If any struct in the directory embeds `PathParams`, both the type check and the writer include `params.go`. Go promotes the fields and the client receives a flat input. Renaming a segment changes the corresponding selector and wire key. Update application references to the old selector yourself. Explicit path fields remain supported for custom representations such as int64.
+Dynamic routes share a generated `PathParams` struct. Each scaffold embeds it by value in its input. The scanner derives this type from the directory in memory, even when the previous generated file is missing or stale. If any struct in the directory embeds `PathParams`, both the type check and the writer include `params.go`. Field names follow Go initialisms: `[id]` becomes `ID`, `[postId]` becomes `PostID` and `[userId]` becomes `UserID`. The TypeScript keys keep the segment names. Go promotes the fields and the client receives a flat input. Renaming a segment changes the corresponding selector and wire key. Update application references to the old selector yourself. Explicit path fields remain supported for custom representations such as int64.
 
 Each scaffold includes the package, imports, a result type, a typed function and an input type when needed. Use operation-specific type names to avoid collisions. The initial result is an empty struct. The stub returns a typed zero value and a 501 `NOT_IMPLEMENTED` error until the developer supplies the implementation. Never report a successful write from a stub.
 
@@ -396,7 +396,7 @@ Next.js 16.5.1 is the reference installation. Its [Go convention](https://nextjs
 - `morph add METHOD PATH` scaffolds an operation and generates both outputs.
 - `morph generate` synchronizes Go identifiers with filenames and generates bindings without Next.js.
 - `morph watch` runs an initial generation and then watches independently of Next.js.
-- `morph dev` generates first, then supervises a watcher and `next dev`. Forward arguments and signals. Close both on exit. Watch additions, removals, renames, imported Go types and module metadata. Ignore generated output. Coalesce bursts and discard superseded runs.
+- `morph dev` generates first, then supervises a watcher and `next dev`. Forward arguments and signals. Close both on exit, also when the supervisor itself receives SIGKILL. Watch additions, removals, renames, imported Go types and module metadata. Ignore generated output. Coalesce bursts and discard superseded runs.
 - `morph check` compares a fresh in-memory result with disk without writing. Run before type checking and production build. Return nonzero on stale output or invalid contracts.
 - `morph routes --json` returns the current inventory directly from source without starting a server. `morph check --json` provides the same diagnostics as text with stable codes, source ranges and suggested fixes.
 

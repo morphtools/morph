@@ -35,7 +35,7 @@ In daily work you need two commands: `npm run dev`, which runs `morph dev`, and 
 
 ## init
 
-Sets up Morph in a Next.js app: `go.mod`, the npm package, `next.config.ts`, the `package.json` scripts, `morph.json`, VS Code, the ignored files of linters and formatters, and the Morph section of `AGENTS.md` for coding agents. [Installation](/docs/installation#what-init-changes) shows each step.
+Sets up Morph in a Next.js app: `go.mod`, the npm package, `next.config.ts`, the `package.json` scripts, `morph.config.json`, VS Code, the ignored files of linters and formatters, and the Morph section of `AGENTS.md` for coding agents. [Installation](/docs/installation#what-init-changes) shows each step.
 
 ```bash
 npx morph init [--dry-run] [--module PATH] [--workspace DIR] [--no-agent-files] [--json]
@@ -56,7 +56,7 @@ It does only the steps that are not done yet, so you can run it again safely. It
 | `--dry-run` | Show the changes, but do not make them |
 | `--module PATH` | The name of the Go module, if `init` creates `go.mod`. By default, the `name` in `package.json` |
 | `--workspace DIR` | The folder that you open in the editor. Morph normally finds it. Set it in a monorepo if Morph chooses the wrong folder, for example `--workspace ../..` |
-| `--no-agent-files` | Do not change `AGENTS.md` or `CLAUDE.md` in this run. To turn this off for good, set `"agentFiles": false` in [morph.json](#morphjson) |
+| `--no-agent-files` | Do not change `AGENTS.md` or `CLAUDE.md` in this run. To turn this off for good, set `"agentFiles": false` in [morph.config.json](#morphconfigjson) |
 | `--json` | Show the result as JSON |
 
 To find the editor folder, Morph looks for `.vscode`, `.git` or `pnpm-workspace.yaml` in the app folder and then in its parent folders. It stops at the Git root and never uses your home folder or a folder above it. If it finds nothing, it uses the app folder.
@@ -188,13 +188,14 @@ All options go to `next dev`:
 
 - If there is an error in your Go routes when you start, `dev` prints it and stops. After the start, it prints errors and waits for the next save.
 - Start it with `npm run dev` or `npx morph dev`. Both find `next` in `node_modules`. `go tool morph dev` in a plain terminal can fail with `exec: "next": executable file not found in $PATH`.
-- It watches `.go` files, `go.mod` and `go.sum` in the app folder, and `package.json` and `morph.json` in its root. If you change Go code in another folder of a monorepo, run `npx morph generate`.
+- It watches `.go` files, `go.mod` and `go.sum` in the app folder, and `package.json` and `morph.config.json` in its root. It watches Go files in every folder, also in folders such as `dist` and `vendor`, but not in `node_modules` and not in folders whose name starts with a dot. If you change Go code in another folder of a monorepo, run `npx morph generate`.
 - If you delete a generated file or the client folder, it creates it again.
-- When it starts, it updates the Morph section of `AGENTS.md` or `CLAUDE.md` to the installed version, and prints the name of the file. It only replaces a section that is there. It never adds one. `"agentFiles": false` in `morph.json` turns this off.
+- When it starts, it updates the Morph section of `AGENTS.md` or `CLAUDE.md` to the installed version, and prints the name of the file. It only replaces a section that is there. It never adds one. `"agentFiles": false` in `morph.config.json` turns this off.
 - It skips folders that it cannot read, such as the data folder of a database container.
 - After an error, it prints `Errors fixed. Bindings are up to date.` when your next save fixes the error.
 - When `next dev` stops, `dev` stops with the same exit code.
-- Stop it with Ctrl+C or `SIGTERM`. Then it also stops `next dev` and the Go processes of your routes. `SIGKILL`, as in `kill -9`, stops only `morph dev`, and `next dev` keeps running.
+- When a warning is printed, it is printed again only after the list of warnings changes.
+- Stop it with Ctrl+C, `SIGTERM` or `SIGKILL`. In all cases, `next dev` and the Go processes of your routes stop too.
 
 ## watch
 
@@ -215,7 +216,7 @@ npx morph version
 ```
 
 ```text title="Output"
-morph v0.1.0
+morph v0.1.2
 ```
 
 ## generate
@@ -232,7 +233,7 @@ src/morph/operations.ts
 
 It prints the files that it changed. No output means that everything is up to date.
 
-Run it after you change a Go route without `dev` or `watch`, after you change `morph.json`, and after a merge. If you renamed a route file, it also [renames the function](/docs/writing-routes#rename-a-route) in that file.
+Run it after you change a Go route without `dev` or `watch`, after you change `morph.config.json`, and after a merge. If you renamed a route file, it also [renames the function](/docs/writing-routes#rename-a-route) in that file.
 
 Morph does not overwrite a generated file that something else changed:
 
@@ -269,7 +270,14 @@ Use it in CI and before the production build:
 
 `next build` alone does not see that the TypeScript types are out of date.
 
-`check` prints a warning if `next.config` sets `trailingSlash: true` but `morph.json` does not, or if `basePath` in `next.config` and in `morph.json` are different. A warning does not change the exit code. See [morph.json](#morphjson).
+`check` prints a warning in these cases:
+
+- `next.config` sets `trailingSlash: true`, but `morph.config.json` does not.
+- `basePath` in `next.config` and in `morph.config.json` are different. This includes a `basePath` that only `morph.config.json` sets.
+- `basePath` in `next.config` is not a plain string, for example a variable. Morph cannot compare it, so make sure that both values are the same.
+- A `middleware.go` is in a folder that has no routes, so it runs for no route.
+
+A warning does not change the exit code. See [morph.config.json](#morphconfigjson).
 
 ## routes
 
@@ -323,7 +331,7 @@ npx morph check --json
 | `diagnostics` | The problems. Empty when the command succeeds. See [Diagnostics](/docs/diagnostics) |
 | `changes` | The files that the command changed, or would change with `check` and `--dry-run`. Missing when there are none |
 | `add` | The new route: `method`, `name`, `path`, `source`, `example`, `existing` and `dryRun`. Only for `add` |
-| `warnings` | Problems that do not stop the command. Only `check` fills it. Missing when there are none |
+| `warnings` | Problems that do not stop the command, as plain strings. They have no separate file, line or code. `add`, `generate`, `routes` and `check` fill it. Missing when there are none |
 
 This is one entry of `operations` from `routes --json`:
 
@@ -372,11 +380,11 @@ This is one entry of `operations` from `routes --json`:
 
 Without `--json`, errors go to standard error and everything else goes to standard output. With `--json`, a wrong option also gives one JSON object on standard output.
 
-## morph.json
+## morph.config.json
 
 `init` creates this file next to `go.mod`:
 
-```json title="morph.json"
+```json title="morph.config.json"
 {
   "basePath": "",
   "adapters": []
@@ -391,5 +399,7 @@ Without `--json`, errors go to standard error and everything else goes to standa
 | `agentFiles` | `false` to stop `init` and `dev` from changing `AGENTS.md` and `CLAUDE.md`. The default is `true`. See [Installation](/docs/installation#write-the-instructions-for-coding-agents) |
 
 Run `npx morph generate` after a change. If you remove an adapter from the list, Morph deletes its files from the client folder.
+
+Morph 0.1.0 and 0.1.1 named this file `morph.json`. If the app has only a `morph.json`, the commands stop with an error. Run `npx morph init`: it renames the file and keeps its content. See [Upgrade from Morph 0.1.0 or 0.1.1](/docs/installation#upgrade-from-morph-010-or-011).
 
 If a command prints an error code that you do not know, look it up in [Diagnostics](/docs/diagnostics).

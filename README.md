@@ -38,7 +38,7 @@ For a separate application, see the [external project test](docs/external.md). F
 
 Open the repository root in Grok Build or VS Code with the Go extension. The checked-in workspace settings point `GOPACKAGESDRIVER` at `.vscode/morph-packages`. This launcher runs `go tool morph packages` from the web app. No global installation of Morph or Go workspace file is required.
 
-To set up another Next.js app, run `npx @morphtools/core@latest init` from its root. The app must use Next.js 16.5.0 or later. It creates `go.mod` if needed, declares the Morph Go tool, installs `@morphtools/core` at the same version, enables `experimental.goRoutes`, changes the `dev` and `build` scripts, creates `morph.json`, configures the editor and makes ESLint, Oxlint, Oxfmt and Prettier skip the generated client folder. Routes live in `app/api` and the client in `morph` when the app has a root `app` or `pages` directory. Otherwise they live in `src/app/api` and `src/morph`. `import { api } from "@/morph"` works in both layouts with the default `@/*` alias. Each step checks the current state first, so a second run changes nothing. Use `--dry-run` to see the changes first and `--workspace ../..` to select the directory opened in the editor explicitly. Commit the executable launcher and the workspace settings together. Existing JSONC comments and unrelated settings are preserved. An existing custom driver is left untouched. If the editor still reports old diagnostics, run **Go: Restart Language Server**.
+To set up another Next.js app, run `npx @morphtools/core@latest init` from its root. The app must use Next.js 16.5.0 or later. It creates `go.mod` if needed, declares the Morph Go tool, installs `@morphtools/core` at the same version, enables `experimental.goRoutes`, changes the `dev` and `build` scripts, creates `morph.config.json`, configures the editor and makes ESLint, Oxlint, Oxfmt and Prettier skip the generated client folder. Routes live in `app/api` and the client in `morph` when the app has a root `app` or `pages` directory. Otherwise they live in `src/app/api` and `src/morph`. `import { api } from "@/morph"` works in both layouts with the default `@/*` alias. Each step checks the current state first, so a second run changes nothing. Use `--dry-run` to see the changes first and `--workspace ../..` to select the directory opened in the editor explicitly. Commit the executable launcher and the workspace settings together. Existing JSONC comments and unrelated settings are preserved. An existing custom driver is left untouched. If the editor still reports old diagnostics, run **Go: Restart Language Server**.
 
 The driver maps dynamic segments and route groups to virtual Go package paths, then returns the original source paths to gopls. Unsaved Go buffers participate in package discovery. The driver supports one selected app and the workspace root module on macOS and Linux. It does not change standalone `go list` or `go test` behavior. Use the Next build to compile the entire app.
 
@@ -63,7 +63,7 @@ The CLI embeds `PathParams` in dynamic route inputs. Morph generates one shared 
 
 Use the browser API for same-origin requests. In server code, import `createServerApi` from `@/morph/server` and supply a trusted origin. Select credentials for each request explicitly. Enforce access control in Go for every caller. Morph rejects POST, PUT, PATCH and DELETE requests from browser pages on other origins with 403. GET operations must not change state.
 
-Use `@/morph/tanstack` or `@/morph/swr` with the application's own provider. Select adapters explicitly in `morph.json`. Core has no React dependency.
+Use `@/morph/tanstack` or `@/morph/swr` with the application's own provider. Select adapters explicitly in `morph.config.json`. Core has no React dependency.
 
 ## Validate application data
 
@@ -86,9 +86,9 @@ Read [the operation specification](docs/spec.md) and [the type rules](docs/type-
 
 ### App configuration
 
-`pnpm morph init` creates `morph.json` next to the app's `go.mod` if it is missing and preserves an existing one. Commit this file. If the file is absent, Morph uses an empty base path.
+`pnpm morph init` creates `morph.config.json` next to the app's `go.mod` if it is missing and preserves an existing one. Commit this file. If the file is absent, Morph uses an empty base path. Morph 0.1.0 and 0.1.1 used the name `morph.json`, which Next resolved before the `morph` client folder for `@/morph` in apps without `src/`. `init` renames an old `morph.json` and keeps its content. When both files exist, it asks you to merge them. The other commands fail with a diagnostic while only `morph.json` exists.
 
-If Next uses a base path, set the same prefix without a trailing slash in `morph.json` and run `pnpm morph generate`. `init` copies a literal string `basePath` from the Next config into a new `morph.json`, and `morph check` warns when the two values differ. Supply only the origin to the server factory.
+If Next uses a base path, set the same prefix without a trailing slash in `morph.config.json` and run `pnpm morph generate`. `init` copies a literal string `basePath` from the Next config into a new `morph.config.json`, and `morph check` warns when the two values differ, including a base path set only in `morph.config.json`. It also warns when the Next `basePath` is not a string literal, because it cannot compare the values; keep them equal by hand. Supply only the origin to the server factory.
 
 ```json
 {
@@ -97,7 +97,7 @@ If Next uses a base path, set the same prefix without a trailing slash in `morph
 }
 ```
 
-Only the adapters listed in `morph.json` are generated. An empty or omitted list enables only the core client, even if both packages are installed. For existing projects, list the adapters you want to keep before regenerating.
+Only the adapters listed in `morph.config.json` are generated. An empty or omitted list enables only the core client, even if both packages are installed. For existing projects, list the adapters you want to keep before regenerating.
 
 - Use `["tanstack"]` with `@morphtools/tanstack` and `@tanstack/react-query`.
 - Use `["swr"]` with `@morphtools/swr` and `swr`.

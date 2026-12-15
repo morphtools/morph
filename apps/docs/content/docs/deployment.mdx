@@ -42,9 +42,9 @@ curl --fail --show-error http://127.0.0.1:3000/api/posts/p1
 
 ## Base path
 
-If Next.js uses `basePath`, `morph.json` must have the same value. `init` copies a `basePath` string from `next.config.ts` to `morph.json`. If you add or change `basePath` later, change `morph.json` too and run `npx morph generate`. `npx morph check` warns you if the two values are different. Morph supports only `basePath` segments with letters, digits, `_` and `-`, such as `/blog` or `/v1/blog`. A value such as `/v1.0` or `/~team` works in Next.js, but not with Morph: `init` and `check` tell you so. The origin for server calls stays without a path.
+If Next.js uses `basePath`, `morph.config.json` must have the same value. `init` copies a `basePath` string from `next.config.ts` to `morph.config.json`. If you add or change `basePath` later, change `morph.config.json` too and run `npx morph generate`. `npx morph check` warns you if the two values are different. Morph supports only `basePath` segments with letters, digits, `_` and `-`, such as `/blog` or `/v1/blog`. A value such as `/v1.0` or `/~team` works in Next.js, but not with Morph: `init` and `check` tell you so. The origin for server calls stays without a path.
 
-```json title="morph.json"
+```json title="morph.config.json"
 {
   "basePath": "/blog",
   "adapters": []
