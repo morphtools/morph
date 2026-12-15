@@ -9,6 +9,18 @@ The Morph CLI works without a running app, prints JSON with `--json` and never a
 
 The commands on this page use `npx --no`. An agent runs without a terminal, and there npx installs a missing package without a question. If `@morphtools/core` or `typescript` is missing, plain `npx morph` or `npx tsc` would download unrelated npm packages with those names. With `--no`, npx stops with an error.
 
+## Set up Morph
+
+Run this command in the root of the Next.js app:
+
+```bash
+npx -y @morphtools/core@latest init --json
+```
+
+This is the only command that does not use `--no`, because it downloads `@morphtools/core` on purpose. It sets up the whole app. [Installation](/docs/installation#what-init-changes) lists the changes.
+
+If `manual` in the output is not empty, do those steps and run `npx --no morph init --json` again. Exit code 0 means that Morph is set up.
+
 ## Find a route
 
 ```bash

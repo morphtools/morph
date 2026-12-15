@@ -1,6 +1,6 @@
 ---
 title: Installation
-description: Add Morph to an existing Next.js app in six steps.
+description: Add Morph to an existing Next.js app with one command.
 ---
 
 <Callout type="warn" title="Not released yet">
@@ -16,7 +16,44 @@ This page adds Morph to an existing Next.js app. After it, you can create your f
 - A Node.js version that your Next.js supports. Morph is tested with Node.js 26
 - macOS or Linux
 
-Run all commands from the root of the Next.js app, the folder that contains `next.config.ts`.
+## Run init
+
+Run this command in the root of the Next.js app, the folder that contains `package.json`:
+
+```package-install
+npx @morphtools/core@latest init
+```
+
+```text title="Output"
+Set up Morph in /path/to/app:
+  go mod init my-app
+  go get -tool github.com/morphtools/morph/cmd/morph@v0.1.0
+  npm install @morphtools/core@0.1.0
+  next.config.ts
+  package.json
+  morph.json
+  .vscode/morph-packages
+  .vscode/settings.json
+  eslint.config.mjs
+In VS Code, run "Go: Restart Language Server".
+```
+
+`init` does [the steps below](#what-init-changes) and shows each change. It does not ask questions, so a coding agent can run it too.
+
+You can run `init` again at any time. It does only the steps that are not done yet. Commit all the files that it changes.
+
+If `init` finds a file that it cannot change safely, it does not change that file. It shows the step that you must do by hand and stops with exit code 1. Do the step, then run the command again.
+
+| Option | Meaning |
+| --- | --- |
+| `--dry-run` | Show the changes, but do not make them |
+| `--module PATH` | The name of the Go module, if `init` creates `go.mod`. You use it to import your own Go packages. By default, `init` uses the `name` in `package.json` |
+| `--workspace DIR` | The folder that you open in the editor. Morph normally finds it. Set it in a monorepo if Morph chooses the wrong folder, for example `--workspace ../..` |
+| `--json` | Show the result as JSON, with the fields `changes` and `manual` |
+
+## What init changes
+
+`init` does these steps in this order. To set up Morph by hand, do the same steps.
 
 <Steps>
 
@@ -24,13 +61,13 @@ Run all commands from the root of the Next.js app, the folder that contains `nex
 
 ### Create a Go module
 
-Skip this step if the app already has a `go.mod` file.
+If the app has no `go.mod` file, `init` runs:
 
 ```bash
-go mod init example.com/app
+go mod init my-app
 ```
 
-Replace `example.com/app` with your own module name. You use it later to import your own Go packages. The `go.mod` file must be in the root of the Next.js app, also in a monorepo.
+The `go.mod` file must be in the root of the Next.js app, also in a monorepo.
 
 </Step>
 
@@ -39,7 +76,7 @@ Replace `example.com/app` with your own module name. You use it later to import 
 ### Add the Morph CLI
 
 ```bash
-go get -tool github.com/morphtools/morph/cmd/morph@latest
+go get -tool github.com/morphtools/morph/cmd/morph@v0.1.0
 ```
 
 This adds the Morph CLI to `go.mod`, so everyone on the project uses the same version. There is no global install.
@@ -51,12 +88,14 @@ This adds the Morph CLI to `go.mod`, so everyone on the project uses the same ve
 ### Add the TypeScript package
 
 ```package-install
-npm install @morphtools/core
+npm install @morphtools/core@0.1.0
 ```
 
 This package contains the TypeScript runtime and the `morph` command. `npx morph` runs the Morph CLI that `go.mod` declares, so the CLI version always comes from `go.mod`.
 
-Morph releases the Go tool and every `@morphtools` package together, with one version number. Keep them on the same version.
+Morph releases the Go tool and every `@morphtools` package together, with one version number. `init` installs both at the same version. Keep them on the same version when you update.
+
+`init` uses the package manager of the lockfile that it finds: npm, pnpm, Yarn or Bun.
 
 </Step>
 
@@ -64,7 +103,7 @@ Morph releases the Go tool and every `@morphtools` package together, with one ve
 
 ### Change the Next.js config
 
-Add `experimental.goRoutes`, and keep your other options.
+`init` adds `experimental.goRoutes` and keeps your other options.
 
 ```ts title="next.config.ts"
 import type { NextConfig } from "next";
@@ -92,59 +131,39 @@ export default nextConfig;
 }
 ```
 
-`morph dev` runs `next dev` and updates the TypeScript code when you save a Go file. `morph check` stops the build if that code is out of date.
+`morph dev` runs `next dev` and updates the TypeScript code when you save a Go file. `init` keeps the options of `next dev`, for example `next dev --turbopack` becomes `morph dev --turbopack`. `morph check` stops the build if that code is out of date.
 
 </Step>
 
 <Step>
 
-### Run init
+### Create morph.json and set up VS Code
 
-```bash
-npx morph init
-```
-
-```text title="Output"
-Configured Morph Go support in /path/to/app. Restart the Go language server.
-```
-
-This creates `morph.json`, the [Morph configuration file](/docs/cli#morphjson). It also configures the Go extension of VS Code, because Go tools do not understand folder names such as `[id]` without help.
+`init` creates `morph.json`, the [Morph configuration file](/docs/cli#morphjson). It also configures the Go extension of VS Code, because Go tools do not understand folder names such as `[id]` without help.
 
 In VS Code, run **Go: Restart Language Server** once.
 
 </Step>
 
+<Step>
+
+### Ignore the generated code
+
+Lint rules, like the default Next.js ones, can reject the generated TypeScript in `src/morph`. And Morph refuses to overwrite a generated file that a formatter changed. So `init` adds `src/morph` to the ignored files of the tools that it finds:
+
+| Tool | File |
+| --- | --- |
+| ESLint | `globalIgnores` in `eslint.config.mjs` |
+| Oxlint | `ignorePatterns` in `.oxlintrc.json` |
+| Oxfmt | `ignorePatterns` in `.oxfmtrc.json` |
+| Prettier | `.prettierignore` |
+
+</Step>
+
 </Steps>
 
-## Optional settings
+## No src folder
 
-**Linter.** Ignore the generated TypeScript, because lint rules, like the default Next.js ones, can reject it:
-
-```js title="eslint.config.mjs" tab="ESLint"
-globalIgnores([
-  "src/morph/**",
-  // Keep your other ignores here.
-]),
-```
-
-```json title=".oxlintrc.json" tab="Oxlint"
-{
-  "ignorePatterns": ["src/morph/**"]
-}
-```
-
-**Formatter.** Ignore the same folder. Morph refuses to overwrite a generated file that something else changed.
-
-```text title=".prettierignore" tab="Prettier"
-src/morph
-```
-
-```json title=".oxfmtrc.json" tab="Oxfmt"
-{
-  "ignorePatterns": ["src/morph/**"]
-}
-```
-
-**No `src` folder.** Morph finds `app/api` and puts your routes there, but the TypeScript code always goes to `src/morph`. If your `@/*` alias points to the app root, import from `@/src/morph` instead of `@/morph`.
+Morph finds `app/api` and puts your routes there, but the TypeScript code always goes to `src/morph`. If your `@/*` alias points to the app root, import from `@/src/morph` instead of `@/morph`.
 
 Now create your first route in the [Quick start](/docs/quick-start).
