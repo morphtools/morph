@@ -34,29 +34,38 @@ In daily work you need two commands: `npm run dev`, which runs `morph dev`, and 
 
 ## init
 
-Creates `morph.json` and sets up Go support in VS Code.
+Sets up Morph in a Next.js app: `go.mod`, the npm package, `next.config.ts`, the `package.json` scripts, `morph.json`, VS Code, and the ignored files of linters and formatters. [Installation](/docs/installation#what-init-changes) shows each step.
 
 ```bash
-npx morph init [--workspace DIR]
+npx morph init [--dry-run] [--module PATH] [--workspace DIR] [--json]
 ```
+
+In an app without Morph, run `npx @morphtools/core@latest init`. It runs the Morph CLI of that npm version, and `init` then adds the same version to `go.mod`. After that, `npx morph init` runs the version in `go.mod`.
 
 ```text title="Output"
-Configured Morph Go support in /path/to/app. Restart the Go language server.
+Morph is already set up in /path/to/app.
 ```
 
-It creates or updates three files:
-
-| File | Purpose |
-| --- | --- |
-| `morph.json` | The [Morph configuration](#morphjson) |
-| `.vscode/settings.json` | Tells the Go extension to ask Morph about folders such as `[id]` |
-| `.vscode/morph-packages` | The script that the Go extension runs |
-
-It keeps your existing settings and comments, so you can run it again safely. It does not install packages and does not change `next.config.ts`, `tsconfig.json` or `package.json`. See [Installation](/docs/installation) for those.
+It does only the steps that are not done yet, so you can run it again safely. It keeps your other settings, comments and formatting.
 
 | Option | Meaning |
 | --- | --- |
+| `--dry-run` | Show the changes, but do not make them |
+| `--module PATH` | The name of the Go module, if `init` creates `go.mod`. By default, the `name` in `package.json` |
 | `--workspace DIR` | The folder that you open in the editor. Morph normally finds it. Set it in a monorepo if Morph chooses the wrong folder, for example `--workspace ../..` |
+| `--json` | Show the result as JSON |
+
+```json title="Output with --json, formatted"
+{
+  "version": 1,
+  "app": "/path/to/app",
+  "dryRun": false,
+  "changes": ["next.config.ts", "package.json"],
+  "manual": []
+}
+```
+
+`changes` lists the commands that `init` ran and the files that it changed. `manual` lists the steps that you must do by hand, because `init` did not find a safe way to change the file, for example a `dev` script that does not start with `next dev`. If `manual` is not empty, the exit code is 1. Do the steps and run `init` again. If `init` stops because of an error, the JSON also has an `error` field.
 
 ## add
 
@@ -205,7 +214,7 @@ Correct the issue and run morph generate.
 Bindings may be stale. Fix errors and run morph generate.
 ```
 
-Delete the file and run `generate` again. If a formatter caused this, [exclude `src/morph`](/docs/installation#optional-settings) from it.
+Delete the file and run `generate` again. If a formatter caused this, [exclude `src/morph`](/docs/installation#ignore-the-generated-code) from it.
 
 ## check
 
@@ -253,7 +262,7 @@ Your editor runs this command to load Go packages from folders such as `[id]`. Y
 
 ## JSON output
 
-`add`, `generate`, `check` and `routes` accept `--json`. They print one JSON object on one line to standard output. Here it is formatted:
+`add`, `generate`, `check` and `routes` accept `--json`. `init` too, with [its own format](#init). They print one JSON object on one line to standard output. Here it is formatted:
 
 ```bash
 npx morph check --json
@@ -323,10 +332,10 @@ This is one entry of `operations` from `routes --json`:
 | Code | Meaning |
 | --- | --- |
 | 0 | Success. For `check`, everything is up to date |
-| 1 | There is an error, or `check` found files that are out of date |
+| 1 | There is an error, `check` found files that are out of date, or `init` lists steps to do by hand |
 | 2 | The command does not exist, or Go cannot find the tool |
 
-`go: no such tool "morph"` means that this module does not have the Go tool. Go to the root of the Next.js app, or add it as shown in [Installation](/docs/installation#add-the-morph-cli). `npx morph` then also prints the command that adds the tool.
+`go: no such tool "morph"` means that this module does not have the Go tool. Go to the root of the Next.js app, or run `npx @morphtools/core@latest init` to set up Morph. `npx morph` then also prints this command.
 
 `morph: Go is not installed or not on PATH` means that the `morph` command cannot find Go. Install Go 1.27 and open a new terminal. The exit code is 1.
 

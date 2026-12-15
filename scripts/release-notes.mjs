@@ -60,6 +60,14 @@ const changes = [...groups]
 
 console.log(`## Install
 
+Set up a Next.js app:
+
+\`\`\`sh
+npx @morphtools/core@${version} init
+\`\`\`
+
+Update an app that uses Morph:
+
 \`\`\`sh
 go get -tool github.com/morphtools/morph/cmd/morph@v${version}
 npm install @morphtools/core@${version}

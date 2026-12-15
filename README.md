@@ -35,7 +35,7 @@ For a separate application, see the [external project test](docs/external.md). F
 
 Open the repository root in Grok Build or VS Code with the Go extension. The checked-in workspace settings point `GOPACKAGESDRIVER` at `.vscode/morph-packages`. This launcher runs `go tool morph packages` from the web app. No global installation of Morph or Go workspace file is required.
 
-To set up another app that already declares the Morph Go tool and installs `@morphtools/core`, run `npx morph init` from its module. Use `npx morph init --workspace ../..` to select the directory opened in the editor explicitly. Commit the executable launcher and the workspace settings together. Existing JSONC comments and unrelated settings are preserved. An existing custom driver is left untouched. If the editor still reports old diagnostics, run **Go: Restart Language Server**.
+To set up another Next.js app, run `npx @morphtools/core@latest init` from its root. It creates `go.mod` if needed, declares the Morph Go tool, installs `@morphtools/core` at the same version, enables `experimental.goRoutes`, changes the `dev` and `build` scripts, creates `morph.json`, configures the editor and makes ESLint, Oxlint, Oxfmt and Prettier skip `src/morph`. Each step checks the current state first, so a second run changes nothing. Use `--dry-run` to see the changes first and `--workspace ../..` to select the directory opened in the editor explicitly. Commit the executable launcher and the workspace settings together. Existing JSONC comments and unrelated settings are preserved. An existing custom driver is left untouched. If the editor still reports old diagnostics, run **Go: Restart Language Server**.
 
 The driver maps dynamic segments and route groups to virtual Go package paths, then returns the original source paths to gopls. Unsaved Go buffers participate in package discovery. The driver supports one selected app and the workspace root module on macOS and Linux. It does not change standalone `go list` or `go test` behavior. Use the Next build to compile the entire app.
 
@@ -83,7 +83,7 @@ Read [the operation specification](docs/spec.md) and [the type rules](docs/type-
 
 ### App configuration
 
-`pnpm morph init` creates `morph.json` next to the app's `go.mod` and preserves existing settings. Commit this file. If the file is absent, Morph uses an empty base path.
+`pnpm morph init` creates `morph.json` next to the app's `go.mod` if it is missing and preserves an existing one. Commit this file. If the file is absent, Morph uses an empty base path.
 
 If Next uses a base path, set the same prefix without a trailing slash in `morph.json` and run `pnpm morph generate`. Supply only the origin to the server factory.
 

@@ -117,9 +117,16 @@ func TestInitAndGopls(t *testing.T) {
 	if Workspace(app) != root {
 		t.Fatal(Workspace(app))
 	}
-	for range 2 {
-		if err := Init(app, root); err != nil {
-			t.Fatal(err)
+	if changes, err := Init(app, root, false); err != nil || len(changes) != 2 {
+		t.Fatal(changes, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".vscode", "morph-packages")); !os.IsNotExist(err) {
+		t.Fatal("a dry run wrote the launcher", err)
+	}
+	for i := range 2 {
+		changes, err := Init(app, root, true)
+		if err != nil || len(changes) != 2*(1-i) {
+			t.Fatal(i, changes, err)
 		}
 	}
 	launcher := filepath.Join(root, ".vscode", "morph-packages")

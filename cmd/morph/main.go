@@ -22,7 +22,8 @@ import (
 )
 
 const usage = `Usage: morph <command> [options]
-  init [--workspace DIR]   Create morph.json and configure Go editor support
+  init [--workspace DIR] [--module PATH] [--dry-run] [--json]
+                  Set up Morph in a Next.js app: go.mod, packages, next.config, scripts, morph.json, editor
   packages        Serve a go/packages driver request on stdin
   add METHOD PATH [--name NAME] [--context] [--query 'key?:type'] [--body key:type] [--dry-run]
   generate        Update owned bindings and HTTP handlers
@@ -31,7 +32,7 @@ const usage = `Usage: morph <command> [options]
   watch           Regenerate when sources or configuration change
   dev [args...]   Watch and run next dev
 
-Use --json with add, generate, routes or check. Run from the Next app root.`
+Use --json with init, add, generate, routes or check. Run from the Next app root.`
 
 func main() {
 	args := os.Args[1:]
@@ -45,26 +46,45 @@ func main() {
 		os.Exit(1)
 	}
 	switch args[0] {
-	case "init", "packages":
-		flags := flag.NewFlagSet(args[0], flag.ExitOnError)
-		workspace := flags.String("workspace", editor.Workspace(root), "editor workspace root")
-		cwd := root
-		if args[0] == "packages" {
-			flags.StringVar(&cwd, "cwd", root, "original driver directory")
+	case "init":
+		flags := flag.NewFlagSet("init", flag.ExitOnError)
+		opts := setupOptions{version: buildVersion(), run: runCommand}
+		flags.StringVar(&opts.workspace, "workspace", editor.Workspace(root), "editor workspace root")
+		flags.StringVar(&opts.module, "module", "", "Go module path for a new go.mod")
+		flags.BoolVar(&opts.dryRun, "dry-run", false, "report the changes without making them")
+		jsonOut := flags.Bool("json", false, "print a JSON report")
+		flags.Parse(args[1:])
+		if flags.NArg() != 0 {
+			fmt.Fprintln(os.Stderr, "usage: morph init [--workspace DIR] [--module PATH] [--dry-run] [--json]")
+			os.Exit(2)
 		}
+		opts.workspace, err = filepath.Abs(opts.workspace)
+		var r setupReport
+		if err == nil {
+			r, err = setupApp(root, opts)
+		}
+		if *jsonOut {
+			if err != nil {
+				r.Error = err.Error()
+			}
+			json.NewEncoder(os.Stdout).Encode(r)
+		} else if err == nil || len(r.Changes) > 0 {
+			printSetup(r, err != nil)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if err != nil || len(r.Manual) > 0 {
+			os.Exit(1)
+		}
+	case "packages":
+		flags := flag.NewFlagSet("packages", flag.ExitOnError)
+		workspace := flags.String("workspace", editor.Workspace(root), "editor workspace root")
+		cwd := flags.String("cwd", root, "original driver directory")
 		flags.Parse(args[1:])
 		dir, err := filepath.Abs(*workspace)
 		if err == nil {
-			if args[0] == "packages" {
-				err = editor.Packages(root, dir, cwd, flags.Args(), os.Stdin, os.Stdout)
-			} else if flags.NArg() != 0 {
-				err = fmt.Errorf("usage: morph init [--workspace DIR]")
-			} else {
-				err = initApp(root, dir)
-				if err == nil {
-					fmt.Printf("Configured Morph Go support in %s. Restart the Go language server.\n", dir)
-				}
-			}
+			err = editor.Packages(root, dir, *cwd, flags.Args(), os.Stdin, os.Stdout)
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)

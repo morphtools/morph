@@ -28,6 +28,11 @@ cat > package.json <<'JSON'
   "name": "external-smoke",
   "private": true,
   "type": "module",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start"
+  },
   "dependencies": {
     "@morphtools/core": "file:core.tgz",
     "next": "16.5.1",
@@ -43,7 +48,16 @@ cat > package.json <<'JSON'
   }
 }
 JSON
-echo 'export default { experimental: { goRoutes: true } };' > next.config.mjs
+# The create-next-app config. morph init enables goRoutes in it.
+cat > next.config.ts <<'TS'
+import type { NextConfig } from "next";
+
+const nextConfig: NextConfig = {
+  /* config options here */
+};
+
+export default nextConfig;
+TS
 cat > tsconfig.json <<'JSON'
 {
   "compilerOptions": {
@@ -69,6 +83,9 @@ pnpm install --prefer-offline
 # --no makes npx fail instead of downloading an unrelated package if the command is missing.
 morph() { npx --no morph "$@"; }
 morph init --workspace .
+grep -q 'experimental: { goRoutes: true }' next.config.ts
+grep -q '"build": "morph check && next build"' package.json
+morph init --workspace . | grep -q 'already set up'
 morph add GET '/articles/[id]'
 morph add GET '/products/[id]'
 cat > 'src/app/api/products/[id]/byId.go' <<'GO'
@@ -103,7 +120,7 @@ export default function Page() {
 }
 TS
 pnpm exec tsc --noEmit
-pnpm exec next build
+pnpm run build
 
 node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 0 > server.log 2>&1 &
 server=$!

@@ -110,7 +110,7 @@ export function Playground() {
 	else if (broken) tsStatus = <span className="text-destructive">1 problem</span>;
 
 	return (
-		<div className="playground mt-14 text-start sm:mt-16">
+		<div className="playground mt-10 text-start sm:mt-12">
 			<div className="grid lg:grid-cols-[1fr_10rem_1fr]">
 				<Pane
 					kind="go"
@@ -212,7 +212,7 @@ export function Playground() {
 				</Pane>
 			</div>
 
-			<div className="mt-6 flex flex-wrap items-center justify-center gap-2.5 text-sm text-muted-foreground">
+			<div className="mt-5 flex flex-wrap items-center justify-center gap-2.5 text-sm text-muted-foreground">
 				<span className="me-1 w-full sm:w-auto">Click Title and rename it, or try a change:</span>
 				<button type="button" className={cn(buttonVariants({ variant: "outline" }))} onClick={rename}>
 					Rename a field

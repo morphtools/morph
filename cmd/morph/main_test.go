@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -369,6 +370,11 @@ func TestRenameConflict(t *testing.T) {
 func TestAppConfig(t *testing.T) {
 	root := app(t)
 	write(t, root, "go.mod", read(t, root, "go.mod")+"\ntool github.com/morphtools/morph/cmd/morph\n")
+	write(t, root, "package.json", `{"dependencies":{"next":"16.5.1","@morphtools/core":"0.1.0"}}`)
+	initApp := func(root, workspace string) error {
+		_, err := setupApp(root, setupOptions{workspace: workspace})
+		return err
+	}
 	if err := initApp(root, root); err != nil {
 		t.Fatal(err)
 	}
@@ -472,5 +478,110 @@ func TestOperationTypeNamespaces(t *testing.T) {
 	}
 	if read(t, root, file) != code {
 		t.Fatal("collision changed the generated client")
+	}
+}
+
+func TestSetup(t *testing.T) {
+	root := t.TempDir()
+	sdk, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "package.json", "{\n  \"name\": \"@acme/Web App\",\n  \"scripts\": {\n    \"dev\": \"next dev --turbopack\",\n    \"build\": \"next build\",\n    \"start\": \"next start\"\n  },\n  \"dependencies\": {\n    \"next\": \"16.5.1\"\n  }\n}\n")
+	write(t, root, "package-lock.json", "{}")
+	write(t, root, "tsconfig.json", "{}")
+	write(t, root, "next.config.ts", "import type { NextConfig } from \"next\";\n\nconst nextConfig: NextConfig = {\n  /* config options here */\n};\n\nexport default nextConfig;\n")
+	write(t, root, "eslint.config.mjs", "export default defineConfig([\n  globalIgnores([\n    \".next/**\",\n  ]),\n]);\n")
+	var commands []string
+	// The fake runner works offline: it declares the tool with a replacement for this repository
+	// and adds the npm package to package.json the way npm does.
+	fake := func(dir, name string, args ...string) error {
+		command := strings.Join(append([]string{name}, args...), " ")
+		commands = append(commands, command)
+		switch command {
+		case "go mod init acme/web-app":
+			return runCommand(dir, name, args...)
+		case "go get -tool github.com/morphtools/morph/cmd/morph@v1.2.3":
+			return runCommand(dir, "go", "mod", "edit", "-require=github.com/morphtools/morph@v0.0.0", "-replace=github.com/morphtools/morph="+sdk, "-tool=github.com/morphtools/morph/cmd/morph")
+		case "npm install @morphtools/core@1.2.3":
+			var pkg map[string]any
+			if err := json.Unmarshal([]byte(read(t, dir, "package.json")), &pkg); err != nil {
+				return err
+			}
+			pkg["dependencies"].(map[string]any)["@morphtools/core"] = "^1.2.3"
+			data, err := json.MarshalIndent(pkg, "", "  ")
+			write(t, dir, "package.json", string(data)+"\n")
+			return err
+		}
+		return fmt.Errorf("unexpected command %s", command)
+	}
+	opts := setupOptions{workspace: root, version: "v1.2.3", run: fake}
+	want := []string{
+		"go mod init acme/web-app",
+		"go get -tool github.com/morphtools/morph/cmd/morph@v1.2.3",
+		"npm install @morphtools/core@1.2.3",
+		"next.config.ts", "package.json", "morph.json", ".vscode/morph-packages", ".vscode/settings.json", "eslint.config.mjs",
+	}
+
+	opts.dryRun = true
+	r, err := setupApp(root, opts)
+	if err != nil || !slices.Equal(r.Changes, want) || len(r.Manual) > 0 || len(commands) > 0 {
+		t.Fatalf("dry run: %v %q %q %q", err, r.Changes, r.Manual, commands)
+	}
+	if _, err := os.Stat(filepath.Join(root, "go.mod")); !os.IsNotExist(err) || strings.Contains(read(t, root, "next.config.ts"), "goRoutes") {
+		t.Fatal("the dry run changed the app")
+	}
+
+	opts.dryRun = false
+	r, err = setupApp(root, opts)
+	if err != nil || !slices.Equal(r.Changes, want) || len(r.Manual) > 0 || !slices.Equal(commands, want[:3]) {
+		t.Fatalf("setup: %v %q %q %q", err, r.Changes, r.Manual, commands)
+	}
+	pkg := read(t, root, "package.json")
+	for file, text := range map[string]string{
+		"package.json":           `"dev": "morph dev --turbopack"`,
+		"next.config.ts":         "experimental: { goRoutes: true },",
+		"eslint.config.mjs":      `"src/morph/**",`,
+		"morph.json":             `"adapters": []`,
+		".vscode/morph-packages": "go tool morph packages",
+	} {
+		if !strings.Contains(read(t, root, file), text) {
+			t.Errorf("%s does not contain %s", file, text)
+		}
+	}
+	if !strings.Contains(pkg, `"build": "morph check && next build"`) || !strings.Contains(pkg, `"@morphtools/core": "^1.2.3"`) {
+		t.Fatal(pkg)
+	}
+
+	commands = nil
+	if r, err := setupApp(root, opts); err != nil || len(r.Changes) > 0 || len(commands) > 0 {
+		t.Fatalf("second run: %v %q %q", err, r.Changes, commands)
+	}
+
+	write(t, root, "package.json", `{"scripts":{"dev":"concurrently next-dev"},"dependencies":{"next":"16.5.1","@morphtools/core":"1.2.3"}}`)
+	if r, err := setupApp(root, opts); err != nil || len(r.Manual) != 1 || !strings.Contains(r.Manual[0], `"dev" script`) {
+		t.Fatalf("custom script: %v %q", err, r.Manual)
+	}
+	write(t, root, "package.json", `{"dependencies":{"react":"19.3.1"}}`)
+	if _, err := setupApp(root, opts); err == nil || !strings.Contains(err.Error(), "does not list next") {
+		t.Fatal("expected a Next.js app error", err)
+	}
+}
+
+func TestModuleName(t *testing.T) {
+	for _, tc := range []struct{ pkg, dir, want string }{
+		{"@acme/web", "/x/web", "acme/web"},
+		{"my_app", "/x/y", "my_app"},
+		{"", "/x/My App!", "my-app"},
+		{"", "/x/!!!", "app"},
+	} {
+		if got := moduleName(tc.pkg, tc.dir); got != tc.want {
+			t.Errorf("moduleName(%q, %q) = %q, want %q", tc.pkg, tc.dir, got, tc.want)
+		}
+	}
+	for v, want := range map[string]bool{"v0.1.0": true, "v1.2.3-beta.1": true, "v0.0.0-20260101000000-abcdef123456": false, "(devel)": false, "": false} {
+		if isRelease(v) != want {
+			t.Errorf("isRelease(%q) != %v", v, want)
+		}
 	}
 }

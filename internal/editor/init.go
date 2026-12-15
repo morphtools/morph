@@ -30,23 +30,25 @@ func Workspace(app string) string {
 	}
 }
 
-func Init(app, root string) error {
+// Init configures the Go extension of VS Code in the workspace root for the app. It returns the
+// files that it creates or changes. With write false, it only reports them.
+func Init(app, root string, write bool) ([]string, error) {
 	rel, err := filepath.Rel(root, app)
 	if err != nil || !filepath.IsLocal(rel) {
-		return fmt.Errorf("the workspace must contain the Next app")
+		return nil, fmt.Errorf("the workspace must contain the Next app")
 	}
 	if _, err := os.Stat(filepath.Join(app, "go.mod")); err != nil {
-		return fmt.Errorf("run morph init from the app module: %w", err)
+		return nil, fmt.Errorf("run morph init from the app module: %w", err)
 	}
 	cmd := exec.Command("go", "mod", "edit", "-json")
 	cmd.Dir = app
 	data, err := cmd.Output()
 	if err != nil {
-		return fmt.Errorf("read app go.mod: %w", err)
+		return nil, fmt.Errorf("read app go.mod: %w", err)
 	}
 	var mod struct{ Tool []struct{ Path string } }
 	if err := json.Unmarshal(data, &mod); err != nil {
-		return err
+		return nil, err
 	}
 	found := false
 	for _, tool := range mod.Tool {
@@ -55,33 +57,30 @@ func Init(app, root string) error {
 		}
 	}
 	if !found {
-		return fmt.Errorf("declare github.com/morphtools/morph/cmd/morph as a Go tool in the app module first")
+		return nil, fmt.Errorf("declare github.com/morphtools/morph/cmd/morph as a Go tool in the app module first")
 	}
 	dir := filepath.Join(root, ".vscode")
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
-		return fmt.Errorf("expected a regular .vscode directory")
+	if info, err := os.Lstat(dir); err == nil && !info.IsDir() || err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("expected a regular .vscode directory")
 	}
 	launcher := filepath.Join(dir, "morph-packages")
 	settings := filepath.Join(dir, "settings.json")
 	previous, err := os.ReadFile(launcher)
 	if err != nil && !os.IsNotExist(err) {
-		return err
+		return nil, err
 	}
 	if err == nil && !bytes.HasPrefix(previous, []byte("#!/bin/sh\n"+marker+"\n")) {
-		return fmt.Errorf("refusing to overwrite %s", launcher)
+		return nil, fmt.Errorf("refusing to overwrite %s", launcher)
 	}
 	raw, err := os.ReadFile(settings)
 	if os.IsNotExist(err) {
 		raw = []byte("{}\n")
 	} else if err != nil {
-		return err
+		return nil, err
 	}
 	updated, err := configure(raw)
 	if err != nil {
-		return fmt.Errorf("%s: %w", settings, err)
+		return nil, fmt.Errorf("%s: %w", settings, err)
 	}
 	script := []byte("#!/bin/sh\n" + marker + "\n" + `set -eu
 workspace=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -90,18 +89,30 @@ cd "$workspace"/'` + strings.ReplaceAll(rel, "'", "'\\''") + `'
 exec go tool morph packages --workspace "$workspace" --cwd "$cwd" "$@"
 `)
 	if len(previous) > 0 && !bytes.Equal(previous, script) {
-		return fmt.Errorf("existing %s differs, check its app path before replacing it", launcher)
+		return nil, fmt.Errorf("existing %s differs, check its app path before replacing it", launcher)
 	}
+	var changes []string
 	info, err := os.Lstat(launcher)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-		if err := install(launcher, script, 0755); err != nil {
-			return err
+		changes = append(changes, launcher)
+		if write {
+			if err := os.MkdirAll(dir, 0755); err != nil {
+				return nil, err
+			}
+			if err := install(launcher, script, 0755); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if !bytes.Equal(raw, updated) {
-		return install(settings, updated, 0644)
+		changes = append(changes, settings)
+		if write {
+			if err := install(settings, updated, 0644); err != nil {
+				return nil, err
+			}
+		}
 	}
-	return nil
+	return changes, nil
 }
 
 func install(path string, data []byte, mode os.FileMode) error {
