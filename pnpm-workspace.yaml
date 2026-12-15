@@ -15,7 +15,7 @@ catalog:
   react-dom: ^19.3.1
   tailwindcss: ^4.3.5
   tsdown: ^0.23.10
-  typescript: ~7.0.2
+  typescript: ~7.1.1-rc
 
 allowBuilds:
   sharp: true
