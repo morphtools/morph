@@ -280,8 +280,9 @@ func TestOwnershipAndNamespaces(t *testing.T) {
 	op("(second)/posts", "POST", "list")
 	op("(third)/posts", "GET", "all")
 	_, ds := Scan(root)
-	// Two group directories resolve to /api/posts, plus four name or method conflicts.
-	if len(ds) != 6 {
+	// Two group directories resolve to /api/posts, plus two name conflicts. The folder conflict
+	// covers the GET of (first) and (third).
+	if len(ds) != 5 {
 		t.Fatalf("%+v", ds)
 	}
 	for _, d := range ds {
@@ -311,6 +312,15 @@ func TestNextRouteConflicts(t *testing.T) {
 	op(root, "x/[id]", "GET", "read")
 	op(root, "x/[slug]/y", "GET", "nested")
 	check(root, "app/api/x/[slug]/y/nested.go", "MORPH105", "Segment [slug] conflicts with [id] in app/api/x/[id].")
+
+	// Sibling dynamic folders give one diagnostic, not one more for the URL and the method.
+	root = fixture(t)
+	op(root, "posts/[id]", "GET", "fetchPost")
+	op(root, "posts/[slug]", "GET", "bySlug")
+	check(root, "app/api/posts/[slug]/bySlug.go", "MORPH105", "Segment [slug] conflicts with [id] in app/api/posts/[id].")
+	if _, ds := Scan(root); ds[0].Fix != "Next.js does not allow different names for dynamic segments at the same level. Rename the folder [slug] to [id], or move its routes." {
+		t.Fatal(ds[0].Fix)
+	}
 
 	for _, next := range []string{"route.ts", "route.js", "page.tsx"} {
 		root = fixture(t)
@@ -407,6 +417,21 @@ func read(r *http.Request,in Input)(string,error){return "",nil}
 	}
 }
 
+func TestEmbeddedOutputDiagnostic(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "app/api/op.go", `package route
+import "net/http"
+type Base struct{ ID string §json:"id"§ }
+type Result struct{ Base }
+// morph:GET
+func get(*http.Request)(Result,error){panic(0)}
+`)
+	_, ds := Scan(root)
+	if len(ds) != 1 || ds[0].Code != "MORPH203" || ds[0].Message != "Result.Base is embedded." || ds[0].Fix != "Write the fields in the struct. An output cannot embed a struct." {
+		t.Fatalf("%+v", ds)
+	}
+}
+
 func TestFilenameRenamesOnlyPrivateContractModels(t *testing.T) {
 	root := fixture(t)
 	write(t, root, "app/api/products/[id]/getProduct.go", `package route
@@ -473,6 +498,9 @@ func TestElementAndNumberDiagnostics(t *testing.T) {
 		{"A []int64 §json:\"a,string\"§", "string option does not apply to elements", "struct elements"},
 		{"A []time.Time §json:\"a\" morph:\"date\"§", "conversion date does not apply to elements", "Value time.Time §json:\"value\" morph:\"date\"§"},
 		{"A []int64 §json:\"a\" morph:\"bigint\"§", "conversion bigint does not apply to elements", "morph:\"bigint\"§"},
+		{"A []string §json:\"a\" morph:\"date\"§", "Input.A: morph:\"date\" applies only to a time.Time JSON field.", "change the field type to time.Time"},
+		{"A []string §json:\"a\" morph:\"bigint\"§", "Input.A: morph:\"bigint\" applies only to an int64 or uint64 field.", "int64 or uint64"},
+		{"A string §json:\"a\" morph:\"uuid\"§", "Input.A: unknown conversion uuid.", "morph:\"bigint\" or morph:\"date\""},
 	}
 	for _, c := range cases {
 		t.Run(c.field, func(t *testing.T) {
