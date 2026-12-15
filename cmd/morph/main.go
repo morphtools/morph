@@ -326,7 +326,8 @@ func run(root string, args []string, before []byte, r *report) error {
 	if err != nil {
 		return err
 	}
-	ops, edits, ds := scan.Plan(root, "", nil)
+	ops, edits, ds, warnings := scan.Plan(root, "", nil)
+	r.Warnings = append(r.Warnings, warnings...)
 	if len(ds) > 0 {
 		r.Diagnostics = ds
 		return nil
@@ -342,7 +343,7 @@ func run(root string, args []string, before []byte, r *report) error {
 		if result.Existing {
 			break
 		}
-		ops, edits, ds = scan.Plan(root, result.Source, result.Code)
+		ops, edits, ds, _ = scan.Plan(root, result.Source, result.Code)
 		if len(ds) > 0 {
 			r.Diagnostics = ds
 			return nil
