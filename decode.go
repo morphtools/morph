@@ -104,10 +104,10 @@ func (s input) decode(r *http.Request, dst reflect.Value) error {
 		}
 		body = data
 	}
-	// A cross-site form or no-cors fetch cannot send application/json without
-	// a CORS preflight, so this check blocks those requests when they carry a
-	// body. A request with an empty body passes: routes without body fields
-	// need SameSite cookies or an Origin check (see the authentication docs).
+	// checkOrigin already rejects unsafe cross-origin browser requests, also
+	// those with an empty body. This check adds defense in depth for a body: a
+	// form or a no-cors fetch from another site cannot send application/json
+	// without a CORS preflight. An empty body needs no Content-Type.
 	if len(body) != 0 && !jsonMediaType(r.Header.Get("Content-Type")) {
 		return unsupportedMedia
 	}

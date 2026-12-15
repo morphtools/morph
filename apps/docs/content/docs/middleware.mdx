@@ -47,7 +47,7 @@ Rules:
 - A folder has one `Middleware` function at most. Go does not allow two functions with the same name in one package.
 - You cannot give the name `Middleware` to a route function.
 
-`Middleware` is a normal Go HTTP middleware. You can also return a middleware from a Go library, if it has the same signature.
+`Middleware` is a normal Go HTTP middleware. You can also return a middleware from a Go library, if it has the same signature. Morph has one: `morph.TrustOrigins` lets pages on other origins call the routes. See [Trust other origins](/docs/authentication#trust-other-origins).
 
 ## How Morph uses it
 
@@ -63,14 +63,17 @@ Morph calls `Middleware` one time for each route, when the server starts. It doe
 Morph does these steps for each request, in this order:
 
 1. Your middleware runs.
-2. Morph checks the input against the input struct. If the input is wrong, the response is 400. See [all error responses](/docs/validation-and-errors#all-error-responses).
-3. Morph calls your `Validate` method, if there is one. If it returns `morph.Invalid`, the response is 422.
-4. Your route function runs. If it panics, Morph logs the panic and the response is 500.
-5. Morph sends the result as JSON.
+2. Morph stops a `POST`, `PUT`, `PATCH` or `DELETE` request from a browser page on another origin. The response is 403. See [Calls from other sites](/docs/authentication#calls-from-other-sites).
+3. Morph checks the input against the input struct. If the input is wrong, the response is 400. See [all error responses](/docs/validation-and-errors#all-error-responses).
+4. Morph calls your `Validate` method, if there is one. If it returns `morph.Invalid`, the response is 422.
+5. Your route function runs. If it panics, Morph logs the panic and the response is 500.
+6. Morph sends the result as JSON.
 
 If a step fails, Morph does not do the steps after it. A caller that your middleware stops never gets a 400 or a 422, so it cannot learn which input is correct.
 
-Do not read `r.Body` in a middleware. Morph reads it in step 2, and the body can only be read one time. Read the method, the URL, the headers and the cookies.
+Your middleware runs also for requests that Morph stops in step 2. Do not change data in a middleware.
+
+Do not read `r.Body` in a middleware. Morph reads it in step 3, and the body can only be read one time. Read the method, the URL, the headers and the cookies.
 
 ## Stop a request
 
@@ -216,6 +219,6 @@ func Middleware(next http.Handler) http.Handler {
 }
 ```
 
-Here anyone can call `byId`, and only a signed-in user can call `rename`. You can also do the check in the route function. Then it runs after steps 2 and 3.
+Here anyone can call `byId`, and only a signed-in user can call `rename`. You can also do the check in the route function. Then it runs after steps 2, 3 and 4.
 
 Next, check who calls your routes in [Authentication](/docs/authentication).

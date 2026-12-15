@@ -24,7 +24,9 @@ The response has status 400:
 
 An empty string is a valid `string`, and `-5` is a valid `int32`. Check rules like these yourself.
 
-A request with a body must have the header `Content-Type: application/json`. `charset=utf-8` is also allowed. If the header is different, the response has status 415. The TypeScript client always sends this header. For why this is important, see [Authentication](/docs/authentication#calls-from-other-sites).
+A request with a body must have the header `Content-Type: application/json`. `charset=utf-8` is also allowed. If the header is different, the response has status 415. The TypeScript client always sends this header.
+
+A browser page on another origin cannot call a `POST`, `PUT`, `PATCH` or `DELETE` route. The response has status 403 and the code `CROSS_ORIGIN_REQUEST`. See [Calls from other sites](/docs/authentication#calls-from-other-sites).
 
 ## Add your own checks
 
@@ -91,6 +93,7 @@ Every error from Morph has the same JSON shape. `field` is only present for vali
 | Status | Code | Cause |
 | --- | --- | --- |
 | 400 | `INVALID_INPUT` | The input does not match the struct |
+| 403 | `CROSS_ORIGIN_REQUEST` | A browser page on another origin sent a `POST`, `PUT`, `PATCH` or `DELETE` request |
 | 413 | `PAYLOAD_TOO_LARGE` | The body is larger than 1 MiB |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | The request has a body, and its `Content-Type` is not `application/json` |
 | 422 | `VALIDATION_FAILED` | `morph.Invalid` |

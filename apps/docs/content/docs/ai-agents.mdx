@@ -121,6 +121,7 @@ Docs: https://morphtools.dev/llms.txt
 - Do not use `int`, `map`, `any` or pointers as return values. Use `int32`, structs and slices. An `int64` field needs `json:"name,string"`.
 - Return errors with `morph.Fail(status, "CODE", "message")`. Return field errors with `morph.Invalid("field", "message")`.
 - Check the user in Go, in `Middleware` or in the route. Every route is a public URL.
+- A `GET` route must not change data. Morph rejects `POST`, `PUT`, `PATCH` and `DELETE` from other origins with 403 `CROSS_ORIGIN_REQUEST`. To allow an origin, return `morph.TrustOrigins(next, "https://app.example.com")` from `Middleware`.
 - `func Middleware(next http.Handler) http.Handler` in a route folder runs before every route in that folder only, not in subfolders. To stop a request, call `morph.WriteError(w, morph.Fail(...))` and do not call `next`. Docs: https://morphtools.dev/docs/middleware.md
 - To check form or other client data, use `api.NAME.inputSchema` or `api.NAME.outputSchema`. They are Standard Schemas with `safeParse`. Do not write a Zod copy of a Go type. The schemas do not run the Go `Validate` method, so also handle the 422 error.
 - Put structs and code that more than one route folder uses in `internal/`. Do not define the same struct in two folders.

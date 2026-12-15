@@ -21,6 +21,18 @@ test("hydrate once and update the browser cache through a Server Action", async 
 			await page.getByLabel("Title").fill(title);
 			await page.getByRole("button", { name: "Rename" }).click();
 		}
+		// Chromium sends Sec-Fetch-Site: same-origin, so the write reaches input validation.
+		const sameOrigin = await page.evaluate(async () => {
+			const response = await fetch("/api/posts/p1", {
+				method: "PATCH",
+				headers: { "Content-Type": "application/json" },
+				body: "{}",
+			});
+			return { status: response.status, body: await response.json() };
+		});
+		assert.equal(sameOrigin.status, 400);
+		assert.equal(sameOrigin.body.error.code, "INVALID_INPUT");
+		calls.length = 0;
 		await rename("  ");
 		await page.getByRole("alert").filter({ hasText: "Enter a title" }).waitFor();
 		assert.equal((await counters()).reads, before.reads + 1);
