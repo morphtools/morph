@@ -68,6 +68,7 @@ func TestRootLayoutMigration(t *testing.T) {
 	}
 	write(t, root, "src/morph/index.ts", owned("export {};\n"))
 	write(t, root, "src/morph/tanstack/server.ts", owned("export {};\n"))
+	write(t, root, "eslint.config.mjs", "export default [globalIgnores([\"src/morph/**\"])];\n")
 	var r report
 	if err := run(root, []string{"check"}, nil, &r); err != nil || !slices.Contains(r.Changes, "src/morph/tanstack/server.ts") {
 		t.Fatal("check does not see the old client", err, r.Changes)
@@ -89,6 +90,12 @@ func TestRootLayoutMigration(t *testing.T) {
 	invoke(t, root, "generate")
 	if !exists(root, "src/morph/mine.ts") || exists(root, "src/morph/index.ts") {
 		t.Fatal("generate removed a file that Morph does not own")
+	}
+	// No hint when the ignores already have the new folder.
+	write(t, root, "eslint.config.mjs", "export default [globalIgnores([\"morph/**\"])];\n")
+	write(t, root, "src/morph/index.ts", owned("export {};\n"))
+	if r := invoke(t, root, "generate"); exists(root, "src/morph/index.ts") || len(r.Warnings) > 0 {
+		t.Fatalf("ignores up to date: %q", r.Warnings)
 	}
 }
 
