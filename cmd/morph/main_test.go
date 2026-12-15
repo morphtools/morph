@@ -116,10 +116,11 @@ func TestScaffoldAndCheck(t *testing.T) {
 
 func TestWatchImportedEnum(t *testing.T) {
 	root := app(t)
-	const model = "models/state.go"
-	const source = "package models\n// morph:enum\ntype State string\nconst Draft State = \"draft\"\n"
+	// A shared package in a folder such as internal/dist is a source too.
+	const model = "internal/dist/state.go"
+	const source = "package dist\n// morph:enum\ntype State string\nconst Draft State = \"draft\"\n"
 	write(t, root, model, source)
-	write(t, root, "src/app/api/state/list.go", "package route\nimport (\"net/http\"; \"example.com/fixture/models\")\n// morph:GET\nfunc list(*http.Request)(models.State,error){return models.Draft,nil}\n")
+	write(t, root, "src/app/api/state/list.go", "package route\nimport (\"net/http\"; \"example.com/fixture/internal/dist\")\n// morph:GET\nfunc list(*http.Request)(dist.State,error){return dist.Draft,nil}\n")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- watch(ctx, root, []string{"watch"}) }()
@@ -196,7 +197,7 @@ func TestConcurrentAdd(t *testing.T) {
 		go func() {
 			var r report
 			if err := run(root, []string{"add", method, "/books/[id]"}, nil, &r); err != nil {
-				r.fail("test", err)
+				t.Error(err)
 			}
 			results <- r
 		}()

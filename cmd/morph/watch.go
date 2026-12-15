@@ -29,14 +29,6 @@ func snapshot(root string) ([]byte, error) {
 	l := layout.Detect(root)
 	fmt.Fprintf(sources, "%s\x00", l.Client)
 	morphDir := filepath.Join(root, filepath.FromSlash(l.Client))
-	// generate reads every folder in these trees, so the watcher must not skip a route in a
-	// folder such as app/api/dist.
-	var trees []string
-	for _, tree := range []string{l.API, l.Unserved, l.Client} {
-		if tree != "" {
-			trees = append(trees, filepath.Join(root, filepath.FromSlash(tree)))
-		}
-	}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			// Skip what the user cannot read, such as the data folder of a database container.
@@ -50,8 +42,9 @@ func snapshot(root string) ([]byte, error) {
 		}
 		name := d.Name()
 		if d.IsDir() {
-			skip := strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" || name == "dist"
-			if path != root && skip && !slices.ContainsFunc(trees, func(tree string) bool { return strings.HasPrefix(path, tree+string(filepath.Separator)) }) {
+			// A route can import a Go package from any folder, such as internal/dist or
+			// lib/.shared, so the watcher skips only the folders of Git, Next and npm.
+			if path != root && (name == ".git" || name == ".next" || name == "node_modules") {
 				return filepath.SkipDir
 			}
 			return nil
@@ -110,7 +103,8 @@ func watch(ctx context.Context, root string, args []string) error {
 	if err != nil {
 		return err
 	}
-	ok := execute(root, []string{"generate"}, nil)
+	state := &watchState{}
+	ok := execute(root, []string{"generate"}, state)
 	failed := !ok
 	prev := before
 	if after, err := snapshot(root); err == nil && sameSources(before, after) {
@@ -180,7 +174,8 @@ func watch(ctx context.Context, root string, args []string) error {
 				pending = now
 				continue
 			}
-			ok := execute(root, []string{"generate"}, now)
+			state.before = now
+			ok := execute(root, []string{"generate"}, state)
 			// Take in the generated files that this run wrote, unless a source changed meanwhile.
 			after, err := snapshot(root)
 			same := err == nil && sameSources(now, after)
