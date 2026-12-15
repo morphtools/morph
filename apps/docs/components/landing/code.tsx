@@ -1,8 +1,5 @@
 import { highlight } from "fumadocs-core/highlight";
 
-/** How a line takes part in a change or an animation, by 1-based line number. */
-export type LineMarks = Record<number, "add" | "del" | "type">;
-
 const languages = {
 	go: {
 		ink: "var(--go-ink)",
@@ -35,7 +32,7 @@ function theme(lang: keyof typeof languages) {
 }
 
 /** Highlights code at build time, in the colors of its language. */
-export function Code({ code, lang, marks = {} }: { code: string; lang: keyof typeof languages; marks?: LineMarks }) {
+export function Code({ code, lang }: { code: string; lang: keyof typeof languages }) {
 	return highlight(code, {
 		lang,
 		theme: theme(lang),
@@ -46,25 +43,5 @@ export function Code({ code, lang, marks = {} }: { code: string; lang: keyof typ
 				</pre>
 			),
 		},
-		transformers: [
-			{
-				line(node, number) {
-					const mark = marks[number];
-					if (!mark) return;
-					node.properties["data-mark"] = mark;
-					if (mark !== "type") return;
-					// The wrapper reveals the line one character at a time.
-					const length = code.split("\n")[number - 1]?.length ?? 0;
-					node.children = [
-						{
-							type: "element",
-							tagName: "span",
-							properties: { class: "typed", style: `--chars:${length}` },
-							children: node.children,
-						},
-					];
-				},
-			},
-		],
 	});
 }

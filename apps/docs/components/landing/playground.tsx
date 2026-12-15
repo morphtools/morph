@@ -1,0 +1,271 @@
+"use client";
+
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
+import { buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { Bridge } from "./bridge";
+import { Pane } from "./pane";
+
+/** The part of the Go struct that the visitor can change. */
+type Draft = { name: string; likes: boolean };
+
+const start: Draft = { name: "Title", likes: false };
+
+/** About the time morph dev takes to catch up after a small change. */
+const syncDelay = 800;
+
+/** The JSON name a Go field usually gets: a lowercase first letter, or all lowercase for an acronym. */
+function jsonName(name: string) {
+	return name === name.toUpperCase() ? name.toLowerCase() : name.charAt(0).toLowerCase() + name.slice(1);
+}
+
+/** Why the Go code cannot build, or null. Meanwhile the TypeScript side keeps the last good version. */
+function problem({ name, likes }: Draft) {
+	if (!name) return "The field needs a name";
+	if (name === "ID" || (likes && name === "Likes")) return `Post has two ${name} fields`;
+	return null;
+}
+
+/** Keeps what a Go field name can hold. The capital first letter exports the field, so JSON can see it. */
+function clean(value: string) {
+	const name = value
+		.replace(/[^A-Za-z0-9]/g, "")
+		.replace(/^[0-9]+/, "")
+		.slice(0, 14);
+	return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+/** The spaces gofmt puts after a field name, so that the types line up. */
+function pad(text: string, width: number) {
+	return " ".repeat(Math.max(1, width - text.length + 1));
+}
+
+function same(a: Draft, b: Draft) {
+	return a.name === b.name && a.likes === b.likes;
+}
+
+/**
+ * A small version of morph dev. The visitor edits the Go struct, and shortly after each change the TypeScript
+ * side follows: the completion list changes, and a call to a field that is gone gets the error TypeScript shows.
+ */
+export function Playground() {
+	const [draft, setDraft] = useState(start);
+	const [synced, setSynced] = useState(start);
+	const timers = useRef<number[]>([]);
+	const touched = useRef(false);
+
+	useEffect(() => {
+		const timer = window.setTimeout(() => {
+			if (!problem(draft)) setSynced(draft);
+		}, syncDelay);
+		return () => window.clearTimeout(timer);
+	}, [draft]);
+
+	// Shows one change by itself, for visitors who only watch. It never runs after the visitor acts.
+	useEffect(() => {
+		const list = timers;
+		const timer = window.setTimeout(() => {
+			if (touched.current || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+			setDraft((current) => ({ ...current, likes: true }));
+		}, 2400);
+		return () => {
+			window.clearTimeout(timer);
+			for (const id of list.current) window.clearTimeout(id);
+		};
+	}, []);
+
+	function stop() {
+		touched.current = true;
+		for (const id of timers.current) window.clearTimeout(id);
+		timers.current = [];
+	}
+
+	/** Types each step after the one before, like a person at a keyboard. */
+	function play(steps: Draft[]) {
+		stop();
+		const shown = matchMedia("(prefers-reduced-motion: reduce)").matches ? steps.slice(-1) : steps;
+		timers.current = shown.map((step, index) => window.setTimeout(() => setDraft(step), index * 110));
+	}
+
+	function rename() {
+		const target = draft.name === "Name" ? "Headline" : "Name";
+		play(Array.from(target, (_, index) => ({ ...draft, name: target.slice(0, index + 1) })));
+	}
+
+	function reset() {
+		stop();
+		setDraft(start);
+		setSynced(start);
+	}
+
+	const error = problem(draft);
+	const waiting = !error && !same(draft, synced);
+	const field = jsonName(synced.name);
+	const broken = field !== "title";
+	const width = Math.max(2, draft.name.length, draft.likes ? 5 : 0);
+	const likesLine = `Likes${pad("Likes", width)}int32  \`json:"likes"\``;
+
+	let tsStatus: ReactNode = "Typed";
+	if (waiting) tsStatus = "Updating";
+	else if (broken) tsStatus = <span className="text-destructive">1 problem</span>;
+
+	return (
+		<div className="playground mt-14 text-start sm:mt-16">
+			<div className="grid lg:grid-cols-[1fr_10rem_1fr]">
+				<Pane
+					kind="go"
+					title="You write"
+					file="api/posts/[id]/byId.go"
+					status={error ? <span className="text-destructive">{error}</span> : "Saved"}
+				>
+					<pre className="landing-code" data-lang="go">
+						<code>
+							<Line>
+								<Muted>type</Muted> <Ink>Post</Ink> <Muted>struct</Muted> {"{"}
+							</Line>
+							<Line>
+								{"\t"}ID{pad("ID", width)}
+								<Ink>string</Ink> <Literal>`json:&quot;id&quot;`</Literal>
+							</Line>
+							<Line>
+								{"\t"}
+								<input
+									className="field-name"
+									value={draft.name}
+									onChange={(event) => {
+										stop();
+										setDraft({ ...draft, name: clean(event.target.value) });
+									}}
+									style={{ width: `${Math.max(draft.name.length, 1)}ch` }}
+									aria-label="Name of the Go field"
+									spellCheck={false}
+									autoComplete="off"
+								/>
+								{pad(draft.name, width)}
+								<Ink>string</Ink> <Literal>{`\`json:"${draft.name ? jsonName(draft.name) : ""}"\``}</Literal>
+							</Line>
+							{draft.likes && (
+								<Line mark="add">
+									{"\t"}
+									<span className="typed" style={{ "--chars": likesLine.length } as CSSProperties}>
+										Likes{pad("Likes", width)}
+										<Ink>int32</Ink>
+										{"  "}
+										<Literal>`json:&quot;likes&quot;`</Literal>
+									</span>
+								</Line>
+							)}
+							<Line>{"}"}</Line>
+							<Line />
+							<Line className="bg-go-soft text-go-ink font-medium">{"// morph:GET"}</Line>
+							<Line>
+								<Muted>func</Muted> byId(r *<Ink>http.Request</Ink>, in <Ink>ByIdInput</Ink>) (<Ink>Post</Ink>,{" "}
+								<Ink>error</Ink>) {"{"}
+							</Line>
+							<Line>
+								{"\t"}
+								<Muted>return</Muted> findPost(r.Context(), in.ID)
+							</Line>
+							<Line>{"}"}</Line>
+						</code>
+					</pre>
+				</Pane>
+
+				<Bridge />
+
+				<Pane
+					kind="ts"
+					title="You call"
+					file="app/posts/post-title.tsx"
+					status={<span aria-live="polite">{tsStatus}</span>}
+				>
+					<pre className="landing-code flex-none" data-lang="tsx">
+						<code>
+							<Line>
+								<Muted>import</Muted> {"{ api }"} <Muted>from</Muted> <Literal>&quot;@/morph&quot;</Literal>;
+							</Line>
+							<Line />
+							<Line>
+								<Muted>const</Muted> post = <Muted>await</Muted> api.posts.<Ink>byId</Ink>({"{ id: "}
+								<Literal>&quot;p1&quot;</Literal>
+								{" }"});
+							</Line>
+							<Line />
+							<Line>
+								document.title = post.<span className={cn(broken && "squiggle")}>title</span>;
+							</Line>
+							{broken && (
+								<Line className="diagnostic">Property &apos;title&apos; does not exist on type &apos;Post&apos;.</Line>
+							)}
+							<Line>post.</Line>
+						</code>
+					</pre>
+					<Completion field={field} likes={synced.likes} />
+				</Pane>
+			</div>
+
+			<div className="mt-6 flex flex-wrap items-center justify-center gap-2.5 text-sm text-muted-foreground">
+				<span className="me-1 w-full sm:w-auto">Click Title and rename it, or try a change:</span>
+				<button type="button" className={cn(buttonVariants({ variant: "outline" }))} onClick={rename}>
+					Rename a field
+				</button>
+				<button
+					type="button"
+					className={cn(buttonVariants({ variant: "outline" }))}
+					onClick={() => play([{ ...draft, likes: !draft.likes }])}
+				>
+					{draft.likes ? "Remove the field" : "Add a field"}
+				</button>
+				<button
+					type="button"
+					className={cn(buttonVariants({ variant: "ghost" }))}
+					onClick={reset}
+					disabled={same(draft, start) && same(synced, start)}
+				>
+					Reset
+				</button>
+			</div>
+		</div>
+	);
+}
+
+/** The fields an editor suggests after "post.", taken from the Go struct as Morph last wrote it. */
+function Completion({ field, likes }: { field: string; likes: boolean }) {
+	const fields = [["id", "string"], [field, "string"], ...(likes ? [["likes", "number"]] : [])];
+	const active = likes ? "likes" : field;
+	return (
+		<ul className="mx-4 mb-6 w-60 rounded-[4px] border bg-popover py-1 font-mono text-[0.6875rem] leading-relaxed shadow-[0_0.75rem_2rem_-0.75rem_rgb(0_0_0/0.25)] sm:mx-6 sm:text-[0.8125rem] lg:ms-12">
+			{fields.map(([name, type]) => (
+				<li
+					key={name}
+					data-active={name === active || undefined}
+					className="data-active:bg-ts-soft flex justify-between px-3 py-0.5"
+				>
+					{name}
+					<span className="text-ts-ink">{type}</span>
+				</li>
+			))}
+		</ul>
+	);
+}
+
+function Line({ mark, className, children }: { mark?: "add"; className?: string; children?: ReactNode }) {
+	return (
+		<span className={cn("line", className)} data-mark={mark}>
+			{children}
+		</span>
+	);
+}
+
+function Muted({ children }: { children: ReactNode }) {
+	return <span className="text-muted-foreground">{children}</span>;
+}
+
+/** Types in a Go file, and functions in a TypeScript file, in the ink of their language. */
+function Ink({ children }: { children: ReactNode }) {
+	return <span className="ink">{children}</span>;
+}
+
+function Literal({ children }: { children: ReactNode }) {
+	return <span className="text-(--literal)">{children}</span>;
+}
