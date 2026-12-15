@@ -105,10 +105,7 @@ function Bridge() {
 			<div className="hero-line from-go to-ts absolute max-lg:inset-y-0 max-lg:w-px max-lg:bg-linear-to-b lg:inset-x-0 lg:h-px lg:bg-linear-to-r" />
 			<div className="hero-flow absolute max-lg:inset-y-0 max-lg:w-0.5 lg:inset-x-0 lg:h-0.5" />
 			<div className="relative bg-background p-1.5">
-				<svg viewBox="4 22 88 52" className="w-20 fill-foreground/12">
-					<path d={markPath} />
-				</svg>
-				<svg viewBox="4 22 88 52" className="hero-mark absolute inset-1.5 w-20 fill-foreground">
+				<svg viewBox="4 22 88 52" className="w-20 fill-foreground">
 					<path d={markPath} />
 				</svg>
 			</div>
