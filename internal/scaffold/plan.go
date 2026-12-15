@@ -128,9 +128,12 @@ func parse(args []string) (plan, error) {
 			if !ok {
 				return p, fmt.Errorf("expected key:type, got %q", v)
 			}
-			optional := group.source == "query" && strings.HasSuffix(key, "?")
+			optional := strings.HasSuffix(key, "?")
 			if optional {
 				key = strings.TrimSuffix(key, "?")
+				if group.source == "json" {
+					return p, fmt.Errorf("optional body field %q: add supports ? only for --query fields. Use --body %s:%s, then make the field a pointer with omitempty in the Go file", key+"?", key, kind)
+				}
 			}
 			if err := p.addField(key, group.source, kind, optional); err != nil {
 				return p, err

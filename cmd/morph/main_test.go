@@ -116,10 +116,11 @@ func TestScaffoldAndCheck(t *testing.T) {
 
 func TestWatchImportedEnum(t *testing.T) {
 	root := app(t)
-	const model = "models/state.go"
-	const source = "package models\n// morph:enum\ntype State string\nconst Draft State = \"draft\"\n"
+	// A shared package in a folder such as internal/dist is a source too.
+	const model = "internal/dist/state.go"
+	const source = "package dist\n// morph:enum\ntype State string\nconst Draft State = \"draft\"\n"
 	write(t, root, model, source)
-	write(t, root, "src/app/api/state/list.go", "package route\nimport (\"net/http\"; \"example.com/fixture/models\")\n// morph:GET\nfunc list(*http.Request)(models.State,error){return models.Draft,nil}\n")
+	write(t, root, "src/app/api/state/list.go", "package route\nimport (\"net/http\"; \"example.com/fixture/internal/dist\")\n// morph:GET\nfunc list(*http.Request)(dist.State,error){return dist.Draft,nil}\n")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- watch(ctx, root, []string{"watch"}) }()
@@ -160,6 +161,8 @@ func TestDevSupervision(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	// morph dev starts next through this binary, which must then run main.
+	t.Setenv("MORPH_TEST_MAIN", "1")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
@@ -196,7 +199,7 @@ func TestConcurrentAdd(t *testing.T) {
 		go func() {
 			var r report
 			if err := run(root, []string{"add", method, "/books/[id]"}, nil, &r); err != nil {
-				r.fail("test", err)
+				t.Error(err)
 			}
 			results <- r
 		}()
@@ -214,7 +217,7 @@ func TestConcurrentAdd(t *testing.T) {
 
 func TestBasePath(t *testing.T) {
 	root := app(t)
-	write(t, root, "morph.json", `{"basePath":"/docs"}`)
+	write(t, root, "morph.config.json", `{"basePath":"/docs"}`)
 	invoke(t, root, "add", "GET", "/books")
 	if !strings.Contains(read(t, root, "src/morph/operations.ts"), `"path":"/docs/api/books"`) {
 		t.Fatal("missing base path")
@@ -222,7 +225,7 @@ func TestBasePath(t *testing.T) {
 	if got := invoke(t, root, "routes").Operations[0].Path; got != "/docs/api/books" {
 		t.Fatal(got)
 	}
-	write(t, root, "morph.json", `{"basePath":"//external"}`)
+	write(t, root, "morph.config.json", `{"basePath":"//external"}`)
 	if _, err := loadConfig(root); err == nil {
 		t.Fatal("invalid base path accepted")
 	}
@@ -384,26 +387,26 @@ func TestAppConfig(t *testing.T) {
 	if cfg, err := loadConfig(root); err != nil || cfg.BasePath != "" {
 		t.Fatal(cfg, err)
 	}
-	before, err := snapshot(root)
+	before, err := snapshot(root, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	const custom = `{"basePath":"/docs"}`
-	write(t, root, "morph.json", custom)
-	after, err := snapshot(root)
+	write(t, root, "morph.config.json", custom)
+	after, err := snapshot(root, nil)
 	if err != nil || slices.Equal(before, after) {
-		t.Fatal("watcher missed morph.json", err)
+		t.Fatal("watcher missed morph.config.json", err)
 	}
-	if err := initApp(root, root); err != nil || read(t, root, "morph.json") != custom {
-		t.Fatal("init did not preserve morph.json", err)
+	if err := initApp(root, root); err != nil || read(t, root, "morph.config.json") != custom {
+		t.Fatal("init did not preserve morph.config.json", err)
 	}
 	for _, data := range []string{`{`, `null`, `{"basePath":null}`, `{"basePath":1}`, `{"basePath":"/docs/"}`, `{"basepath":"/docs"}`} {
-		write(t, root, "morph.json", data)
-		if _, err := loadConfig(root); err == nil || !strings.Contains(err.Error(), "morph.json") {
-			t.Errorf("expected morph.json diagnostic for %s, got %v", data, err)
+		write(t, root, "morph.config.json", data)
+		if _, err := loadConfig(root); err == nil || !strings.Contains(err.Error(), "morph.config.json") {
+			t.Errorf("expected morph.config.json diagnostic for %s, got %v", data, err)
 		}
 	}
-	write(t, root, "morph.json", "{}")
+	write(t, root, "morph.config.json", "{}")
 	write(t, root, "package.json", `{"morph":{"basePath":"/docs"}}`)
 	if _, err := loadConfig(root); err == nil || !strings.Contains(err.Error(), "move") {
 		t.Fatal("missing migration diagnostic", err)
@@ -425,7 +428,7 @@ func TestAdapterSelection(t *testing.T) {
 		{`{"adapters":["swr"]}`, false, true},
 		{`{"adapters":[]}`, false, false},
 	} {
-		write(t, root, "morph.json", tc.config)
+		write(t, root, "morph.config.json", tc.config)
 		invoke(t, root, "generate")
 		invoke(t, root, "check")
 		for path, want := range map[string]bool{"index.ts": true, "tanstack.ts": tc.tanstack, "tanstack/server.ts": tc.tanstack, "swr.ts": tc.swr} {
@@ -439,13 +442,13 @@ func TestAdapterSelection(t *testing.T) {
 		t.Fatal("generation changed dependencies")
 	}
 	for _, value := range []string{`null`, `"swr"`, `["other"]`, `["swr","swr"]`, `[null]`} {
-		write(t, root, "morph.json", `{"adapters":`+value+`}`)
+		write(t, root, "morph.config.json", `{"adapters":`+value+`}`)
 		if _, err := loadConfig(root); err == nil || !strings.Contains(err.Error(), "adapter") {
 			t.Errorf("expected adapter diagnostic for %s, got %v", value, err)
 		}
 	}
 	write(t, root, "package.json", `{"dependencies":{"swr":"2"}}`)
-	write(t, root, "morph.json", `{"adapters":["swr"]}`)
+	write(t, root, "morph.config.json", `{"adapters":["swr"]}`)
 	if _, err := loadConfig(root); err == nil || !strings.Contains(err.Error(), "@morphtools/swr") {
 		t.Fatal("missing dependency diagnostic", err)
 	}
@@ -523,7 +526,7 @@ func TestSetup(t *testing.T) {
 		"npm install @morphtools/core@1.2.3",
 		"go mod init acme/web-app",
 		"go get -tool github.com/morphtools/morph/cmd/morph@v1.2.3",
-		"next.config.ts", "package.json", "morph.json", ".vscode/morph-packages", ".vscode/settings.json", "eslint.config.mjs", "AGENTS.md",
+		"next.config.ts", "package.json", "morph.config.json", ".vscode/morph-packages", ".vscode/settings.json", "eslint.config.mjs", "AGENTS.md",
 	}
 
 	opts.dryRun = true
@@ -545,7 +548,7 @@ func TestSetup(t *testing.T) {
 		"package.json":           `"dev": "morph dev --turbopack"`,
 		"next.config.ts":         "experimental: { goRoutes: true },",
 		"eslint.config.mjs":      `"src/morph/**",`,
-		"morph.json":             `"adapters": []`,
+		"morph.config.json":      `"adapters": []`,
 		".vscode/morph-packages": "go tool morph packages",
 		"AGENTS.md":              "The API routes in `src/app/api` are Go functions.",
 	} {
@@ -738,51 +741,104 @@ func TestSetupSubfolder(t *testing.T) {
 	}
 }
 
+// TestSetupStaleClient checks that init asks to run morph generate when it sets options that change
+// the URLs of an existing generated client, because morph check then fails with MORPH301.
+func TestSetupStaleClient(t *testing.T) {
+	root := app(t)
+	write(t, root, "go.mod", read(t, root, "go.mod")+"\ntool github.com/morphtools/morph/cmd/morph\n")
+	write(t, root, "package.json", `{"scripts":{"dev":"morph dev","build":"morph check && next build"},"dependencies":{"next":"16.5.1","@morphtools/core":"0.1.0"}}`)
+	write(t, root, "next.config.mjs", "export default {\n  basePath: \"/docs\",\n  trailingSlash: true,\n  experimental: { goRoutes: true },\n};\n")
+	write(t, root, "src/morph/operations.ts", "// Code generated by Morph. DO NOT EDIT.\n")
+	r, err := setupApp(root, setupOptions{workspace: root})
+	want := `morph init sets "basePath": "/docs" and "trailingSlash": true in morph.config.json, so the generated client in src/morph calls the old URLs. Run npx morph generate to update it. Until then, morph check fails with MORPH301.`
+	if err != nil || len(r.Manual) > 0 || !slices.Equal(r.Warnings, []string{want}) {
+		t.Fatal(err, r.Manual, r.Warnings)
+	}
+	// The next run changes nothing, so it does not warn.
+	if r, err = setupApp(root, setupOptions{workspace: root}); err != nil || len(r.Warnings) > 0 {
+		t.Fatal(err, r.Warnings)
+	}
+	// An existing config that gets the trailing slash changes the URLs too.
+	write(t, root, "morph.config.json", `{"basePath":"/docs"}`)
+	r, err = setupApp(root, setupOptions{workspace: root})
+	want = `morph init sets "trailingSlash": true in morph.config.json, so the generated client in src/morph calls the old URLs. Run npx morph generate to update it. Until then, morph check fails with MORPH301.`
+	if err != nil || !slices.Equal(r.Warnings, []string{want}) {
+		t.Fatal(err, r.Warnings)
+	}
+	// Without a generated client, there is nothing to update.
+	for _, name := range []string{"morph.config.json", "src/morph"} {
+		if err := os.RemoveAll(filepath.Join(root, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r, err = setupApp(root, setupOptions{workspace: root}); err != nil || len(r.Warnings) > 0 {
+		t.Fatal(err, r.Warnings)
+	}
+}
+
 func TestSetupBasePath(t *testing.T) {
 	root := app(t)
 	write(t, root, "go.mod", read(t, root, "go.mod")+"\ntool github.com/morphtools/morph/cmd/morph\n")
 	write(t, root, "package.json", `{"scripts":{"dev":"morph dev","build":"morph check && next build"},"dependencies":{"next":"16.5.1","@morphtools/core":"0.1.0"}}`)
 
-	// A new morph.json gets the base path of next.config.
+	// A new morph.config.json gets the base path of next.config.
 	write(t, root, "next.config.mjs", "export default {\n  basePath: \"/docs\",\n  experimental: { goRoutes: true },\n};\n")
 	r, err := setupApp(root, setupOptions{workspace: root})
 	if err != nil || len(r.Manual) > 0 {
 		t.Fatal(err, r.Manual)
 	}
-	if got := read(t, root, "morph.json"); got != "{\n  \"basePath\": \"/docs\",\n  \"adapters\": []\n}\n" {
+	if got := read(t, root, "morph.config.json"); got != "{\n  \"basePath\": \"/docs\",\n  \"adapters\": []\n}\n" {
 		t.Fatalf("%q", got)
 	}
 
-	// An existing morph.json does not change, and init asks to set the base path by hand.
-	write(t, root, "morph.json", `{"basePath":"/old"}`)
+	// An existing morph.config.json does not change, and init asks to set the base path by hand.
+	write(t, root, "morph.config.json", `{"basePath":"/old"}`)
 	r, err = setupApp(root, setupOptions{workspace: root})
-	if err != nil || len(r.Manual) != 1 || r.Manual[0] != `Set "basePath": "/docs" in morph.json, because next.config.mjs sets basePath: "/docs".` {
+	if err != nil || len(r.Manual) != 1 || r.Manual[0] != `Set "basePath": "/docs" in morph.config.json, because next.config.mjs sets basePath: "/docs".` {
 		t.Fatal(err, r.Manual)
 	}
-	if read(t, root, "morph.json") != `{"basePath":"/old"}` {
-		t.Fatal("changed morph.json")
+	if read(t, root, "morph.config.json") != `{"basePath":"/old"}` {
+		t.Fatal("changed morph.config.json")
 	}
 
-	// A base path that init cannot read gives an empty one and a step by hand.
-	if err := os.Remove(filepath.Join(root, "morph.json")); err != nil {
+	// A base path that init cannot read gives an empty one and a warning, on every run, as in
+	// morph check.
+	if err := os.Remove(filepath.Join(root, "morph.config.json")); err != nil {
 		t.Fatal(err)
 	}
 	write(t, root, "next.config.mjs", "export default {\n  basePath: process.env.BASE_PATH,\n  experimental: { goRoutes: true },\n};\n")
-	r, err = setupApp(root, setupOptions{workspace: root})
-	if err != nil || len(r.Manual) != 1 || r.Manual[0] != `Set "basePath" in morph.json to the same value as basePath in next.config.mjs. morph init could not copy it.` {
-		t.Fatal(err, r.Manual)
-	}
-	if !strings.Contains(read(t, root, "morph.json"), `"basePath": ""`) {
-		t.Fatal(read(t, root, "morph.json"))
+	const unreadable = `next.config.mjs sets basePath to a value that is not a plain string, so Morph cannot compare it with "basePath" in morph.config.json. Keep both equal: if they differ, the generated client calls the wrong URLs and they fail with 404.`
+	for range 2 {
+		r, err = setupApp(root, setupOptions{workspace: root})
+		if err != nil || len(r.Manual) != 0 || !slices.Equal(r.Warnings, []string{unreadable}) {
+			t.Fatal(err, r.Manual, r.Warnings)
+		}
+		if !strings.Contains(read(t, root, "morph.config.json"), `"basePath": ""`) {
+			t.Fatal(read(t, root, "morph.config.json"))
+		}
 	}
 
-	// A base path that Next.js accepts but morph.json does not is not copied, and init does not
-	// ask to copy it by hand, which would make morph.json invalid.
+	// A base path in morph.config.json only is a warning on every run: next.config can get its
+	// basePath from a shared config or a plugin, where init cannot see it.
+	const missing = `morph.config.json sets "basePath": "/docs", but Morph found no basePath in next.config.mjs. If next.config.mjs gets basePath from elsewhere, such as a shared config or a plugin, keep both equal. If it sets no basePath, the generated client calls the wrong URLs and they fail with 404: remove "basePath" from morph.config.json and run morph generate.`
+	for _, next := range []string{"export default {\n  experimental: { goRoutes: true },\n};\n", "import base from \"./base.mjs\";\nexport default {\n  ...base,\n  experimental: { goRoutes: true },\n};\n"} {
+		write(t, root, "next.config.mjs", next)
+		write(t, root, "morph.config.json", `{"basePath":"/docs"}`)
+		for range 2 {
+			r, err = setupApp(root, setupOptions{workspace: root})
+			if err != nil || len(r.Manual) != 0 || !slices.Equal(r.Warnings, []string{missing}) {
+				t.Fatal(err, r.Manual, r.Warnings)
+			}
+		}
+	}
+
+	// A base path that Next.js accepts but morph.config.json does not is not copied, and init does not
+	// ask to copy it by hand, which would make morph.config.json invalid.
 	const unsupported = `next.config.mjs sets basePath: "/v1.0", which Morph does not support. Morph supports only basePath segments with letters, digits, "_" and "-", such as "/docs". The generated client calls the wrong URLs and they fail with 404.`
 	write(t, root, "next.config.mjs", "export default {\n  basePath: \"/v1.0\",\n  experimental: { goRoutes: true },\n};\n")
 	for _, existing := range []bool{false, true} {
 		if !existing {
-			if err := os.Remove(filepath.Join(root, "morph.json")); err != nil {
+			if err := os.Remove(filepath.Join(root, "morph.config.json")); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -790,8 +846,8 @@ func TestSetupBasePath(t *testing.T) {
 		if err != nil || len(r.Manual) != 1 || r.Manual[0] != unsupported {
 			t.Fatal(existing, err, r.Manual)
 		}
-		if _, err := loadConfig(root); err != nil || !strings.Contains(read(t, root, "morph.json"), `"basePath": ""`) {
-			t.Fatal(existing, err, read(t, root, "morph.json"))
+		if _, err := loadConfig(root); err != nil || !strings.Contains(read(t, root, "morph.config.json"), `"basePath": ""`) {
+			t.Fatal(existing, err, read(t, root, "morph.config.json"))
 		}
 	}
 }
@@ -811,7 +867,7 @@ func TestSetupAgentFiles(t *testing.T) {
 		write(t, root, "go.mod", read(t, root, "go.mod")+"\ntool github.com/morphtools/morph/cmd/morph\n")
 		write(t, root, "package.json", `{"scripts":{"dev":"morph dev","build":"morph check && next build"},"dependencies":{"next":"16.5.1","@morphtools/core":"0.1.0"}}`)
 		write(t, root, "next.config.mjs", "export default {\n  experimental: { goRoutes: true },\n};\n")
-		write(t, root, "morph.json", `{"basePath":""}`)
+		write(t, root, "morph.config.json", `{"basePath":""}`)
 		if _, err := setupApp(root, setupOptions{workspace: root, noAgentFiles: true}); err != nil {
 			t.Fatal(err)
 		}
@@ -884,7 +940,7 @@ func TestSetupAgentFiles(t *testing.T) {
 		if r := run(t, root, setupOptions{noAgentFiles: true}); len(r.Changes) > 0 {
 			t.Fatal(r.Changes)
 		}
-		write(t, root, "morph.json", `{"basePath":"","agentFiles":false}`)
+		write(t, root, "morph.config.json", `{"basePath":"","agentFiles":false}`)
 		if r := run(t, root, setupOptions{}); len(r.Changes) > 0 {
 			t.Fatal("agentFiles false", r.Changes)
 		}

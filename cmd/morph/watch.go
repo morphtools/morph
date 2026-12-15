@@ -6,9 +6,11 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -24,46 +26,23 @@ import (
 // The first half hashes the sources. The second half hashes only the paths of generated files, so
 // a deleted route.go or client folder is generated again, but the watcher's own writes do not
 // count as a source change.
-func snapshot(root string) ([]byte, error) {
+//
+// The walk skips node_modules, vendor and dot folders, such as .git or a copy of the app in
+// .claude/worktrees, except in the route trees and the client folder: they can be large, and a
+// change there is rarely a change of the routes. packages adds the folders of imported packages
+// that the walk skips, from skippedDirs, without their subfolders.
+func snapshot(root string, packages []string) ([]byte, error) {
 	sources, generated := sha256.New(), sha256.New()
 	l := layout.Detect(root)
 	fmt.Fprintf(sources, "%s\x00", l.Client)
 	morphDir := filepath.Join(root, filepath.FromSlash(l.Client))
-	// generate reads every folder in these trees, so the watcher must not skip a route in a
-	// folder such as app/api/dist.
-	var trees []string
-	for _, tree := range []string{l.API, l.Unserved, l.Client} {
-		if tree != "" {
-			trees = append(trees, filepath.Join(root, filepath.FromSlash(tree)))
-		}
-	}
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			// Skip what the user cannot read, such as the data folder of a database container.
-			if path != root && errors.Is(err, fs.ErrPermission) {
-				if d != nil && d.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			return err
-		}
-		name := d.Name()
-		if d.IsDir() {
-			skip := strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" || name == "dist"
-			if path != root && skip && !slices.ContainsFunc(trees, func(tree string) bool { return strings.HasPrefix(path, tree+string(filepath.Separator)) }) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
+	trees := routeTrees(root, l)
+	file := func(path, name string) error {
 		if strings.HasPrefix(path, morphDir+string(filepath.Separator)) && strings.HasSuffix(name, ".ts") {
 			fmt.Fprintf(generated, "%s\x00", path)
 			return nil
 		}
-		config := filepath.Dir(path) == root && (name == "package.json" || name == "morph.json")
+		config := filepath.Dir(path) == root && (name == "package.json" || name == configFile || name == legacyConfigFile)
 		if !config && !strings.HasSuffix(name, ".go") && name != "go.mod" && name != "go.sum" {
 			return nil
 		}
@@ -81,8 +60,85 @@ func snapshot(root string) ([]byte, error) {
 		fmt.Fprintf(sources, "%s\x00%d\x00", path, len(b))
 		sources.Write(b)
 		return nil
+	}
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			// Skip what the user cannot read, such as the data folder of a database container.
+			if path != root && errors.Is(err, fs.ErrPermission) {
+				if d != nil && d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			return err
+		}
+		if d.IsDir() {
+			if path != root && skipName(d.Name()) && !inTree(trees, path) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		return file(path, d.Name())
 	})
-	return generated.Sum(sources.Sum(nil)), err
+	if err != nil {
+		return nil, err
+	}
+	for _, dir := range packages {
+		entries, err := os.ReadDir(dir)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, fs.ErrPermission) {
+			return nil, err
+		}
+		for _, e := range entries {
+			if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), ".go") {
+				continue
+			}
+			if err := file(filepath.Join(dir, e.Name()), e.Name()); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return generated.Sum(sources.Sum(nil)), nil
+}
+
+// skipName reports whether the snapshot walk skips a folder with this name.
+func skipName(name string) bool {
+	return strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor"
+}
+
+// routeTrees returns the folders where the walk skips nothing: generate reads every folder of the
+// route trees, so a route in a folder such as app/api/.hidden counts too.
+func routeTrees(root string, l layout.Layout) []string {
+	var trees []string
+	for _, tree := range []string{l.API, l.Unserved, l.Client} {
+		if tree != "" {
+			trees = append(trees, filepath.Join(root, filepath.FromSlash(tree)))
+		}
+	}
+	return trees
+}
+
+func inTree(trees []string, path string) bool {
+	return slices.ContainsFunc(trees, func(tree string) bool { return strings.HasPrefix(path, tree+string(filepath.Separator)) })
+}
+
+// skippedDirs returns the package folders in dirs that the snapshot walk skips, such as
+// vendor/example.com/x or a module in a dot folder that go.mod replaces.
+func skippedDirs(root string, dirs []string) []string {
+	trees := routeTrees(root, layout.Detect(root))
+	var skipped []string
+	for _, dir := range dirs {
+		rel, err := filepath.Rel(root, dir)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || inTree(trees, dir) {
+			continue
+		}
+		if slices.ContainsFunc(strings.Split(rel, string(filepath.Separator)), skipName) {
+			skipped = append(skipped, dir)
+		}
+	}
+	return skipped
 }
 
 // sameSources reports whether two snapshots have the same sources.
@@ -105,17 +161,36 @@ func recovered(failed *bool, ok, sourcesSame bool) bool {
 	return true
 }
 
+// settle returns the snapshot that the watcher compares the next ones with, after a generation
+// run that started from now, a snapshot with the packages in old. It also reports whether the
+// sources stayed the same during the run: then the snapshot takes in the generated files that the
+// run wrote, and it uses the packages that the run loaded, so that a new import does not count as
+// a change. Otherwise it is now, and the watcher generates again.
+func settle(root string, now []byte, old, packages []string) ([]byte, bool) {
+	after, err := snapshot(root, old)
+	if err != nil || !sameSources(now, after) {
+		return now, false
+	}
+	if !slices.Equal(old, packages) {
+		if after, err = snapshot(root, packages); err != nil {
+			return now, false
+		}
+	}
+	return after, true
+}
+
 func watch(ctx context.Context, root string, args []string) error {
-	before, err := snapshot(root)
+	// Before the first run, the imports of the routes are unknown, so the snapshot only walks.
+	before, err := snapshot(root, nil)
 	if err != nil {
 		return err
 	}
-	ok := execute(root, []string{"generate"}, nil)
+	// morph dev stops when its first run fails, so that run has the output of morph generate.
+	state := &watchState{final: args[0] == "dev"}
+	ok := execute(root, []string{"generate"}, state)
+	state.final = false
 	failed := !ok
-	prev := before
-	if after, err := snapshot(root); err == nil && sameSources(before, after) {
-		prev = after
-	}
+	prev, _ := settle(root, before, nil, state.packages)
 	var done chan error
 	if args[0] == "dev" {
 		if !ok {
@@ -136,11 +211,26 @@ func watch(ctx context.Context, root string, args []string) error {
 		if len(flags) > 0 && flags[0] == "--" {
 			flags = flags[1:]
 		}
-		cmd := exec.Command("next", append([]string{"dev"}, flags...)...)
+		// next dev runs in a process group of its own, which a helper from this binary leads. The
+		// helper holds the read end of a pipe and stops the group at EOF, when this process dies
+		// without the cleanup below, as on SIGKILL.
+		self, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		alive, parent, err := os.Pipe()
+		if err != nil {
+			return err
+		}
+		defer parent.Close()
+		cmd := exec.Command(self, append([]string{nextCommand, "dev"}, flags...)...)
 		cmd.Dir = root
 		cmd.Stdout, cmd.Stderr, cmd.Stdin = os.Stdout, os.Stderr, os.Stdin
+		cmd.ExtraFiles = []*os.File{alive}
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		if err := cmd.Start(); err != nil {
+		err = cmd.Start()
+		alive.Close()
+		if err != nil {
 			return err
 		}
 		done = make(chan error, 1)
@@ -167,7 +257,7 @@ func watch(ctx context.Context, root string, args []string) error {
 			close(done)
 			return err
 		case <-tick.C:
-			now, err := snapshot(root)
+			now, err := snapshot(root, state.packages)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				continue
@@ -180,18 +270,96 @@ func watch(ctx context.Context, root string, args []string) error {
 				pending = now
 				continue
 			}
-			ok := execute(root, []string{"generate"}, now)
-			// Take in the generated files that this run wrote, unless a source changed meanwhile.
-			after, err := snapshot(root)
-			same := err == nil && sameSources(now, after)
-			prev = now
-			if same {
-				prev = after
-			}
+			state.before = now
+			old := state.packages
+			ok := execute(root, []string{"generate"}, state)
+			var same bool
+			prev, same = settle(root, now, old, state.packages)
 			if recovered(&failed, ok, same) {
 				fmt.Println("Errors fixed. Bindings are up to date.")
 			}
 			pending = nil
 		}
 	}
+}
+
+// nextCommand is the hidden command that morph dev runs to start next dev.
+const nextCommand = "__next"
+
+// runNext runs next with args in the process group that this process leads. It ends like next,
+// with its exit code. When the pipe on file descriptor 3 reaches EOF, morph dev has died, so it
+// stops the group: first with SIGTERM, and after a grace period with SIGKILL.
+func runNext(args []string) {
+	// Signals to the group would stop the wrong processes if morph dev did not start this one.
+	if syscall.Getpgrp() != os.Getpid() {
+		fmt.Fprintf(os.Stderr, "morph: %s is internal to morph dev\n", nextCommand)
+		os.Exit(2)
+	}
+	syscall.CloseOnExec(3)
+	alive := os.NewFile(3, "morph dev")
+	// morph dev stops the group, and this process must outlive next to report its exit code. A
+	// handled signal, unlike an ignored one, has its default action again in next.
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	cmd := exec.Command("next", args...)
+	cmd.Stdout, cmd.Stderr, cmd.Stdin = os.Stdout, os.Stderr, os.Stdin
+	done := make(chan error, 1)
+	if err := cmd.Start(); err != nil {
+		done <- err
+	} else {
+		go func() { done <- cmd.Wait() }()
+	}
+	orphaned := make(chan struct{})
+	go func() {
+		if _, err := io.Copy(io.Discard, alive); err == nil {
+			close(orphaned)
+		}
+	}()
+	select {
+	case err := <-done:
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() > 0 {
+			os.Exit(exit.ExitCode())
+		}
+		if err != nil {
+			// When morph dev stops the group, or has died, it expects next to end this way. next can
+			// end before this process sees the signal, so the signal that ended next counts too.
+			select {
+			case <-orphaned:
+			default:
+				if len(stop) == 0 && !stopSignal(err) {
+					fmt.Fprintln(os.Stderr, err)
+				}
+			}
+			os.Exit(1)
+		}
+		os.Exit(0)
+	case <-orphaned:
+		_ = syscall.Kill(0, syscall.SIGTERM)
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+		}
+		// Processes that next started can still be alive. This also ends this process.
+		_ = syscall.Kill(0, syscall.SIGKILL)
+		os.Exit(1)
+	}
+}
+
+// stopSignal reports whether a process ended by err was stopped by SIGTERM, SIGINT or SIGHUP, the
+// signals that stop morph dev.
+func stopSignal(err error) bool {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		return false
+	}
+	status, ok := exit.Sys().(syscall.WaitStatus)
+	if !ok || !status.Signaled() {
+		return false
+	}
+	switch status.Signal() {
+	case syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP:
+		return true
+	}
+	return false
 }

@@ -35,6 +35,7 @@ type loader struct {
 	metadata map[string]packageInfo
 	standard types.Importer
 	packages map[string]*types.Package
+	failed   map[string]error
 }
 
 func (s *scanState) list(args ...string) ([]byte, error) {
@@ -51,7 +52,7 @@ func (s *scanState) list(args ...string) ([]byte, error) {
 // Use export data for the standard library. Check application dependencies
 // from source to retain comments, field positions and private enum constants.
 func (s *scanState) load(imports map[string]bool) (*loader, error) {
-	l := &loader{scanState: s, metadata: map[string]packageInfo{}, packages: map[string]*types.Package{}}
+	l := &loader{scanState: s, metadata: map[string]packageInfo{}, packages: map[string]*types.Package{}, failed: map[string]error{}}
 	mod, err := s.list("-m", "-json")
 	if err != nil {
 		return nil, err
@@ -123,14 +124,34 @@ func (l *loader) Import(path string) (*types.Package, error) {
 	if p.Standard {
 		return l.standard.Import(path)
 	}
+	if err, failed := l.failed[path]; failed {
+		return nil, err
+	}
 	if pkg, seen := l.packages[path]; seen {
 		if pkg == nil {
-			return nil, fmt.Errorf("cyclic or invalid import %q", path)
+			return nil, fmt.Errorf("import cycle through %q", path)
 		}
 		return pkg, nil
 	}
 	l.packages[path] = nil
+	pkg, err := l.source(path, p)
+	if err != nil {
+		// Every later importer gets the same error, so a broken shared
+		// package does not look like a cycle in the second route folder.
+		delete(l.packages, path)
+		l.failed[path] = err
+		return nil, err
+	}
+	l.packages[path] = pkg
+	return pkg, nil
+}
+
+// source checks an imported package from source. When the package has syntax
+// or type errors, they are already reported at their own lines, so the error
+// for the importers only points at the first one.
+func (l *loader) source(path string, p packageInfo) (*types.Package, error) {
 	var files []*ast.File
+	reported := len(l.diagnostics)
 	for _, name := range p.GoFiles {
 		file := filepath.Join(p.Dir, name)
 		data, err := os.ReadFile(file)
@@ -144,6 +165,9 @@ func (l *loader) Import(path string) (*types.Package, error) {
 			files = append(files, f)
 		}
 	}
+	if len(l.diagnostics) > reported {
+		return nil, l.broken(l.diagnostics[reported].Location)
+	}
 	if len(files) == 0 {
 		if p.Error != nil {
 			return nil, fmt.Errorf("%s", p.Error.Err)
@@ -151,11 +175,14 @@ func (l *loader) Import(path string) (*types.Package, error) {
 		return nil, fmt.Errorf("no active Go files for %q", path)
 	}
 	pkg, err := l.check(path, files)
-	if err != nil {
-		return nil, err
+	if e, ok := err.(types.Error); ok {
+		return nil, l.broken(l.at(e.Pos))
 	}
-	l.packages[path] = pkg
-	return pkg, nil
+	return pkg, err
+}
+
+func (l *loader) broken(at contract.Location) error {
+	return fmt.Errorf("it has errors, see %s:%d:%d", at.Source, at.Line, at.Column)
 }
 
 func (l *loader) check(path string, files []*ast.File) (*types.Package, error) {

@@ -29,7 +29,7 @@ import (
 type command struct{ name, args, help string }
 
 var commands = []command{
-	{"init", "[--workspace DIR] [--module PATH] [--no-agent-files] [--dry-run] [--json]", "Set up Morph in a Next.js app: go.mod, packages, next.config, scripts, morph.json, editor, AGENTS.md"},
+	{"init", "[--workspace DIR] [--module PATH] [--no-agent-files] [--dry-run] [--json]", "Set up Morph in a Next.js app: go.mod, packages, next.config, scripts, morph.config.json, editor, AGENTS.md"},
 	{"packages", "[--workspace DIR] [--cwd DIR] [patterns...]", "Serve a go/packages driver request on stdin"},
 	{"add", "METHOD PATH [--name NAME] [--context] [--query 'key?:type'] [--body key:type] [--dry-run] [--json]", "Create a Go operation and update the bindings"},
 	{"generate", "[--json]", "Update owned bindings and HTTP handlers"},
@@ -113,6 +113,9 @@ func main() {
 		fmt.Println(usage())
 		return
 	}
+	if args[0] == nextCommand {
+		runNext(args[1:])
+	}
 	if args[0] == "--version" {
 		args[0] = "version"
 	}
@@ -152,7 +155,7 @@ func main() {
 		if err != nil {
 			var r any
 			if wantsJSON(args[1:]) {
-				r = setupReport{Version: 1, App: root, Changes: []string{}, Manual: []string{}, Error: err.Error()}
+				r = setupReport{Version: 1, App: root, Changes: []string{}, Manual: []string{}, Warnings: []string{}, Error: err.Error()}
 			}
 			usageError(c, err, r)
 		}
@@ -261,16 +264,41 @@ type report struct {
 	Changes     []string              `json:"changes,omitempty"`
 	Add         *scaffold.Result      `json:"add,omitempty"`
 	Warnings    []string              `json:"warnings,omitempty"`
+	packages    []string              // See scan.Result.Packages.
 }
 
-func (r *report) fail(code string, err error) {
-	r.Diagnostics = append(r.Diagnostics, contract.Diagnostic{Code: code, Message: err.Error(), Fix: "Correct the issue and run morph generate."})
+// watchState is what the watcher keeps between generation runs. The watcher generates again
+// after each change, so its output never asks the user to run morph generate.
+type watchState struct {
+	before   []byte   // The snapshot before this run, or nil for the first run.
+	warnings []string // The warnings of the last run.
+	// packages are the folders of the packages that the routes imported in the last run that
+	// loaded them, which the snapshot walk skips. The snapshots watch them too.
+	packages []string
+	// final is true when the command stops if this run fails, as on the first run of morph dev.
+	// The output then has the wording of a command that runs once.
+	final bool
 }
 
-func execute(root string, args []string, before []byte) bool {
+// retries reports whether the watcher runs again after the next change when this run fails.
+func (w *watchState) retries() bool {
+	return w != nil && !w.final
+}
+
+// execute runs a command and prints its report. w is nil outside the watcher.
+func execute(root string, args []string, w *watchState) bool {
 	r := report{Version: 1, Operations: []contract.Operation{}}
-	if err := run(root, args, before, &r); err != nil {
-		r.fail("MORPH500", err)
+	if err := run(root, args, w, &r); err != nil {
+		var d diagnosticError
+		if errors.As(err, &d) {
+			r.Diagnostics = append(r.Diagnostics, contract.Diagnostic{Code: d.code, Message: d.message, Fix: d.fix})
+		} else {
+			fix := "Correct the issue and run morph generate."
+			if w.retries() {
+				fix = "Correct the issue. The watcher generates again after the next change."
+			}
+			r.Diagnostics = append(r.Diagnostics, contract.Diagnostic{Code: "MORPH500", Message: err.Error(), Fix: fix})
+		}
 	}
 	if r.Diagnostics == nil {
 		r.Diagnostics = []contract.Diagnostic{}
@@ -302,19 +330,30 @@ func execute(root string, args []string, before []byte) bool {
 			}
 			fmt.Fprintf(os.Stderr, "%s %s\n%s\n", d.Code, d.Message, d.Fix)
 		}
-		for _, w := range r.Warnings {
-			fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+		for _, warning := range r.Warnings {
+			// The watcher prints a warning once, not again after each change.
+			if w == nil || !slices.Contains(w.warnings, warning) {
+				fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
+			}
 		}
 		// An add that stops before it writes leaves the bindings as they were.
-		if slices.ContainsFunc(r.Diagnostics, func(d contract.Diagnostic) bool { return d.Code != "MORPH401" }) {
+		if w.retries() && len(r.Diagnostics) > 0 {
+			fmt.Fprintln(os.Stderr, "Bindings may be stale. Fix the errors and save to update them.")
+		} else if slices.ContainsFunc(r.Diagnostics, func(d contract.Diagnostic) bool { return d.Code != "MORPH401" }) {
 			fmt.Fprintln(os.Stderr, "Bindings may be stale. Fix errors and run morph generate.")
+		}
+	}
+	if w != nil {
+		w.warnings = r.Warnings
+		if r.packages != nil {
+			w.packages = skippedDirs(root, r.packages)
 		}
 	}
 	return len(r.Diagnostics) == 0
 }
 
 // run expects arguments that main already checked.
-func run(root string, args []string, before []byte, r *report) error {
+func run(root string, args []string, w *watchState, r *report) error {
 	dir, err := os.Open(root)
 	if err != nil {
 		return err
@@ -326,12 +365,21 @@ func run(root string, args []string, before []byte, r *report) error {
 	if _, err := os.Stat(root + "/go.mod"); err != nil {
 		return fmt.Errorf("expected go.mod at the app root: %w", err)
 	}
+	warning, err := legacyConfig(root)
+	if err != nil {
+		return err
+	}
+	if warning != "" {
+		r.Warnings = append(r.Warnings, warning)
+	}
 	cfg, err := loadConfig(root)
 	if err != nil {
 		return err
 	}
-	ops, edits, ds, warnings := scan.Plan(root, "", nil)
-	r.Warnings = append(r.Warnings, warnings...)
+	scanned := scan.Analyze(root, "", nil)
+	ops, edits, ds := scanned.Operations, scanned.Edits, scanned.Diagnostics
+	r.Warnings = append(r.Warnings, scanned.Warnings...)
+	r.packages = scanned.Packages
 	if len(ds) > 0 {
 		r.Diagnostics = ds
 		return nil
@@ -348,7 +396,8 @@ func run(root string, args []string, before []byte, r *report) error {
 			break
 		}
 		// The new route can change the warnings, for example a Middleware that now has a route.
-		ops, edits, ds, r.Warnings = scan.Plan(root, result.Source, result.Code)
+		scanned = scan.Analyze(root, result.Source, result.Code)
+		ops, edits, ds, r.Warnings, r.packages = scanned.Operations, scanned.Edits, scanned.Diagnostics, scanned.Warnings, scanned.Packages
 		if len(ds) > 0 {
 			r.Diagnostics = ds
 			return nil
@@ -360,13 +409,13 @@ func run(root string, args []string, before []byte, r *report) error {
 			ops[i].Path += "/"
 		}
 	}
-	if name, on := nextTrailingSlash(root); on && !cfg.TrailingSlash && args[0] == "check" {
-		r.Warnings = append(r.Warnings, name+" sets trailingSlash: true, but morph.json does not. Next.js redirects client requests without a trailing slash and the calls fail. Set \"trailingSlash\": true in morph.json and run morph generate.")
-	}
-	if name, base, _, literal := nextBasePath(root); literal && !basePathPattern.MatchString(base) && args[0] == "check" {
-		r.Warnings = append(r.Warnings, unsupportedBasePath(name, base))
-	} else if literal && base != cfg.BasePath && args[0] == "check" {
-		r.Warnings = append(r.Warnings, fmt.Sprintf("%s sets basePath: %q, but morph.json sets \"basePath\": %q. The generated client calls the wrong URLs and they fail with 404. Set \"basePath\": %q in morph.json and run morph generate.", name, base, cfg.BasePath, base))
+	if args[0] == "check" {
+		if name, on := nextTrailingSlash(root); on && !cfg.TrailingSlash {
+			r.Warnings = append(r.Warnings, name+" sets trailingSlash: true, but "+configFile+" does not. Next.js redirects client requests without a trailing slash and the calls fail. Set \"trailingSlash\": true in "+configFile+" and run morph generate.")
+		}
+		if warning := basePathMismatch(root, cfg); warning != "" {
+			r.Warnings = append(r.Warnings, warning)
+		}
 	}
 	if args[0] == "routes" {
 		r.Operations = append(r.Operations, ops...)
@@ -386,12 +435,12 @@ func run(root string, args []string, before []byte, r *report) error {
 	}
 	// The watcher passes its snapshot: when a source changed since, it stops and runs again. A
 	// change of generated files only, such as a deleted client file, does not stop it.
-	if before != nil {
-		after, err := snapshot(root)
+	if w != nil && w.before != nil {
+		after, err := snapshot(root, w.packages)
 		if err != nil {
 			return err
 		}
-		if !sameSources(before, after) {
+		if !sameSources(w.before, after) {
 			return nil
 		}
 	}
@@ -426,7 +475,8 @@ func run(root string, args []string, before []byte, r *report) error {
 	// Sources change first: EditSources checks every file before it writes one, so the common
 	// failure leaves everything as it was. A later failure needs one more generation.
 	regenerate := func(err error) error {
-		if err != nil && written {
+		// The watcher sees the changed sources and generates again by itself.
+		if err != nil && written && !w.retries() {
 			return fmt.Errorf("%w. The Go sources are already updated, so run morph generate again", err)
 		}
 		return err
@@ -439,10 +489,42 @@ func run(root string, args []string, before []byte, r *report) error {
 		return regenerate(err)
 	}
 	// The ignores that init wrote for the 0.1.0 client do not cover the new client folder.
-	if l.Legacy != "" && slices.ContainsFunc(changes, func(c output.Change) bool { return c.Data == nil && strings.HasPrefix(c.Path, l.Legacy+"/") }) {
+	if l.Legacy != "" && slices.ContainsFunc(changes, func(c output.Change) bool { return c.Data == nil && strings.HasPrefix(c.Path, l.Legacy+"/") }) && ignoresOutdated(root) {
 		r.Warnings = append(r.Warnings, fmt.Sprintf("Morph moved the generated client from %s to %s. Run npx morph init to update the linter and formatter ignores.", l.Legacy, l.Client))
 	}
 	return nil
+}
+
+// basePathMismatch returns a warning when the basePath of next.config and of morph.config.json
+// can differ, or "".
+func basePathMismatch(root string, cfg appConfig) string {
+	name, base, set, literal := nextBasePath(root)
+	switch {
+	case set && !literal:
+		return unreadableBasePath(name)
+	case literal && !basePathPattern.MatchString(base):
+		return unsupportedBasePath(name, base)
+	case literal && base != cfg.BasePath:
+		return fmt.Sprintf("%s sets basePath: %q, but %s sets \"basePath\": %q. The generated client calls the wrong URLs and they fail with 404. Set \"basePath\": %q in %s and run morph generate.", name, base, configFile, cfg.BasePath, base, configFile)
+	case !set && cfg.BasePath != "":
+		return missingBasePath(name, cfg.BasePath)
+	}
+	return ""
+}
+
+// ignoresOutdated reports whether morph init would change the linter and formatter ignores, or
+// ask to change them by hand.
+func ignoresOutdated(root string) bool {
+	pkg, err := readPackage(root)
+	if err != nil {
+		return true
+	}
+	var r setupReport
+	err = ignores(root, pkg, &r, func(text string, _ func() error) error {
+		r.Changes = append(r.Changes, text)
+		return nil
+	})
+	return err != nil || len(r.Changes) > 0 || len(r.Manual) > 0
 }
 
 func (cfg appConfig) filterAdapters(files map[string][]byte, client string) {

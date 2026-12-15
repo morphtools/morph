@@ -28,6 +28,7 @@ npm run start -- --hostname 127.0.0.1 --port 3000
 ```
 
 - If you copy the build to another folder or machine, copy the complete project with `node_modules` and the hidden `.next` folder, and keep the file permissions. The compiled Go programs must stay executable.
+- You can leave out `.next/dev`. It holds the output of `next dev`, often hundreds of MB, and `next start` does not use it. You can also leave out `.next/cache`. It is a cache that makes the next build faster, and Next.js creates it again when it needs it.
 - Let the user that runs the app write to `.next`.
 - Run the command with a process manager that restarts it, such as systemd.
 - Put a reverse proxy with HTTPS in front of it.
@@ -42,9 +43,9 @@ curl --fail --show-error http://127.0.0.1:3000/api/posts/p1
 
 ## Base path
 
-If Next.js uses `basePath`, `morph.json` must have the same value. `init` copies a `basePath` string from `next.config.ts` to `morph.json`. If you add or change `basePath` later, change `morph.json` too and run `npx morph generate`. `npx morph check` warns you if the two values are different. Morph supports only `basePath` segments with letters, digits, `_` and `-`, such as `/blog` or `/v1/blog`. A value such as `/v1.0` or `/~team` works in Next.js, but not with Morph: `init` and `check` tell you so. The origin for server calls stays without a path.
+If Next.js uses `basePath`, `morph.config.json` must have the same value. `init` copies a `basePath` string from `next.config.ts` to `morph.config.json`. If you add or change `basePath` later, change `morph.config.json` too and run `npx morph generate`. `npx morph check` warns you if the two values are different, or if `morph.config.json` sets `basePath` and Morph finds no `basePath` in `next.config.ts`. `next.config.ts` can get `basePath` from elsewhere, for example from a shared config or a plugin, where Morph cannot see it: then `init` and `check` show this warning each time, and you keep the two values equal yourself. If `basePath` in `next.config.ts` is not a plain string, for example a variable, Morph cannot compare the values: `init` and `check` show a warning, and you keep the two values equal yourself. Morph supports only `basePath` segments with letters, digits, `_` and `-`, such as `/blog` or `/v1/blog`. A value such as `/v1.0` or `/~team` works in Next.js, but not with Morph: `init` and `check` tell you so. The origin for server calls stays without a path.
 
-```json title="morph.json"
+```json title="morph.config.json"
 {
   "basePath": "/blog",
   "adapters": []

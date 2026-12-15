@@ -78,7 +78,7 @@ func TrailingSlash(src []byte) bool {
 	return trailingSlashOn.Match(Clean(src))
 }
 
-// MorphTrailingSlash sets trailingSlash to true in morph.json. It returns false when the file
+// MorphTrailingSlash sets trailingSlash to true in morph.config.json. It returns false when the file
 // sets it to another value or is not a JSON object.
 func MorphTrailingSlash(src []byte) ([]byte, bool) {
 	if rest, ok := bytes.CutPrefix(src, bom); ok {

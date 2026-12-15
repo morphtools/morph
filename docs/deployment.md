@@ -21,7 +21,7 @@ Keep the app's single Go module and use dependencies that compile with CGO disab
 
 The production build serves every Go route from one binary, while `next dev` runs one Go process per route folder. Package-level state such as caches is therefore shared across route folders in production but not in development. Keep shared state in a database or another service.
 
-Keep the complete release directory, including workspace dependencies, symlinks and the web app's hidden `.next` directory. Preserve executable permissions. The application user must be able to run the Go binaries and write to the Next runtime cache.
+Keep the complete release directory, including workspace dependencies, symlinks and the web app's hidden `.next` directory. Preserve executable permissions. `.next/dev` holds the `next dev` output, often hundreds of MB, and `next start` does not read it, so it can be left out. `.next/cache` is the build cache and can be left out too. The application user must be able to run the Go binaries and write to the Next runtime cache.
 
 ## Start and check the server
 

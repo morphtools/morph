@@ -42,6 +42,10 @@ func TestApply(t *testing.T) {
 		{"append without a final line break", "# Notes", "# Notes\n\n" + block + "\n"},
 		{"replace and keep the rest", "# Mine\n\n" + Begin + "\nold\n" + End + "\n\nMore of mine\n", "# Mine\n\n" + block + "\n\nMore of mine\n"},
 		{"CRLF", "# Mine\r\n", "# Mine\r\n\r\n" + strings.ReplaceAll(block, "\n", "\r\n") + "\r\n"},
+		{"keep trailing blank lines", "# Notes\n\n\n", "# Notes\n\n\n" + block + "\n"},
+		{"keep a final blank line", "# Notes\n\n", "# Notes\n\n" + block + "\n"},
+		{"keep trailing spaces", "# Notes  \n \n", "# Notes  \n \n" + block + "\n"},
+		{"CRLF blank line", "# Mine\r\n\r\n", "# Mine\r\n\r\n" + strings.ReplaceAll(block, "\n", "\r\n") + "\r\n"},
 	} {
 		got, err := Apply([]byte(tc.in), block)
 		if err != nil || string(got) != tc.want {
@@ -112,6 +116,10 @@ func TestAddImport(t *testing.T) {
 		"@AGENTS.md\n":             "@AGENTS.md\n",
 		"# Claude\n @./AGENTS.md":  "# Claude\n @./AGENTS.md",
 		"\xEF\xBB\xBF@AGENTS.md\n": "\xEF\xBB\xBF@AGENTS.md\n",
+		"# Claude\n\n\n":           "# Claude\n\n\n@AGENTS.md\n",
+		"See @AGENTS.md for rules": "See @AGENTS.md for rules",
+		"- @./AGENTS.md\n":         "- @./AGENTS.md\n",
+		"Not @AGENTS.mdx\n":        "Not @AGENTS.mdx\n\n@AGENTS.md\n",
 	} {
 		if got := string(AddImport([]byte(in))); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)

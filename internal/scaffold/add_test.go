@@ -144,6 +144,13 @@ func TestInvalidPlans(t *testing.T) {
 	empty(t, root)
 }
 
+func TestOptionalBodyFieldError(t *testing.T) {
+	err := Check(strings.Fields("POST /types --body opt?:string"))
+	if err == nil || !strings.Contains(err.Error(), "--query") || !strings.Contains(err.Error(), "omitempty") {
+		t.Fatal(err)
+	}
+}
+
 func TestExistingFiles(t *testing.T) {
 	for name, data := range map[string]string{"route.go": "package route", "route.ts": "export {}", "list.go": "package route", "helpers.go": "package route\ntype ListResult struct{}", "other.go": "package route\nfunc list(){}"} {
 		root := t.TempDir()

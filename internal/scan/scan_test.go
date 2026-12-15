@@ -280,8 +280,9 @@ func TestOwnershipAndNamespaces(t *testing.T) {
 	op("(second)/posts", "POST", "list")
 	op("(third)/posts", "GET", "all")
 	_, ds := Scan(root)
-	// Two group directories resolve to /api/posts, plus four name or method conflicts.
-	if len(ds) != 6 {
+	// Two group directories resolve to /api/posts, plus two name conflicts. The folder conflict
+	// covers the GET of (first) and (third).
+	if len(ds) != 5 {
 		t.Fatalf("%+v", ds)
 	}
 	for _, d := range ds {
@@ -311,6 +312,15 @@ func TestNextRouteConflicts(t *testing.T) {
 	op(root, "x/[id]", "GET", "read")
 	op(root, "x/[slug]/y", "GET", "nested")
 	check(root, "app/api/x/[slug]/y/nested.go", "MORPH105", "Segment [slug] conflicts with [id] in app/api/x/[id].")
+
+	// Sibling dynamic folders give one diagnostic, not one more for the URL and the method.
+	root = fixture(t)
+	op(root, "posts/[id]", "GET", "fetchPost")
+	op(root, "posts/[slug]", "GET", "bySlug")
+	check(root, "app/api/posts/[slug]/bySlug.go", "MORPH105", "Segment [slug] conflicts with [id] in app/api/posts/[id].")
+	if _, ds := Scan(root); ds[0].Fix != "Next.js does not allow different names for dynamic segments at the same level. Rename the folder [slug] to [id], or move its routes." {
+		t.Fatal(ds[0].Fix)
+	}
 
 	for _, next := range []string{"route.ts", "route.js", "page.tsx"} {
 		root = fixture(t)
@@ -407,6 +417,21 @@ func read(r *http.Request,in Input)(string,error){return "",nil}
 	}
 }
 
+func TestEmbeddedOutputDiagnostic(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "app/api/op.go", `package route
+import "net/http"
+type Base struct{ ID string §json:"id"§ }
+type Result struct{ Base }
+// morph:GET
+func get(*http.Request)(Result,error){panic(0)}
+`)
+	_, ds := Scan(root)
+	if len(ds) != 1 || ds[0].Code != "MORPH203" || ds[0].Message != "Result.Base is embedded." || ds[0].Fix != "Write the fields in the struct. An output cannot embed a struct." {
+		t.Fatalf("%+v", ds)
+	}
+}
+
 func TestFilenameRenamesOnlyPrivateContractModels(t *testing.T) {
 	root := fixture(t)
 	write(t, root, "app/api/products/[id]/getProduct.go", `package route
@@ -473,6 +498,9 @@ func TestElementAndNumberDiagnostics(t *testing.T) {
 		{"A []int64 §json:\"a,string\"§", "string option does not apply to elements", "struct elements"},
 		{"A []time.Time §json:\"a\" morph:\"date\"§", "conversion date does not apply to elements", "Value time.Time §json:\"value\" morph:\"date\"§"},
 		{"A []int64 §json:\"a\" morph:\"bigint\"§", "conversion bigint does not apply to elements", "morph:\"bigint\"§"},
+		{"A []string §json:\"a\" morph:\"date\"§", "Input.A: morph:\"date\" applies only to a time.Time JSON field.", "change the field type to time.Time"},
+		{"A []string §json:\"a\" morph:\"bigint\"§", "Input.A: morph:\"bigint\" applies only to an int64 or uint64 field.", "int64 or uint64"},
+		{"A string §json:\"a\" morph:\"uuid\"§", "Input.A: unknown conversion uuid.", "morph:\"bigint\" or morph:\"date\""},
 	}
 	for _, c := range cases {
 		t.Run(c.field, func(t *testing.T) {
@@ -660,5 +688,89 @@ func TestIdleMiddlewareWarning(t *testing.T) {
 	ops, _, ds, warnings := Plan(root, "", nil)
 	if len(ds) != 0 || len(ops) != 2 || len(warnings) != 1 || !strings.HasPrefix(warnings[0], "app/api/admin/middleware.go:3:6 Middleware runs for no route") {
 		t.Fatalf("%+v %q", ds, warnings)
+	}
+}
+
+func TestBrokenSharedPackageReportedOnce(t *testing.T) {
+	root := fixture(t)
+	for _, dir := range []string{"a", "b", "c"} {
+		write(t, root, "app/api/"+dir+"/get.go", `package route
+import "net/http"
+import "example.test/app/internal/posts"
+// morph:GET
+func get(*http.Request)(posts.Post,error){panic(0)}`)
+	}
+	write(t, root, "internal/posts/posts.go", `package posts
+type Post struct{ ID string §json:"id"§; Likes int §json:"likes"§ }
+var store = []Post{{"p1"}}`)
+	_, ds := Scan(root)
+	var own, pointers int
+	for _, d := range ds {
+		if strings.Contains(d.Message, "cyclic") {
+			t.Fatalf("misleading cycle diagnostic: %+v", d)
+		}
+		if strings.Contains(d.Message, "too few values") {
+			own++
+			if d.Source != "internal/posts/posts.go" {
+				t.Fatalf("compile error outside its own file: %+v", d)
+			}
+		}
+		if strings.Contains(d.Message, "has errors, see internal/posts/posts.go:3:") {
+			pointers++
+		}
+	}
+	if own != 1 || pointers != 3 || len(ds) != 4 {
+		t.Fatalf("want the compile error once and one pointer per route folder: %+v", ds)
+	}
+}
+
+func TestBrokenSharedPackageSyntax(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "app/api/get.go", `package route
+import "net/http"
+import "example.test/app/internal/posts"
+// morph:GET
+func get(*http.Request)(posts.Post,error){panic(0)}`)
+	write(t, root, "internal/posts/posts.go", "package posts\ntype Post struct{ ID string §json:\"id\"§ }\n")
+	write(t, root, "internal/posts/broken.go", "package posts\nfunc broken( {\n")
+	_, ds := Scan(root)
+	if len(ds) != 2 || ds[0].Source != "app/api/get.go" || !strings.Contains(ds[0].Message, "has errors, see internal/posts/broken.go:2:") || ds[1].Source != "internal/posts/broken.go" {
+		t.Fatalf("%+v", ds)
+	}
+}
+
+// The watcher watches the folders of the packages that the routes import, also in folders that it
+// skips otherwise, such as a module in a dot folder.
+func TestPackages(t *testing.T) {
+	root := fixture(t)
+	if r := Analyze(root, "", nil); r.Packages == nil || len(r.Packages) != 0 {
+		t.Fatalf("no routes: %q", r.Packages)
+	}
+	write(t, root, "go.mod", `module example.test/app
+go 1.27
+require (
+	github.com/morphtools/morph v0.0.0
+	example.test/shared v0.0.0
+)
+replace github.com/morphtools/morph => ./sdk
+replace example.test/shared => ./.shared
+`)
+	write(t, root, ".shared/go.mod", "module example.test/shared\ngo 1.27\n")
+	write(t, root, ".shared/state.go", "package shared\nimport \"example.test/app/internal/names\"\ntype State string\nconst Draft State = names.Draft\n")
+	write(t, root, "internal/names/names.go", "package names\nconst Draft = \"draft\"\n")
+	write(t, root, "internal/unused/unused.go", "package unused\n")
+	write(t, root, "app/api/state/list.go", "package route\nimport (\"net/http\"; \"example.test/shared\")\n// morph:GET\nfunc list(*http.Request)(shared.State,error){return shared.Draft,nil}\n")
+	r := Analyze(root, "", nil)
+	if len(r.Diagnostics) > 0 {
+		t.Fatal(r.Diagnostics)
+	}
+	want := []string{filepath.Join(root, ".shared"), filepath.Join(root, "internal/names")}
+	if !slices.Equal(r.Packages, want) {
+		t.Fatalf("packages %q, want %q", r.Packages, want)
+	}
+	// An invalid import stops the scan before it loads the imports.
+	write(t, root, "app/api/state/list.go", "package route\nimport (\"net/http\"; \"all\")\n// morph:GET\nfunc list(*http.Request)(bool,error){return true,nil}\n")
+	if r := Analyze(root, "", nil); len(r.Diagnostics) == 0 || r.Packages != nil {
+		t.Fatalf("invalid import: %q %v", r.Packages, r.Diagnostics)
 	}
 }

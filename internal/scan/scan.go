@@ -40,6 +40,7 @@ type scanState struct {
 	info        *types.Info
 	models      map[modelProblem]int // Index in diagnostics.
 	warnings    []string
+	packages    []string // See Result.Packages.
 }
 
 // modelProblem identifies a problem of a model field independently of the path that reached it.
@@ -67,6 +68,25 @@ func Scan(root string) ([]contract.Operation, []contract.Diagnostic) {
 // Warnings describe code that works but likely does not do what the user wants. They do not fail
 // the scan.
 func Plan(root, source string, code []byte) ([]contract.Operation, []contract.SourceEdit, []contract.Diagnostic, []string) {
+	r := Analyze(root, source, code)
+	return r.Operations, r.Edits, r.Diagnostics, r.Warnings
+}
+
+// Result is what Analyze found. Operations and Edits are nil when there are diagnostics.
+type Result struct {
+	Operations  []contract.Operation
+	Edits       []contract.SourceEdit
+	Diagnostics []contract.Diagnostic
+	Warnings    []string
+	// Packages are the folders inside the app root of the Go packages that the routes import,
+	// directly or through other packages. The watcher watches them even in folders that it
+	// otherwise skips, such as vendor or a dot folder. Packages is nil when the scan stopped before
+	// it loaded the imports, so the import graph is unknown.
+	Packages []string
+}
+
+// Analyze is Plan with the import graph of the routes.
+func Analyze(root, source string, code []byte) Result {
 	s := &scanState{
 		root:       root,
 		sources:    map[*ast.File][]byte{},
@@ -75,6 +95,7 @@ func Plan(root, source string, code []byte) ([]contract.Operation, []contract.So
 		enums:      map[*types.TypeName][]string{},
 		validators: map[*types.Func]*ast.FuncDecl{},
 		info:       &types.Info{Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}},
+		packages:   []string{},
 	}
 	s.build.CgoEnabled = false // Next always disables CGO for Go routes.
 	for _, flag := range strings.Fields(os.Getenv("GOFLAGS")) {
@@ -94,10 +115,10 @@ func Plan(root, source string, code []byte) ([]contract.Operation, []contract.So
 		return a.Location == b.Location && a.Code == b.Code && a.Message == b.Message
 	})
 	if len(s.diagnostics) > 0 {
-		return nil, nil, s.diagnostics, s.warnings
+		return Result{Diagnostics: s.diagnostics, Warnings: s.warnings, Packages: s.packages}
 	}
 	slices.SortFunc(s.operations, func(a, b contract.Operation) int { return strings.Compare(a.Name, b.Name) })
-	return s.operations, s.edits, nil, s.warnings
+	return Result{Operations: s.operations, Edits: s.edits, Warnings: s.warnings, Packages: s.packages}
 }
 
 // scanRoutes reads the API folder that Next.js serves, with the proposed source of morph add.
@@ -353,6 +374,7 @@ func (s *scanState) checkRoutes(base string, routes map[string]*route) {
 			for _, i := range f.Imports {
 				path, _ := strconv.Unquote(i.Path.Value)
 				if path == "" || strings.HasPrefix(path, "-") || strings.Contains(path, "...") || strings.Contains(path, "@") || path == "all" || path == "std" || path == "cmd" {
+					s.packages = nil
 					s.report(s.at(i.Pos()), "MORPH002", fmt.Sprintf("Invalid import %q.", path), "Use a Go package import path.")
 					return
 				}
@@ -365,9 +387,17 @@ func (s *scanState) checkRoutes(base string, routes map[string]*route) {
 	}
 	loader, err := s.load(imports)
 	if err != nil {
+		s.packages = nil
 		s.report(s.at(routes[dirs[0]].handlers[0].Pos()), "MORPH001", err.Error(), "Check go.mod and Go dependencies.")
 		return
 	}
+	root := filepath.Clean(s.root) + string(filepath.Separator)
+	for _, p := range loader.metadata {
+		if !p.Standard && strings.HasPrefix(filepath.Clean(p.Dir)+string(filepath.Separator), root) {
+			s.packages = append(s.packages, filepath.Clean(p.Dir))
+		}
+	}
+	slices.Sort(s.packages)
 	for _, dir := range dirs {
 		r := routes[dir]
 		rel, _ := filepath.Rel(base, dir)

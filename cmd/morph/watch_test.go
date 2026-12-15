@@ -1,33 +1,47 @@
 package main
 
 import (
+	"context"
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/morphtools/morph/internal/output"
 )
 
 func TestSnapshotSkips(t *testing.T) {
 	root := rootApp(t)
-	before, err := snapshot(root)
+	before, err := snapshot(root, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for path, seen := range map[string]bool{
-		"app/api/dist/list.go":     true,
-		"app/api/vendor/list.go":   true,
-		"app/api/.hidden/list.go":  true,
-		"dist/main.go":             false,
-		"lib/vendor/main.go":       false,
-		"node_modules/pkg/main.go": false,
-		".next/server/main.go":     false,
-		"lib/.cache/main.go":       false,
+		"app/api/dist/list.go":                      true,
+		"app/api/vendor/list.go":                    true,
+		"app/api/.hidden/list.go":                   true,
+		"src/app/api/.hidden/list.go":               true,
+		"dist/main.go":                              true,
+		"internal/dist/info.go":                     true,
+		"lib/_shared/info.go":                       true,
+		"vendor/example.com/x/x.go":                 false,
+		"internal/vendor/x/info.go":                 false,
+		"lib/.shared/info.go":                       false,
+		"app/.gopath/pkg/mod/example.com/x/x.go":    false,
+		".claude/worktrees/x/app/api/posts/list.go": false,
+		"node_modules/pkg/main.go":                  false,
+		"lib/node_modules/x/main.go":                false,
+		".next/server/main.go":                      false,
+		".git/hooks/main.go":                        false,
 	} {
 		write(t, root, path, "package x\n")
-		after, err := snapshot(root)
+		after, err := snapshot(root, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -38,6 +52,95 @@ func TestSnapshotSkips(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+
+	// The folders of imported packages that the walk skips are watched too, without subfolders.
+	var dirs []string
+	for _, dir := range []string{"lib/.shared", "vendor/example.com/x", "internal/dist", "app/api/.hidden", "."} {
+		dirs = append(dirs, filepath.Join(root, dir))
+	}
+	packages := skippedDirs(root, dirs)
+	if want := []string{filepath.Join(root, "lib/.shared"), filepath.Join(root, "vendor/example.com/x")}; !slices.Equal(packages, want) {
+		t.Fatalf("skipped %q, want %q", packages, want)
+	}
+	before, err = snapshot(root, packages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, seen := range map[string]bool{
+		"lib/.shared/info.go":         true,
+		"vendor/example.com/x/x.go":   true,
+		"lib/.shared/sub/info.go":     false,
+		"vendor/example.com/y/y.go":   false,
+		"lib/.shared/notes.txt":       false,
+		".claude/worktrees/x/main.go": false,
+	} {
+		write(t, root, path, "package x\n")
+		after, err := snapshot(root, packages)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sameSources(before, after) == seen {
+			t.Errorf("%s with packages: seen %v, want %v", path, !seen, seen)
+		}
+		if err := os.Remove(filepath.Join(root, path)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// sharedModule makes the app import example.com/shared, a module in the dot folder .shared, which
+// the snapshot walk skips. It returns the source of its enum.
+func sharedModule(t *testing.T, root string) string {
+	t.Helper()
+	mod := read(t, root, "go.mod")
+	write(t, root, "go.mod", mod+"require example.com/shared v0.0.0\nreplace example.com/shared => ./.shared\n")
+	write(t, root, ".shared/go.mod", "module example.com/shared\n\ngo 1.27\n")
+	const source = "package shared\n// morph:enum\ntype State string\nconst Draft State = \"draft\"\n"
+	write(t, root, ".shared/state.go", source)
+	return source
+}
+
+// Folders that the routes do not import, such as a copy of the app in .claude/worktrees or a Go
+// module cache in the app, do not start a generation run. An imported module in a dot folder does.
+func TestWatchSkipsUnimportedFolders(t *testing.T) {
+	root := rootApp(t)
+	source := sharedModule(t, root)
+	route := "package route\nimport (\"net/http\"; \"example.com/shared\")\n// morph:GET\nfunc list(*http.Request)(shared.State,error){return shared.Draft,nil}\n"
+	write(t, root, "app/api/posts/list.go", route)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- watch(ctx, root, []string{"watch"}) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	waitFor := func(text string, want bool) {
+		t.Helper()
+		for until := time.Now().Add(20 * time.Second); time.Now().Before(until); time.Sleep(100 * time.Millisecond) {
+			if b, _ := os.ReadFile(filepath.Join(root, "morph/operations.ts")); strings.Contains(string(b), text) == want {
+				return
+			}
+		}
+		t.Fatalf("morph/operations.ts: contains %q is not %v", text, want)
+	}
+	waitFor("draft", true)
+	// A generation run would write the file again. It stays a valid generated file, and the
+	// snapshot sees only the paths of generated files.
+	const mark = "// not generated again\n"
+	parts := strings.SplitN(read(t, root, "morph/operations.ts"), "\n", 3)
+	body := parts[2] + mark
+	write(t, root, "morph/operations.ts", fmt.Sprintf("%s\n// SHA256: %x\n%s", output.Marker, sha256.Sum256([]byte(body)), body))
+	write(t, root, ".claude/worktrees/x/app/api/posts/list.go", strings.Replace(route, "Draft", "Other", 2))
+	write(t, root, ".claude/worktrees/x/app/api/posts/other.go", "package route\n")
+	write(t, root, "app/.gopath/pkg/mod/example.com/x@v1.0.0/x.go", "package x\n")
+	write(t, root, ".unused/x.go", "package x\n")
+	time.Sleep(1500 * time.Millisecond)
+	waitFor(mark, true)
+	write(t, root, ".shared/state.go", source+"const Published State = \"published\"\n")
+	waitFor("published", true)
+	waitFor(mark, false)
 }
 
 func TestRecovered(t *testing.T) {
@@ -63,7 +166,7 @@ func TestWatchRunRestoresGeneratedFile(t *testing.T) {
 	root := rootApp(t)
 	write(t, root, "app/api/posts/list.go", listPosts)
 	invoke(t, root, "generate")
-	before, err := snapshot(root)
+	before, err := snapshot(root, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +174,7 @@ func TestWatchRunRestoresGeneratedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	var r report
-	if err := run(root, []string{"generate"}, before, &r); err != nil || len(r.Diagnostics) > 0 {
+	if err := run(root, []string{"generate"}, &watchState{before: before}, &r); err != nil || len(r.Diagnostics) > 0 {
 		t.Fatal(err, r.Diagnostics)
 	}
 	if !exists(root, "morph/operations.ts") {
@@ -82,7 +185,7 @@ func TestWatchRunRestoresGeneratedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, root, "app/api/posts/list.go", listPosts+"\n")
-	if err := run(root, []string{"generate"}, before, &r); err != nil || exists(root, "morph/operations.ts") {
+	if err := run(root, []string{"generate"}, &watchState{before: before}, &r); err != nil || exists(root, "morph/operations.ts") {
 		t.Fatal(err, "run wrote after a source change")
 	}
 }
@@ -90,16 +193,22 @@ func TestWatchRunRestoresGeneratedFile(t *testing.T) {
 func TestWatchReportsRecovery(t *testing.T) {
 	root := rootApp(t)
 	write(t, root, "app/api/posts/list.go", listPosts)
+	write(t, root, "app/api/admin/middleware.go", "package route\nimport \"net/http\"\nfunc Middleware(next http.Handler) http.Handler { return next }\n")
 	logs := t.TempDir()
 	stdout, err := os.Create(filepath.Join(logs, "stdout"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer stdout.Close()
+	stderr, err := os.Create(filepath.Join(logs, "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stderr.Close()
 	cmd := exec.Command(os.Args[0], "watch")
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "MORPH_TEST_MAIN=1")
-	cmd.Stdout = stdout
+	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -126,5 +235,73 @@ func TestWatchReportsRecovery(t *testing.T) {
 	waitFor("stdout", "Errors fixed. Bindings are up to date.")
 	if b, _ := os.ReadFile(filepath.Join(logs, "stdout")); strings.Count(string(b), "Errors fixed") != 1 {
 		t.Fatal(string(b))
+	}
+	// The watcher prints a warning once, and it never asks to run morph generate.
+	b, _ := os.ReadFile(filepath.Join(logs, "stderr"))
+	if log := string(b); strings.Count(log, "Middleware runs for no route") != 1 || strings.Contains(log, "morph generate") || !strings.Contains(log, "Bindings may be stale. Fix the errors and save to update them.") {
+		t.Fatal(log)
+	}
+}
+
+// When morph dev dies without its cleanup, as on SIGKILL, the helper stops next dev and the
+// processes that next started, even one that ignores SIGTERM.
+func TestDevStopsNextWhenKilled(t *testing.T) {
+	root := app(t)
+	bin := t.TempDir()
+	write(t, bin, "next", "#!/bin/sh\n(trap '' TERM; exec sleep 60) &\necho $! > route\necho $$ > pid\nwait\n")
+	if err := os.Chmod(filepath.Join(bin, "next"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Args[0], "dev")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "MORPH_TEST_MAIN=1", "PATH="+bin+":"+os.Getenv("PATH"))
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var pids []int
+	t.Cleanup(func() {
+		cmd.Process.Kill()
+		cmd.Wait()
+		for _, pid := range pids {
+			syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+	for until := time.Now().Add(20 * time.Second); len(pids) < 2; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(until) {
+			t.Fatal("next did not start")
+		}
+		pids = pids[:0]
+		for _, name := range []string{"pid", "route"} {
+			var pid int
+			if b, err := os.ReadFile(filepath.Join(root, name)); err == nil && strings.HasSuffix(string(b), "\n") {
+				if _, err := fmt.Sscan(string(b), &pid); err == nil {
+					pids = append(pids, pid)
+				}
+			}
+		}
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Wait()
+	for _, pid := range pids {
+		for until := time.Now().Add(15 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(until) {
+				t.Fatalf("process %d is still running", pid)
+			}
+		}
+	}
+}
+
+// The helper of morph dev prints no error when next ends by the signals that stop morph dev.
+func TestStopSignal(t *testing.T) {
+	for signal, want := range map[string]bool{"TERM": true, "INT": true, "HUP": true, "KILL": false} {
+		err := exec.Command("sh", "-c", "kill -"+signal+" $$").Run()
+		if err == nil || stopSignal(err) != want {
+			t.Errorf("%s: %v, stop signal %v", signal, err, !want)
+		}
+	}
+	if err := exec.Command("sh", "-c", "exit 1").Run(); stopSignal(err) {
+		t.Error("exit 1 is not a stop signal")
 	}
 }
