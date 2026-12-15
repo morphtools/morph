@@ -11,6 +11,8 @@
 		"tanstack-query",
 		"swr",
 		"validation-and-errors",
+		"standard-schema",
+		"middleware",
 		"authentication",
 		"types",
 		"deployment",

@@ -9,7 +9,7 @@ Each Go route is a public URL. Anyone can call it with `curl`, without your Reac
 
 ## Check the user in one place
 
-Write the check once in a normal Go package:
+Write the check one time in a normal Go package, so that many route folders can use it. Here the package is `session`, in the folder `internal/session`:
 
 ```go title="internal/session/session.go"
 package session
@@ -47,7 +47,9 @@ func UserID(ctx context.Context) string {
 }
 ```
 
-You supply `findUser(ctx context.Context, token string) (string, error)`. It looks up the session in your database or checks a signed token.
+- `Require` is a [middleware](/docs/middleware). It stops a request without a valid session. For a valid session, it stores the user ID in the request context.
+- `UserID` reads that user ID in a route.
+- `findUser` is your own function in the same package: `func findUser(ctx context.Context, token string) (string, error)`. It finds the session in your database, or checks a signed token, and returns the user ID.
 
 `morph.WriteError` sends the same JSON as an error from a route:
 
@@ -75,9 +77,11 @@ func Middleware(next http.Handler) http.Handler {
 }
 ```
 
-Morph runs it before every route in this folder, here `byId` and `rename`. It does not apply to subfolders or other folders. Add a `middleware.go` file to each folder that needs it.
+`session` is the package from the previous section. Import it with the module name from your `go.mod`, here `example.com/app`.
 
-`Middleware` is a normal Go HTTP middleware, so you can also use it for logging or response headers.
+Morph runs `Middleware` before every route in this folder, here `byId` and `rename`. It does not apply to subfolders or other folders. Add a `middleware.go` file to each folder that needs it.
+
+To protect only some methods in a folder, or to use more than one middleware, see [Middleware](/docs/middleware).
 
 ## Check what the user can do
 
