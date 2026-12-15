@@ -181,9 +181,11 @@ func HasBlock(src []byte) bool {
 }
 
 // AddImport returns src with a line that imports AGENTS.md, unless src already imports it, as in
-// a line such as "See @AGENTS.md for the rules".
+// a line such as "See @AGENTS.md for the rules" or "Read the rules (@AGENTS.md).". Punctuation
+// before or after the import does not count.
 func AddImport(src []byte) []byte {
 	for _, word := range strings.Fields(string(bytes.TrimPrefix(src, bom))) {
+		word = strings.TrimRight(strings.TrimLeft(word, "(["), ".,;:!?)]")
 		if word == Import || word == "@./AGENTS.md" {
 			return src
 		}
