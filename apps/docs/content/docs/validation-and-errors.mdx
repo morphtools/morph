@@ -14,6 +14,7 @@ Before your function runs, Morph checks the request against your input struct. I
 - a field that is not in the struct
 - `null`, unless the field allows it
 - a query field that appears twice
+- a number that JSON does not allow, such as `.5`, `+1` or `01`, or a number that is too large or too small for a `float64`, such as `1e400` or `1e-400`
 
 The response has status 400:
 
@@ -22,6 +23,8 @@ The response has status 400:
 ```
 
 An empty string is a valid `string`, and `-5` is a valid `int32`. Check rules like these yourself.
+
+A request with a body must have the header `Content-Type: application/json`. `charset=utf-8` is also allowed. If the header is different, the response has status 415. The TypeScript client always sends this header. For why this is important, see [Authentication](/docs/authentication#calls-from-other-sites).
 
 ## Add your own checks
 
@@ -41,7 +44,9 @@ func (in RenameInput) Validate() error {
 }
 ```
 
-The first argument of `morph.Invalid` is the JSON name of the field. The response has status 422:
+Use a value receiver, as in `func (in RenameInput) Validate() error`. With a pointer receiver, `npx morph check` stops with error [`MORPH107`](/docs/diagnostics#routes), and Morph panics when the route loads.
+
+The first argument of `morph.Invalid` is the name of a path, query or JSON field of the input. The response has status 422:
 
 ```json
 {"error":{"code":"VALIDATION_FAILED","message":"Title is required","field":"title"}}
@@ -67,6 +72,18 @@ Any other Go error becomes status 500 with a fixed message, so that private deta
 {"error":{"code":"INTERNAL_ERROR","message":"Internal server error"}}
 ```
 
+If your route panics, Morph also sends this response. It writes the panic and its stack trace to the server log.
+
+If `morph.Fail` has a status that is not from 400 to 599 or an empty code, or `morph.Invalid` names a field that is not in the input, the response is also status 500. Morph writes the cause to the server log.
+
+To read the status and the code of an error in Go, for example in a test or in a log, use `morph.ErrorStatus`. It also finds an error that you wrapped with `%w`. For any other error, and for a `Fail` that Morph sends as 500 (a status outside 400 to 599 or an empty code), `ok` is `false`. It does not check that the field of `morph.Invalid` exists in the input:
+
+```go
+if status, code, ok := morph.ErrorStatus(err); ok {
+	log.Printf("rename: %d %s", status, code)
+}
+```
+
 ## All error responses
 
 Every error from Morph has the same JSON shape. `field` is only present for validation errors.
@@ -75,9 +92,10 @@ Every error from Morph has the same JSON shape. `field` is only present for vali
 | --- | --- | --- |
 | 400 | `INVALID_INPUT` | The input does not match the struct |
 | 413 | `PAYLOAD_TOO_LARGE` | The body is larger than 1 MiB |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` | The request has a body, and its `Content-Type` is not `application/json` |
 | 422 | `VALIDATION_FAILED` | `morph.Invalid` |
 | 400 to 599 | Your code | `morph.Fail` |
-| 500 | `INTERNAL_ERROR` | Any other Go error |
+| 500 | `INTERNAL_ERROR` | Any other Go error, or a panic |
 
 ## Handle errors in React
 
@@ -116,14 +134,15 @@ export function RenameForm({ id }: { id: string }) {
 }
 ```
 
-- `isValidationError(error)` is on every route. It is true when that route returned `morph.Invalid`. `error.field` then has the type `"id" | "title"`.
+- `isValidationError(error)` is on every route. It is true when that route returned `morph.Invalid`. `error.field` then has the type `"id" | "title"`. It also recognizes errors from the same route called through `createServerApi`.
 - `isMorphError(error)` is true for every error that Morph creates. It has `kind`, `message` and, when they exist, `status`, `code`, `field` and `issues`.
+- Check `error.kind` to narrow the error. For `http` and `decode`, `error.status` is a number. For `input`, `error.issues` is an array. `isMorphError` also works when the app has two copies of `@morphtools/core`.
 
 | `error.kind` | Meaning |
 | --- | --- |
 | `input` | The input is wrong. No request was sent. See `error.issues` |
 | `http` | The server returned an error status |
-| `transport` | There was no usable response, for example because the network failed or the server sent a redirect |
+| `transport` | There was no usable response, for example because the network failed or the server sent a redirect. It also happens when `api` runs outside the browser. Use `createServerApi` in server code |
 | `decode` | The response does not match the Go type |
 
 In a Server Action, catch the error and return a plain object such as `{ field, message }`. The browser does not receive the error object itself.

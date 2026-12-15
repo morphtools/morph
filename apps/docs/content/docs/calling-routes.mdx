@@ -28,6 +28,8 @@ export function PostEditor() {
 
 The request goes to the same site, so the browser sends its cookies. To load data when a component appears, use [TanStack Query](/docs/tanstack-query) or [SWR](/docs/swr).
 
+`api` uses relative URLs, so it works only in the browser. Next.js also renders client components on the server. If a call from `api` runs there, it fails with a `MorphError` that tells you to use `createServerApi`. Call `api` in event handlers and effects, or load data on the server as shown below.
+
 Every call returns a promise. If the route returns an error or the input is wrong, the promise rejects. See [Validation and errors](/docs/validation-and-errors).
 
 ## From the server

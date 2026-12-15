@@ -143,13 +143,51 @@ func create(ctx *morph.Context, in CreateInput) (posts.Post, error) {
 | Method | Use |
 | --- | --- |
 | `ctx.Status(code)` | Set 200 or 201. Other success codes are not supported |
-| `ctx.SetHeader(name, value)` | Set a response header. You cannot set `Content-Type`, `Content-Length` or `Set-Cookie` |
+| `ctx.SetHeader(name, value)` | Set a response header. Some names are [not allowed](#headers-that-morph-sets) |
 | `ctx.SetCookie(cookie)` | Add a cookie |
 | `ctx.Header(name)` | Read a request header |
 | `ctx.Cookie(name)` | Read a request cookie |
 | `ctx.Request` | The full `*http.Request` |
 
 `ctx` is also a Go `context.Context`, so you can pass it to your database. If the function returns an error, Morph does not send the headers and cookies that you set.
+
+A header that you set replaces a header with the same name from a [middleware](/docs/middleware). For a header with a list of values, such as `Vary`, set the full value in one place. Cookies are always added.
+
+### Headers that Morph sets
+
+Morph sets these headers itself. You cannot set them with `ctx.SetHeader`:
+
+- `Content-Type`, `Content-Length`, `Content-Encoding` and `Transfer-Encoding`
+- `Trailer`, `Connection`, `Keep-Alive`, `Upgrade` and `TE`
+- `Set-Cookie`. Use `ctx.SetCookie`
+
+These are errors in your code: one of these headers, a header name or value that is not valid, a `nil` or invalid cookie, or a status other than 200 or 201. The response is then status 500 with code `INTERNAL_ERROR`, and Morph does not send the headers and cookies that you set. Morph writes the cause to the server log:
+
+```text
+morph: POST /api/posts: ctx.Status(204): only 200 and 201 are supported, sent 500
+```
+
+### Test a route
+
+Call the route function directly in a Go test. A `morph.Context` with only `Context` and `Request` set is ready to use:
+
+```go
+r := httptest.NewRequest("POST", "/api/posts", nil)
+post, err := create(&morph.Context{Context: t.Context(), Request: r}, CreateInput{Title: "First"})
+```
+
+To check the status, the headers and the cookies, send the request through `morph.ContextHandler` with `net/http/httptest`:
+
+```go
+h := morph.ContextHandler(create)
+r := httptest.NewRequest("POST", "/api/posts", strings.NewReader(`{"title":"First"}`))
+r.Header.Set("Content-Type", "application/json")
+w := httptest.NewRecorder()
+h.ServeHTTP(w, r)
+// w.Code is 201. w.Header().Get("Location") is the URL of the new post.
+```
+
+Go cannot test a folder such as `[id]`. See [Limits](/docs/limits#go-tools).
 
 ## Share types between folders
 

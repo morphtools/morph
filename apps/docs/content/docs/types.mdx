@@ -70,6 +70,8 @@ A path field is a `string`, `int64`, `uint64` or enum. A query field can be any 
 
 Use the last form for optional fields in a `PATCH` route. `nil` means that the caller did not send the field. An empty string, `0` or `false` is a real value.
 
+In an input type, an optional property also accepts `undefined`, for example `wait?: boolean | undefined`. The client does not send a field that is `undefined`. So `{ wait: flag ? true : undefined }` works, also with `exactOptionalPropertyTypes`.
+
 `omitempty` only works with pointers.
 
 A Go slice can be `nil`, and Go writes that as `null`. This is why TypeScript shows `Array<string> | null`. If you want an empty array, return `[]string{}`.
@@ -90,6 +92,14 @@ Views uint64 `json:"views,string" morph:"bigint"` // TypeScript: bigint
 
 Path and query fields do not need `,string`.
 
+A `json` tag cannot change the items of a slice, so `[]int64` is not supported. Use `[]string` with decimal text, or a slice of structs with a tagged field:
+
+```go
+type Count struct {
+	Value int64 `json:"value,string"`
+}
+```
+
 ## Dates
 
 `time.Time` is a string such as `"2026-12-14T09:30:00Z"`. To get a `Date` instead, add a `morph` tag:
@@ -99,6 +109,8 @@ EditedAt time.Time `json:"editedAt" morph:"date"` // TypeScript: Date
 ```
 
 A `Date` has milliseconds only. Keep the string if you need more precision or the original time zone.
+
+`morph:"date"` does not work on a slice. `[]time.Time` is an array of strings. For an array of `Date` values, use a slice of structs with a field such as ``Value time.Time `json:"value" morph:"date"` ``.
 
 `JSON.stringify` cannot write a `bigint`, and `JSON.parse` does not restore a `Date`. If you save your query cache in the browser, keep both as strings.
 
@@ -116,6 +128,8 @@ Morph reports an error when you use one of these types. It never changes a type 
 | --- | --- |
 | `int`, `uint` | `int32`, or `int64` with `,string` |
 | `float32` | `float64` |
+| `json.Number` | `float64`, an `int32`, or `int64` with `,string` |
+| `[]int64`, `[]uint64` | `[]string`, or a slice of structs with a `,string` field |
 | `map[string]T` | A slice of structs with a key and a value |
 | `any` and other interfaces | A concrete struct |
 | `[]byte` | `string`, or a fixed array such as `[16]byte` |

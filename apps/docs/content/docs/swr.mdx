@@ -74,4 +74,14 @@ useSWR(...api.posts.byId.swr({ id }), { refreshInterval: 30_000 });
 
 You can still call `api.posts.byId({ id })` directly from this import.
 
+## Fetch only when ready
+
+Pass `null` instead of the input. The key is then `null`, so SWR does not send a request:
+
+```ts
+const post = useSWR(...api.posts.byId.swr(id ? { id } : null));
+```
+
+Building the key never throws. If the input is not valid, for example an empty `id`, the request fails with an `input` error in `post.error`. No request goes to the server.
+
 To show a validation message when a write fails, see [Validation and errors](/docs/validation-and-errors).

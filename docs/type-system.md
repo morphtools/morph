@@ -72,7 +72,7 @@ type Rename = InputOf<typeof api.posts.rename>;
 type SavedPost = OutputOf<typeof api.posts.rename>;
 ```
 
-Infer the application payload alone. Exclude the request, context, signal, adapter options and error return. A no-input operation has input `void`. Direct calls return `Promise<Output>`. Adapter decoration preserves the operation's input and output types. Resolve aliases by Go type identity and reuse named models within a generated module. Qualify conflicting names by source module, with a diagnostic if still ambiguous. Do not silently introduce `any`.
+Infer the application payload alone. Exclude the request, context, signal, adapter options and error return. A no-input operation has input `void`. Direct calls return `Promise<Output>`. Adapter decoration preserves the operation's input and output types. Resolve aliases by Go type identity and reuse named models within a generated module. Qualify conflicting names with as many package path segments as needed, so `a/models.User` and `b/models.User` become `AModelsUser` and `BModelsUser`. If the paths still give one name, report a diagnostic at the Go type declaration. Do not silently introduce `any`.
 
 ## Mapping rules
 
@@ -91,7 +91,7 @@ Infer the application payload alone. Exclude the request, context, signal, adapt
 
 Support non-pointer structs, supported scalars and collections as results. A top-level result cannot carry a field tag, so a bare 64-bit integer is unsupported. Request inputs are named structs or absent. An ordinary scalar field does not imply a non-empty or positive value. Check those constraints in `Validate`.
 
-**Special cases.** Reject `[]byte` and equivalent byte slices because Go encodes them as base64. A fixed byte array follows the tuple rule. Reject unquoted 64-bit integers, platform-sized integers, float32, maps, interfaces, recursive or embedded models and custom JSON or text codecs in v0. The only exception for embedding is the generated, untagged `PathParams` value in a top-level input. Flatten its fields into that input. Recognize the exact standard `time.Time` type before rejecting custom codecs. Never infer date semantics from a field name. Check both pointer and value method sets. Reject a pointer to a slice because two nil states would share one representation.
+**Special cases.** Reject `[]byte` and equivalent byte slices because Go encodes them as base64. A fixed byte array follows the tuple rule. Reject unquoted 64-bit integers, platform-sized integers, float32, maps, interfaces, recursive or embedded models and custom JSON or text codecs in v0. The only exception for embedding is the generated, untagged `PathParams` value in a top-level input. Flatten its fields into that input. Recognize the exact standard `time.Time` type before rejecting custom codecs. Never infer date semantics from a field name. Check both pointer and value method sets. Reject a pointer to a slice because two nil states would share one representation. Reject `encoding/json.Number` in JSON because Go writes it as a bare JSON number while its TypeScript type would be a string. In path and query fields it stays text.
 
 **Field names.** Require explicit nonempty JSON names for exported wire fields. Ignore unexported fields and `json:"-"`. Reject duplicate names, unknown tag options and conflicting source tags. Read keys case-sensitively. Check required keys, nullability, integer ranges and array lengths before decoding into Go values. Decoding into a zero-valued struct alone loses presence information.
 
@@ -121,7 +121,7 @@ export type Product = {
 };
 ```
 
-Apply conversions only to the declared field, including inside nested models. For a single pointer, preserve nullability and omission independently of conversion. For example, `*time.Time` with `json:"expiresAt,omitempty" morph:"date"` produces `expiresAt?: Date`. Reject unknown, repeated or incompatible conversion tags at generation time. Never infer a conversion from a field name or the contents of a string.
+Apply conversions only to the declared field, including inside nested models. Tags cannot reach slice or array elements. For 64-bit integer or Date elements, diagnose the element and suggest struct elements with a tagged field. For a single pointer, preserve nullability and omission independently of conversion. For example, `*time.Time` with `json:"expiresAt,omitempty" morph:"date"` produces `expiresAt?: Date`. Reject unknown, repeated or incompatible conversion tags at generation time. Never infer a conversion from a field name or the contents of a string.
 
 ### Integers
 
@@ -169,7 +169,7 @@ Both schemas check application values, including `bigint` and `Date` for fields 
 
 The last row is a Morph input rule. A plain Go pointer cannot distinguish an absent key from an explicit null after decoding. For optional PATCH fields use pointers with `omitempty`, so a present `false`, `0` or empty string survives. An update that must express all three states (unchanged, clear, replace) needs an explicit operation such as `clearSubtitle` in v0. Defer a general three-state wrapper.
 
-Allow `omitempty` only on supported pointers in v0. Reject it on values and slices, and reject `omitzero`. Include the suggested type change in the diagnostic. An optional property set to `undefined` is omitted before encoding and cache-key construction. Reject undefined for required keys and array elements. Test both settings of [exactOptionalPropertyTypes](https://www.typescriptlang.org/tsconfig/exactOptionalPropertyTypes.html) with strict null checks.
+Allow `omitempty` only on supported pointers in v0. Reject it on values and slices, and reject `omitzero`. Include the suggested type change in the diagnostic. An optional property set to `undefined` is omitted before encoding and cache-key construction. Input models therefore declare it as `name?: T | undefined`, so callers can pass `undefined` under exactOptionalPropertyTypes. Output-only models keep `name?: T`. Reject undefined for required keys and array elements. Test both settings of [exactOptionalPropertyTypes](https://www.typescriptlang.org/tsconfig/exactOptionalPropertyTypes.html) with strict null checks.
 
 Path fields are required strings or explicit 64-bit integers. Query fields support strings, booleans, small integers, 64-bit integers and float64, including named equivalents. A single pointer makes a query field optional. Use canonical base-10 integers, finite decimal numbers and lowercase boolean tokens. Reject repeated scalar keys and null. Empty string is a supplied string. Nested structs, arrays and timestamps belong in JSON in v0.
 
