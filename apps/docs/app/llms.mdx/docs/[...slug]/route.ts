@@ -10,7 +10,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug?: 
 	if (!page) notFound();
 
 	return new Response(await getLLMText(page), {
-		headers: { "Content-Type": "text/markdown; charset=utf-8" },
+		// The HTML page is the one to index. This copy is for agents and would be a duplicate in search.
+		headers: { "Content-Type": "text/markdown; charset=utf-8", "X-Robots-Tag": "noindex" },
 	});
 }
 

@@ -1,0 +1,221 @@
+---
+title: Middleware
+description: Run Go code before every route in a folder, to check the caller, set headers or log requests.
+---
+
+This page shows how to run your own Go code before the routes in a folder.
+
+A middleware is a Go function that gets each request before your route. It can stop the request with an error, or it can let the request continue. Use it for a check that all routes in a folder need, for example a signed-in user.
+
+## Add a middleware to a folder
+
+Add a function named `Middleware` to the route folder. By convention, put it in a file named `middleware.go`:
+
+```text
+src/app/api/posts/[id]/
+├── byId.go         // morph:GET
+├── rename.go       // morph:PATCH
+├── middleware.go   // You write this file
+├── params.go       // Morph writes this file
+└── route.go        // Morph writes this file
+```
+
+```go title="src/app/api/posts/[id]/middleware.go"
+package route
+
+import (
+	"log"
+	"net/http"
+	"time"
+)
+
+func Middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		next.ServeHTTP(w, r)
+		log.Printf("%s %s took %s", r.Method, r.URL.Path, time.Since(start))
+	})
+}
+```
+
+This middleware logs each request to `byId` and `rename`. `next` is the route. `next.ServeHTTP(w, r)` runs it.
+
+Rules:
+
+- The name is `Middleware`, and the signature is exactly `func Middleware(next http.Handler) http.Handler`. If the signature is different, Morph stops with error [`MORPH106`](/docs/diagnostics#routes).
+- Use the same `package` name as the routes in the folder.
+- A folder has one `Middleware` function at most. Go does not allow two functions with the same name in one package.
+- You cannot give the name `Middleware` to a route function.
+
+`Middleware` is a normal Go HTTP middleware. You can also return a middleware from a Go library, if it has the same signature.
+
+## How Morph uses it
+
+When a folder has a `Middleware` function, Morph puts it around each route of the folder in the generated `route.go`:
+
+```go title="src/app/api/posts/[id]/route.go"
+var morphGET = Middleware(morph.Handler(byId))
+var morphPATCH = Middleware(morph.Handler(rename))
+```
+
+Morph calls `Middleware` one time for each route, when the server starts. It does not call it for each request. Keep the data of a request in the function that you return, not in variables of `Middleware`.
+
+Morph does these steps for each request, in this order:
+
+1. Your middleware runs.
+2. Morph checks the input against the input struct. If the input is wrong, the response is 400.
+3. Morph calls your `Validate` method, if there is one. If it returns `morph.Invalid`, the response is 422.
+4. Your route function runs.
+5. Morph sends the result as JSON.
+
+If a step fails, Morph does not do the steps after it. A caller that your middleware stops never gets a 400 or a 422, so it cannot learn which input is correct.
+
+Do not read `r.Body` in a middleware. Morph reads it in step 2, and the body can only be read one time. Read the method, the URL, the headers and the cookies.
+
+## Stop a request
+
+To stop a request, write an error and return. Do not call `next`:
+
+```go title="src/app/api/posts/[id]/middleware.go"
+package route
+
+import (
+	"net/http"
+	"os"
+
+	"github.com/morphtools/morph"
+)
+
+func Middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if os.Getenv("READ_ONLY") == "1" && r.Method != http.MethodGet {
+			morph.WriteError(w, morph.Fail(http.StatusServiceUnavailable, "READ_ONLY", "Changes are turned off"))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+```
+
+`morph.WriteError` sends the same JSON as an error from a route:
+
+```json title="Response, status 503"
+{"error":{"code":"READ_ONLY","message":"Changes are turned off"}}
+```
+
+In TypeScript, the call throws a `MorphError` with `status` 503 and `code` `"READ_ONLY"`. See [Validation and errors](/docs/validation-and-errors#handle-errors-in-react).
+
+- Use `morph.Fail` with a status from 400 to 599. Any other error becomes status 500 with code `INTERNAL_ERROR`.
+- Do not use `morph.Invalid` in a middleware. A middleware has no input fields, so Morph changes it to status 500.
+- Call `next.ServeHTTP` one time, or not at all if you sent an error.
+- Do not send a redirect. The TypeScript client does not follow redirects.
+
+## Pass data to the route
+
+A middleware can add a value to the request context. The route then reads it. Use a private key type, and a function that reads the value:
+
+```go title="src/app/api/posts/[id]/middleware.go"
+package route
+
+import (
+	"context"
+	"crypto/rand"
+	"net/http"
+)
+
+type requestIDKey struct{}
+
+func Middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := rand.Text()
+		w.Header().Set("X-Request-Id", id)
+		ctx := context.WithValue(r.Context(), requestIDKey{}, id)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+// requestID returns the ID that Middleware stored in the context.
+func requestID(ctx context.Context) string {
+	id, _ := ctx.Value(requestIDKey{}).(string)
+	return id
+}
+```
+
+Read the value in a route with `r.Context()`:
+
+```go title="src/app/api/posts/[id]/rename.go"
+// morph:PATCH
+func rename(r *http.Request, in RenameInput) (posts.Post, error) {
+	log.Printf("rename %s, request %s", in.ID, requestID(r.Context()))
+	return posts.Rename(r.Context(), in.ID, in.Title)
+}
+```
+
+A route that uses `*morph.Context` can pass `ctx` directly: `requestID(ctx)`. `ctx` contains the values from the middleware.
+
+This middleware also sets a response header. Morph keeps the headers that a middleware sets, also on error responses.
+
+## Use one middleware in many folders
+
+A middleware applies only to the routes in its own folder. It does not apply to subfolders or to parent folders:
+
+```text
+src/app/api/posts/
+├── list.go             // No middleware
+├── create.go           // No middleware
+└── [id]/
+    ├── middleware.go   // Runs before byId and rename
+    ├── byId.go
+    └── rename.go
+```
+
+To use the same check in many folders, write it one time in a normal Go package. Then add a short `middleware.go` file to each folder:
+
+```go title="src/app/api/posts/[id]/middleware.go"
+package route
+
+import (
+	"net/http"
+
+	"example.com/app/internal/session"
+)
+
+func Middleware(next http.Handler) http.Handler {
+	return session.Require(next)
+}
+```
+
+`session` is your own package, in `internal/session`. `example.com/app` is the module name from your `go.mod`. [Authentication](/docs/authentication) shows the full package.
+
+## Use more than one middleware
+
+Put the middleware functions one inside the other:
+
+```go title="src/app/api/posts/[id]/middleware.go"
+func Middleware(next http.Handler) http.Handler {
+	return logRequests(session.Require(next))
+}
+```
+
+The outer function runs first. Here `logRequests` runs, then `session.Require`, then the route. `logRequests` is your own function with the same signature as `Middleware`.
+
+## Run it only for some methods
+
+A middleware runs for all the methods in its folder. To skip it for some methods, check `r.Method`:
+
+```go title="src/app/api/posts/[id]/middleware.go"
+func Middleware(next http.Handler) http.Handler {
+	private := session.Require(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			next.ServeHTTP(w, r)
+			return
+		}
+		private.ServeHTTP(w, r)
+	})
+}
+```
+
+Here anyone can call `byId`, and only a signed-in user can call `rename`. You can also do the check in the route function. Then it runs after steps 2 and 3.
+
+Next, check who calls your routes in [Authentication](/docs/authentication).

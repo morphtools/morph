@@ -1,0 +1,186 @@
+---
+title: Standard Schema
+description: Use the schemas that Morph generates from your Go types to check data in forms, in the browser and in tests.
+---
+
+This page shows how to use the schemas that Morph generates for each route.
+
+Morph makes two schemas for each route from its Go types:
+
+| Property | Checks | Present |
+| --- | --- | --- |
+| `inputSchema` | The input of the route | Only when the route has an input |
+| `outputSchema` | The result of the route | Always |
+
+Both schemas follow [Standard Schema](https://standardschema.dev/schema) version 1. Form libraries and other tools that accept a Standard Schema accept them directly. You do not write a second schema with Zod or Valibot. When you change a Go type, Morph changes the schema with the TypeScript type.
+
+## Check a value
+
+Call `safeParse` on a schema:
+
+```ts
+import { api } from "@/morph";
+
+const result = api.posts.rename.inputSchema.safeParse({ id: "p1", title: 2 });
+
+if (result.success) {
+  await api.posts.rename(result.data);
+} else {
+  console.log(result.issues);
+  // [{ path: ["title"], code: "invalid_type", message: "Invalid string value" }]
+}
+```
+
+- `result.data` has the TypeScript type of the input. It is the same object that you gave. The schema does not copy or change it.
+- The check is synchronous and sends no request.
+
+Libraries use the Standard Schema method `schema["~standard"].validate(value)`. It returns `{ value }` or `{ issues }`. In your own code, `safeParse` is easier to use.
+
+## What the schemas check
+
+The schemas use the same rules as the Go side, on TypeScript values:
+
+- Each required field is present. A field set to `undefined` is missing.
+- There are no unknown fields.
+- `null` is only in fields that allow it.
+- Numbers are in the range of their Go type. For example, an `int32` field rejects `1.5` and `3000000000`.
+- An enum field has one of the enum values.
+- An `int64` or `uint64` field is a base-10 integer string in range, or a `bigint` with `morph:"bigint"`.
+- A `time.Time` field is an RFC 3339 string, such as `"2026-12-14T09:30:00Z"`, or a valid `Date` with `morph:"date"`.
+- A fixed array, such as `[3]T`, has the correct length.
+- A path field is not empty, `.` or `..`.
+
+The schemas do not run your Go `Validate` method or other Go code. A schema cannot know that a title must not be empty, or that a post exists. Always handle the 422 error from the server too. See [Validation and errors](/docs/validation-and-errors#handle-errors-in-react).
+
+Each issue has a `path`, a `code` and a `message`. The path has field names and array positions, for example `["tags", 0]`.
+
+| Code | Cause |
+| --- | --- |
+| `required` | A required field is missing |
+| `unknown_field` | The object has a field that is not in the Go struct |
+| `invalid_type` | The value has the wrong type, is out of range or is not an enum value |
+| `invalid_path` | A path field is empty, `.` or `..` |
+
+## Use it in forms
+
+Give `inputSchema` to the form library. Put all the input fields in the default values, also the ones that the user does not edit, such as `id`. Do not add other fields, because the schema rejects unknown fields.
+
+### TanStack Form
+
+```tsx title="src/app/posts/[id]/rename-form.tsx"
+"use client";
+
+import { useForm } from "@tanstack/react-form";
+import { api } from "@/morph";
+
+export function RenameForm({ id, title }: { id: string; title: string }) {
+  const form = useForm({
+    defaultValues: { id, title },
+    validators: { onChange: api.posts.rename.inputSchema },
+    onSubmit: async ({ value }) => {
+      await api.posts.rename(value);
+    },
+  });
+
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        void form.handleSubmit();
+      }}
+    >
+      <form.Field name="title">
+        {(field) => (
+          <>
+            <input value={field.state.value} onChange={(event) => field.handleChange(event.target.value)} />
+            {field.state.meta.errors.map((issue) => (
+              <p key={issue?.message}>{issue?.message}</p>
+            ))}
+          </>
+        )}
+      </form.Field>
+      <button type="submit">Rename</button>
+    </form>
+  );
+}
+```
+
+### React Hook Form
+
+Use `standardSchemaResolver` from `@hookform/resolvers`:
+
+```tsx title="src/app/posts/[id]/rename-form.tsx"
+"use client";
+
+import { useForm } from "react-hook-form";
+import { standardSchemaResolver } from "@hookform/resolvers/standard-schema";
+import { api } from "@/morph";
+
+export function RenameForm({ id, title }: { id: string; title: string }) {
+  const { register, handleSubmit, formState } = useForm({
+    defaultValues: { id, title },
+    resolver: standardSchemaResolver(api.posts.rename.inputSchema),
+  });
+
+  return (
+    <form
+      onSubmit={handleSubmit(async (input) => {
+        await api.posts.rename(input);
+      })}
+    >
+      <input {...register("title")} />
+      {formState.errors.title && <p>{formState.errors.title.message}</p>}
+      <button type="submit">Rename</button>
+    </form>
+  );
+}
+```
+
+### Values from form inputs
+
+An HTML input always gives a string. The schema does not change strings to numbers or dates, so convert these values yourself:
+
+| Go field | Convert the input value |
+| --- | --- |
+| `int32`, `float64` and other numbers | `event.target.valueAsNumber`, or `register("count", { valueAsNumber: true })` in React Hook Form |
+| `int64` with `morph:"bigint"` | `BigInt(value)` |
+| `time.Time` with `morph:"date"` | `new Date(value)` |
+| Optional field, such as `*string` with `omitempty` | `undefined` when the input is empty. An empty string is a value |
+
+## Check data from other places
+
+The client checks each response against the Go type, so you do not need `outputSchema` for the result of a call. Use it for data that does not come from a call:
+
+```ts title="Data saved in the browser"
+import { api } from "@/morph";
+
+const saved: unknown = JSON.parse(localStorage.getItem("post") ?? "null");
+const result = api.posts.byId.outputSchema.safeParse(saved);
+const post = result.success ? result.data : null;
+```
+
+```ts title="A mock in a test"
+import assert from "node:assert/strict";
+import { api } from "@/morph";
+
+const mockPost = { id: "p1", title: "First post" };
+assert.ok(api.posts.byId.outputSchema.safeParse(mockPost).success);
+```
+
+When you change the Go type, the test shows that the mock is old.
+
+A field with `morph:"bigint"` or `morph:"date"` must be a `bigint` or a `Date`, as in its TypeScript type. The text from `JSON.parse` does not pass. Convert these fields before the check. See [Types](/docs/types#dates).
+
+## Get the types
+
+Libraries read the input and output types from the schema. In your own code, use `InputOf` and `OutputOf`. They give the same types:
+
+```ts
+import { api, type InputOf } from "@/morph";
+
+type RenameInput = InputOf<typeof api.posts.rename>; // { id: string; title: string }
+```
+
+If a library needs the `StandardSchemaV1` type, install `@standard-schema/spec`. Morph does not install it for you.
+
+Next, run code before your routes in [Middleware](/docs/middleware).
