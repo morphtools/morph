@@ -31,10 +31,25 @@ test("keeps the CLI exit code and output of a usage error", () => {
 	assert.doesNotMatch(result.stderr, /not declared/);
 });
 
-test("explains how to declare the tool outside a module that declares it", (t) => {
+test("explains how to set up Morph outside a module that declares the tool", (t) => {
 	const result = morph(["check"], { cwd: tempDir(t) });
 	assert.equal(result.status, 2);
-	assert.match(result.stderr, /go get -tool github\.com\/morphtools\/morph\/cmd\/morph@latest/);
+	assert.match(result.stderr, /npx morph init/);
+});
+
+test("runs init from the Morph release when the app does not declare the tool", (t) => {
+	// GOPROXY=off stops go run before it downloads anything, and the error names the module it wanted.
+	const env = { ...process.env, GOPROXY: "off", GOFLAGS: "" };
+	const result = morph(["init", "--dry-run"], { cwd: tempDir(t), env });
+	assert.notEqual(result.status, 0);
+	assert.match(result.stderr, /github\.com\/morphtools\/morph\/cmd\/morph@latest/);
+	assert.doesNotMatch(result.stderr, /not declared/);
+});
+
+test("runs init with the declared tool", () => {
+	const result = morph(["init", "--dry-run", "--json"], { cwd: app });
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(JSON.parse(result.stdout).dryRun, true);
 });
 
 test("explains that Go is missing", (t) => {

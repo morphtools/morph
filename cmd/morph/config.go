@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-
-	"github.com/morphtools/morph/internal/editor"
 )
 
 var supportedAdapters = []string{"tanstack", "swr"}
@@ -77,25 +75,4 @@ func loadConfig(root string) (appConfig, error) {
 		}
 	}
 	return cfg, nil
-}
-
-func initApp(root, workspace string) error {
-	if _, err := loadConfig(root); err != nil {
-		return err
-	}
-	if err := editor.Init(root, workspace); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(filepath.Join(root, "morph.json"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
-	if os.IsExist(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if _, err := f.WriteString("{\n\t\"basePath\": \"\",\n\t\"adapters\": []\n}\n"); err != nil {
-		f.Close()
-		return err
-	}
-	return f.Close()
 }
