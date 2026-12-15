@@ -322,7 +322,7 @@ func TestNextRouteConflicts(t *testing.T) {
 	root = fixture(t)
 	op(root, "x/[id]", "GET", "read")
 	write(t, root, "app/api/x/[id]/route.md", "notes\n")
-	if _, _, ds := Plan(root, "", nil); len(ds) != 0 {
+	if _, _, ds, _ := Plan(root, "", nil); len(ds) != 0 {
 		t.Fatal(ds)
 	}
 
@@ -433,7 +433,7 @@ func TestOperationFilenameDiagnostics(t *testing.T) {
 	for _, name := range []string{"bad-name", "func", "constructor", "params", "morphGET"} {
 		root := fixture(t)
 		write(t, root, "app/api/"+name+"/"+name+".go", "package route\nimport \"net/http\"\n// morph:GET\nfunc hello(*http.Request)(bool,error){return true,nil}")
-		if _, edits, ds := Plan(root, "", nil); len(ds) == 0 || ds[0].Code != "MORPH104" || len(edits) != 0 {
+		if _, edits, ds, _ := Plan(root, "", nil); len(ds) == 0 || ds[0].Code != "MORPH104" || len(edits) != 0 {
 			t.Fatal(name, edits, ds)
 		}
 	}
@@ -445,7 +445,7 @@ func hello(*http.Request)(bool,error){return true,nil}
 // morph:POST
 func save(*http.Request)(bool,error){return true,nil}
 `)
-	if _, edits, ds := Plan(root, "", nil); len(ds) != 1 || ds[0].Code != "MORPH105" || len(edits) != 0 {
+	if _, edits, ds, _ := Plan(root, "", nil); len(ds) != 1 || ds[0].Code != "MORPH105" || len(edits) != 0 {
 		t.Fatal(edits, ds)
 	}
 }
@@ -555,7 +555,7 @@ func byId(r *http.Request,in ByIdInput)(ByIdResult,error){
 	return *p.ByIdResult, nil
 }
 `)
-	ops, edits, ds := Plan(root, "", nil)
+	ops, edits, ds, _ := Plan(root, "", nil)
 	if len(ds) != 0 || len(ops) != 1 || ops[0].Output.Name != "GetProductResult" || len(edits) != 1 {
 		t.Fatal(ops, edits, ds)
 	}
@@ -591,7 +591,7 @@ func list(r *http.Request)(ListResult,error){return ListResult{},nil}
 			root := fixture(t)
 			write(t, root, "app/api/items/listAll.go", op)
 			write(t, root, file, src)
-			_, edits, ds := Plan(root, "", nil)
+			_, edits, ds, _ := Plan(root, "", nil)
 			if len(edits) != 0 || len(ds) != 1 || ds[0].Code != "MORPH109" || ds[0].Source != file || ds[0].Line < 2 || ds[0].Fix == "" {
 				t.Fatal(edits, ds)
 			}
@@ -605,7 +605,60 @@ func list(r *http.Request)(ListResult,error){return ListResult{},nil}
 	// Local names that only match an operation name are not references.
 	write(t, root, "app/api/items/helper_"+other+".go", "package route\nfunc helper() { list := []int{1}; _ = list }\n")
 	write(t, root, "app/api/items/x_test.go", "package route_test\nimport items \"example.test/app/app/api/items\"\nfunc helper() { ListResult := 1; _ = ListResult; _ = items.Other }\n")
-	if _, edits, ds := Plan(root, "", nil); len(ds) != 0 || len(edits) != 2 {
+	if _, edits, ds, _ := Plan(root, "", nil); len(ds) != 0 || len(edits) != 2 {
 		t.Fatal(edits, ds)
+	}
+}
+
+func TestUnservedRoutes(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "app/page.tsx", "")
+	write(t, root, "src/app/api/(blog)/posts/list.go", "package route\nimport \"net/http\"\n// morph:GET\nfunc list(*http.Request)(bool,error){return true,nil}\n")
+	write(t, root, "src/app/api/(blog)/posts/list_test.go", "package route\n// morph:GET\nfunc other(){}\n")
+	write(t, root, "src/app/api/lib/util.go", "package lib\n")
+	_, ds := Scan(root)
+	want := contract.Diagnostic{
+		Location: contract.Location{Source: "src/app/api/(blog)/posts/list.go", Line: 4, Column: 6},
+		Code:     "MORPH110",
+		Message:  "Next.js does not serve src/app/api, because the app has a root app or pages folder.",
+		Fix:      "Move the route folder to app/api/(blog)/posts.",
+	}
+	if len(ds) != 1 || ds[0] != want {
+		t.Fatalf("%+v", ds)
+	}
+	// Without a root app or pages folder, Next.js serves src/app/api.
+	if err := os.Remove(filepath.Join(root, "app/page.tsx")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "app")); err != nil {
+		t.Fatal(err)
+	}
+	if ops := valid(t, root); len(ops) != 1 || ops[0].Source != "src/app/api/(blog)/posts/list.go" {
+		t.Fatal(ops)
+	}
+}
+
+func TestSharedModelProblemOnce(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "models/post.go", "package models\ntype Post struct {\n\tViews int §json:\"views\"§\n}\n")
+	write(t, root, "app/api/posts/list.go", "package route\nimport (\"net/http\"; \"example.test/app/models\")\n// morph:GET\nfunc list(*http.Request)([]models.Post,error){panic(0)}\n")
+	write(t, root, "app/api/posts/[id]/byId.go", "package route\nimport (\"net/http\"; \"example.test/app/models\")\ntype ByIdInput struct { PathParams }\n// morph:GET\nfunc byId(*http.Request, ByIdInput)(models.Post,error){panic(0)}\n")
+	_, ds := Scan(root)
+	if len(ds) != 1 || ds[0].Code != "MORPH201" || ds[0].Message != "Post.Views: unsupported scalar int." || ds[0].Source != "models/post.go" {
+		t.Fatalf("%+v", ds)
+	}
+}
+
+func TestIdleMiddlewareWarning(t *testing.T) {
+	root := fixture(t)
+	const middleware = "package route\nimport \"net/http\"\nfunc Middleware(next http.Handler) http.Handler { return next }\n"
+	const op = "package route\nimport \"net/http\"\n// morph:GET\nfunc list(*http.Request)(bool,error){return true,nil}\n"
+	write(t, root, "app/api/admin/middleware.go", middleware)
+	write(t, root, "app/api/admin/users/list.go", op)
+	write(t, root, "app/api/posts/middleware.go", middleware)
+	write(t, root, "app/api/posts/list.go", op)
+	ops, _, ds, warnings := Plan(root, "", nil)
+	if len(ds) != 0 || len(ops) != 2 || len(warnings) != 1 || !strings.HasPrefix(warnings[0], "app/api/admin/middleware.go:3:6 Middleware runs for no route") {
+		t.Fatalf("%+v %q", ds, warnings)
 	}
 }

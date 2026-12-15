@@ -52,7 +52,7 @@ func fixture() []contract.Operation {
 
 func render(t *testing.T, ops []contract.Operation) map[string][]byte {
 	t.Helper()
-	files, ds := Render(ops)
+	files, ds := Render(ops, "src/morph")
 	if len(ds) != 0 {
 		t.Fatal(ds)
 	}
@@ -168,7 +168,7 @@ func TestModelNames(t *testing.T) {
 	// Paths that still map to one name point at the Go type to rename.
 	declared := contract.Location{Source: "other/models.go", Line: 3, Column: 6}
 	ops[1].Output = contract.Type{Kind: "struct", Name: "Post", Identity: "example.com/posts_.Post", Declaration: declared}
-	files, ds := Render(ops)
+	files, ds := Render(ops, "src/morph")
 	if files != nil || len(ds) != 1 || ds[0].Code != "MORPH312" || ds[0].Location != declared || !strings.Contains(ds[0].Fix, "Rename the Go type Post") {
 		t.Fatalf("expected ambiguity diagnostic, got %v", ds)
 	}
@@ -176,7 +176,7 @@ func TestModelNames(t *testing.T) {
 	ops = fixture()
 	ops[2].Input.OperationLocal = true
 	ops[1].Output = contract.Type{Kind: "struct", Name: "PostsByIdInput", Identity: "aaa.PostsByIdInput", Declaration: declared}
-	if _, ds := Render(ops); len(ds) != 1 || ds[0].Location != ops[2].Location || !strings.Contains(ds[0].Fix, "Rename the operation") {
+	if _, ds := Render(ops, "src/morph"); len(ds) != 1 || ds[0].Location != ops[2].Location || !strings.Contains(ds[0].Fix, "Rename the operation") {
 		t.Fatal(ds)
 	}
 }
@@ -238,7 +238,7 @@ func TestInvalidContract(t *testing.T) {
 	for _, typ := range []contract.Type{{Kind: "map"}, {Kind: "enum"}, {Kind: "slice"}, {Kind: "array", Length: 33, Elem: &contract.Type{Kind: "string"}}} {
 		ops := fixture()
 		ops[0].Output = typ
-		if files, ds := Render(ops); files != nil || len(ds) != 1 || ds[0].Location != ops[0].Location {
+		if files, ds := Render(ops, "src/morph"); files != nil || len(ds) != 1 || ds[0].Location != ops[0].Location {
 			t.Errorf("%s: expected one located diagnostic, got %v", typ.Kind, ds)
 		}
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/morphtools/morph/internal/contract"
 	"github.com/morphtools/morph/internal/editor"
 	"github.com/morphtools/morph/internal/generate"
+	"github.com/morphtools/morph/internal/layout"
 	"github.com/morphtools/morph/internal/output"
 	"github.com/morphtools/morph/internal/scaffold"
 	"github.com/morphtools/morph/internal/scan"
@@ -325,7 +326,8 @@ func run(root string, args []string, before []byte, r *report) error {
 	if err != nil {
 		return err
 	}
-	ops, edits, ds := scan.Plan(root, "", nil)
+	ops, edits, ds, warnings := scan.Plan(root, "", nil)
+	r.Warnings = append(r.Warnings, warnings...)
 	if len(ds) > 0 {
 		r.Diagnostics = ds
 		return nil
@@ -341,7 +343,7 @@ func run(root string, args []string, before []byte, r *report) error {
 		if result.Existing {
 			break
 		}
-		ops, edits, ds = scan.Plan(root, result.Source, result.Code)
+		ops, edits, ds, _ = scan.Plan(root, result.Source, result.Code)
 		if len(ds) > 0 {
 			r.Diagnostics = ds
 			return nil
@@ -360,12 +362,13 @@ func run(root string, args []string, before []byte, r *report) error {
 		r.Operations = append(r.Operations, ops...)
 		return nil
 	}
-	files, ds := generate.Render(ops)
+	client := layout.Detect(root).Client
+	files, ds := generate.Render(ops, client)
 	if len(ds) > 0 {
 		r.Diagnostics = ds
 		return nil
 	}
-	cfg.filterAdapters(files)
+	cfg.filterAdapters(files, client)
 	changes, err := output.Plan(root, files)
 	if err != nil {
 		return err
@@ -422,13 +425,13 @@ func run(root string, args []string, before []byte, r *report) error {
 	return regenerate(output.Apply(root, changes))
 }
 
-func (cfg appConfig) filterAdapters(files map[string][]byte) {
+func (cfg appConfig) filterAdapters(files map[string][]byte, client string) {
 	for _, name := range supportedAdapters {
 		if slices.Contains(cfg.Adapters, name) {
 			continue
 		}
 		for path := range files {
-			prefix := "src/morph/" + name
+			prefix := client + "/" + name
 			if path == prefix+".ts" || strings.HasPrefix(path, prefix+"/") {
 				delete(files, path)
 			}

@@ -15,16 +15,27 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/morphtools/morph/internal/layout"
 	"github.com/morphtools/morph/internal/output"
 )
 
 // snapshot polls module sources so newly created routes and imported models need no registration.
 // The first half hashes the sources. The second half hashes only the paths of generated files, so
-// a deleted route.go or src/morph is generated again, but the watcher's own writes do not count
-// as a source change.
+// a deleted route.go or client folder is generated again, but the watcher's own writes do not
+// count as a source change.
 func snapshot(root string) ([]byte, error) {
 	sources, generated := sha256.New(), sha256.New()
-	morphDir := filepath.Join(root, "src", "morph")
+	l := layout.Detect(root)
+	fmt.Fprintf(sources, "%s\x00", l.Client)
+	morphDir := filepath.Join(root, filepath.FromSlash(l.Client))
+	// generate reads every folder in these trees, so the watcher must not skip a route in a
+	// folder such as app/api/dist.
+	var trees []string
+	for _, tree := range []string{l.API, l.Unserved, l.Client} {
+		if tree != "" {
+			trees = append(trees, filepath.Join(root, filepath.FromSlash(tree)))
+		}
+	}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			// Skip what the user cannot read, such as the data folder of a database container.
@@ -38,7 +49,8 @@ func snapshot(root string) ([]byte, error) {
 		}
 		name := d.Name()
 		if d.IsDir() {
-			if path != root && (strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" || name == "dist") {
+			skip := strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" || name == "dist"
+			if path != root && skip && !slices.ContainsFunc(trees, func(tree string) bool { return strings.HasPrefix(path, tree+string(filepath.Separator)) }) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -83,6 +95,7 @@ func watch(ctx context.Context, root string, args []string) error {
 		return err
 	}
 	ok := execute(root, []string{"generate"}, nil)
+	failed := !ok
 	prev := before
 	if after, err := snapshot(root); err == nil && sameSources(before, after) {
 		prev = after
@@ -140,11 +153,17 @@ func watch(ctx context.Context, root string, args []string) error {
 				pending = now
 				continue
 			}
-			execute(root, []string{"generate"}, now)
+			ok := execute(root, []string{"generate"}, now)
 			// Take in the generated files that this run wrote, unless a source changed meanwhile.
+			// A changed source also means that execute may have stopped before it wrote, so the
+			// next run decides whether the errors are fixed.
 			prev = now
 			if after, err := snapshot(root); err == nil && sameSources(now, after) {
 				prev = after
+				if ok && failed {
+					fmt.Println("Errors fixed. Bindings are up to date.")
+				}
+				failed = !ok
 			}
 			pending = nil
 		}

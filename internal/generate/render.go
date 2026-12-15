@@ -14,9 +14,10 @@ import (
 	"github.com/morphtools/morph/internal/contract"
 )
 
-// Render returns app-relative files without ownership markers. The writer selects
-// installed adapters and adds the header and checksum before publishing the files.
-func Render(ops []contract.Operation) (map[string][]byte, []contract.Diagnostic) {
+// Render returns app-relative files without ownership markers. dir is the folder of the
+// TypeScript client, such as src/morph. The writer selects installed adapters and adds the
+// header and checksum before publishing the files.
+func Render(ops []contract.Operation, dir string) (map[string][]byte, []contract.Diagnostic) {
 	files := make(map[string][]byte)
 	if len(ops) == 0 {
 		return files, nil
@@ -57,12 +58,12 @@ func Render(ops []contract.Operation) (map[string][]byte, []contract.Diagnostic)
 	if len(diagnostics) != 0 {
 		return nil, diagnostics
 	}
-	files["src/morph/operations.ts"] = operations(ops, models)
-	files["src/morph/index.ts"] = []byte(client)
-	files["src/morph/server.ts"] = []byte(server)
-	files["src/morph/tanstack.ts"] = adapter(ops, "tanstack", false)
-	files["src/morph/tanstack/server.ts"] = adapter(ops, "tanstack", true)
-	files["src/morph/swr.ts"] = adapter(ops, "swr", false)
+	files[dir+"/operations.ts"] = operations(ops, models)
+	files[dir+"/index.ts"] = []byte(client)
+	files[dir+"/server.ts"] = []byte(server)
+	files[dir+"/tanstack.ts"] = adapter(ops, "tanstack", false)
+	files[dir+"/tanstack/server.ts"] = adapter(ops, "tanstack", true)
+	files[dir+"/swr.ts"] = adapter(ops, "swr", false)
 	return files, nil
 }
 

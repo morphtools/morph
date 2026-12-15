@@ -119,10 +119,16 @@ func TestLimit(t *testing.T) {
 }
 
 func TestPublicErrors(t *testing.T) {
+	logs := captureLog(t)
 	for _, err := range []error{nil, errors.New("private"), morph.Invalid("title", "private"), morph.Fail(200, "OK", "private"), morph.Fail(600, "X", "private"), morph.Fail(400, "", "private")} {
 		w := httptest.NewRecorder()
 		morph.WriteError(w, err)
 		check(t, w, 500, internal)
+	}
+	// A middleware cannot send Invalid or a wrong Fail, so the log tells why it sent 500.
+	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+	if want := `morph: WriteError cannot send error "VALIDATION_FAILED" with status 422 and field "title", sent 500`; len(lines) != 4 || lines[0] != want {
+		t.Fatalf("log %q", logs)
 	}
 	h := morph.Handler0(func(*http.Request) (string, error) {
 		return "private", fmt.Errorf("private: %w", morph.Fail(501, "NOT_IMPLEMENTED", "Not implemented"))

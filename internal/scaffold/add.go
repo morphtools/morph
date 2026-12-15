@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/morphtools/morph/internal/contract"
+	"github.com/morphtools/morph/internal/layout"
 )
 
 type Result struct {
@@ -44,16 +45,7 @@ func Plan(root string, args []string, ops []contract.Operation) (Result, []contr
 		return p.Result, diagnostic(".", err.Error(), "Run add from the Next app root.")
 	}
 	defer app.Close()
-	base := "src/app"
-	if _, err := app.Lstat("app"); !errors.Is(err, fs.ErrNotExist) {
-		base = "app"
-		if _, err := app.Lstat("app/api"); errors.Is(err, fs.ErrNotExist) {
-			if _, err := app.Lstat("src/app/api"); err == nil {
-				base = "src/app"
-			}
-		}
-	}
-	p.dir = base + "/" + p.dir
+	p.dir = layout.Detect(root).App + "/" + p.dir
 	filename := p.symbol + ".go"
 	// Avoid Go build constraints from suffixes such as _test and _linux.
 	if strings.Contains(p.symbol, "_") || p.symbol == "params" {
