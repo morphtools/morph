@@ -59,6 +59,7 @@ func TestValidationOrder(t *testing.T) {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest("PATCH", "/", strings.NewReader(body))
 		r.Header.Set("Authorization", "yes")
+		r.Header.Set("Content-Type", "application/json")
 		middleware.ServeHTTP(w, r)
 		return w
 	}
@@ -69,8 +70,12 @@ func TestValidationOrder(t *testing.T) {
 		t.Fatal(validations)
 	}
 	check(t, run(`{"title":""}`), 422, `{"error":{"code":"VALIDATION_FAILED","message":"Required","field":"title"}}`)
+	logs := captureLog(t)
 	check(t, run(`{"title":"unknown"}`), 500, internal)
 	check(t, run(`{"title":"error"}`), 500, internal)
+	if want := "morph: PATCH /: cannot send error \"VALIDATION_FAILED\" with status 422 and field \"Title\", sent 500\n"; logs.String() != want {
+		t.Fatalf("log %q, want %q", logs, want)
+	}
 	if calls != 0 || validations != 3 {
 		t.Fatal(calls, validations)
 	}
@@ -96,11 +101,21 @@ func TestLimit(t *testing.T) {
 	body := `{"title":"ok"}`
 	body += strings.Repeat(" ", (1<<20)-len(body))
 	check(t, serve(h, "", "", body), 200, "true")
-	r := httptest.NewRequest("PATCH", "/", io.MultiReader(strings.NewReader(body), iotest.ErrReader(errors.New("private"))))
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	check(t, w, 400, bad)
-	check(t, serve(h, "", "", body+" "), 413, `{"error":{"code":"PAYLOAD_TOO_LARGE","message":"Request body too large"}}`)
+	const tooLarge = `{"error":{"code":"PAYLOAD_TOO_LARGE","message":"Request body too large"}}`
+	// Readers other than strings.Reader give an unknown length, so Morph
+	// counts the bytes that it reads.
+	stream := func(r io.Reader, length int64) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("PATCH", "/", r)
+		req.Header.Set("Content-Type", "application/json")
+		req.ContentLength = length
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w
+	}
+	check(t, stream(io.MultiReader(strings.NewReader(body)), -1), 200, "true")
+	check(t, stream(io.MultiReader(strings.NewReader(body), iotest.ErrReader(errors.New("private"))), -1), 400, bad)
+	check(t, serve(h, "", "", body+" "), 413, tooLarge)
+	check(t, stream(io.MultiReader(strings.NewReader(body+" ")), -1), 413, tooLarge)
 }
 
 func TestPublicErrors(t *testing.T) {
@@ -125,6 +140,7 @@ func TestContext(t *testing.T) {
 	r.AddCookie(&http.Cookie{Name: "session", Value: "abc"})
 	w := httptest.NewRecorder()
 	w.Header().Set("X-Request", "keep")
+	w.Header().Set("Vary", "Origin")
 	h := morph.ContextHandler0(func(c *morph.Context) (string, error) {
 		var propagated context.Context = c
 		if d, ok := propagated.Deadline(); !ok || !d.Equal(deadline) || c.Value(key{}) != "identity" {
@@ -143,6 +159,7 @@ func TestContext(t *testing.T) {
 		c.Status(201)
 		c.SetHeader("Cache-Control", "private")
 		c.SetHeader("cache-control", "no-store")
+		c.SetHeader("Vary", "Cookie")
 		c.SetCookie(&http.Cookie{Name: "a", Value: "1", HttpOnly: true})
 		c.SetCookie(&http.Cookie{Name: "b", Value: "2"})
 		if w.Header().Get("Cache-Control") != "" || w.Header().Get("Set-Cookie") != "" {
@@ -152,30 +169,38 @@ func TestContext(t *testing.T) {
 	})
 	h.ServeHTTP(w, r)
 	check(t, w, 201, `"ok"`)
-	if w.Header().Get("X-Request") != "keep" || w.Header().Get("Cache-Control") != "no-store" || strings.Join(w.Header().Values("Set-Cookie"), "|") != "a=1; HttpOnly|b=2" {
+	if w.Header().Get("X-Request") != "keep" || w.Header().Get("Cache-Control") != "no-store" || strings.Join(w.Header().Values("Vary"), "|") != "Cookie" || strings.Join(w.Header().Values("Set-Cookie"), "|") != "a=1; HttpOnly|b=2" {
 		t.Fatal(w.Header())
 	}
 }
 
 func TestDiscardResponse(t *testing.T) {
-	cases := map[string]func(*morph.Context){
-		"operation":     func(*morph.Context) {},
-		"encoding":      func(*morph.Context) {},
-		"status":        func(c *morph.Context) { c.Status(204); c.Status(200) },
-		"cookie":        func(c *morph.Context) { c.SetCookie(nil) },
-		"invalid name":  func(c *morph.Context) { c.SetHeader("bad name", "value") },
-		"invalid value": func(c *morph.Context) { c.SetHeader("X-Test", "a\r\nb") },
+	type misuse struct {
+		stage func(*morph.Context)
+		log   string
 	}
-	for _, name := range []string{"content-TYPE", "Content-Length", "TRANSFER-encoding", "Set-Cookie", "Trailer", "Connection", "Content-Encoding"} {
-		cases[name] = func(c *morph.Context) { c.SetHeader(name, "private") }
+	cases := map[string]misuse{
+		"operation":      {func(*morph.Context) {}, ""},
+		"encoding":       {func(*morph.Context) {}, "cannot encode the result as JSON, sent 500: json: unsupported value: NaN"},
+		"status":         {func(c *morph.Context) { c.Status(204); c.Status(200) }, "ctx.Status(204): only 200 and 201 are supported, sent 500"},
+		"cookie":         {func(c *morph.Context) { c.SetCookie(nil) }, "ctx.SetCookie(nil), sent 500"},
+		"invalid cookie": {func(c *morph.Context) { c.SetCookie(&http.Cookie{Name: "a b", Value: "1"}) }, `ctx.SetCookie("a b"): http: invalid Cookie.Name, sent 500`},
+		"invalid name":   {func(c *morph.Context) { c.SetHeader("bad name", "value") }, `ctx.SetHeader("bad name"): invalid header name, sent 500`},
+		"invalid value":  {func(c *morph.Context) { c.SetHeader("X-Test", "a\r\nb") }, `ctx.SetHeader("X-Test"): the value contains a control character, sent 500`},
+		"first problem":  {func(c *morph.Context) { c.Status(299); c.SetCookie(nil) }, "ctx.Status(299): only 200 and 201 are supported, sent 500"},
+		"Set-Cookie":     {func(c *morph.Context) { c.SetHeader("set-cookie", "private") }, `ctx.SetHeader("set-cookie"): use ctx.SetCookie, sent 500`},
 	}
-	for name, stage := range cases {
+	for _, name := range []string{"content-TYPE", "Content-Length", "Content-Encoding", "TRANSFER-encoding", "Trailer", "Connection", "Keep-Alive", "Upgrade", "TE"} {
+		cases[name] = misuse{func(c *morph.Context) { c.SetHeader(name, "private") }, fmt.Sprintf("ctx.SetHeader(%q): Morph sets this header, sent 500", name)}
+	}
+	for name, m := range cases {
 		t.Run(name, func(t *testing.T) {
+			logs := captureLog(t)
 			h := morph.ContextHandler0(func(c *morph.Context) (float64, error) {
 				c.Status(201)
 				c.SetHeader("X-Test", "private")
 				c.SetCookie(&http.Cookie{Name: "foo", Value: "private"})
-				stage(c)
+				m.stage(c)
 				switch name {
 				case "operation":
 					return 0, morph.Fail(403, "DENIED", "Denied")
@@ -192,6 +217,13 @@ func TestDiscardResponse(t *testing.T) {
 			}
 			if len(w.Header()) != 1 {
 				t.Fatal(w.Header())
+			}
+			want := ""
+			if m.log != "" {
+				want = "morph: PATCH /posts/p1: " + m.log + "\n"
+			}
+			if logs.String() != want || strings.Contains(logs.String(), "private") {
+				t.Fatalf("log %q, want %q", logs, want)
 			}
 		})
 	}
@@ -216,4 +248,118 @@ func TestIsolation(t *testing.T) {
 		})
 	}
 	group.Wait()
+}
+
+type pointerCheck struct {
+	Title string `json:"title"`
+}
+
+func (in *pointerCheck) Validate() error { return nil }
+
+func TestPointerValidate(t *testing.T) {
+	defer func() {
+		want := "morph: morph_test.pointerCheck declares Validate on a pointer receiver; use a value receiver: func (in morph_test.pointerCheck) Validate() error"
+		if p := recover(); p != want {
+			t.Fatalf("panic %v, want %q", p, want)
+		}
+	}()
+	morph.Handler(func(*http.Request, pointerCheck) (bool, error) { return true, nil })
+}
+
+func TestPanic(t *testing.T) {
+	logs := captureLog(t)
+	h := morph.Handler(func(_ *http.Request, in change) (string, error) {
+		if in.Title == "abort" {
+			panic(http.ErrAbortHandler)
+		}
+		panic("private " + in.Title)
+	})
+	middleware := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Request", "keep")
+		h.ServeHTTP(w, r)
+	})
+	w := serve(middleware, "", "", `{"title":"boom"}`)
+	check(t, w, 500, internal)
+	if w.Header().Get("X-Request") != "keep" {
+		t.Fatal(w.Header())
+	}
+	if !strings.HasPrefix(logs.String(), "morph: PATCH /posts/p1: panic: private boom\ngoroutine ") || !strings.Contains(logs.String(), "morph_test.TestPanic") {
+		t.Fatalf("log %q", logs)
+	}
+	// A panic in Validate is recovered the same way.
+	logs.Reset()
+	check(t, serve(morph.Handler(func(*http.Request, panicCheck) (bool, error) { return true, nil }), "", "", `{"title":"x"}`), 500, internal)
+	if !strings.HasPrefix(logs.String(), "morph: PATCH /posts/p1: panic: validate\n") {
+		t.Fatalf("log %q", logs)
+	}
+	// net/http aborts the response without a log for ErrAbortHandler.
+	defer func() {
+		if p := recover(); p != http.ErrAbortHandler {
+			t.Fatalf("panic %v", p)
+		}
+	}()
+	serve(h, "", "", `{"title":"abort"}`)
+	t.Fatal("no panic")
+}
+
+type panicCheck struct {
+	Title string `json:"title"`
+}
+
+func (panicCheck) Validate() error { panic("validate") }
+
+func TestErrorStatus(t *testing.T) {
+	for _, c := range []struct {
+		err    error
+		status int
+		code   string
+		ok     bool
+	}{
+		{morph.Fail(404, "NOT_FOUND", "Not found"), 404, "NOT_FOUND", true},
+		{fmt.Errorf("load: %w", morph.Fail(409, "CONFLICT", "Conflict")), 409, "CONFLICT", true},
+		{errors.Join(errors.New("private"), morph.Invalid("title", "Required")), 422, "VALIDATION_FAILED", true},
+		{errors.New("private"), 0, "", false},
+		{morph.Fail(302, "FOUND", "Moved"), 0, "", false},
+		{morph.Fail(400, "", "No code"), 0, "", false},
+		{morph.Fail(400, "VALIDATION_FAILED", "Wrong status"), 0, "", false},
+		{nil, 0, "", false},
+	} {
+		status, code, ok := morph.ErrorStatus(c.err)
+		if status != c.status || code != c.code || ok != c.ok {
+			t.Errorf("%v: got %d %q %v", c.err, status, code, ok)
+		}
+	}
+}
+
+// A test can call an operation directly with a Context literal.
+func TestZeroContext(t *testing.T) {
+	r := httptest.NewRequest("GET", "/", nil)
+	c := &morph.Context{Context: t.Context(), Request: r}
+	c.SetHeader("X-Test", "1")
+	c.SetCookie(&http.Cookie{Name: "a", Value: "1"})
+	c.Status(201)
+	var zero morph.Context
+	zero.SetHeader("X-Test", "1")
+	zero.SetCookie(&http.Cookie{Name: "a", Value: "1"})
+	zero.Status(299)
+	zero.SetHeader("Content-Type", "text/plain")
+}
+
+func TestFieldErrors(t *testing.T) {
+	type input struct {
+		ID    string `path:"id"`
+		Limit *int32 `query:"limit"`
+	}
+	h := morph.Handler(func(_ *http.Request, in input) (bool, error) {
+		if in.ID == "missing" {
+			return false, morph.Invalid("id", "Unknown post")
+		}
+		if in.Limit != nil && *in.Limit < 1 {
+			return false, fmt.Errorf("limit: %w", morph.Invalid("limit", "Must be positive"))
+		}
+		return true, nil
+	})
+	check(t, serve(h, "", "missing", ""), 422, `{"error":{"code":"VALIDATION_FAILED","message":"Unknown post","field":"id"}}`)
+	check(t, serve(h, "limit=0", "p1", ""), 422, `{"error":{"code":"VALIDATION_FAILED","message":"Must be positive","field":"limit"}}`)
+	check(t, serve(h, "limit=1", "p1", ""), 200, "true")
 }

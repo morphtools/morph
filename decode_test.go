@@ -1,7 +1,9 @@
 package morph_test
 
 import (
+	"bytes"
 	"fmt"
+	"log"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -14,10 +16,26 @@ import (
 
 func serve(h http.Handler, query, path, body string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest("PATCH", "/posts/p1?"+query, strings.NewReader(body))
+	if body != "" {
+		r.Header.Set("Content-Type", "application/json")
+	}
 	r.SetPathValue("id", path)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	return w
+}
+
+// captureLog collects the standard logger output for the rest of the test.
+func captureLog(t *testing.T) *bytes.Buffer {
+	var buf bytes.Buffer
+	out, flags := log.Writer(), log.Flags()
+	log.SetOutput(&buf)
+	log.SetFlags(0)
+	t.Cleanup(func() {
+		log.SetOutput(out)
+		log.SetFlags(flags)
+	})
+	return &buf
 }
 
 func check(t *testing.T, w *httptest.ResponseRecorder, status int, body string) {
@@ -75,6 +93,63 @@ func TestURL(t *testing.T) {
 	if calls != 2 {
 		t.Fatal(calls)
 	}
+}
+
+func TestFloat(t *testing.T) {
+	type input struct {
+		Ratio float64 `query:"ratio"`
+	}
+	h := morph.Handler(func(_ *http.Request, in input) (float64, error) { return in.Ratio, nil })
+	for text, want := range map[string]string{
+		"0": "0", "-0": "-0", "0.1": "0.1", "-2.5e-2": "-0.025", "1E5": "100000", "1e%2B21": "1e+21",
+		"5e-324": "5e-324", "1.7976931348623157e308": "1.7976931348623157e+308", "0e-400": "0", "0.000e5": "0",
+	} {
+		check(t, serve(h, "ratio="+text, "", ""), 200, want)
+	}
+	for _, text := range []string{
+		"", ".5", "5.", "%2B1", "01", "-01", "00.5", "1.e1", "1e", "1e%2B", "-", "0x10", "1_0",
+		"NaN", "Infinity", "-Infinity", "1e400", "-1e400", "1e-400", "2e-324", "0.0000001e-400", "%201",
+	} {
+		check(t, serve(h, "ratio="+text, "", ""), 400, bad)
+	}
+	type body struct {
+		Ratio float64 `json:"ratio"`
+	}
+	b := morph.Handler(func(_ *http.Request, in body) (float64, error) { return in.Ratio, nil })
+	check(t, serve(b, "", "", `{"ratio":5e-324}`), 200, "5e-324")
+	for _, text := range []string{"1e-400", "-1e-400", "1e400"} {
+		check(t, serve(b, "", "", `{"ratio":`+text+`}`), 400, bad)
+	}
+}
+
+func TestContentType(t *testing.T) {
+	h := morph.Handler(func(_ *http.Request, in change) (string, error) { return in.Title, nil })
+	none := morph.Handler0(func(*http.Request) (bool, error) { return true, nil })
+	send := func(h http.Handler, contentType, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "/", strings.NewReader(body))
+		if contentType != "-" {
+			r.Header.Set("Content-Type", contentType)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	const unsupported = `{"error":{"code":"UNSUPPORTED_MEDIA_TYPE","message":"Content-Type must be application/json"}}`
+	for _, contentType := range []string{"application/json", "Application/JSON", "application/json; charset=utf-8", `application/json;charset="UTF-8"`} {
+		check(t, send(h, contentType, `{"title":"ok"}`), 200, `"ok"`)
+	}
+	for _, contentType := range []string{
+		"-", "", "text/plain", "text/plain; charset=utf-8", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x",
+		"application/json; charset=latin1", "application/json; x=1", "application/jsonx", "application/*", "*/*",
+	} {
+		check(t, send(h, contentType, `{"title":"ok"}`), 415, unsupported)
+	}
+	// An empty body needs no Content-Type, so the body check runs.
+	check(t, send(h, "text/plain", ""), 400, bad)
+	check(t, send(none, "text/plain", ""), 200, "true")
+	check(t, send(none, "-", ""), 200, "true")
+	check(t, send(none, "text/plain", "{}"), 415, unsupported)
+	check(t, send(none, "application/json", "{}"), 400, bad)
 }
 
 func TestPath(t *testing.T) {
@@ -215,6 +290,7 @@ func TestEmbeddedPathParams(t *testing.T) {
 		return in.Team + "/" + in.ID + "/" + in.Title, nil
 	})
 	r := httptest.NewRequest("PATCH", "/?active=false", strings.NewReader(`{"title":"new"}`))
+	r.Header.Set("Content-Type", "application/json")
 	r.SetPathValue("team", "a")
 	r.SetPathValue("id", "p1")
 	w := httptest.NewRecorder()

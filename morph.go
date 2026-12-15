@@ -4,18 +4,23 @@ package morph
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log"
 	"net/http"
 	"reflect"
+	"runtime/debug"
 )
 
-// Option configures input decoding for a handler.
+// Option configures input decoding for a handler. Generated route.go files
+// create options. Application code does not need them.
 type Option struct {
 	path   string
 	values map[string]bool
 }
 
 // Enum restricts a string to the given values. Use dotted wire names,
-// starting at the input field and omitting array indices.
+// starting at the input field and omitting array indices. Generated route.go
+// files call Enum for string enum types. Application code does not need it.
 func Enum(path string, values ...string) Option {
 	allowed := make(map[string]bool, len(values))
 	for _, v := range values {
@@ -39,37 +44,29 @@ func ContextHandler0[O any](fn func(*Context) (O, error), opts ...Option) http.H
 	return ContextHandler(func(c *Context, _ struct{}) (O, error) { return fn(c) }, opts...)
 }
 
-// ContextHandler adapts a context operation with input.
+type validator interface{ Validate() error }
+
+// ContextHandler adapts a context operation with input. It panics when the
+// input type has a Validate method only on its pointer receiver, because
+// Morph would never call that method.
 func ContextHandler[I, O any](fn func(*Context, I) (O, error), opts ...Option) http.Handler {
-	schema := newInput(reflect.TypeFor[I](), opts)
+	t := reflect.TypeFor[I]()
+	v := reflect.TypeFor[validator]()
+	if !t.Implements(v) && reflect.PointerTo(t).Implements(v) {
+		panic(fmt.Sprintf("morph: %v declares Validate on a pointer receiver; use a value receiver: func (in %v) Validate() error", t, t))
+	}
+	schema := newInput(t, opts)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var in I
-		if err := schema.decode(r, reflect.ValueOf(&in).Elem()); err != nil {
-			WriteError(w, err)
-			return
-		}
-		if v, ok := any(in).(interface{ Validate() error }); ok {
-			if err := v.Validate(); err != nil {
-				writeError(w, err, schema.fields)
-				return
-			}
-		}
-		ctx := &Context{Context: r.Context(), Request: r, status: http.StatusOK, headers: make(http.Header)}
-		out, err := fn(ctx, in)
-		if ctx.invalid {
-			WriteError(w, nil)
-			return
-		}
+		c := &Context{Context: r.Context(), Request: r}
+		data, err := run(c, schema, fn)
 		if err != nil {
+			if e, misused := public(err, schema.fields); misused {
+				logf(r, "cannot send error %q with status %d and field %q, sent 500", e.Code, e.status, e.Field)
+			}
 			writeError(w, err, schema.fields)
 			return
 		}
-		data, err := json.Marshal(out)
-		if err != nil {
-			WriteError(w, nil)
-			return
-		}
-		for name, values := range ctx.headers {
+		for name, values := range c.headers {
 			if name == "Set-Cookie" {
 				for _, v := range values {
 					w.Header().Add(name, v)
@@ -78,8 +75,53 @@ func ContextHandler[I, O any](fn func(*Context, I) (O, error), opts ...Option) h
 				w.Header().Set(name, values[0])
 			}
 		}
-		writeJSON(w, ctx.status, data)
+		writeJSON(w, c.statusCode(), data)
 	})
+}
+
+var errInternal = errors.New("morph: internal error")
+
+// run decodes, validates and calls the operation. It turns a panic into an
+// internal error, so the caller always gets a JSON response.
+func run[I, O any](c *Context, schema input, fn func(*Context, I) (O, error)) (data []byte, err error) {
+	defer func() {
+		p := recover()
+		if p == nil {
+			return
+		}
+		if p == http.ErrAbortHandler {
+			panic(p)
+		}
+		logf(c.Request, "panic: %v\n%s", p, debug.Stack())
+		data, err = nil, errInternal
+	}()
+	var in I
+	if err := schema.decode(c.Request, reflect.ValueOf(&in).Elem()); err != nil {
+		return nil, err
+	}
+	if v, ok := any(in).(validator); ok {
+		if err := v.Validate(); err != nil {
+			return nil, err
+		}
+	}
+	out, err := fn(c, in)
+	if c.problem != "" {
+		logf(c.Request, "%s, sent 500", c.problem)
+		return nil, errInternal
+	}
+	if err != nil {
+		return nil, err
+	}
+	data, err = json.Marshal(out)
+	if err != nil {
+		logf(c.Request, "cannot encode the result as JSON, sent 500: %v", err)
+		return nil, errInternal
+	}
+	return data, nil
+}
+
+func logf(r *http.Request, format string, args ...any) {
+	log.Printf("morph: %s %s: %s", r.Method, r.URL.Path, fmt.Sprintf(format, args...))
 }
 
 type publicError struct {
@@ -101,15 +143,45 @@ func Invalid(field, message string) error {
 	return &publicError{status: 422, Code: "VALIDATION_FAILED", Field: field, Message: message}
 }
 
+// ErrorStatus returns the status and code that Morph sends for an error made
+// by Fail or Invalid, also when it is wrapped with %w. ok is false for any
+// other error and for a Fail with a status outside 400-599 or an empty code:
+// Morph sends those as 500 INTERNAL_ERROR. ErrorStatus cannot see the input
+// type, so it does not check that the field of an Invalid error exists.
+func ErrorStatus(err error) (status int, code string, ok bool) {
+	var e *publicError
+	if !errors.As(err, &e) || e.status < 400 || e.status > 599 || e.Code == "" ||
+		(e.Code == "VALIDATION_FAILED" && (e.status != 422 || e.Field == "")) {
+		return 0, "", false
+	}
+	return e.status, e.Code, true
+}
+
 // WriteError writes an application failure or a sanitized internal error.
 // Middleware has no input schema against which to check field errors.
 func WriteError(w http.ResponseWriter, err error) { writeError(w, err, nil) }
 
-func writeError(w http.ResponseWriter, err error, fields map[string]field) {
-	var e *publicError
-	if !errors.As(err, &e) || e.status < 400 || e.status > 599 || e.Code == "" ||
+var internalError = &publicError{status: 500, Code: "INTERNAL_ERROR", Message: "Internal server error"}
+
+// public returns the error to send. misused reports an error made by Fail or
+// Invalid that Morph cannot send: a status outside 400 to 599, an empty code,
+// or a validation failure on an unknown field. The returned error is then the
+// original one, so that the caller can describe it.
+func public(err error, fields map[string]field) (e *publicError, misused bool) {
+	if !errors.As(err, &e) {
+		return internalError, false
+	}
+	if e.status < 400 || e.status > 599 || e.Code == "" ||
 		(e.Code == "VALIDATION_FAILED" && (e.status != 422 || e.Field == "" || fields[e.Field].source == "")) {
-		e = &publicError{status: 500, Code: "INTERNAL_ERROR", Message: "Internal server error"}
+		return e, true
+	}
+	return e, false
+}
+
+func writeError(w http.ResponseWriter, err error, fields map[string]field) {
+	e, misused := public(err, fields)
+	if misused {
+		e = internalError
 	}
 	data, _ := json.Marshal(struct {
 		Error *publicError `json:"error"`
