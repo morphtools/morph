@@ -29,6 +29,9 @@ npm install --no-audit --no-fund --save-exact ./core.tgz ./swr.tgz ./tanstack.tg
 	"react@$(installed packages/swr react)" "@types/react@$(installed packages/swr @types/react)" \
 	"@standard-schema/spec@$(installed packages/core @standard-schema/spec)" "typescript@$(installed . typescript)"
 
+# Coding agents read the bundled docs, which the AGENTS.md section of morph init points at.
+test -f node_modules/@morphtools/core/dist/docs/README.md || { echo "@morphtools/core has no dist/docs" >&2; exit 1; }
+
 mkdir src
 cp "$root/packages/core/test/types.ts" src/core.ts
 for name in swr tanstack; do

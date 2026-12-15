@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/morphtools/morph/internal/agents"
 	"github.com/morphtools/morph/internal/editor"
 	"github.com/morphtools/morph/internal/layout"
 	"github.com/morphtools/morph/internal/output"
@@ -29,6 +30,8 @@ type setupOptions struct {
 	workspace string
 	module    string
 	dryRun    bool
+	// noAgentFiles skips AGENTS.md and CLAUDE.md.
+	noAgentFiles bool
 	// version is the Morph release that this binary belongs to, or "" for a development build.
 	version string
 	// run runs a command in the app. Tests replace it.
@@ -202,7 +205,87 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	}
 
 	// Linters and formatters skip the generated folder.
-	return r, ignores(root, pkg, &r, change)
+	if err := ignores(root, pkg, &r, change); err != nil {
+		return r, err
+	}
+	if opts.noAgentFiles {
+		return r, nil
+	}
+	return r, agentFiles(root, opts.workspace, &r, change)
+}
+
+// agentFiles writes the Morph section to AGENTS.md and makes Claude Code read AGENTS.md. It never
+// replaces text that the user wrote: it changes only the text between the Morph markers, adds the
+// section at the end, or adds one import line to CLAUDE.md.
+func agentFiles(root, workspace string, r *setupReport, change func(string, func() error) error) error {
+	agentsPath, err := agents.Target(root, "AGENTS.md")
+	var raw []byte
+	switch {
+	case errors.Is(err, agents.ErrLink):
+		r.Manual = append(r.Manual, "AGENTS.md is a symbolic link to a file in another folder, or to something that is not a file, so morph init did not change it. Copy the Morph section from https://morphtools.dev/docs/ai-agents.md into the file that it links to.")
+		return nil
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return err
+	default:
+		if raw, err = os.ReadFile(agentsPath); err != nil {
+			return err
+		}
+	}
+	name := relative(root, agentsPath)
+	updated, ok := agents.Apply(raw, agents.Block(layout.Detect(root)))
+	if !ok {
+		r.Manual = append(r.Manual, fmt.Sprintf("%s has a broken Morph section: the lines %s and %s must each appear once, in this order. Remove the broken lines, then run morph init again.", name, agents.Begin, agents.End))
+	} else if err := writeChange(root, name, raw, updated, "Copy the Morph section from https://morphtools.dev/docs/ai-agents.md into it.", r, change); err != nil {
+		return err
+	}
+
+	// Claude Code reads AGENTS.md only when there is no CLAUDE.md, so an existing CLAUDE.md must
+	// import it. A new CLAUDE.md is only for apps where Claude Code is in use.
+	claudePath, err := agents.Target(root, "CLAUDE.md")
+	switch {
+	case errors.Is(err, agents.ErrLink):
+		r.Manual = append(r.Manual, fmt.Sprintf("CLAUDE.md is a symbolic link to a file in another folder, so morph init did not change it. Add the line %s to the file that it links to.", agents.Import))
+		return nil
+	case errors.Is(err, os.ErrNotExist):
+		if !usesClaude(root, workspace) {
+			return nil
+		}
+		return change("CLAUDE.md", func() error { return writeNew(claudePath, agents.Import+"\n") })
+	case err != nil:
+		return err
+	}
+	if a, err := os.Stat(agentsPath); err == nil {
+		if c, err := os.Stat(claudePath); err == nil && os.SameFile(a, c) {
+			return nil
+		}
+	}
+	if raw, err = os.ReadFile(claudePath); err != nil {
+		return err
+	}
+	if agents.HasBlock(raw) {
+		return nil
+	}
+	fix := fmt.Sprintf("Add the line %s to it.", agents.Import)
+	return writeChange(root, relative(root, claudePath), raw, agents.AddImport(raw), fix, r, change)
+}
+
+// usesClaude reports whether Claude Code works on the app: it runs this command, or the app or
+// the editor workspace has Claude Code files.
+func usesClaude(root, workspace string) bool {
+	if os.Getenv("CLAUDECODE") == "1" || strings.HasPrefix(os.Getenv("AI_AGENT"), "claude") {
+		return true
+	}
+	for _, path := range []string{
+		filepath.Join(root, ".claude"),
+		filepath.Join(workspace, ".claude"),
+		filepath.Join(workspace, "CLAUDE.md"),
+	} {
+		if _, err := os.Stat(path); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // minNext is the first Next.js release with experimental Go routes (experimental.goRoutes).

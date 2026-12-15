@@ -47,6 +47,8 @@ jobs:
           code=false
           docs=false
           if [[ -n "$files" ]] && grep -Evq "$text" <<< "$files"; then code=true; fi
+          # @morphtools/core bundles the docs pages, and Go tests check the AGENTS.md section against them.
+          if grep -Eq '^apps/docs/content/docs/' <<< "$files"; then code=true; fi
           if [[ "$files" == ALL ]] || grep -Eq '^apps/docs/' <<< "$files"; then docs=true; fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "docs=$docs" >> "$GITHUB_OUTPUT"

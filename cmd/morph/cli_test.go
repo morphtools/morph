@@ -20,6 +20,9 @@ func TestMain(m *testing.M) {
 		main()
 		os.Exit(0)
 	}
+	// init creates CLAUDE.md when Claude Code runs it. Tests that need that set these again.
+	os.Unsetenv("CLAUDECODE")
+	os.Unsetenv("AI_AGENT")
 	os.Exit(m.Run())
 }
 

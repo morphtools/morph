@@ -1,9 +1,9 @@
 ---
 title: AI agents
-description: How a coding agent finds, creates and checks Morph routes, with a ready-to-copy AGENTS.md section.
+description: How a coding agent finds, creates and checks Morph routes, and the AGENTS.md section that init writes for it.
 ---
 
-This page shows how a coding agent works in a project with Morph, and gives you instructions to copy into your `AGENTS.md`.
+This page shows how a coding agent works in a project with Morph, and the instructions that `init` writes to `AGENTS.md` for it.
 
 The Morph CLI works without a running app, prints JSON with `--json` and never asks questions. Exit code 0 means success.
 
@@ -110,40 +110,66 @@ If the Go code has a problem, `diagnostics` has the place and the fix, and the e
 
 `tsc` then finds the TypeScript code that uses a field or a route that changed. `npx --no morph check --json` does the same check as `generate` but writes nothing.
 
-## Instructions for your AGENTS.md
+## The Morph section of AGENTS.md
 
-Copy this section into the `AGENTS.md` or `CLAUDE.md` of your project. It names the folders of both layouts. You can keep only the folders that your app uses: `app/api` and `morph` if the root of the app has an `app` or `pages` folder, else `src/app/api` and `src/morph`.
+[`init`](/docs/installation#write-the-instructions-for-coding-agents) writes this section to the `AGENTS.md` of the app, and `morph dev` keeps it up to date. It sends the agent to the docs in `node_modules/@morphtools/core/dist/docs`, which are the docs of the installed version, as Markdown. If `CLAUDE.md` exists, `init` also adds the line `@AGENTS.md` to it, so Claude Code reads the section too.
+
+This is the section for an app with an `app` folder in its root. In an app with a `src` folder, it names `src/app/api` and `src/morph`. If you set up Morph with `--no-agent-files`, you can copy it into your `AGENTS.md` or `CLAUDE.md` yourself.
 
 ```md title="AGENTS.md"
-## API routes with Morph
+<!-- BEGIN:morph-agent-rules -->
 
-The API routes in `app/api` are Go functions. Morph generates the Next.js
-route files and the typed TypeScript client in `morph`. If the app uses a `src`
-folder and has no `app` or `pages` folder in its root, these folders are
-`src/app/api` and `src/morph`. Never put Go routes in `src/app/api` when the
-app has an `app` folder in its root: Next.js does not serve them.
-Docs: https://morphtools.dev/llms.txt
+## Morph: Go API routes
+
+This app writes its API routes in Go with Morph. Morph is new, so your training data does not know it. Before you write or change a Go route, or the TypeScript that calls one, read the matching page of the Morph docs for the installed version in `node_modules/@morphtools/core/dist/docs/`, resolved from the folder of this file. In a monorepo the package can be in a `node_modules` folder higher up. If the docs are not there, install the dependencies of the app or read https://morphtools.dev/llms.txt.
+
+- `introduction.md`: what Morph is
+- `installation.md`: what morph init changes, the folder layout, upgrades
+- `quick-start.md`: a first GET and PATCH route called from React
+- `how-it-works.md`: which files you write and which files Morph writes
+- `writing-routes.md`: route functions, path, query and body fields, status codes, headers, shared types
+- `calling-routes.md`: the api client in client components, Server Components and Server Actions
+- `tanstack-query.md`: the TanStack Query adapter
+- `swr.md`: the SWR adapter
+- `validation-and-errors.md`: Validate, morph.Fail, morph.Invalid and errors in React
+- `standard-schema.md`: inputSchema and outputSchema for forms and tests
+- `middleware.md`: code that runs before the routes of a folder
+- `authentication.md`: check the caller in middleware and in routes
+- `types.md`: how Go types become TypeScript types, and what is not supported
+- `deployment.md`: build and run in production
+- `cli.md`: every command, option, JSON field and exit code
+- `diagnostics.md`: every MORPH error code and its fix
+- `ai-agents.md`: how an agent finds, creates and checks routes
+- `limits.md`: what Morph does not support yet
+
+The API routes in `app/api` are Go functions. Morph generates the Next.js route files and the typed TypeScript client in `morph`. Never put Go routes in `src/app/api`: Next.js does not serve them.
 
 - List all routes: `npx --no morph routes --json`. Each entry has the TypeScript name, the Go file and the line.
 - Create a route: `npx --no morph add METHOD '/path/[id]' --name NAME --body key:type --query 'key?:type' --json`. Then edit the Go file that it creates.
 - After each change to a Go route, run `npx --no morph generate --json`. If `diagnostics` is not empty, apply `fix` and run it again. Then run `npx --no -- tsc --noEmit`.
-- Never edit `route.go`, `params.go` or the files in the client folder (`morph` or `src/morph`). Never format that folder. If a command reports "unowned or modified file", delete that file and run `npx --no morph generate`.
+- Never edit `route.go`, `params.go` or the files in `morph`. Never format that folder. If a command reports "unowned or modified file", delete that file and run `npx --no morph generate`.
 - One route function per file. The file name is the function name. Rename a route by renaming its file.
 - Do not use `int`, `map`, `any` or pointers as return values. Use `int32`, structs and slices. An `int64` field needs `json:"name,string"`.
 - Return errors with `morph.Fail(status, "CODE", "message")`. Return field errors with `morph.Invalid("field", "message")`.
 - Check the user in Go, in `Middleware` or in the route. Every route is a public URL.
 - A `GET` route must not change data. Morph rejects `POST`, `PUT`, `PATCH` and `DELETE` from other origins with 403 `CROSS_ORIGIN_REQUEST`. To allow an origin, return `morph.TrustOrigins(next, "https://app.example.com")` from `Middleware`.
-- `func Middleware(next http.Handler) http.Handler` in a route folder runs before every route in that folder only, not in subfolders. For an auth check, add a `middleware.go` to each folder that needs it. To stop a request, call `morph.WriteError(w, morph.Fail(...))` and do not call `next`. Docs: https://morphtools.dev/docs/middleware.md
+- `func Middleware(next http.Handler) http.Handler` in a route folder runs before every route in that folder only, not in subfolders. For an auth check, add a `middleware.go` to each folder that needs it. To stop a request, call `morph.WriteError(w, morph.Fail(...))` and do not call `next`.
 - To check form or other client data, use `api.NAME.inputSchema` or `api.NAME.outputSchema`. They are Standard Schemas with `safeParse`. Do not write a Zod copy of a Go type. The schemas do not run the Go `Validate` method, so also handle the 422 error.
 - Put structs and code that more than one route folder uses in `internal/`. Do not define the same struct in two folders.
 - Do not share data between route folders in Go variables, such as a cache. In `next dev` each route folder runs in its own Go process. Use a database.
-- In client components import `api` from `@/morph`. In server code use `createServerApi` from `@/morph/server`.
+- In client components import `api` from `@/morph`, or from `@/morph/tanstack` or `@/morph/swr` with those adapters. In server code use `createServerApi` from `@/morph/server`.
 - `go test ./...`, `go build ./...` and `go mod tidy` fail in the app, because Go does not accept folder names such as `[id]`. Use `go test ./internal/...` and `go get`.
+
+`morph init` writes this section and `morph dev` keeps it up to date. Do not edit it, because the next update replaces it. Write your own instructions outside the BEGIN and END lines.
+
+<!-- END:morph-agent-rules -->
 ```
 
-If your app has its own helper for `createServerApi`, or uses TanStack Query or SWR, change the line about imports.
+Your own text in `AGENTS.md` stays as it is. Write it above or below the section, not between its first and last line.
 
 ## Read these docs as Markdown
+
+In an app with Morph, the docs of the installed version are in `node_modules/@morphtools/core/dist/docs`, one Markdown file per page, with a list of all pages in `README.md`. Online, the docs of the newest version are at these addresses:
 
 | Address | Content |
 | --- | --- |

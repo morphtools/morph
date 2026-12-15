@@ -29,7 +29,7 @@ import (
 type command struct{ name, args, help string }
 
 var commands = []command{
-	{"init", "[--workspace DIR] [--module PATH] [--dry-run] [--json]", "Set up Morph in a Next.js app: go.mod, packages, next.config, scripts, morph.json, editor"},
+	{"init", "[--workspace DIR] [--module PATH] [--no-agent-files] [--dry-run] [--json]", "Set up Morph in a Next.js app: go.mod, packages, next.config, scripts, morph.json, editor, AGENTS.md"},
 	{"packages", "[--workspace DIR] [--cwd DIR] [patterns...]", "Serve a go/packages driver request on stdin"},
 	{"add", "METHOD PATH [--name NAME] [--context] [--query 'key?:type'] [--body key:type] [--dry-run] [--json]", "Create a Go operation and update the bindings"},
 	{"generate", "[--json]", "Update owned bindings and HTTP handlers"},
@@ -143,6 +143,7 @@ func main() {
 		flags.StringVar(&opts.workspace, "workspace", "", "editor workspace root")
 		flags.StringVar(&opts.module, "module", "", "Go module path for a new go.mod")
 		flags.BoolVar(&opts.dryRun, "dry-run", false, "report the changes without making them")
+		flags.BoolVar(&opts.noAgentFiles, "no-agent-files", false, "do not change AGENTS.md or CLAUDE.md")
 		jsonOut := flags.Bool("json", false, "print a JSON report")
 		err := flags.Parse(args[1:])
 		if err == nil && flags.NArg() != 0 {

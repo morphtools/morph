@@ -11,6 +11,9 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/morphtools/morph/internal/agents"
+	"github.com/morphtools/morph/internal/layout"
 )
 
 func app(t *testing.T) string {
@@ -520,7 +523,7 @@ func TestSetup(t *testing.T) {
 		"npm install @morphtools/core@1.2.3",
 		"go mod init acme/web-app",
 		"go get -tool github.com/morphtools/morph/cmd/morph@v1.2.3",
-		"next.config.ts", "package.json", "morph.json", ".vscode/morph-packages", ".vscode/settings.json", "eslint.config.mjs",
+		"next.config.ts", "package.json", "morph.json", ".vscode/morph-packages", ".vscode/settings.json", "eslint.config.mjs", "AGENTS.md",
 	}
 
 	opts.dryRun = true
@@ -544,6 +547,7 @@ func TestSetup(t *testing.T) {
 		"eslint.config.mjs":      `"src/morph/**",`,
 		"morph.json":             `"adapters": []`,
 		".vscode/morph-packages": "go tool morph packages",
+		"AGENTS.md":              "The API routes in `src/app/api` are Go functions.",
 	} {
 		if !strings.Contains(read(t, root, file), text) {
 			t.Errorf("%s does not contain %s", file, text)
@@ -799,4 +803,128 @@ func mustPackage(t *testing.T, root string) packageJSON {
 		t.Fatal(err)
 	}
 	return pkg
+}
+
+func TestSetupAgentFiles(t *testing.T) {
+	ready := func(t *testing.T) string {
+		root := app(t)
+		write(t, root, "go.mod", read(t, root, "go.mod")+"\ntool github.com/morphtools/morph/cmd/morph\n")
+		write(t, root, "package.json", `{"scripts":{"dev":"morph dev","build":"morph check && next build"},"dependencies":{"next":"16.5.1","@morphtools/core":"0.1.0"}}`)
+		write(t, root, "next.config.mjs", "export default {\n  experimental: { goRoutes: true },\n};\n")
+		write(t, root, "morph.json", `{"basePath":""}`)
+		if _, err := setupApp(root, setupOptions{workspace: root, noAgentFiles: true}); err != nil {
+			t.Fatal(err)
+		}
+		return root
+	}
+	run := func(t *testing.T, root string, opts setupOptions) setupReport {
+		t.Helper()
+		opts.workspace = root
+		r, err := setupApp(root, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	block := agents.Block(layout.Detect(t.TempDir()))
+	const next = "<!-- BEGIN:nextjs-agent-rules -->\nNext.js rules\n<!-- END:nextjs-agent-rules -->\n"
+
+	t.Run("keeps the text of the user", func(t *testing.T) {
+		root := ready(t)
+		write(t, root, "AGENTS.md", "# My rules\n\n"+next)
+		write(t, root, "CLAUDE.md", "# Claude rules\n")
+		r := run(t, root, setupOptions{})
+		if !slices.Equal(r.Changes, []string{"AGENTS.md", "CLAUDE.md"}) || len(r.Manual) > 0 {
+			t.Fatal(r.Changes, r.Manual)
+		}
+		if got := read(t, root, "AGENTS.md"); got != "# My rules\n\n"+next+"\n"+block+"\n" {
+			t.Fatalf("%q", got)
+		}
+		if got := read(t, root, "CLAUDE.md"); got != "# Claude rules\n\n@AGENTS.md\n" {
+			t.Fatalf("%q", got)
+		}
+		if r := run(t, root, setupOptions{}); len(r.Changes) > 0 {
+			t.Fatal("second run", r.Changes)
+		}
+		// An old section is replaced in place.
+		write(t, root, "AGENTS.md", "# My rules\n\n"+agents.Begin+"\nold\n"+agents.End+"\n\n# More\n")
+		if r := run(t, root, setupOptions{}); !slices.Equal(r.Changes, []string{"AGENTS.md"}) {
+			t.Fatal(r.Changes)
+		}
+		if got := read(t, root, "AGENTS.md"); got != "# My rules\n\n"+block+"\n\n# More\n" {
+			t.Fatalf("%q", got)
+		}
+	})
+
+	t.Run("creates CLAUDE.md only for Claude Code", func(t *testing.T) {
+		root := ready(t)
+		if r := run(t, root, setupOptions{}); !slices.Equal(r.Changes, []string{"AGENTS.md"}) {
+			t.Fatal(r.Changes)
+		}
+		if _, err := os.Stat(filepath.Join(root, "CLAUDE.md")); !os.IsNotExist(err) {
+			t.Fatal("created CLAUDE.md")
+		}
+		write(t, root, ".claude/settings.json", "{}")
+		if r := run(t, root, setupOptions{}); !slices.Equal(r.Changes, []string{"CLAUDE.md"}) || read(t, root, "CLAUDE.md") != "@AGENTS.md\n" {
+			t.Fatal(r.Changes)
+		}
+		root = ready(t)
+		t.Setenv("CLAUDECODE", "1")
+		if r := run(t, root, setupOptions{}); !slices.Equal(r.Changes, []string{"AGENTS.md", "CLAUDE.md"}) {
+			t.Fatal(r.Changes)
+		}
+	})
+
+	t.Run("dry run and opt out change nothing", func(t *testing.T) {
+		root := ready(t)
+		write(t, root, "CLAUDE.md", "# Claude rules\n")
+		if r := run(t, root, setupOptions{dryRun: true}); !slices.Equal(r.Changes, []string{"AGENTS.md", "CLAUDE.md"}) {
+			t.Fatal(r.Changes)
+		}
+		if r := run(t, root, setupOptions{noAgentFiles: true}); len(r.Changes) > 0 {
+			t.Fatal(r.Changes)
+		}
+		if _, err := os.Stat(filepath.Join(root, "AGENTS.md")); !os.IsNotExist(err) || read(t, root, "CLAUDE.md") != "# Claude rules\n" {
+			t.Fatal("changed the agent files")
+		}
+	})
+
+	t.Run("broken markers and links", func(t *testing.T) {
+		root := ready(t)
+		broken := "# Mine\n" + agents.Begin + "\n"
+		write(t, root, "AGENTS.md", broken)
+		if r := run(t, root, setupOptions{}); len(r.Changes) > 0 || len(r.Manual) != 1 || !strings.Contains(r.Manual[0], "broken Morph section") {
+			t.Fatal(r.Changes, r.Manual)
+		}
+		if read(t, root, "AGENTS.md") != broken {
+			t.Fatal("changed a broken AGENTS.md")
+		}
+
+		// AGENTS.md links to CLAUDE.md in the same folder: the section goes to CLAUDE.md, with no import.
+		root = ready(t)
+		write(t, root, "CLAUDE.md", "# Shared\n")
+		if err := os.Symlink("CLAUDE.md", filepath.Join(root, "AGENTS.md")); err != nil {
+			t.Fatal(err)
+		}
+		if r := run(t, root, setupOptions{}); !slices.Equal(r.Changes, []string{"CLAUDE.md"}) || len(r.Manual) > 0 {
+			t.Fatal(r.Changes, r.Manual)
+		}
+		if got := read(t, root, "CLAUDE.md"); got != "# Shared\n\n"+block+"\n" {
+			t.Fatalf("%q", got)
+		}
+
+		// A link to another folder is not changed.
+		root = ready(t)
+		outside := filepath.Join(t.TempDir(), "AGENTS.md")
+		write(t, filepath.Dir(outside), "AGENTS.md", "# Elsewhere\n")
+		if err := os.Symlink(outside, filepath.Join(root, "AGENTS.md")); err != nil {
+			t.Fatal(err)
+		}
+		if r := run(t, root, setupOptions{}); len(r.Changes) > 0 || len(r.Manual) != 1 || !strings.Contains(r.Manual[0], "symbolic link") {
+			t.Fatal(r.Changes, r.Manual)
+		}
+		if read(t, filepath.Dir(outside), "AGENTS.md") != "# Elsewhere\n" {
+			t.Fatal("changed the linked file")
+		}
+	})
 }
