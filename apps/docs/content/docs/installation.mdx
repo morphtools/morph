@@ -3,10 +3,6 @@ title: Installation
 description: Add Morph to an existing Next.js app with one command. It sets up the Go module, the npm package, the Next.js config and your editor.
 ---
 
-<Callout type="warn" title="Not released yet">
-	The first public release of Morph is not out yet. The install commands on this page start to work when it is.
-</Callout>
-
 This page adds Morph to an existing Next.js app. After it, you can create your first Go route.
 
 ## Requirements
@@ -38,11 +34,15 @@ Set up Morph in /path/to/app:
 In VS Code, run "Go: Restart Language Server".
 ```
 
-First, `init` checks the Next.js version. If the installed `next` package is older than 16.5.0, `init` stops with exit code 1 and changes nothing. If `next` is not installed yet, `init` uses the lowest version that `package.json` allows. Upgrade Next.js and run `init` again.
+First, `init` checks the Next.js version. If the installed `next` package is older than 16.5.0, `init` stops with exit code 1 and changes nothing. A prerelease of 16.5.0, such as `16.5.0-rc.6`, is older than 16.5.0. Upgrade Next.js and run `init` again.
+
+If `next` is not installed yet, `init` uses the lowest version that `package.json` allows. If it cannot read a version there, for example `*`, `latest`, a Git or URL address, or `catalog:`, it stops with exit code 1 and changes nothing. Install the dependencies, for example with `npm install`, and run `init` again.
 
 `init` does [the steps below](#what-init-changes) and shows each change. It does not ask questions, so a coding agent can run it too.
 
 You can run `init` again at any time. It does only the steps that are not done yet. Commit all the files that it changes.
+
+If you use a coding agent, also add the Morph section to your `AGENTS.md`. See [AI agents](/docs/ai-agents#instructions-for-your-agentsmd).
 
 If `init` finds a file that it cannot change safely, it does not change that file. It shows the step that you must do by hand and stops with exit code 1. Do the step, then run the command again. `init` also does not change a file that is a symbolic link, because the change would affect the linked file too.
 
@@ -82,6 +82,8 @@ go get -tool github.com/morphtools/morph/cmd/morph@v0.1.0
 ```
 
 This adds the Morph CLI to `go.mod`, so everyone on the project uses the same version. There is no global install.
+
+After this step, `go.mod` lists Morph as `// indirect`. This is expected. Go can print `go: to add module requirements and sums: go mod tidy`. Do not run `go mod tidy`, because it does not work in a Morph app. See [Limits](/docs/limits#go-tools).
 
 </Step>
 
@@ -145,6 +147,8 @@ export default nextConfig;
 
 If `next.config.ts` sets `trailingSlash: true`, `init` also sets `"trailingSlash": true` in `morph.json`. Then the generated client calls each URL with a slash at the end, as Next.js expects. If you add `trailingSlash` to `next.config.ts` later, add it to `morph.json` too and run `npx morph generate`. `npx morph check` warns you if you forget.
 
+If `next.config.ts` sets `basePath` to a string, `init` copies it to `morph.json`. If `basePath` is not a plain string, for example a variable, `init` shows it as a step that you do by hand. See [Base path](/docs/deployment#base-path).
+
 In VS Code, run **Go: Restart Language Server** once.
 
 </Step>
@@ -153,7 +157,7 @@ In VS Code, run **Go: Restart Language Server** once.
 
 ### Ignore the generated code
 
-Lint rules, like the default Next.js ones, can reject the generated TypeScript in `src/morph`. And Morph refuses to overwrite a generated file that a formatter changed. So `init` adds `src/morph` to the ignored files of the tools that it finds:
+Lint rules, like the default Next.js ones, can reject the generated TypeScript code. And Morph refuses to overwrite a generated file that a formatter changed. So `init` adds the folder of the generated code, `morph` or `src/morph`, to the ignored files of the tools that it finds:
 
 | Tool | File |
 | --- | --- |
@@ -166,8 +170,21 @@ Lint rules, like the default Next.js ones, can reject the generated TypeScript i
 
 </Steps>
 
-## No src folder
+## Folder layout
 
-Morph finds `app/api` and puts your routes there, but the TypeScript code always goes to `src/morph`. If your `@/*` alias points to the app root, import from `@/src/morph` instead of `@/morph`.
+Next.js serves your pages from `app` or from `src/app`. If the root of the app has an `app` or a `pages` folder, Next.js uses that folder and ignores `src/app`. Morph uses the same rule:
+
+| Your app | Go routes | TypeScript code |
+| --- | --- | --- |
+| `app` or `pages` in the root | `app/api` | `morph` |
+| `src/app`, and no `app` or `pages` in the root | `src/app/api` | `src/morph` |
+
+In both layouts, `import { api } from "@/morph"` works with the default `@/*` alias of `create-next-app`. The examples in these docs use the `src` layout.
+
+If your app uses the `app` folder in the root, do not put Go routes in `src/app/api`. Next.js does not serve them, and Morph reports an error.
+
+### Apps set up with Morph 0.1.0
+
+Morph 0.1.0 always put the TypeScript code in `src/morph`. If your app has an `app` or `pages` folder in the root, the next `npx morph generate` moves the code to `morph` and deletes the old files in `src/morph`. Then change your imports from `@/src/morph` to `@/morph`. If a linter or formatter now checks the files in `morph`, add `morph` to its ignored files.
 
 Now create your first route in the [Quick start](/docs/quick-start).

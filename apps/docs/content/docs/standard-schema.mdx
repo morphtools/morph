@@ -7,10 +7,10 @@ This page shows how to use the schemas that Morph generates for each route.
 
 Morph makes two schemas for each route from its Go types:
 
-| Property | Checks | Present |
+| Property | Checks | Value |
 | --- | --- | --- |
-| `inputSchema` | The input of the route | Only when the route has an input |
-| `outputSchema` | The result of the route | Always |
+| `inputSchema` | The input of the route | `undefined` when the route has no input |
+| `outputSchema` | The result of the route | Always a schema |
 
 Both schemas follow [Standard Schema](https://standardschema.dev/schema) version 1. Form libraries and other tools that accept a Standard Schema accept them directly. You do not write a second schema with Zod or Valibot. When you change a Go type, Morph changes the schema with the TypeScript type.
 
@@ -107,6 +107,16 @@ export function RenameForm({ id, title }: { id: string; title: string }) {
 ```
 
 ### React Hook Form
+
+Install React Hook Form and its resolvers. Also install `@standard-schema/spec` as a development dependency. `@hookform/resolvers` needs it for the types. Without it, TypeScript does not know the type of the form values, and the call to `api.posts.rename` fails `tsc`.
+
+```package-install
+npm install react-hook-form @hookform/resolvers
+```
+
+```package-install
+npm install -D @standard-schema/spec
+```
 
 Use `standardSchemaResolver` from `@hookform/resolvers`:
 

@@ -90,6 +90,8 @@ To get a `bigint` instead, add a `morph` tag:
 Views uint64 `json:"views,string" morph:"bigint"` // TypeScript: bigint
 ```
 
+`create-next-app` sets the TypeScript `target` to `ES2017`. With this target, a `bigint` literal such as `123n` fails `tsc`. Write `BigInt("123")`, or set `target` to `ES2020` or later in `tsconfig.json`.
+
 Path and query fields do not need `,string`.
 
 A `json` tag cannot change the items of a slice, so `[]int64` is not supported. Use `[]string` with decimal text, or a slice of structs with a tagged field:

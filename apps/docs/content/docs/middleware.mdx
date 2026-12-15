@@ -40,6 +40,10 @@ func Middleware(next http.Handler) http.Handler {
 
 This middleware logs each request to `byId` and `rename`. `next` is the route. `next.ServeHTTP(w, r)` runs it.
 
+<Callout type="warn" title="Only the routes in the same folder">
+  A middleware runs only before the routes in its own folder. It does not run before the routes in subfolders. A sign-in check in `api/admin/middleware.go` does not protect `api/admin/users`. Add a `middleware.go` to each folder that needs the check. See [Use one middleware in many folders](#use-one-middleware-in-many-folders).
+</Callout>
+
 Rules:
 
 - The name is `Middleware`, and the signature is exactly `func Middleware(next http.Handler) http.Handler`. If the signature is different, Morph stops with error [`MORPH106`](/docs/diagnostics#routes).
@@ -160,7 +164,7 @@ This middleware also sets a response header. Morph keeps the headers that a midd
 
 ## Use one middleware in many folders
 
-A middleware applies only to the routes in its own folder. It does not apply to subfolders or to parent folders:
+A middleware applies only to the routes in its own folder. It does not apply to subfolders or to parent folders. A folder with a `middleware.go` and no routes gets a warning from Morph, because the middleware runs before no route:
 
 ```text
 src/app/api/posts/
