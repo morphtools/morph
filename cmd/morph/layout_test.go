@@ -47,6 +47,18 @@ func TestRootLayout(t *testing.T) {
 	invoke(t, root, "check")
 }
 
+// add reports the warnings of the app with the new route, not of the app before it.
+func TestAddWarnings(t *testing.T) {
+	root := rootApp(t)
+	write(t, root, "app/api/admin/middleware.go", "package route\nimport \"net/http\"\nfunc Middleware(next http.Handler) http.Handler { return next }\n")
+	if r := invoke(t, root, "generate"); len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "Middleware runs for no route") {
+		t.Fatalf("%q", r.Warnings)
+	}
+	if r := invoke(t, root, "add", "GET", "/admin"); len(r.Warnings) > 0 {
+		t.Fatalf("%q", r.Warnings)
+	}
+}
+
 // Morph 0.1.0 wrote the client to src/morph in every app.
 func TestRootLayoutMigration(t *testing.T) {
 	root := rootApp(t)

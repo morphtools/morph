@@ -346,7 +346,8 @@ func run(root string, args []string, before []byte, r *report) error {
 		if result.Existing {
 			break
 		}
-		ops, edits, ds, _ = scan.Plan(root, result.Source, result.Code)
+		// The new route can change the warnings, for example a Middleware that now has a route.
+		ops, edits, ds, r.Warnings = scan.Plan(root, result.Source, result.Code)
 		if len(ds) > 0 {
 			r.Diagnostics = ds
 			return nil
