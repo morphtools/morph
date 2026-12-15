@@ -1,5 +1,31 @@
 # @morphtools/core
 
+## 0.1.2
+
+### Patch Changes
+
+- [#18](https://github.com/morphtools/morph/pull/18) [`f363781`](https://github.com/morphtools/morph/commit/f36378161b7922dfe68cfd6ae74cf4d37c5d5ed4) Thanks [@TheEdoRan](https://github.com/TheEdoRan)! - `morph check` now also warns when `morph.config.json` sets `basePath` but `next.config` does not, and when `basePath` in `next.config` is not a plain string, which Morph cannot compare. `morph init` reports the second case as a warning on every run, in the new `warnings` field of its JSON report, instead of a step in `manual` on the first run only. When `morph.config.json` sets `basePath` and Morph finds no `basePath` in `next.config`, `init` and `check` show a warning on every run. `next.config` can get `basePath` from a shared config that it spreads or from a plugin, where Morph cannot see it, so `init` does not fail for this setup. The launcher now adds `"warnings": []` to the JSON report of `init` when it cannot start the Go CLI, as the Go report does. When `init` sets `basePath` or `trailingSlash` in `morph.config.json` and the app already has a generated client, it adds a warning that asks to run `npx morph generate`, because `morph check` fails with MORPH301 until then.
+
+- [#18](https://github.com/morphtools/morph/pull/18) [`e451ac2`](https://github.com/morphtools/morph/commit/e451ac2208e6aebc60816c5f7bbdc94a4db2953e) Thanks [@TheEdoRan](https://github.com/TheEdoRan)! - Rename the Morph config file from `morph.json` to `morph.config.json`. In an app without a `src` folder, the generated client folder `morph` sits next to the config file, and Next.js resolved `import { api } from "@/morph"` to `morph.json` instead of the client, so `api` was undefined at runtime. Every command now reads `morph.config.json`, and `morph dev` and `morph watch` watch it.
+  
+  To migrate, run `npx morph init`: it renames `morph.json` to `morph.config.json` and keeps its content. If both files exist, `init` changes neither and adds a step to `manual`: move the options to `morph.config.json` and delete `morph.json`. The other commands never read `morph.json`. With only `morph.json`, they stop with the new error `MORPH501`, which asks to run `npx morph init`. Next to `morph.config.json`, `morph.json` gives a warning, or `MORPH501` in an app without a `src` folder, where it still breaks `@/morph`.
+
+- [#18](https://github.com/morphtools/morph/pull/18) [`c4996f3`](https://github.com/morphtools/morph/commit/c4996f39f54444a1e5d1d625dc3b8f5f5a8bdc6b) Thanks [@TheEdoRan](https://github.com/TheEdoRan)! - The hint to run `npx morph init` after Morph moved the generated client from `src/morph` to `morph` now shows only when a linter or formatter ignore file still lacks the new folder.
+
+- [#18](https://github.com/morphtools/morph/pull/18) [`0f93f45`](https://github.com/morphtools/morph/commit/0f93f45e37d91abb7055bb5e1cca77b835ea1f46) Thanks [@TheEdoRan](https://github.com/TheEdoRan)! - When only steps by hand are left, `morph init` no longer says that Morph is already set up. It says that it cannot finish the setup by itself, then lists the steps, and exits with code 1 as before.
+
+- [#18](https://github.com/morphtools/morph/pull/18) [`e909abf`](https://github.com/morphtools/morph/commit/e909abfcc73e4bfdcc67d3e41df10ac210efdced) Thanks [@TheEdoRan](https://github.com/TheEdoRan)! - Fix the watcher, `morph dev`, agent files and some diagnostics.
+  
+  - The watcher now sees Go packages in folders such as `dist`, and the packages that the routes import in folders that it skips, such as `vendor/example.com/pkg` or a module in `.shared` that `go.mod` replaces. Before, a change in such a package left the TypeScript stale, and `morph check` then failed with MORPH301. The watcher still skips the other files in `node_modules`, `vendor` and dot folders outside the route trees, such as a Go module cache in the app or a copy of the app in `.claude/worktrees`.
+  - When `morph dev` is killed without cleanup, for example with SIGKILL, `next dev` and the Go route processes stop too and no longer keep the port.
+  - The watcher prints only the warnings that the run before did not have, not every warning after every change. In the watcher, errors no longer ask you to run `morph generate`, because saving is enough. When the first run of `morph dev` fails, `dev` stops, so its errors still ask you to fix them and run the command again.
+  - When `morph dev` stops, it no longer prints `signal: terminated` if `next dev` ends before Morph sees the signal.
+  - Generated Go fields for path segments use Go initialisms: `[postId]` becomes `PostID` and `[userId]` becomes `UserID`, like `[id]` already became `ID`. The fields that `morph add` writes follow the same rule. Change `in.PostId` to `in.PostID` in your routes. The TypeScript names do not change.
+  - `morph init` keeps the existing text of `AGENTS.md` and `CLAUDE.md` byte for byte, including blank lines at the end. A `CLAUDE.md` line such as `See @AGENTS.md` now counts as an import.
+  - MORPH105 gives one diagnostic, with a hint about Next.js segment names, when sibling folders such as `[id]` and `[slug]` conflict. MORPH203 for an embedded struct in an output and MORPH201 for `morph:"date"` or `morph:"bigint"` on a field of the wrong type now explain the right fix.
+  - A shared Go package with a compile error, such as one in `internal/posts`, shows each of its errors once, at its own line. Every route folder that imports it gets one line that points at the first error. Before, the error showed again in the first route folder, and the other route folders got a wrong `cyclic or invalid import` error.
+  - `morph add --body 'key?:type'` now explains that `?` works only for `--query` fields, and that an optional body field is a pointer with `omitempty` in the Go file.
+
 ## 0.1.1
 
 ### Patch Changes
