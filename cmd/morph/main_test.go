@@ -818,12 +818,18 @@ func TestSetupBasePath(t *testing.T) {
 		}
 	}
 
-	// A base path in morph.config.json only needs a step by hand, like a different one.
-	write(t, root, "next.config.mjs", "export default {\n  experimental: { goRoutes: true },\n};\n")
-	write(t, root, "morph.config.json", `{"basePath":"/docs"}`)
-	r, err = setupApp(root, setupOptions{workspace: root})
-	if err != nil || len(r.Warnings) != 0 || !slices.Equal(r.Manual, []string{`Set the same basePath in next.config.mjs, or remove "basePath" from morph.config.json, because morph.config.json sets "basePath": "/docs" and next.config.mjs sets no basePath.`}) {
-		t.Fatal(err, r.Manual, r.Warnings)
+	// A base path in morph.config.json only is a warning on every run: next.config can get its
+	// basePath from a shared config or a plugin, where init cannot see it.
+	const missing = `morph.config.json sets "basePath": "/docs", but Morph found no basePath in next.config.mjs. If next.config.mjs gets basePath from elsewhere, such as a shared config or a plugin, keep both equal. If it sets no basePath, the generated client calls the wrong URLs and they fail with 404: remove "basePath" from morph.config.json and run morph generate.`
+	for _, next := range []string{"export default {\n  experimental: { goRoutes: true },\n};\n", "import base from \"./base.mjs\";\nexport default {\n  ...base,\n  experimental: { goRoutes: true },\n};\n"} {
+		write(t, root, "next.config.mjs", next)
+		write(t, root, "morph.config.json", `{"basePath":"/docs"}`)
+		for range 2 {
+			r, err = setupApp(root, setupOptions{workspace: root})
+			if err != nil || len(r.Manual) != 0 || !slices.Equal(r.Warnings, []string{missing}) {
+				t.Fatal(err, r.Manual, r.Warnings)
+			}
+		}
 	}
 
 	// A base path that Next.js accepts but morph.config.json does not is not copied, and init does not

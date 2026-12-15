@@ -172,8 +172,9 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	}
 
 	// morph.config.json, with the base path and the trailing slash of next.config, and editor
-	// support. A basePath that is not a plain string is a warning on every run, as in morph check:
-	// init cannot read it, so a step by hand would fail every run.
+	// support. A basePath that is not a plain string, or none that init can find, is a warning on
+	// every run, as in morph check: next.config can be right, so a step by hand would fail every
+	// run.
 	_, trailingSlash := nextTrailingSlash(root)
 	config, base, baseSet, baseLiteral := nextBasePath(root)
 	if baseSet && !baseLiteral {
@@ -219,10 +220,7 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		case baseLiteral && base != cfg.BasePath:
 			r.Manual = append(r.Manual, fmt.Sprintf(`Set "basePath": %q in %s, because %s sets basePath: %q.`, base, configFile, config, base))
 		case !baseSet && cfg.BasePath != "":
-			if config == "" {
-				config = "next.config"
-			}
-			r.Manual = append(r.Manual, fmt.Sprintf(`Set the same basePath in %s, or remove "basePath" from %s, because %s sets "basePath": %q and %s sets no basePath.`, config, configFile, configFile, cfg.BasePath, config))
+			r.Warnings = append(r.Warnings, missingBasePath(config, cfg.BasePath))
 		}
 		if !trailingSlash {
 			break

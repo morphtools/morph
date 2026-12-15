@@ -201,7 +201,7 @@ func TestCheckBasePath(t *testing.T) {
 	// A base path in morph.config.json only.
 	write(t, root, "next.config.ts", "export default {};\n")
 	write(t, root, "morph.config.json", `{"basePath":"/docs"}`)
-	if r := invoke(t, root, "check"); len(r.Warnings) != 1 || r.Warnings[0] != `morph.config.json sets "basePath": "/docs", but next.config.ts sets no basePath. The generated client calls the wrong URLs and they fail with 404. Set the same basePath in both files, or remove "basePath" from morph.config.json, and run morph generate.` {
+	if r := invoke(t, root, "check"); len(r.Warnings) != 1 || r.Warnings[0] != `morph.config.json sets "basePath": "/docs", but Morph found no basePath in next.config.ts. If next.config.ts gets basePath from elsewhere, such as a shared config or a plugin, keep both equal. If it sets no basePath, the generated client calls the wrong URLs and they fail with 404: remove "basePath" from morph.config.json and run morph generate.` {
 		t.Fatal(r.Warnings)
 	}
 	// generate does not warn about it.

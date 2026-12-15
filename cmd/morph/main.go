@@ -489,10 +489,7 @@ func basePathMismatch(root string, cfg appConfig) string {
 	case literal && base != cfg.BasePath:
 		return fmt.Sprintf("%s sets basePath: %q, but %s sets \"basePath\": %q. The generated client calls the wrong URLs and they fail with 404. Set \"basePath\": %q in %s and run morph generate.", name, base, configFile, cfg.BasePath, base, configFile)
 	case !set && cfg.BasePath != "":
-		if name == "" {
-			name = "The Next.js config"
-		}
-		return fmt.Sprintf("%s sets \"basePath\": %q, but %s sets no basePath. The generated client calls the wrong URLs and they fail with 404. Set the same basePath in both files, or remove \"basePath\" from %s, and run morph generate.", configFile, cfg.BasePath, name, configFile)
+		return missingBasePath(name, cfg.BasePath)
 	}
 	return ""
 }

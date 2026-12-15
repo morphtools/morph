@@ -53,6 +53,16 @@ func unreadableBasePath(config string) string {
 	return fmt.Sprintf(`%s sets basePath to a value that is not a plain string, so Morph cannot compare it with "basePath" in %s. Keep both equal: if they differ, the generated client calls the wrong URLs and they fail with 404.`, config, configFile)
 }
 
+// missingBasePath explains that morph.config.json sets a base path, but Morph found no basePath in
+// the Next.js config. The config can still get it from elsewhere, such as a shared config that it
+// spreads or a plugin that wraps it, so this is a warning and not a step by hand.
+func missingBasePath(config, base string) string {
+	if config == "" {
+		config = "next.config"
+	}
+	return fmt.Sprintf(`%s sets "basePath": %q, but Morph found no basePath in %s. If %s gets basePath from elsewhere, such as a shared config or a plugin, keep both equal. If it sets no basePath, the generated client calls the wrong URLs and they fail with 404: remove "basePath" from %s and run morph generate.`, configFile, base, config, config, configFile)
+}
+
 // diagnosticError is an error with its own MORPH code and fix.
 type diagnosticError struct{ code, message, fix string }
 
