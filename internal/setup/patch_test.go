@@ -162,22 +162,22 @@ func TestTrailingSlash(t *testing.T) {
 func TestIgnores(t *testing.T) {
 	eslint := "const eslintConfig = defineConfig([\n  ...nextVitals,\n  globalIgnores([\n    // Default ignores of eslint-config-next:\n    \".next/**\",\n  ]),\n]);\n"
 	want := "const eslintConfig = defineConfig([\n  ...nextVitals,\n  globalIgnores([\n    \"src/morph/**\",\n    // Default ignores of eslint-config-next:\n    \".next/**\",\n  ]),\n]);\n"
-	if got, ok := ESLint([]byte(eslint)); !ok || string(got) != want {
+	if got, ok := ESLint([]byte(eslint), "src/morph"); !ok || string(got) != want {
 		t.Errorf("eslint: %v\n%s", ok, got)
 	}
-	if _, ok := ESLint([]byte("export default [{ rules: {} }];\n")); ok {
+	if _, ok := ESLint([]byte("export default [{ rules: {} }];\n"), "src/morph"); ok {
 		t.Error("eslint: changed a config without globalIgnores")
 	}
 	for _, in := range []string{
 		"// Not src/morph yet.\nexport default [globalIgnores(['src/morphology/**'])];\n",
 		"export default [globalIgnores([\"src/morph-old\"])];\n",
 	} {
-		if got, ok := ESLint([]byte(in)); !ok || !strings.Contains(string(got), `globalIgnores(["src/morph/**", `) {
+		if got, ok := ESLint([]byte(in), "src/morph"); !ok || !strings.Contains(string(got), `globalIgnores(["src/morph/**", `) {
 			t.Errorf("eslint %q: %v %s", in, ok, got)
 		}
 	}
 	for _, in := range []string{"export default [globalIgnores(['./src/morph/'])];\n", "export default [globalIgnores([`src/morph/**`])];\n"} {
-		if got, ok := ESLint([]byte(in)); !ok || string(got) != in {
+		if got, ok := ESLint([]byte(in), "src/morph"); !ok || string(got) != in {
 			t.Errorf("eslint %q: %v %s", in, ok, got)
 		}
 	}
@@ -192,24 +192,39 @@ func TestIgnores(t *testing.T) {
 		"{\r\n  \"plugins\": []\r\n}\r\n":                  "{\r\n  \"ignorePatterns\": [\"src/morph/**\"],\r\n  \"plugins\": []\r\n}\r\n",
 		"\xEF\xBB\xBF{}":                                   "\xEF\xBB\xBF{ \"ignorePatterns\": [\"src/morph/**\"] }",
 	} {
-		if got, ok := IgnorePatterns([]byte(in)); !ok || string(got) != want {
+		if got, ok := IgnorePatterns([]byte(in), "src/morph"); !ok || string(got) != want {
 			t.Errorf("ignorePatterns %q: %v %q", in, ok, got)
 		}
 	}
 	for _, in := range []string{`{"ignorePatterns": null}`, `{"ignorePatterns": "dist"}`, `[]`, `{`} {
-		if got, ok := IgnorePatterns([]byte(in)); ok || string(got) != in {
+		if got, ok := IgnorePatterns([]byte(in), "src/morph"); ok || string(got) != in {
 			t.Errorf("ignorePatterns %q: %v %q", in, ok, got)
 		}
 	}
 	for in, want := range map[string]string{
-		"":                    "src/morph\n",
-		"dist":                "dist\nsrc/morph\n",
+		"":                    "/src/morph\n",
+		"dist":                "dist\n/src/morph\n",
 		"dist\n/src/morph/\n": "dist\n/src/morph/\n",
-		"src/morphology\n":    "src/morphology\nsrc/morph\n",
-		"dist\r\n":            "dist\r\nsrc/morph\r\n",
+		"dist\nsrc/morph\n":   "dist\nsrc/morph\n",
+		"src/morphology\n":    "src/morphology\n/src/morph\n",
+		"dist\r\n":            "dist\r\n/src/morph\r\n",
 	} {
-		if got := string(IgnoreFile([]byte(in))); got != want {
+		if got := string(IgnoreFile([]byte(in), "src/morph")); got != want {
 			t.Errorf("ignore file %q: %q", in, got)
 		}
+	}
+	// The root layout keeps the client in morph. The 0.1.0 entry for src/morph does not count.
+	if got, ok := ESLint([]byte("export default [globalIgnores([\"src/morph/**\"])];\n"), "morph"); !ok || !strings.Contains(string(got), `globalIgnores(["morph/**", "src/morph/**"])`) {
+		t.Errorf("eslint root layout: %v %s", ok, got)
+	}
+	if got, ok := IgnorePatterns([]byte(`{ "ignorePatterns": ["src/morph/**"] }`), "morph"); !ok || string(got) != `{ "ignorePatterns": ["morph/**", "src/morph/**"] }` {
+		t.Errorf("ignorePatterns root layout: %v %s", ok, got)
+	}
+	// The entry is anchored: a bare morph would also ignore app/morph/page.tsx.
+	if got := string(IgnoreFile([]byte("src/morph\n"), "morph")); got != "src/morph\n/morph\n" {
+		t.Errorf("ignore file root layout: %q", got)
+	}
+	if got := string(IgnoreFile([]byte("/morph/\n"), "morph")); got != "/morph/\n" {
+		t.Errorf("ignore file root layout: %q", got)
 	}
 }

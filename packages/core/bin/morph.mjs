@@ -1,13 +1,17 @@
 #!/usr/bin/env node
 // `morph <args>` runs `go tool morph <args>`. The app's go.mod pins the Morph CLI together with the
 // Morph Go library it generates code for, so this launcher never picks a version of its own.
-// The one exception is `morph init` in an app that does not declare the tool yet: it runs the Morph
-// release of this package with `go run`, and init then declares that same version in go.mod.
+// The one exception is `morph init` in an app that does not declare the tool yet: it builds the Morph
+// release of this package with `go install` into a temporary folder and runs it from there, and init
+// then declares that same version in go.mod. `go run` would print "exit status 1" after every failing
+// init and change every exit code to 1.
 import { spawn, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const goDownload = "https://go.dev/dl/";
-// The CLI uses Unix process and file APIs, so on Windows `go run` and `go tool` fail with a compile error.
+// The CLI uses Unix process and file APIs, so on Windows `go install` and `go tool` fail with a compile error.
 if (process.platform === "win32") {
 	console.error(
 		"morph: Morph supports macOS and Linux. On Windows, run it inside WSL: https://learn.microsoft.com/windows/wsl/"
@@ -15,47 +19,127 @@ if (process.platform === "win32") {
 	process.exit(1);
 }
 const args = process.argv.slice(2);
-const declared = () => spawnSync("go", ["tool", "-n", "morph"], { stdio: "ignore" }).status === 0;
-const bootstrap = args[0] === "init" && !declared();
-let command = ["tool", "morph", ...args];
-if (bootstrap) {
-	const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-	// 0.0.0 is the version inside the Morph repository, which has no matching release.
-	const release = version === "0.0.0" ? "latest" : `v${version}`;
-	command = ["run", `github.com/morphtools/morph/cmd/morph@${release}`, ...args];
+const wantsJSON = args.includes("--json") || args.includes("-json");
+
+// printReport prints the JSON report of the command with an error on standard output for --json,
+// so scripts can always parse it.
+function printReport(error, fix) {
+	if (!wantsJSON) return;
+	let report = { version: 1, error };
+	if (args[0] === "init") {
+		report = {
+			version: 1,
+			app: process.cwd(),
+			dryRun: args.includes("--dry-run") || args.includes("-dry-run"),
+			changes: [],
+			manual: [],
+			error,
+		};
+	} else if (["add", "generate", "routes", "check"].includes(args[0])) {
+		report = { version: 1, operations: [], diagnostics: [{ code: "MORPH500", message: error, fix }] };
+	}
+	console.log(JSON.stringify(report));
 }
 
-const child = spawn("go", command, { stdio: "inherit" });
+// goMissing explains that Go is missing.
+function goMissing() {
+	const error = `Go is not installed or not on PATH. Install Go from ${goDownload}`;
+	console.error(`morph: ${error}`);
+	printReport(error, `Install Go from ${goDownload} and open a new terminal.`);
+	process.exit(1);
+}
 
-// A terminal sends Ctrl+C to the whole process group, so the CLI already receives it. A signal sent
-// only to this process (a process manager, `kill`) must reach the CLI too, which stops `morph dev`
+// A terminal sends Ctrl+C to the whole process group, so the child already receives it. A signal sent
+// only to this process (a process manager, `kill`) must reach the child too, which stops `morph dev`
 // and its `next dev` cleanly. The CLI ignores a repeated signal while it shuts down.
 const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
-const forward = (signal) => child.kill(signal);
-for (const signal of signals) process.on(signal, forward);
 
-child.on("error", (error) => {
-	if (error.code === "ENOENT") {
-		console.error(`morph: Go is not installed or not on PATH. Install Go from ${goDownload}`);
-	} else {
-		console.error(`morph: cannot start Go: ${error.message}`);
-	}
-	process.exit(1);
-});
+// start runs a child process with the signals forwarded to it, and calls done once with
+// { code, signal } when it exits or with { error } when it cannot start. "close" comes after
+// "exit", when a piped standard error has no more data.
+function start(program, command, options, done) {
+	const child = spawn(program, command, { stdio: "inherit", ...options });
+	const forward = (signal) => child.kill(signal);
+	for (const signal of signals) process.on(signal, forward);
+	let finished = false;
+	const finish = (result) => {
+		if (finished) return;
+		finished = true;
+		for (const signal of signals) process.off(signal, forward);
+		done(result);
+	};
+	child.on("error", (error) => finish({ error }));
+	child.on("close", (code, signal) => finish({ code, signal }));
+	return child;
+}
 
-child.on("exit", (code, signal) => {
-	for (const name of signals) process.off(name, forward);
+// exit ends the launcher like the child ended. With the same signal, the caller sees how it stopped.
+function exit({ code, signal }) {
 	if (signal) {
-		// End with the same signal, so the caller sees how the CLI stopped.
 		process.kill(process.pid, signal);
 		return;
 	}
-	// Go exits with 2 when go.mod does not declare the tool, and the CLI exits with 2 on a usage error.
-	// `go tool -n` tells the two apart without running the CLI.
-	if (code === 2 && !bootstrap && !declared()) {
-		console.error(
-			"morph: the Morph tool is not declared here. Run morph from the root of the Next.js app. To set up Morph there, run:\n  npx morph init"
-		);
-	}
 	process.exit(code ?? 1);
-});
+}
+
+const declared = () => spawnSync("go", ["tool", "-n", "morph"], { stdio: "ignore" }).status === 0;
+
+if (args[0] === "init" && !declared()) {
+	const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+	// 0.0.0 is the version inside the Morph repository, which has no matching release.
+	const release = version === "0.0.0" ? "latest" : `v${version}`;
+	const bin = mkdtempSync(join(tmpdir(), "morph-"));
+	const cleanup = () => rmSync(bin, { recursive: true, force: true });
+	// Standard error still reaches the terminal, and a JSON report gets the error lines of Go.
+	let stderr = "";
+	const install = start(
+		"go",
+		["install", `github.com/morphtools/morph/cmd/morph@${release}`],
+		{ stdio: ["inherit", "inherit", "pipe"], env: { ...process.env, GOBIN: bin } },
+		(result) => {
+			if (result.error || result.signal || result.code !== 0) {
+				cleanup();
+				if (result.error?.code === "ENOENT") goMissing();
+				if (result.signal) return exit(result);
+				let error = stderr
+					.split("\n")
+					.filter((line) => line.trim() && !line.startsWith("go: downloading "))
+					.join("\n");
+				if (result.error) {
+					error = `cannot start Go: ${result.error.message}`;
+					console.error(`morph: ${error}`);
+				}
+				printReport(error || `go install exited with code ${result.code}`);
+				return exit({ code: result.error ? 1 : result.code });
+			}
+			start(join(bin, "morph"), args, {}, (cli) => {
+				cleanup();
+				if (cli.error) {
+					console.error(`morph: cannot start the Morph CLI: ${cli.error.message}`);
+					return exit({ code: 1 });
+				}
+				exit(cli);
+			});
+		}
+	);
+	install.stderr?.on("data", (chunk) => {
+		process.stderr.write(chunk);
+		stderr += chunk;
+	});
+} else {
+	start("go", ["tool", "morph", ...args], {}, (result) => {
+		if (result.error) {
+			if (result.error.code === "ENOENT") goMissing();
+			console.error(`morph: cannot start Go: ${result.error.message}`);
+			return exit({ code: 1 });
+		}
+		// Go exits with 2 when go.mod does not declare the tool, and the CLI exits with 2 on a usage error.
+		// `go tool -n` tells the two apart without running the CLI.
+		if (result.code === 2 && !declared()) {
+			console.error(
+				"morph: the Morph tool is not declared here. Run morph from the root of the Next.js app. To set up Morph there, run:\n  npx morph init"
+			);
+		}
+		exit(result);
+	});
+}

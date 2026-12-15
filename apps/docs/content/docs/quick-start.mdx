@@ -5,6 +5,8 @@ description: Create a GET and a PATCH route in Go and call them from a React com
 
 In about five minutes you create two Go routes, `GET /api/posts/[id]` and `PATCH /api/posts/[id]`, and call them from a React component. Complete the [installation](/docs/installation) first.
 
+The examples show an app with a `src` folder. If the root of your app has an `app` folder, Morph writes the routes to `app/api` and the TypeScript code to `morph`. The commands and the imports stay the same. See [Folder layout](/docs/installation#folder-layout).
+
 <Steps>
 
 <Step>
@@ -221,7 +223,7 @@ In `byId.go`, change the JSON name of the title:
 Title string `json:"heading"`
 ```
 
-Save the file. In less than a second Morph updates the TypeScript types, and your editor marks the line that uses the old name. You see the same error with `npx tsc --noEmit`:
+Save the file. In less than a second Morph updates the TypeScript types, and your editor marks the line that uses the old name. You see the same error with `npx --no -- tsc --noEmit`:
 
 ```text
 src/app/post-editor.tsx(19,18): error TS2339: Property 'title' does not exist on type 'Post'.

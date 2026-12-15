@@ -13,9 +13,6 @@ import (
 	"strings"
 )
 
-// Ignored is the generated folder that linters and formatters must skip.
-const Ignored = "src/morph"
-
 var (
 	experimentalObject = regexp.MustCompile(`\bexperimental\s*:\s*\{`)
 	configObject       = regexp.MustCompile(`(?m)^[ \t]*(?:export\s+)?(?:const|let|var)\s+nextConfig\b[^=\n]*=\s*\{|\bexport\s+default\s+\{|\bmodule\.exports\s*=\s*\{`)
@@ -211,24 +208,25 @@ func Scripts(raw []byte) ([]byte, []string, error) {
 	return out, manual, nil
 }
 
-// ESLint adds the generated folder to the globalIgnores call of a flat config.
-func ESLint(src []byte) ([]byte, bool) {
+// ESLint adds the generated folder dir, such as src/morph, to the globalIgnores call of a flat
+// config.
+func ESLint(src []byte, dir string) ([]byte, bool) {
 	clean := Clean(src)
 	for _, span := range tokens.FindAllIndex(clean, -1) {
-		if token := clean[span[0]:span[1]]; len(token) > 1 && strings.ContainsRune("\"'`", rune(token[0])) && ignored(string(token[1:len(token)-1])) {
+		if token := clean[span[0]:span[1]]; len(token) > 1 && strings.ContainsRune("\"'`", rune(token[0])) && ignored(string(token[1:len(token)-1]), dir) {
 			return src, true
 		}
 	}
 	if at := globalIgnores.FindAllIndex(clean, -1); len(at) == 1 {
-		return insert(src, at[0][1], quote(Ignored+"/**")), true
+		return insert(src, at[0][1], quote(dir+"/**")), true
 	}
 	return src, false
 }
 
-// IgnorePatterns adds the generated folder to the ignorePatterns of an Oxlint or Oxfmt config.
-func IgnorePatterns(src []byte) ([]byte, bool) {
+// IgnorePatterns adds the generated folder dir to the ignorePatterns of an Oxlint or Oxfmt config.
+func IgnorePatterns(src []byte, dir string) ([]byte, bool) {
 	if rest, ok := bytes.CutPrefix(src, bom); ok {
-		out, ok := IgnorePatterns(rest)
+		out, ok := IgnorePatterns(rest, dir)
 		return append(bytes.Clone(bom), out...), ok
 	}
 	clean := Clean(src)
@@ -240,21 +238,22 @@ func IgnorePatterns(src []byte) ([]byte, bool) {
 		if bytes.Contains(clean, []byte(`"ignorePatterns"`)) {
 			return src, false
 		}
-		return insert(src, bytes.IndexByte(clean, '{')+1, `"ignorePatterns": [`+quote(Ignored+"/**")+`]`), true
+		return insert(src, bytes.IndexByte(clean, '{')+1, `"ignorePatterns": [`+quote(dir+"/**")+`]`), true
 	}
-	if slices.ContainsFunc(*config.IgnorePatterns, ignored) {
+	if slices.ContainsFunc(*config.IgnorePatterns, func(entry string) bool { return ignored(entry, dir) }) {
 		return src, true
 	}
 	if at := ignorePatterns.FindAllIndex(clean, -1); len(at) == 1 {
-		return insert(src, at[0][1], quote(Ignored+"/**")), true
+		return insert(src, at[0][1], quote(dir+"/**")), true
 	}
 	return src, false
 }
 
-// IgnoreFile adds the generated folder to a file such as .prettierignore.
-func IgnoreFile(src []byte) []byte {
+// IgnoreFile adds the generated folder dir to a file such as .prettierignore. The entry starts
+// with a slash: in gitignore syntax a bare morph would also ignore app/morph or components/morph.
+func IgnoreFile(src []byte, dir string) []byte {
 	for _, line := range strings.Split(string(src), "\n") {
-		if ignored(strings.TrimSpace(line)) {
+		if ignored(strings.TrimSpace(line), dir) {
 			return src
 		}
 	}
@@ -262,13 +261,13 @@ func IgnoreFile(src []byte) []byte {
 	if len(src) > 0 && !bytes.HasSuffix(src, []byte("\n")) {
 		src = append(bytes.Clone(src), nl...)
 	}
-	return append(bytes.Clone(src), Ignored+nl...)
+	return append(bytes.Clone(src), "/"+dir+nl...)
 }
 
-// ignored reports whether an ignore entry is exactly the generated folder.
-func ignored(entry string) bool {
+// ignored reports whether an ignore entry is exactly the generated folder dir.
+func ignored(entry, dir string) bool {
 	entry = strings.TrimPrefix(strings.Trim(entry, "/"), "./")
-	return entry == Ignored || entry == Ignored+"/**"
+	return entry == dir || entry == dir+"/**"
 }
 
 // insert puts item first in the object or array whose opening bracket ends at offset at. It

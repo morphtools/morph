@@ -19,6 +19,7 @@ import (
 	"github.com/morphtools/morph/internal/contract"
 	"github.com/morphtools/morph/internal/editor"
 	"github.com/morphtools/morph/internal/generate"
+	"github.com/morphtools/morph/internal/layout"
 	"github.com/morphtools/morph/internal/output"
 	"github.com/morphtools/morph/internal/scaffold"
 	"github.com/morphtools/morph/internal/scan"
@@ -167,11 +168,14 @@ func main() {
 				r.Error = err.Error()
 			}
 			json.NewEncoder(os.Stdout).Encode(r)
-		} else if err == nil || len(r.Changes) > 0 {
-			printSetup(r, err != nil)
-		}
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
+		} else {
+			if err == nil || len(r.Changes) > 0 {
+				printSetup(r, err != nil)
+			}
+			// With --json, the error is in the report only.
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+			}
 		}
 		if err != nil || len(r.Manual) > 0 {
 			os.Exit(1)
@@ -325,7 +329,8 @@ func run(root string, args []string, before []byte, r *report) error {
 	if err != nil {
 		return err
 	}
-	ops, edits, ds := scan.Plan(root, "", nil)
+	ops, edits, ds, warnings := scan.Plan(root, "", nil)
+	r.Warnings = append(r.Warnings, warnings...)
 	if len(ds) > 0 {
 		r.Diagnostics = ds
 		return nil
@@ -341,7 +346,8 @@ func run(root string, args []string, before []byte, r *report) error {
 		if result.Existing {
 			break
 		}
-		ops, edits, ds = scan.Plan(root, result.Source, result.Code)
+		// The new route can change the warnings, for example a Middleware that now has a route.
+		ops, edits, ds, r.Warnings = scan.Plan(root, result.Source, result.Code)
 		if len(ds) > 0 {
 			r.Diagnostics = ds
 			return nil
@@ -356,26 +362,35 @@ func run(root string, args []string, before []byte, r *report) error {
 	if name, on := nextTrailingSlash(root); on && !cfg.TrailingSlash && args[0] == "check" {
 		r.Warnings = append(r.Warnings, name+" sets trailingSlash: true, but morph.json does not. Next.js redirects client requests without a trailing slash and the calls fail. Set \"trailingSlash\": true in morph.json and run morph generate.")
 	}
+	if name, base, _, literal := nextBasePath(root); literal && !basePathPattern.MatchString(base) && args[0] == "check" {
+		r.Warnings = append(r.Warnings, unsupportedBasePath(name, base))
+	} else if literal && base != cfg.BasePath && args[0] == "check" {
+		r.Warnings = append(r.Warnings, fmt.Sprintf("%s sets basePath: %q, but morph.json sets \"basePath\": %q. The generated client calls the wrong URLs and they fail with 404. Set \"basePath\": %q in morph.json and run morph generate.", name, base, cfg.BasePath, base))
+	}
 	if args[0] == "routes" {
 		r.Operations = append(r.Operations, ops...)
 		return nil
 	}
-	files, ds := generate.Render(ops)
+	l := layout.Detect(root)
+	client := l.Client
+	files, ds := generate.Render(ops, client)
 	if len(ds) > 0 {
 		r.Diagnostics = ds
 		return nil
 	}
-	cfg.filterAdapters(files)
+	cfg.filterAdapters(files, client)
 	changes, err := output.Plan(root, files)
 	if err != nil {
 		return err
 	}
+	// The watcher passes its snapshot: when a source changed since, it stops and runs again. A
+	// change of generated files only, such as a deleted client file, does not stop it.
 	if before != nil {
 		after, err := snapshot(root)
 		if err != nil {
 			return err
 		}
-		if !slices.Equal(before, after) {
+		if !sameSources(before, after) {
 			return nil
 		}
 	}
@@ -419,16 +434,23 @@ func run(root string, args []string, before []byte, r *report) error {
 		return regenerate(err)
 	}
 	written = written || len(edits) > 0
-	return regenerate(output.Apply(root, changes))
+	if err := output.Apply(root, changes); err != nil {
+		return regenerate(err)
+	}
+	// The ignores that init wrote for the 0.1.0 client do not cover the new client folder.
+	if l.Legacy != "" && slices.ContainsFunc(changes, func(c output.Change) bool { return c.Data == nil && strings.HasPrefix(c.Path, l.Legacy+"/") }) {
+		r.Warnings = append(r.Warnings, fmt.Sprintf("Morph moved the generated client from %s to %s. Run npx morph init to update the linter and formatter ignores.", l.Legacy, l.Client))
+	}
+	return nil
 }
 
-func (cfg appConfig) filterAdapters(files map[string][]byte) {
+func (cfg appConfig) filterAdapters(files map[string][]byte, client string) {
 	for _, name := range supportedAdapters {
 		if slices.Contains(cfg.Adapters, name) {
 			continue
 		}
 		for path := range files {
-			prefix := "src/morph/" + name
+			prefix := client + "/" + name
 			if path == prefix+".ts" || strings.HasPrefix(path, prefix+"/") {
 				delete(files, path)
 			}

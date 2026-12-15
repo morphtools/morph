@@ -75,9 +75,10 @@ func (s *scanState) collisions() {
 	segments := map[string]contract.Operation{}
 	dirs := map[string]bool{}
 	for _, op := range s.operations {
-		conflict := func(other contract.Operation, what string) {
-			s.report(op.Location, "MORPH105", fmt.Sprintf("%s conflicts with %s at %s:%d:%d.", what, other.Symbol, other.Source, other.Line, other.Column), "Rename the callback or move it to a different route.")
+		conflict := func(other contract.Operation, what, fix string) {
+			s.report(op.Location, "MORPH105", fmt.Sprintf("%s conflicts with %s at %s:%d:%d.", what, other.Symbol, other.Source, other.Line, other.Column), fix)
 		}
+		const renameFix = "Rename the file of one operation, or move it to a different route folder. Morph renames the function to match the file."
 		parts := strings.Split(op.Path, "/")
 		for i, part := range parts {
 			if strings.HasPrefix(part, "[") {
@@ -91,20 +92,20 @@ func (s *scanState) collisions() {
 		}
 		key = op.Method + " " + key
 		if other, ok := methods[key]; ok {
-			conflict(other, op.Method+" "+op.Path)
+			conflict(other, op.Method+" "+op.Path, "Next.js serves one handler for each method and URL. Change the method or the route folder of one operation, or remove one.")
 		}
 		methods[key] = op
 		if other, ok := names[op.Name]; ok {
-			conflict(other, op.Name)
+			conflict(other, op.Name, renameFix)
 		}
 		if other, ok := prefixes[op.Name]; ok {
-			conflict(other, op.Name)
+			conflict(other, op.Name, renameFix)
 		}
 		names[op.Name] = op
 		for prefix := op.Name; strings.Contains(prefix, "."); {
 			prefix = prefix[:strings.LastIndexByte(prefix, '.')]
 			if other, ok := names[prefix]; ok {
-				conflict(other, op.Name)
+				conflict(other, op.Name, renameFix)
 			}
 			prefixes[prefix] = op
 		}

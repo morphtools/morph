@@ -9,9 +9,13 @@ The Morph CLI works without a running app, prints JSON with `--json` and never a
 
 The commands on this page use `npx --no`. An agent runs without a terminal, and there npx installs a missing package without a question. If `@morphtools/core` or `typescript` is missing, plain `npx morph` or `npx tsc` would download unrelated npm packages with those names. With `--no`, npx stops with an error.
 
+Write `--` before `tsc`, as in `npx --no -- tsc --noEmit`. Without it, npm reads `--noEmit` as its own option, and `tsc` does not get it.
+
 ## Set up Morph
 
-Morph needs Next.js 16.5.0 or later. First check the version of `next` in the project. If it is older, stop and tell the user that Morph needs Next.js 16.5.0 or later. Do not run `init` and do not upgrade Next.js without the user's approval. `init` also stops with an `error` and changes nothing if Next.js is too old.
+Morph needs Next.js 16.5.0 or later. First check the version of `next` in the project. If it is older, stop and tell the user that Morph needs Next.js 16.5.0 or later. A prerelease of 16.5.0, such as `16.5.0-rc.6`, is older. Do not run `init` and do not upgrade Next.js without the user's approval. `init` also stops with an `error` and changes nothing if Next.js is too old.
+
+If `next` is not installed and its range in `package.json` has no version that `init` can read, such as `*`, `latest`, a Git or URL address, or `catalog:`, `init` stops with an `error` and changes nothing. Install the dependencies first.
 
 Run this command in the root of the Next.js app:
 
@@ -42,7 +46,9 @@ The output lists each route with its TypeScript name, URL, Go file and line, and
 }
 ```
 
-`posts.rename` is `api.posts.rename` in TypeScript. To go from a TypeScript call to the Go code, find the `name` and open `source` at `line`. The generated functions in `src/morph/operations.ts` also have a comment with the Go file.
+`posts.rename` is `api.posts.rename` in TypeScript. To go from a TypeScript call to the Go code, find the `name` and open `source` at `line`. The generated functions in `operations.ts` also have a comment with the Go file.
+
+The examples on this page come from an app with a `src` folder. In an app with an `app` folder in the root, the routes are in `app/api` and the generated code is in `morph`. See [Folder layout](/docs/installation#folder-layout).
 
 ## Create a route
 
@@ -80,7 +86,7 @@ After each change to a Go route:
 
 ```bash
 npx --no morph generate --json
-npx --no tsc --noEmit
+npx --no -- tsc --noEmit
 ```
 
 If the Go code has a problem, `diagnostics` has the place and the fix, and the exit code is 1:
@@ -106,27 +112,31 @@ If the Go code has a problem, `diagnostics` has the place and the fix, and the e
 
 ## Instructions for your AGENTS.md
 
-Copy this section into the `AGENTS.md` or `CLAUDE.md` of your project:
+Copy this section into the `AGENTS.md` or `CLAUDE.md` of your project. It names the folders of both layouts. You can keep only the folders that your app uses: `app/api` and `morph` if the root of the app has an `app` or `pages` folder, else `src/app/api` and `src/morph`.
 
 ```md title="AGENTS.md"
 ## API routes with Morph
 
-The API routes in `src/app/api` are Go functions. Morph generates the Next.js
-route files and the typed TypeScript client in `src/morph`.
+The API routes in `app/api` are Go functions. Morph generates the Next.js
+route files and the typed TypeScript client in `morph`. If the app uses a `src`
+folder and has no `app` or `pages` folder in its root, these folders are
+`src/app/api` and `src/morph`. Never put Go routes in `src/app/api` when the
+app has an `app` folder in its root: Next.js does not serve them.
 Docs: https://morphtools.dev/llms.txt
 
 - List all routes: `npx --no morph routes --json`. Each entry has the TypeScript name, the Go file and the line.
 - Create a route: `npx --no morph add METHOD '/path/[id]' --name NAME --body key:type --query 'key?:type' --json`. Then edit the Go file that it creates.
-- After each change to a Go route, run `npx --no morph generate --json`. If `diagnostics` is not empty, apply `fix` and run it again. Then run `npx --no tsc --noEmit`.
-- Never edit `route.go`, `params.go` or files in `src/morph`. Never format `src/morph`. If a command reports "unowned or modified file", delete that file and run `npx --no morph generate`.
+- After each change to a Go route, run `npx --no morph generate --json`. If `diagnostics` is not empty, apply `fix` and run it again. Then run `npx --no -- tsc --noEmit`.
+- Never edit `route.go`, `params.go` or the files in the client folder (`morph` or `src/morph`). Never format that folder. If a command reports "unowned or modified file", delete that file and run `npx --no morph generate`.
 - One route function per file. The file name is the function name. Rename a route by renaming its file.
 - Do not use `int`, `map`, `any` or pointers as return values. Use `int32`, structs and slices. An `int64` field needs `json:"name,string"`.
 - Return errors with `morph.Fail(status, "CODE", "message")`. Return field errors with `morph.Invalid("field", "message")`.
 - Check the user in Go, in `Middleware` or in the route. Every route is a public URL.
 - A `GET` route must not change data. Morph rejects `POST`, `PUT`, `PATCH` and `DELETE` from other origins with 403 `CROSS_ORIGIN_REQUEST`. To allow an origin, return `morph.TrustOrigins(next, "https://app.example.com")` from `Middleware`.
-- `func Middleware(next http.Handler) http.Handler` in a route folder runs before every route in that folder only, not in subfolders. To stop a request, call `morph.WriteError(w, morph.Fail(...))` and do not call `next`. Docs: https://morphtools.dev/docs/middleware.md
+- `func Middleware(next http.Handler) http.Handler` in a route folder runs before every route in that folder only, not in subfolders. For an auth check, add a `middleware.go` to each folder that needs it. To stop a request, call `morph.WriteError(w, morph.Fail(...))` and do not call `next`. Docs: https://morphtools.dev/docs/middleware.md
 - To check form or other client data, use `api.NAME.inputSchema` or `api.NAME.outputSchema`. They are Standard Schemas with `safeParse`. Do not write a Zod copy of a Go type. The schemas do not run the Go `Validate` method, so also handle the 422 error.
 - Put structs and code that more than one route folder uses in `internal/`. Do not define the same struct in two folders.
+- Do not share data between route folders in Go variables, such as a cache. In `next dev` each route folder runs in its own Go process. Use a database.
 - In client components import `api` from `@/morph`. In server code use `createServerApi` from `@/morph/server`.
 - `go test ./...`, `go build ./...` and `go mod tidy` fail in the app, because Go does not accept folder names such as `[id]`. Use `go test ./internal/...` and `go get`.
 ```

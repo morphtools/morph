@@ -72,7 +72,7 @@ func customCodec(t types.Type) bool {
 func (s *scanState) model(t types.Type, pos token.Pos, path string, opt fieldOptions, stack map[types.Type]bool) contract.Type {
 	var m contract.Type
 	fail := func(reason, fix string) contract.Type {
-		s.report(s.at(pos), "MORPH201", path+": "+reason, fix)
+		s.reportModel(s.at(pos), "MORPH201", path, ": "+reason, fix)
 		return contract.Type{}
 	}
 	t = types.Unalias(t)
@@ -201,7 +201,7 @@ func (s *scanState) fields(st *types.Struct, path string, input bool, stack map[
 					p := params.Field(j)
 					name, _, _ := tags(params.Tag(j), true)
 					if _, exists := seen[name]; exists || shadowsPath(st, p.Name()) {
-						s.report(loc, "MORPH203", fieldPath+" conflicts with "+name+".", "Rename the conflicting input field.")
+						s.reportModel(loc, "MORPH203", fieldPath, " conflicts with "+name+".", "Rename the conflicting input field.")
 						continue
 					}
 					seen[name] = loc
@@ -209,7 +209,7 @@ func (s *scanState) fields(st *types.Struct, path string, input bool, stack map[
 				}
 				continue
 			}
-			s.report(loc, "MORPH203", fieldPath+" is embedded.", "Only an untagged generated PathParams value can be embedded in an input.")
+			s.reportModel(loc, "MORPH203", fieldPath, " is embedded.", "Only an untagged generated PathParams value can be embedded in an input.")
 			continue
 		}
 		if !f.Exported() {
@@ -217,14 +217,14 @@ func (s *scanState) fields(st *types.Struct, path string, input bool, stack map[
 		}
 		name, opt, err := tags(st.Tag(i), input)
 		if err != nil {
-			s.report(loc, "MORPH203", fieldPath+": "+err.Error(), "Use one explicit wire name and supported tag options. Use a pointer with omitempty for optional JSON fields.")
+			s.reportModel(loc, "MORPH203", fieldPath, ": "+err.Error(), "Use one explicit wire name and supported tag options. Use a pointer with omitempty for optional JSON fields.")
 			continue
 		}
 		if name == "" {
 			continue
 		}
 		if first, ok := seen[name]; ok {
-			s.report(loc, "MORPH203", fmt.Sprintf("%s duplicates %q at %s:%d:%d.", fieldPath, name, first.Source, first.Line, first.Column), "Choose a unique wire name.")
+			s.reportModel(loc, "MORPH203", fieldPath, fmt.Sprintf(" duplicates %q at %s:%d:%d.", name, first.Source, first.Line, first.Column), "Choose a unique wire name.")
 			continue
 		}
 		seen[name] = loc

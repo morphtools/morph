@@ -38,7 +38,7 @@ For a separate application, see the [external project test](docs/external.md). F
 
 Open the repository root in Grok Build or VS Code with the Go extension. The checked-in workspace settings point `GOPACKAGESDRIVER` at `.vscode/morph-packages`. This launcher runs `go tool morph packages` from the web app. No global installation of Morph or Go workspace file is required.
 
-To set up another Next.js app, run `npx @morphtools/core@latest init` from its root. The app must use Next.js 16.5.0 or later. It creates `go.mod` if needed, declares the Morph Go tool, installs `@morphtools/core` at the same version, enables `experimental.goRoutes`, changes the `dev` and `build` scripts, creates `morph.json`, configures the editor and makes ESLint, Oxlint, Oxfmt and Prettier skip `src/morph`. Each step checks the current state first, so a second run changes nothing. Use `--dry-run` to see the changes first and `--workspace ../..` to select the directory opened in the editor explicitly. Commit the executable launcher and the workspace settings together. Existing JSONC comments and unrelated settings are preserved. An existing custom driver is left untouched. If the editor still reports old diagnostics, run **Go: Restart Language Server**.
+To set up another Next.js app, run `npx @morphtools/core@latest init` from its root. The app must use Next.js 16.5.0 or later. It creates `go.mod` if needed, declares the Morph Go tool, installs `@morphtools/core` at the same version, enables `experimental.goRoutes`, changes the `dev` and `build` scripts, creates `morph.json`, configures the editor and makes ESLint, Oxlint, Oxfmt and Prettier skip the generated client folder. Routes live in `app/api` and the client in `morph` when the app has a root `app` or `pages` directory. Otherwise they live in `src/app/api` and `src/morph`. `import { api } from "@/morph"` works in both layouts with the default `@/*` alias. Each step checks the current state first, so a second run changes nothing. Use `--dry-run` to see the changes first and `--workspace ../..` to select the directory opened in the editor explicitly. Commit the executable launcher and the workspace settings together. Existing JSONC comments and unrelated settings are preserved. An existing custom driver is left untouched. If the editor still reports old diagnostics, run **Go: Restart Language Server**.
 
 The driver maps dynamic segments and route groups to virtual Go package paths, then returns the original source paths to gopls. Unsaved Go buffers participate in package discovery. The driver supports one selected app and the workspace root module on macOS and Linux. It does not change standalone `go list` or `go test` behavior. Use the Next build to compile the entire app.
 
@@ -50,7 +50,7 @@ pnpm morph add GET '/articles/[id]'
 pnpm morph add PATCH '/articles/[id]' --name rename --body title:string
 ```
 
-Edit the new Go functions under `src/app/api/articles/[id]`. Each stub returns HTTP 501 until you implement it. Keep the directive above the function. Put shared types in a package that has a valid Go import path. Use `--context` to scaffold a Morph context and `--query 'limit?:int32'` for an optional query field.
+Edit the new Go functions under `src/app/api/articles/[id]` (or `app/api/articles/[id]` in an app with a root `app` directory). Each stub returns HTTP 501 until you implement it. Keep the directive above the function. Put shared types in a package that has a valid Go import path. Use `--context` to scaffold a Morph context and `--query 'limit?:int32'` for an optional query field.
 
 ```ts
 import { api, type InputOf } from "@/morph";
@@ -79,7 +79,7 @@ Update TypeScript callers to `api.articles.getArticle({ id: "p1" })`. The operat
 
 - Run `pnpm morph generate` after changing a contract. Use `pnpm morph watch` when working without Next.
 - Use `pnpm morph routes --json` to find a function and its source. Use `pnpm morph check --json` for diagnostics without writes.
-- Commit the generated `route.go` and `params.go` files and `src/morph` modules. Keep formatters away from these files. If a checksum fails, save any manual work outside the generated file, remove the modified file and regenerate.
+- Commit the generated `route.go` and `params.go` files and the client modules in `morph` or `src/morph`. Keep formatters away from these files. If a checksum fails, save any manual work outside the generated file, remove the modified file and regenerate.
 - Run `go test ./...` at the repository root for the SDK and CLI. Run `pnpm typecheck` and `pnpm build` for the workspace. A Next build also compiles the dynamic route directories, which `go build ./...` in an app does not accept.
 
 Read [the operation specification](docs/spec.md) and [the type rules](docs/type-system.md). Go int64 and uint64 JSON fields need the string option. Their TypeScript representation and that of time.Time default to strings. Use the field tags `morph:"bigint"` and `morph:"date"` only when the application can handle those values across serialization boundaries.
@@ -88,7 +88,7 @@ Read [the operation specification](docs/spec.md) and [the type rules](docs/type-
 
 `pnpm morph init` creates `morph.json` next to the app's `go.mod` if it is missing and preserves an existing one. Commit this file. If the file is absent, Morph uses an empty base path.
 
-If Next uses a base path, set the same prefix without a trailing slash in `morph.json` and run `pnpm morph generate`. Supply only the origin to the server factory.
+If Next uses a base path, set the same prefix without a trailing slash in `morph.json` and run `pnpm morph generate`. `init` copies a literal string `basePath` from the Next config into a new `morph.json`, and `morph check` warns when the two values differ. Supply only the origin to the server factory.
 
 ```json
 {

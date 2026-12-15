@@ -1,0 +1,29 @@
+package setup
+
+import "testing"
+
+func TestBasePath(t *testing.T) {
+	for _, tc := range []struct {
+		src          string
+		value        string
+		set, literal bool
+	}{
+		{"export default { basePath: \"/docs\" };\n", "/docs", true, true},
+		{"const nextConfig = {\n  basePath: '/docs',\n  trailingSlash: true,\n};\n", "/docs", true, true},
+		{"export default {\n  basePath: `/docs`,\n};\n", "/docs", true, true},
+		{"module.exports = { \"basePath\": \"/a/b\" }\n", "/a/b", true, true},
+		{"export default { basePath: \"\" };\n", "", true, true},
+		{"export default {};\n", "", false, false},
+		{"export default {\n  // basePath: \"/docs\",\n};\n", "", false, false},
+		{"export default { basePath: process.env.BASE_PATH };\n", "", true, false},
+		{"export default { basePath: \"/docs\" + suffix };\n", "", true, false},
+		{"export default { basePath: `/${name}` };\n", "", true, false},
+		{"const basePath = \"/docs\";\nexport default { basePath };\n", "", true, false},
+		{"export default { basePath: isProd ? \"/docs\" : \"\" };\n", "", true, false},
+	} {
+		value, set, literal := BasePath([]byte(tc.src))
+		if value != tc.value || set != tc.set || literal != tc.literal {
+			t.Errorf("BasePath(%q) = %q %v %v, want %q %v %v", tc.src, value, set, literal, tc.value, tc.set, tc.literal)
+		}
+	}
+}

@@ -32,6 +32,7 @@ npm run start -- --hostname 127.0.0.1 --port 3000
 - Run the command with a process manager that restarts it, such as systemd.
 - Put a reverse proxy with HTTPS in front of it.
 - If you call routes [from server code](/docs/calling-routes#from-the-server), set the origin variable, for example `APP_ORIGIN=http://127.0.0.1:3000`.
+- The run machine does not need Go. One compiled Go program serves all routes. In `next dev`, each route folder has its own Go process, so data in Go variables can behave differently. See [How it works](/docs/how-it-works#go-processes-in-dev-and-in-production).
 
 Before you send users to a new version, call a `GET` route:
 
@@ -41,7 +42,7 @@ curl --fail --show-error http://127.0.0.1:3000/api/posts/p1
 
 ## Base path
 
-If Next.js uses `basePath`, set the same value in `morph.json` and run `npx morph generate`. The origin for server calls stays without a path.
+If Next.js uses `basePath`, `morph.json` must have the same value. `init` copies a `basePath` string from `next.config.ts` to `morph.json`. If you add or change `basePath` later, change `morph.json` too and run `npx morph generate`. `npx morph check` warns you if the two values are different. Morph supports only `basePath` segments with letters, digits, `_` and `-`, such as `/blog` or `/v1/blog`. A value such as `/v1.0` or `/~team` works in Next.js, but not with Morph: `init` and `check` tell you so. The origin for server calls stays without a path.
 
 ```json title="morph.json"
 {

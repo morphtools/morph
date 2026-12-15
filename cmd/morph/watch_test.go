@@ -1,0 +1,130 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func TestSnapshotSkips(t *testing.T) {
+	root := rootApp(t)
+	before, err := snapshot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, seen := range map[string]bool{
+		"app/api/dist/list.go":     true,
+		"app/api/vendor/list.go":   true,
+		"app/api/.hidden/list.go":  true,
+		"dist/main.go":             false,
+		"lib/vendor/main.go":       false,
+		"node_modules/pkg/main.go": false,
+		".next/server/main.go":     false,
+		"lib/.cache/main.go":       false,
+	} {
+		write(t, root, path, "package x\n")
+		after, err := snapshot(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sameSources(before, after) == seen {
+			t.Errorf("%s: seen %v, want %v", path, !seen, seen)
+		}
+		if err := os.Remove(filepath.Join(root, path)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestRecovered(t *testing.T) {
+	failed := false
+	for i, step := range []struct{ ok, same, want, failed bool }{
+		{ok: true, same: true, want: false, failed: false},
+		// A failed run counts even when a source changed meanwhile.
+		{ok: false, same: false, want: false, failed: true},
+		// A run that saw a source change may not have generated anything.
+		{ok: true, same: false, want: false, failed: true},
+		{ok: true, same: true, want: true, failed: false},
+		{ok: true, same: true, want: false, failed: false},
+	} {
+		if got := recovered(&failed, step.ok, step.same); got != step.want || failed != step.failed {
+			t.Fatalf("step %d: recovered %v, failed %v", i, got, failed)
+		}
+	}
+}
+
+// A watcher run generates a deleted client file again, even if the deletion happened after the
+// snapshot of the watcher.
+func TestWatchRunRestoresGeneratedFile(t *testing.T) {
+	root := rootApp(t)
+	write(t, root, "app/api/posts/list.go", listPosts)
+	invoke(t, root, "generate")
+	before, err := snapshot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "morph/operations.ts")); err != nil {
+		t.Fatal(err)
+	}
+	var r report
+	if err := run(root, []string{"generate"}, before, &r); err != nil || len(r.Diagnostics) > 0 {
+		t.Fatal(err, r.Diagnostics)
+	}
+	if !exists(root, "morph/operations.ts") {
+		t.Fatal("run did not generate morph/operations.ts again")
+	}
+	// A changed source still stops the run before it writes.
+	if err := os.Remove(filepath.Join(root, "morph/operations.ts")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "app/api/posts/list.go", listPosts+"\n")
+	if err := run(root, []string{"generate"}, before, &r); err != nil || exists(root, "morph/operations.ts") {
+		t.Fatal(err, "run wrote after a source change")
+	}
+}
+
+func TestWatchReportsRecovery(t *testing.T) {
+	root := rootApp(t)
+	write(t, root, "app/api/posts/list.go", listPosts)
+	logs := t.TempDir()
+	stdout, err := os.Create(filepath.Join(logs, "stdout"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdout.Close()
+	cmd := exec.Command(os.Args[0], "watch")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "MORPH_TEST_MAIN=1")
+	cmd.Stdout = stdout
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cmd.Process.Signal(syscall.SIGTERM)
+		cmd.Wait()
+	})
+	waitFor := func(path, text string) {
+		t.Helper()
+		for until := time.Now().Add(20 * time.Second); time.Now().Before(until); time.Sleep(100 * time.Millisecond) {
+			if b, _ := os.ReadFile(filepath.Join(root, path)); strings.Contains(string(b), text) {
+				return
+			}
+			if b, _ := os.ReadFile(filepath.Join(logs, path)); strings.Contains(string(b), text) {
+				return
+			}
+		}
+		t.Fatalf("watch did not write %q to %s", text, path)
+	}
+	waitFor("morph/operations.ts", "list")
+	write(t, root, "app/api/posts/list.go", strings.Replace(listPosts, "bool", "int", 1))
+	time.Sleep(2 * time.Second)
+	write(t, root, "app/api/posts/list.go", listPosts)
+	waitFor("stdout", "Errors fixed. Bindings are up to date.")
+	if b, _ := os.ReadFile(filepath.Join(logs, "stdout")); strings.Count(string(b), "Errors fixed") != 1 {
+		t.Fatal(string(b))
+	}
+}

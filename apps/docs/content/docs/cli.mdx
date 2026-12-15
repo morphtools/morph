@@ -29,7 +29,7 @@ The `morph` command comes with `@morphtools/core`. It runs `go tool morph`, the 
 | [`packages`](#packages) | Nothing. Your editor runs it |
 | [`version`](#version) | See the version of the Morph CLI |
 
-The generated files are `route.go`, `params.go` and everything in `src/morph`. `npx morph help` prints a short version of this page. `npx morph COMMAND --help` prints the options of one command.
+The generated files are `route.go`, `params.go` and everything in the client folder: `morph` if the root of the app has an `app` or `pages` folder, otherwise `src/morph`. A `src` folder for components does not change this. See [Folder layout](/docs/installation#folder-layout). The examples on this page show an app with `src/app`. `npx morph help` prints a short version of this page. `npx morph COMMAND --help` prints the options of one command.
 
 In daily work you need two commands: `npm run dev`, which runs `morph dev`, and `npx morph add`.
 
@@ -47,7 +47,7 @@ In an app without Morph, run `npx @morphtools/core@latest init`. It runs the Mor
 Morph is already set up in /path/to/app.
 ```
 
-It needs Next.js 16.5.0 or later. With an older version, it stops with exit code 1 before it changes anything, and the error tells you the version that it found.
+It needs Next.js 16.5.0 or later. With an older version, it stops with exit code 1 before it changes anything, and the error tells you the version that it found. A prerelease of 16.5.0, such as `16.5.0-rc.6`, is older. If `next` is not installed and `init` cannot read a version in `package.json`, for example `*` or `latest`, it also stops and changes nothing. Install the dependencies first. See [Installation](/docs/installation#run-init).
 
 It does only the steps that are not done yet, so you can run it again safely. It keeps your other settings, comments and formatting.
 
@@ -188,9 +188,11 @@ All options go to `next dev`:
 - If there is an error in your Go routes when you start, `dev` prints it and stops. After the start, it prints errors and waits for the next save.
 - Start it with `npm run dev` or `npx morph dev`. Both find `next` in `node_modules`. `go tool morph dev` in a plain terminal can fail with `exec: "next": executable file not found in $PATH`.
 - It watches `.go` files, `go.mod` and `go.sum` in the app folder, and `package.json` and `morph.json` in its root. If you change Go code in another folder of a monorepo, run `npx morph generate`.
-- If you delete a generated file or `src/morph`, it creates it again.
+- If you delete a generated file or the client folder, it creates it again.
 - It skips folders that it cannot read, such as the data folder of a database container.
+- After an error, it prints `Errors fixed. Bindings are up to date.` when your next save fixes the error.
 - When `next dev` stops, `dev` stops with the same exit code.
+- Stop it with Ctrl+C or `SIGTERM`. Then it also stops `next dev` and the Go processes of your routes. `SIGKILL`, as in `kill -9`, stops only `morph dev`, and `next dev` keeps running.
 
 ## watch
 
@@ -238,7 +240,7 @@ Correct the issue and run morph generate.
 Bindings may be stale. Fix errors and run morph generate.
 ```
 
-Delete the file and run `generate` again. If a formatter caused this, [exclude `src/morph`](/docs/installation#ignore-the-generated-code) from it.
+Delete the file and run `generate` again. If a formatter caused this, [exclude the client folder](/docs/installation#ignore-the-generated-code) from it.
 
 ## check
 
@@ -265,7 +267,7 @@ Use it in CI and before the production build:
 
 `next build` alone does not see that the TypeScript types are out of date.
 
-If `next.config` sets `trailingSlash: true` but `morph.json` does not, `check` prints a warning. The warning does not change the exit code. See [morph.json](#morphjson).
+`check` prints a warning if `next.config` sets `trailingSlash: true` but `morph.json` does not, or if `basePath` in `next.config` and in `morph.json` are different. A warning does not change the exit code. See [morph.json](#morphjson).
 
 ## routes
 
@@ -364,7 +366,7 @@ This is one entry of `operations` from `routes --json`:
 
 `go: no such tool "morph"` means that this module does not have the Go tool. Go to the root of the Next.js app, or run `npx @morphtools/core@latest init` to set up Morph. `npx morph` then also prints this command.
 
-`morph: Go is not installed or not on PATH` means that the `morph` command cannot find Go. Install Go 1.27 and open a new terminal. The exit code is 1.
+`morph: Go is not installed or not on PATH` means that the `morph` command cannot find Go. Install Go 1.27 and open a new terminal. The exit code is 1. With `--json`, the error is also on standard output as a JSON object.
 
 Without `--json`, errors go to standard error and everything else goes to standard output. With `--json`, a wrong option also gives one JSON object on standard output.
 
@@ -381,10 +383,10 @@ Without `--json`, errors go to standard error and everything else goes to standa
 
 | Option | Meaning |
 | --- | --- |
-| `basePath` | The same value as `basePath` in `next.config.ts`, for example `"/blog"`. No slash at the end |
+| `basePath` | The same value as `basePath` in `next.config.ts`, for example `"/blog"`. No slash at the end. Each segment has only letters, digits, `_` and `-`. `init` copies it from `next.config.ts` if it is a string. `check` warns if the two values are different |
 | `trailingSlash` | `true` if `next.config.ts` sets `trailingSlash: true`. The generated client then adds a slash at the end of each URL. Without it, Next.js redirects each call and the call fails. `init` sets it when it finds `trailingSlash: true` |
 | `adapters` | Extra TypeScript helpers: `"tanstack"` for [TanStack Query](/docs/tanstack-query), `"swr"` for [SWR](/docs/swr), or both. Install the npm package first |
 
-Run `npx morph generate` after a change. If you remove an adapter from the list, Morph deletes its files from `src/morph`.
+Run `npx morph generate` after a change. If you remove an adapter from the list, Morph deletes its files from the client folder.
 
 If a command prints an error code that you do not know, look it up in [Diagnostics](/docs/diagnostics).
