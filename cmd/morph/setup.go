@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/morphtools/morph/internal/editor"
+	"github.com/morphtools/morph/internal/layout"
 	"github.com/morphtools/morph/internal/output"
 	"github.com/morphtools/morph/internal/setup"
 )
@@ -285,14 +286,15 @@ func nextConfig(root string, r *setupReport, change func(string, func() error) e
 }
 
 func ignores(root string, pkg packageJSON, r *setupReport, change func(string, func() error) error) error {
+	dir := layout.Detect(root).Client
 	configs := []struct {
 		names []string
-		patch func([]byte) ([]byte, bool)
+		patch func([]byte, string) ([]byte, bool)
 		fix   string
 	}{
-		{[]string{"eslint.config.mjs", "eslint.config.js", "eslint.config.ts", "eslint.config.mts", "eslint.config.cjs"}, setup.ESLint, "Add \"src/morph/**\" to the ignored files in %s."},
-		{[]string{".oxlintrc.json"}, setup.IgnorePatterns, "Add \"src/morph/**\" to ignorePatterns in %s."},
-		{[]string{".oxfmtrc.json", ".oxfmtrc.jsonc"}, setup.IgnorePatterns, "Add \"src/morph/**\" to ignorePatterns in %s."},
+		{[]string{"eslint.config.mjs", "eslint.config.js", "eslint.config.ts", "eslint.config.mts", "eslint.config.cjs"}, setup.ESLint, "Add \"%s/**\" to the ignored files in %s."},
+		{[]string{".oxlintrc.json"}, setup.IgnorePatterns, "Add \"%s/**\" to ignorePatterns in %s."},
+		{[]string{".oxfmtrc.json", ".oxfmtrc.jsonc"}, setup.IgnorePatterns, "Add \"%s/**\" to ignorePatterns in %s."},
 	}
 	for _, config := range configs {
 		for _, name := range config.names {
@@ -303,8 +305,8 @@ func ignores(root string, pkg packageJSON, r *setupReport, change func(string, f
 			if err != nil {
 				return err
 			}
-			fix := fmt.Sprintf(config.fix, name)
-			updated, ok := config.patch(raw)
+			fix := fmt.Sprintf(config.fix, dir, name)
+			updated, ok := config.patch(raw, dir)
 			if !ok {
 				r.Manual = append(r.Manual, fix)
 			} else if err := writeChange(root, name, raw, updated, fix, r, change); err != nil {
@@ -318,7 +320,7 @@ func ignores(root string, pkg packageJSON, r *setupReport, change func(string, f
 		return err
 	}
 	if err == nil || pkg.has("prettier") {
-		return writeChange(root, ".prettierignore", raw, setup.IgnoreFile(raw), "Add src/morph to .prettierignore.", r, change)
+		return writeChange(root, ".prettierignore", raw, setup.IgnoreFile(raw, dir), "Add "+dir+" to .prettierignore.", r, change)
 	}
 	return nil
 }
