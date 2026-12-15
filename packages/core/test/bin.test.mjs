@@ -44,7 +44,7 @@ test("explains how to set up Morph outside a module that declares the tool", (t)
 });
 
 test("runs init from the Morph release when the app does not declare the tool", (t) => {
-	// GOPROXY=off stops go run before it downloads anything, and the error names the module it wanted.
+	// GOPROXY=off stops go install before it downloads anything, and the error names the module it wanted.
 	const env = { ...process.env, GOPROXY: "off", GOFLAGS: "" };
 	const result = morph(["init", "--dry-run"], { cwd: tempDir(t), env });
 	assert.notEqual(result.status, 0);
@@ -73,6 +73,74 @@ esac
 	assert.equal(result.stderr, "init failed\n");
 	const gobin = readFileSync(join(path, "gobin"), "utf8").trim();
 	assert.equal(existsSync(gobin), false, "the temporary GOBIN is still there");
+});
+
+// fakeGo puts a go command into a new folder: `go tool` fails, as in an app that does not declare the
+// tool, and `go install` runs the given shell code.
+function fakeGo(t, install) {
+	const path = tempDir(t);
+	writeFileSync(
+		join(path, "go"),
+		`#!/bin/sh\ncase "$1" in\ntool) exit 1 ;;\ninstall) ${install} ;;\n*) exit 3 ;;\nesac\n`
+	);
+	chmodSync(join(path, "go"), 0o755);
+	return { path, env: { ...process.env, PATH: `${path}:/bin:/usr/bin` } };
+}
+
+test("prints the JSON report of init when go install fails", (t) => {
+	const message = "go: github.com/morphtools/morph/cmd/morph@v9.9.9: module lookup disabled by GOPROXY=off";
+	const { path, env } = fakeGo(
+		t,
+		`echo "$GOBIN" > "$(dirname "$0")/gobin"; echo "go: downloading example.com/x v1.0.0" >&2; echo "${message}" >&2; exit 1`
+	);
+	const cwd = tempDir(t);
+	const result = morph(["init", "--json"], { cwd, env });
+	assert.equal(result.status, 1, result.stderr);
+	assert.ok(result.stderr.includes(message), result.stderr);
+	const report = JSON.parse(result.stdout);
+	assert.deepEqual(
+		{ ...report, app: "" },
+		{ version: 1, app: "", dryRun: false, changes: [], manual: [], error: message }
+	);
+	assert.equal(
+		existsSync(readFileSync(join(path, "gobin"), "utf8").trim()),
+		false,
+		"the temporary GOBIN is still there"
+	);
+
+	// Without --json, standard output stays empty.
+	const plain = morph(["init"], { cwd, env });
+	assert.equal(plain.status, 1);
+	assert.equal(plain.stdout, "");
+});
+
+test("stops go install on a signal and removes the temporary GOBIN", async (t) => {
+	const { path, env } = fakeGo(
+		t,
+		`echo $$ > "$(dirname "$0")/pid"; echo "$GOBIN" > "$(dirname "$0")/gobin"; exec sleep 30`
+	);
+	const child = spawn(process.execPath, [bin, "init"], { cwd: tempDir(t), env, stdio: "ignore" });
+	const exited = new Promise((resolve) => child.on("exit", (code, signal) => resolve({ code, signal })));
+	const started = Date.now();
+	while (!existsSync(join(path, "gobin"))) {
+		assert.ok(Date.now() - started < 10_000, "go install did not start");
+		await delay(50);
+	}
+	const pid = Number(readFileSync(join(path, "pid"), "utf8"));
+	t.after(() => {
+		try {
+			process.kill(pid, "SIGKILL");
+		} catch {}
+	});
+	await delay(100);
+	child.kill("SIGTERM");
+	assert.deepEqual(await exited, { code: null, signal: "SIGTERM" });
+	assert.equal(
+		existsSync(readFileSync(join(path, "gobin"), "utf8").trim()),
+		false,
+		"the temporary GOBIN is still there"
+	);
+	assert.throws(() => process.kill(pid, 0), { code: "ESRCH" }, "go install is still running");
 });
 
 test("runs init with the declared tool", () => {
