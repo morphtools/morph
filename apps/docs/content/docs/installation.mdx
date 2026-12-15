@@ -152,9 +152,13 @@ export default nextConfig;
 
 If `next.config.ts` sets `trailingSlash: true`, `init` also sets `"trailingSlash": true` in `morph.config.json`. Then the generated client calls each URL with a slash at the end, as Next.js expects. If you add `trailingSlash` to `next.config.ts` later, add it to `morph.config.json` too and run `npx morph generate`. `npx morph check` warns you if you forget.
 
-If `next.config.ts` sets `basePath` to a string, `init` copies it to `morph.config.json`. If `basePath` is not a plain string, for example a variable, `init` shows it as a step that you do by hand. If the string has characters that Morph does not support, such as `.` or `~`, `init` tells you so. If `morph.config.json` already exists, `init` does not change it. When its `basePath` is different from the string in `next.config.ts`, `init` shows a step that you do by hand. See [Base path](/docs/deployment#base-path).
+If `next.config.ts` sets `basePath` to a string, `init` copies it to `morph.config.json`. If the string has characters that Morph does not support, such as `.` or `~`, `init` tells you so. If `basePath` is not a plain string, for example a variable, `init` cannot read it. It writes an empty `basePath` and shows a warning each time it runs, and `npx morph check` shows the same warning. Keep the two values equal yourself.
 
-Morph 0.1.0 and 0.1.1 named this file `morph.json`. If the app has a `morph.json` and no `morph.config.json`, `init` renames the file and keeps its content. If the app has both files, `init` changes neither of them and shows a step that you do by hand: copy your settings from `morph.json` to `morph.config.json` and delete `morph.json`. The other commands stop with an error while the app has only a `morph.json`, and tell you to run `npx morph init`.
+If `morph.config.json` already exists, `init` does not change its `basePath`. When its `basePath` is different from the string in `next.config.ts`, or when only `morph.config.json` sets a `basePath`, `init` shows a step that you do by hand, and `npx morph check` shows a warning. See [Base path](/docs/deployment#base-path).
+
+If `init` sets `basePath` or `trailingSlash` in an app that already has a generated client, it shows a warning: run `npx morph generate`. Until you do, `npx morph check` fails with `MORPH301`.
+
+Morph 0.1.0 and 0.1.1 named this file `morph.json`. If the app has a `morph.json` and no `morph.config.json`, `init` renames the file and keeps its content. If the app has both files, `init` changes neither of them and shows a step that you do by hand: copy your settings from `morph.json` to `morph.config.json` and delete `morph.json`. The other commands stop with the error [`MORPH501`](/docs/diagnostics#commands) while the app has only a `morph.json`, and tell you to run `npx morph init`.
 
 In VS Code, run **Go: Restart Language Server** once.
 

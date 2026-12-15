@@ -67,11 +67,12 @@ To find the editor folder, Morph looks for `.vscode`, `.git` or `pnpm-workspace.
   "app": "/path/to/app",
   "dryRun": false,
   "changes": ["next.config.ts", "package.json"],
-  "manual": []
+  "manual": [],
+  "warnings": []
 }
 ```
 
-`changes` lists the commands that `init` ran and the files that it changed. `manual` lists the steps that you must do by hand, because `init` did not find a safe way to change the file, for example a `dev` script that does not start with `next dev`, or a file that is a symbolic link. If `manual` is not empty, the exit code is 1. Do the steps and run `init` again. If `init` stops because of an error, the JSON also has an `error` field.
+`changes` lists the commands that `init` ran and the files that it changed. `manual` lists the steps that you must do by hand, because `init` did not find a safe way to change the file, for example a `dev` script that does not start with `next dev`, or a file that is a symbolic link. If `manual` is not empty, the exit code is 1. Do the steps and run `init` again. `warnings` lists problems that do not change the exit code, as plain strings. For example, `basePath` in `next.config.ts` is not a plain string, so `init` cannot copy it, or `init` set `basePath` or `trailingSlash` in an app that already has a generated client, so you must run `npx morph generate`. Without `--json`, `init` prints each warning on a line that starts with `warning:`. If `init` stops because of an error, the JSON also has an `error` field.
 
 ## add
 
@@ -400,6 +401,6 @@ Without `--json`, errors go to standard error and everything else goes to standa
 
 Run `npx morph generate` after a change. If you remove an adapter from the list, Morph deletes its files from the client folder.
 
-Morph 0.1.0 and 0.1.1 named this file `morph.json`. If the app has only a `morph.json`, the commands stop with an error. Run `npx morph init`: it renames the file and keeps its content. See [Upgrade from Morph 0.1.0 or 0.1.1](/docs/installation#upgrade-from-morph-010-or-011).
+Morph 0.1.0 and 0.1.1 named this file `morph.json`. If the app has only a `morph.json`, the commands stop with the error [`MORPH501`](/docs/diagnostics#commands). Run `npx morph init`: it renames the file and keeps its content. See [Upgrade from Morph 0.1.0 or 0.1.1](/docs/installation#upgrade-from-morph-010-or-011).
 
 If a command prints an error code that you do not know, look it up in [Diagnostics](/docs/diagnostics).

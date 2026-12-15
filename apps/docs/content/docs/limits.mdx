@@ -49,6 +49,7 @@ In VS Code, `npx morph init` fixes this problem for the editor.
 
 - In `next dev`, each route folder runs as its own Go process. In production, one Go program serves all routes. So data in package-level Go variables, such as a cache, is not shared between route folders in dev, but it is in production. See [How it works](/docs/how-it-works#go-processes-in-dev-and-in-production).
 - A request with a method that the route folder does not have gets status 405 from Next.js, with no body and no `Allow` header. See [All error responses](/docs/validation-and-errors#all-error-responses).
+- In production, a Go route URL with a wrong percent-encoding in the path, such as `/api/posts/%ZZ`, gets status 500 with a `text/plain` body. Next.js sends this response before Morph runs. In `next dev`, the same URL gets status 400. This is a limit of Next.js.
 - `next dev` and `next build` alone do not update the TypeScript types. Use the scripts from [Installation](/docs/installation).
 - The watcher only sees Go files inside the app folder. If you change a Go package in another folder, run `npx morph generate`.
 - The client for your routes contains all routes, also the ones that a page does not use. Do not put secrets in route names or enum values.
