@@ -1,0 +1,12 @@
+---
+"@morphtools/core": patch
+---
+
+Fix the watcher, `morph dev`, agent files and some diagnostics.
+
+- The watcher now sees Go packages in folders such as `internal/dist`, `internal/vendor` or `lib/.shared`. It skips only `.git`, `.next` and `node_modules`. Before, a change in such a package left the TypeScript stale, and `morph check` then failed with MORPH301.
+- When `morph dev` is killed without cleanup, for example with SIGKILL, `next dev` and the Go route processes stop too and no longer keep the port.
+- The watcher prints each warning once, not after every change. In the watcher, errors no longer ask you to run `morph generate`, because saving is enough.
+- Generated Go fields for path segments use Go initialisms: `[postId]` becomes `PostID` and `[userId]` becomes `UserID`, like `[id]` already became `ID`. The fields that `morph add` writes follow the same rule. Change `in.PostId` to `in.PostID` in your routes. The TypeScript names do not change.
+- `morph init` keeps the existing text of `AGENTS.md` and `CLAUDE.md` byte for byte, including blank lines at the end. A `CLAUDE.md` line such as `See @AGENTS.md` now counts as an import.
+- MORPH105 gives one diagnostic, with a hint about Next.js segment names, when sibling folders such as `[id]` and `[slug]` conflict. MORPH203 for an embedded struct in an output and MORPH201 for `morph:"date"` or `morph:"bigint"` on a field of the wrong type now explain the right fix.
