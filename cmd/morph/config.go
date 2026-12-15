@@ -12,6 +12,9 @@ import (
 
 var supportedAdapters = []string{"tanstack", "swr"}
 
+// basePathPattern matches the basePath values that morph.json accepts.
+var basePathPattern = regexp.MustCompile(`^(/[a-zA-Z0-9_-]+)*$`)
+
 type appConfig struct {
 	BasePath string
 	Adapters []string
@@ -60,7 +63,7 @@ func loadConfig(root string) (appConfig, error) {
 	for key, value := range fields {
 		switch key {
 		case "basePath":
-			if string(value) == "null" || json.Unmarshal(value, &cfg.BasePath) != nil || !regexp.MustCompile(`^(/[a-zA-Z0-9_-]+)*$`).MatchString(cfg.BasePath) {
+			if string(value) == "null" || json.Unmarshal(value, &cfg.BasePath) != nil || !basePathPattern.MatchString(cfg.BasePath) {
 				return cfg, fmt.Errorf("morph.json: basePath must be an empty string or a prefix such as /docs without a trailing slash")
 			}
 		case "trailingSlash":

@@ -57,7 +57,8 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	if err := checkNext(root, pkg); err != nil {
 		return r, err
 	}
-	if _, err := loadConfig(root); err != nil {
+	cfg, err := loadConfig(root)
+	if err != nil {
 		return r, err
 	}
 	change := func(text string, apply func() error) error {
@@ -138,8 +139,9 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		return r, err
 	}
 
-	// morph.json, with the trailing slash of next.config, and editor support.
+	// morph.json, with the base path and the trailing slash of next.config, and editor support.
 	_, trailingSlash := nextTrailingSlash(root)
+	config, base, baseSet, baseLiteral := nextBasePath(root)
 	morphJSON, err := os.ReadFile(filepath.Join(root, "morph.json"))
 	switch {
 	case os.IsNotExist(err):
@@ -147,7 +149,13 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		if unit == "" {
 			unit = "  "
 		}
-		data := "{\n" + unit + "\"basePath\": \"\",\n"
+		basePath := ""
+		if baseLiteral && basePathPattern.MatchString(base) {
+			basePath = base
+		} else if baseSet {
+			r.Manual = append(r.Manual, fmt.Sprintf(`Set "basePath" in morph.json to the same value as basePath in %s. morph init could not copy it.`, config))
+		}
+		data := "{\n" + unit + "\"basePath\": \"" + basePath + "\",\n"
 		if trailingSlash {
 			data += unit + "\"trailingSlash\": true,\n"
 		}
@@ -157,7 +165,14 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		}
 	case err != nil:
 		return r, err
-	case trailingSlash:
+	default:
+		// An existing morph.json does not change its base path, but it must match next.config.
+		if baseLiteral && base != cfg.BasePath {
+			r.Manual = append(r.Manual, fmt.Sprintf(`Set "basePath": %q in morph.json, because %s sets basePath: %q.`, base, config, base))
+		}
+		if !trailingSlash {
+			break
+		}
 		fix := `Set "trailingSlash": true in morph.json, because next.config sets trailingSlash: true.`
 		if updated, ok := setup.MorphTrailingSlash(morphJSON); !ok {
 			r.Manual = append(r.Manual, fix)

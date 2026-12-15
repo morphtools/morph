@@ -734,6 +734,45 @@ func TestSetupSubfolder(t *testing.T) {
 	}
 }
 
+func TestSetupBasePath(t *testing.T) {
+	root := app(t)
+	write(t, root, "go.mod", read(t, root, "go.mod")+"\ntool github.com/morphtools/morph/cmd/morph\n")
+	write(t, root, "package.json", `{"scripts":{"dev":"morph dev","build":"morph check && next build"},"dependencies":{"next":"16.5.1","@morphtools/core":"0.1.0"}}`)
+
+	// A new morph.json gets the base path of next.config.
+	write(t, root, "next.config.mjs", "export default {\n  basePath: \"/docs\",\n  experimental: { goRoutes: true },\n};\n")
+	r, err := setupApp(root, setupOptions{workspace: root})
+	if err != nil || len(r.Manual) > 0 {
+		t.Fatal(err, r.Manual)
+	}
+	if got := read(t, root, "morph.json"); got != "{\n  \"basePath\": \"/docs\",\n  \"adapters\": []\n}\n" {
+		t.Fatalf("%q", got)
+	}
+
+	// An existing morph.json does not change, and init asks to set the base path by hand.
+	write(t, root, "morph.json", `{"basePath":"/old"}`)
+	r, err = setupApp(root, setupOptions{workspace: root})
+	if err != nil || len(r.Manual) != 1 || r.Manual[0] != `Set "basePath": "/docs" in morph.json, because next.config.mjs sets basePath: "/docs".` {
+		t.Fatal(err, r.Manual)
+	}
+	if read(t, root, "morph.json") != `{"basePath":"/old"}` {
+		t.Fatal("changed morph.json")
+	}
+
+	// A base path that init cannot read gives an empty one and a step by hand.
+	if err := os.Remove(filepath.Join(root, "morph.json")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "next.config.mjs", "export default {\n  basePath: process.env.BASE_PATH,\n  experimental: { goRoutes: true },\n};\n")
+	r, err = setupApp(root, setupOptions{workspace: root})
+	if err != nil || len(r.Manual) != 1 || r.Manual[0] != `Set "basePath" in morph.json to the same value as basePath in next.config.mjs. morph init could not copy it.` {
+		t.Fatal(err, r.Manual)
+	}
+	if !strings.Contains(read(t, root, "morph.json"), `"basePath": ""`) {
+		t.Fatal(read(t, root, "morph.json"))
+	}
+}
+
 func mustPackage(t *testing.T, root string) packageJSON {
 	t.Helper()
 	pkg, err := readPackage(root)
