@@ -173,8 +173,14 @@ func ErrorStatus(err error) (status int, code string, ok bool) {
 }
 
 // WriteError writes an application failure or a sanitized internal error.
-// Middleware has no input schema against which to check field errors.
-func WriteError(w http.ResponseWriter, err error) { writeError(w, err, nil) }
+// Middleware has no input schema against which to check field errors, so an
+// Invalid error is sent as a 500 and logged.
+func WriteError(w http.ResponseWriter, err error) {
+	if e, misused := public(err, nil); misused {
+		log.Printf("morph: WriteError cannot send error %q with status %d and field %q, sent 500", e.Code, e.status, e.Field)
+	}
+	writeError(w, err, nil)
+}
 
 var internalError = &publicError{status: 500, Code: "INTERNAL_ERROR", Message: "Internal server error"}
 
