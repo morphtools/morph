@@ -1,0 +1,95 @@
+name: Release verification
+
+# The full, slow verification: race detector, CGO-free build, gopls, production builds, PostgreSQL
+# parity, the external project, and HTTP and browser tests against a production server.
+# The Release workflow runs it before it publishes. Run it by hand from the Actions tab before you merge
+# the Version Packages pull request, or on any branch that needs it. Pull requests run only ci.yml.
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
+        env:
+          POSTGRES_PASSWORD: morph-ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      TURBO_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Install dependencies and editor test tools
+        run: |
+          pnpm install --frozen-lockfile
+          (cd apps/web && go mod download)
+          go install golang.org/x/tools/gopls@v0.25.0
+          gopls version
+      - name: Check Go packages
+        run: |
+          go vet ./...
+          go test -race -shuffle=on ./...
+          CGO_ENABLED=0 go test ./...
+      - name: Check workspace and build production app
+        run: |
+          pnpm --filter './packages/*' test
+          pnpm fmt:check
+          pnpm lint
+          pnpm typecheck
+          pnpm build
+      - name: Check simulated delays and benchmark route parity with PostgreSQL
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          MORPH_BENCH_DATABASE_URL: postgres://postgres:morph-ci@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres?sslmode=disable
+        run: |
+          docker exec -i "$POSTGRES_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < benchmarks/load/seed.sql
+          pnpm --filter @morphtools/bench test
+          ./benchmarks/run.sh --check-db
+      - name: Verify external project
+        run: ./scripts/external-smoke.sh
+      - name: Check bindings and strict optional properties
+        working-directory: apps/web
+        run: |
+          pnpm exec morph check --json
+          pnpm exec tsc --noEmit --exactOptionalPropertyTypes
+      - name: Install Chromium
+        working-directory: apps/web
+        run: pnpm exec playwright install --with-deps chromium --only-shell
+      - name: Test production HTTP and browser behavior
+        working-directory: apps/web
+        env:
+          MORPH_FIXTURE: "1"
+          MORPH_ORIGIN: http://127.0.0.1:3100
+        run: |
+          node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3100 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; wait "$server" || true' EXIT
+          curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 1 \
+            --max-time 10 "$MORPH_ORIGIN/api/hello"
+          node --test tests/http.mjs
+          node --test tests/browser.mjs
+          node tests/latency.mjs

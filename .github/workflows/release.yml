@@ -2,8 +2,9 @@ name: Release
 
 # Every published package and the Go module share one version.
 # - With pending changesets, this workflow opens or updates the "Version Packages" pull request.
-# - After that pull request is merged, it builds and publishes the npm packages with npm trusted publishing,
-#   then creates the vX.Y.Z tag (the Go module version) and one GitHub release.
+# - After that pull request is merged, it runs the full verification (verify.yml), builds and publishes the
+#   npm packages with npm trusted publishing, then creates the vX.Y.Z tag (the Go module version) and one
+#   GitHub release.
 
 on:
   push:
@@ -53,6 +54,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # @changesets/changelog-github looks up the commit that added each changeset. In a shallow clone
+          # Changesets fetches more history, which fails without the persisted credentials.
+          fetch-depth: 0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -67,8 +71,16 @@ jobs:
           # @changesets/changelog-github reads it to link pull requests and authors.
           GITHUB_TOKEN: ${{ github.token }}
 
-  pack:
+  # The full verification runs once per release, here, instead of on every pull request.
+  verify:
     needs: select-mode
+    if: needs.select-mode.outputs.mode == 'publish' && !github.event.repository.private
+    permissions:
+      contents: read
+    uses: ./.github/workflows/verify.yml
+
+  pack:
+    needs: [select-mode, verify]
     # Provenance needs a public repository, so nothing is published while the repository is private.
     if: needs.select-mode.outputs.mode == 'publish' && !github.event.repository.private
     runs-on: ubuntu-24.04
@@ -87,10 +99,9 @@ jobs:
           node-version-file: .node-version
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile
-      - name: Build and test packages
-        run: |
-          pnpm turbo run build --filter='./packages/*'
-          pnpm --filter './packages/*' test
+      # verify already tested this commit.
+      - name: Build packages
+        run: pnpm turbo run build --filter='./packages/*'
       - name: Pack packages
         id: pack
         uses: changesets/action/pack@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2

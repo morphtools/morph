@@ -1,0 +1,135 @@
+name: CI
+
+# Fast checks for pull requests: Go tests, package tests, format, lint and types.
+# The slow checks (race detector, production builds, PostgreSQL, browser and external project tests)
+# run in verify.yml before each release. main gets no run of its own: its changes come from checked pull requests.
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Decides which checks a change needs. The other jobs always appear, so they can be required checks:
+  # a job that its condition skips counts as passed.
+  # Go, packages and apps changed: checks. Docs site changed: docs. Only text changed: docs, without the build.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.classify.outputs.code }}
+      docs: ${{ steps.classify.outputs.docs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Classify the changed files
+        id: classify
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ "$EVENT" == workflow_dispatch || -z "$BASE" ]]; then
+            files=ALL
+          else
+            files=$(git diff --name-only "$BASE...$GITHUB_SHA")
+          fi
+          printf '%s\n' "$files"
+          # Files that cannot affect the Go module, the npm packages or the example apps.
+          # apps/docs reads benchmarks/load/results.json, which stays in the code set.
+          text='^(apps/docs/|docs/|\.changeset/|LICENSE$|.*\.mdx?$|\.github/workflows/(release|verify)\.yml$)'
+          code=false
+          docs=false
+          if [[ -n "$files" ]] && grep -Evq "$text" <<< "$files"; then code=true; fi
+          if [[ "$files" == ALL ]] || grep -Eq '^apps/docs/' <<< "$files"; then docs=true; fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "docs=$docs" >> "$GITHUB_OUTPUT"
+          echo "Go, packages and apps: $code. Docs site: $docs." >> "$GITHUB_STEP_SUMMARY"
+
+  changesets:
+    # The Version Packages pull request consumes changesets instead of adding them.
+    if: github.event_name == 'pull_request' && github.head_ref != 'changeset-release/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - run: pnpm install --frozen-lockfile
+      - name: Require a changeset for package changes
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: pnpm exec changeset status --since="origin/$BASE_REF"
+      # Without --since, Changesets compares with the local baseBranch, which a pull request checkout lacks.
+      - name: Create the local main branch
+        run: git show-ref --quiet --verify refs/heads/main || git branch main origin/main
+      - name: Check versioning policy
+        run: node scripts/check-release-plan.mjs
+
+  checks:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      TURBO_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: apps/*/go.sum
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Check Go
+        run: |
+          go vet ./...
+          go test ./...
+      - name: Check TypeScript
+        run: |
+          pnpm fmt:check
+          pnpm lint
+          pnpm typecheck
+          pnpm --filter './packages/*' test
+
+  # The docs site needs a build to catch MDX errors. Text-only changes still get a format check here.
+  docs:
+    needs: changes
+    if: needs.changes.outputs.docs == 'true' || needs.changes.outputs.code != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      TURBO_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm fmt:check
+      - name: Check and build the docs site
+        if: needs.changes.outputs.docs == 'true'
+        run: pnpm turbo run lint typecheck build --filter=@morphtools/docs
