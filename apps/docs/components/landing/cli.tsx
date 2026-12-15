@@ -2,10 +2,10 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 const steps = [
-	{ title: "Find the function", detail: <code>npx morph routes --json</code> },
+	{ title: "Find the function", detail: <code>npx --no morph routes --json</code> },
 	{ title: "Edit the Go file", detail: "Plain Go, one function per file." },
-	{ title: "Write the bindings", detail: <code>npx morph generate --json</code> },
-	{ title: "Prove it is done", detail: <code>npx morph check --json</code> },
+	{ title: "Write the bindings", detail: <code>npx --no morph generate --json</code> },
+	{ title: "Prove it is done", detail: <code>npx --no morph check --json</code> },
 ];
 
 export function Cli() {
@@ -31,7 +31,7 @@ export function Cli() {
 							</span>
 						))}
 					</Transcript>
-					<Transcript title="Your agent" command="npx morph routes --json" className="rounded-[5px]">
+					<Transcript title="Your agent" command="npx --no morph routes --json" className="rounded-[5px]">
 						{"{ "}
 						<Key name="version" />
 						1, <Key name="operations" />

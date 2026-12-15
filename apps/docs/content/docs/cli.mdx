@@ -14,7 +14,7 @@ The `morph` command comes with `@morphtools/core`. It runs `go tool morph`, the 
 - Without Node.js, for example in a CI step that runs only Go, use `go tool morph`. It is the same CLI.
 
 <Callout type="warn">
-  Install `@morphtools/core` before you use `npx morph`. Without it, npx offers to download an unrelated npm package that is also named `morph`. Do not accept.
+  Install `@morphtools/core` before you use `npx morph`. Without it, npx offers to download an unrelated npm package that is also named `morph`. Without a terminal, as in CI or in a coding agent, npx installs and runs that package without a question. There, use `npx --no morph`: it stops with an error and downloads nothing.
 </Callout>
 
 | Command | Use it when you want to |
