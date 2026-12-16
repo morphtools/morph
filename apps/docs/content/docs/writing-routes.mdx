@@ -401,6 +401,10 @@ func byId(r *http.Request, in ByIdInput) (posts.Post, error) {
 
 Do not copy the same struct into two folders. Two structs with the name `Post` can stop Morph with error [`MORPH312`](/docs/diagnostics#types).
 
+<Callout type="warn" title="Share code, not Go variables, in dev">
+  In `next dev`, each route folder runs as its own Go process. A package-level variable in `internal/posts`, such as an in-memory store, has a separate copy in each folder. So a post that `POST /api/posts` creates is not visible to `DELETE /api/posts/[id]` in dev. In production, one Go program serves all routes. For data that more than one folder uses, use a file, SQLite or an external store such as a database. See [Go processes in dev and in production](/docs/how-it-works#go-processes-in-dev-and-in-production).
+</Callout>
+
 ## Rename a route
 
 Rename the file. With `npm run dev` running, or after `npx morph generate`, Morph renames the function and its input type to match:

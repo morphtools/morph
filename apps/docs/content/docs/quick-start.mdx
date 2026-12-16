@@ -166,7 +166,7 @@ func rename(r *http.Request, in RenameInput) (Post, error) {
 }
 ```
 
-`Post`, `mu` and `posts` come from `byId.go`. Files in the same folder share one Go package.
+`Post`, `mu` and `posts` come from `byId.go`. Files in the same folder share one Go package, so both routes use the same map. In `next dev`, a route in another folder gets its own copy of the map. See [Go processes in dev and in production](/docs/how-it-works#go-processes-in-dev-and-in-production).
 
 </Step>
 

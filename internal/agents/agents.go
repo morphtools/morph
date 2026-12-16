@@ -78,7 +78,7 @@ func Block(l layout.Layout) string {
 	for _, rule := range []string{
 		"List all routes: `npx --no morph routes --json`. Each entry has the TypeScript name, the Go file and the line.",
 		"Create a route: `npx --no morph add METHOD '/path/[id]' --name NAME --body key:type --query 'key?:type' --json`. Then edit the Go file that it creates.",
-		"After each change to a Go route, run `npx --no morph generate --json`. If `diagnostics` is not empty, apply `fix` and run it again. Then run `npx --no -- tsc --noEmit`.",
+		"After each change to a Go route, run `npx --no morph generate --json`. If `diagnostics` is not empty, apply `fix` and run it again. Then run `npx --no -- tsc --noEmit`. If there is no `.next` folder, run `npx --no next typegen` before `tsc`.",
 		fmt.Sprintf("Never edit `route.go`, `params.go` or the files in `%s`. Never format that folder. If a command reports \"unowned or modified file\", move the file aside, check it for your own code, then run `npx --no morph generate`.", l.Client),
 		"One route function per file. The file name is the function name. Rename a route by renaming its file.",
 		"Do not use `map` or `any` in route types, or a pointer as a return value. Use structs and slices. `int` is fine for counts, sizes and limits, including in path and query fields. `int`, `int64`, `uint` and `uint64` map to TypeScript `number` (safe integers only, otherwise an error). For an ID that can reach 2^53, use `json:\"id,string\"` (TypeScript `string`) or `json:\"id,string\" morph:\"bigint\"` (TypeScript `bigint`) in JSON. For such an ID in a path or query field, use `morph:\"bigint\"` (TypeScript `bigint`) or a Go `string`.",
