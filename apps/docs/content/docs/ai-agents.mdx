@@ -161,7 +161,7 @@ The API routes in `app/api` are Go functions. Morph generates the Next.js route 
 - `func Middleware(next http.Handler) http.Handler` in a route folder runs before every route in that folder only, not in subfolders. For an auth check, add a `middleware.go` to each folder that needs it. To stop a request, call `morph.WriteError(w, morph.Fail(...))` and do not call `next`.
 - To check form or other client data, use `api.NAME.inputSchema` or `api.NAME.outputSchema`. They are Standard Schemas with `safeParse`. Do not write a Zod copy of a Go type. The schemas do not run the Go `Validate` method, so also handle the 422 error.
 - Put structs and code that more than one route folder uses in `internal/`. Do not define the same struct in two folders.
-- Use a database for shared data, since a demo shares in-memory data only within one route folder in `next dev` and across folders in production (`next start`).
+- Keep shared data in a database. In `next dev`, each route folder has its own copy of in-memory Go data. In production (`next start`), the folders share it.
 - In client components import `api` from `@/morph`, or from `@/morph/tanstack` or `@/morph/swr` with those adapters. In server code use `createServerApi` from `@/morph/server`.
 - `go test ./...`, `go build ./...` and `go mod tidy` fail in the app, because Go does not accept folder names such as `[id]`. `go test` also fails inside a catch-all folder because only Next.js builds provide `ParamValues`. Keep route logic in `internal/`, test it with `go test ./internal/...`, and add dependencies with `go get`.
 

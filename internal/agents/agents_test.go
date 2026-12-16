@@ -305,7 +305,7 @@ func TestRefresh(t *testing.T) {
 		"`go test` also fails inside a catch-all folder", "only Next.js builds provide `ParamValues`",
 		"counts, sizes and limits, including in path and query fields", "safe integers only",
 		"`json:\"id,string\" morph:\"bigint\"`", "For such an ID in a path or query field, use `morph:\"bigint\"` (TypeScript `bigint`) or a Go `string`",
-		"only within one route folder in `next dev` and across folders in production",
+		"each route folder has its own copy of in-memory Go data",
 	} {
 		if !strings.Contains(got, rule) {
 			t.Errorf("refreshed section is missing %q", rule)
