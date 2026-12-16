@@ -310,18 +310,16 @@ func setupApp(root string, opts setupOptions) (r setupReport, err error) {
 	if err := ignores(root, pkg, &r, change); err != nil {
 		return r, err
 	}
-	// Agent instructions do not affect the generated bindings.
-	skipGeneration := len(r.Manual) > 0
 	if !opts.noAgentFiles && !cfg.NoAgentFiles {
 		if err := agentFiles(root, opts.workspace, &r, change); err != nil {
 			return r, err
 		}
 	}
-	if skipGeneration {
-		return r, nil
-	}
 
-	// Generate even if setup itself changed nothing, for example after a tool upgrade.
+	// Generate even if setup itself changed nothing, for example after a tool upgrade, and also
+	// with steps by hand: the bindings follow go.mod and morph.config.json as they are now, as
+	// morph generate would write them, so morph check passes. A step that changes
+	// morph.config.json ends with morph init again, which generates again.
 	dir, err := lockApp(root)
 	if err != nil {
 		return r, err

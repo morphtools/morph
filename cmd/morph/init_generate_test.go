@@ -147,13 +147,47 @@ func TestInitGenerationDiagnostics(t *testing.T) {
 	}
 }
 
-func TestInitSkipsGenerationWithManualSteps(t *testing.T) {
+// A step by hand for next.config does not change the bindings, so init still generates them and
+// morph check passes.
+func TestInitGeneratesWithManualSteps(t *testing.T) {
+	for _, config := range []string{
+		"export default { experimental: { goRoutes: false } };",
+		"export default withBundleAnalyzer({ basePath: \"/base\" });",
+	} {
+		root := readyApp(t, rootApp(t))
+		write(t, root, "app/api/posts/list.go", listPosts)
+		write(t, root, "next.config.mjs", config)
+		r, err := setupApp(root, setupOptions{workspace: root})
+		if err != nil || len(r.Manual) != 1 || !strings.HasPrefix(r.Manual[0], "Add experimental: { goRoutes: true } to the configuration in next.config.mjs.") || !exists(root, "morph/operations.ts") || !exists(root, "app/api/posts/route.go") {
+			t.Fatal(err, r)
+		}
+		invoke(t, root, "check")
+	}
+}
+
+// After the last route is deleted, init removes its output, as generate does, so check passes.
+func TestInitRemovesOutputOfLastRoute(t *testing.T) {
 	root := readyApp(t, rootApp(t))
-	write(t, root, "app/api/posts/list.go", listPosts)
-	write(t, root, "next.config.mjs", "export default { experimental: { goRoutes: false } };")
-	r, err := setupApp(root, setupOptions{workspace: root})
-	if err != nil || len(r.Manual) == 0 || exists(root, "morph") || exists(root, "app/api/posts/route.go") {
+	write(t, root, configFile, `{"agentFiles":false}`)
+	const source = "app/api/posts/list.go"
+	write(t, root, source, listPosts)
+	invoke(t, root, "generate")
+	if err := os.Remove(filepath.Join(root, source)); err != nil {
+		t.Fatal(err)
+	}
+	removed := []string{"app/api/posts/route.go", "morph/index.ts", "morph/operations.ts", "morph/server.ts"}
+	r, err := setupApp(root, setupOptions{workspace: root, dryRun: true})
+	if err != nil || !slices.Equal(r.Removed, removed) || !exists(root, "morph/operations.ts") {
 		t.Fatal(err, r)
+	}
+	r, err = setupApp(root, setupOptions{workspace: root})
+	if err != nil || !slices.Equal(r.Removed, removed) || exists(root, "morph/operations.ts") || exists(root, "app/api/posts/route.go") {
+		t.Fatal(err, r)
+	}
+	invoke(t, root, "check")
+	out, _, code := cli(t, root, "init")
+	if code != 0 || !strings.Contains(out, "already set up") {
+		t.Fatalf("exit %d %q", code, out)
 	}
 }
 
@@ -190,29 +224,17 @@ func TestInitSharedClaudeFile(t *testing.T) {
 }
 
 func TestInitWarnsWhenClientURLsStayStale(t *testing.T) {
-	for _, failure := range []string{"manual", "diagnostic", "no routes"} {
-		t.Run(failure, func(t *testing.T) {
-			root := readyApp(t, rootApp(t))
-			const route = "app/api/posts/list.go"
-			write(t, root, route, listPosts)
-			invoke(t, root, "generate")
-			const client = "morph/operations.ts"
-			before := read(t, root, client)
-			switch failure {
-			case "manual":
-				write(t, root, "next.config.mjs", `export default { basePath: "/docs", experimental: { goRoutes: false } };`)
-			case "diagnostic":
-				write(t, root, configFile, "{}")
-				write(t, root, "next.config.mjs", `export default { trailingSlash: true, experimental: { goRoutes: true } };`)
-				write(t, root, route, strings.Replace(listPosts, "return true", "return 1", 1))
-			case "no routes":
-				write(t, root, "next.config.mjs", `export default { basePath: "/docs", experimental: { goRoutes: true } };`)
-				write(t, root, route, "package route\n")
-			}
-			r, err := setupApp(root, setupOptions{workspace: root})
-			if err != nil || read(t, root, client) != before || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "stale") || !strings.Contains(r.Warnings[0], "morph generate") {
-				t.Fatal(err, r)
-			}
-		})
+	root := readyApp(t, rootApp(t))
+	const route = "app/api/posts/list.go"
+	write(t, root, route, listPosts)
+	invoke(t, root, "generate")
+	const client = "morph/operations.ts"
+	before := read(t, root, client)
+	write(t, root, configFile, "{}")
+	write(t, root, "next.config.mjs", `export default { trailingSlash: true, experimental: { goRoutes: true } };`)
+	write(t, root, route, strings.Replace(listPosts, "return true", "return 1", 1))
+	r, err := setupApp(root, setupOptions{workspace: root})
+	if err != nil || read(t, root, client) != before || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "stale") || !strings.Contains(r.Warnings[0], "morph generate") {
+		t.Fatal(err, r)
 	}
 }
