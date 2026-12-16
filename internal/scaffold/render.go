@@ -38,9 +38,6 @@ func (p plan) render(pkg string) ([]byte, error) {
 			if kind == "time" {
 				kind = "time.Time"
 			}
-			if f.Source == "json" && (kind == "int64" || kind == "uint64") {
-				tag += ",string"
-			}
 			if f.Optional {
 				kind = "*" + kind
 			}
@@ -62,12 +59,17 @@ func (p plan) example() string {
 		switch f.Type.Kind {
 		case "time":
 			value = `"2026-01-01T00:00:00Z"`
-		case "int64", "uint64":
-			value = `"1"`
+		case "int", "int64", "uint", "uint64":
+			// A JSON number, but decimal text in a query.
+			if f.Source == "query" {
+				value = `"1"`
+			}
 		case "bool":
 			value = "true"
 		case "string":
 			value = `"example"`
+		case "slice":
+			value = `["example"]`
 		}
 		fields = append(fields, f.Name+": "+value)
 	}

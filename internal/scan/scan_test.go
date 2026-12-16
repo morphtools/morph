@@ -190,7 +190,7 @@ func TestDiagnostics(t *testing.T) {
  func get(*http.Request,In)(bool,error){panic(0)}`},
 		{"collision", "103", "var morphGET bool\n// morph:GET\nfunc get(*http.Request)(bool,error){panic(0)}"},
 		{"exported", "103", "func GET(){}\n// morph:GET\nfunc get(*http.Request)(bool,error){panic(0)}"},
-		{"catch/[...id]", "104", "// morph:GET\nfunc get(*http.Request)(bool,error){panic(0)}"},
+		{"catch/[...id]/more", "104", "// morph:GET\nfunc get(*http.Request)(bool,error){panic(0)}"},
 		{"constructor", "104", "// morph:GET\nfunc get(*http.Request)(bool,error){panic(0)}"},
 		{"unsafe", "104", "// morph:GET\nfunc __proto__(*http.Request)(bool,error){panic(0)}"},
 		{"multiple", "105", "// morph:GET\nfunc one(*http.Request)(bool,error){panic(0)}\n// morph:GET\nfunc two(*http.Request)(bool,error){panic(0)}"},
@@ -201,7 +201,7 @@ func TestDiagnostics(t *testing.T) {
  func (In) Validate()error{return m.Invalid("bad","invalid")}
  // morph:GET
  func get(*http.Request,In)(bool,error){panic(0)}`},
-		{"bare", "201", "// morph:GET\nfunc get(*http.Request)(int64,error){panic(0)}"},
+		{"bare", "201", "// morph:GET\nfunc get(*http.Request)(uintptr,error){panic(0)}"},
 		{"result", "201", "// morph:GET\nfunc get(*http.Request)(*string,error){panic(0)}"},
 		{"empty", "202", "// morph:enum\ntype E string\n// morph:GET\nfunc get(*http.Request)(E,error){panic(0)}"},
 		{"grouped", "202", "// morph:enum\ntype (E string)\n// morph:GET\nfunc get(*http.Request)(E,error){panic(0)}"},
@@ -236,7 +236,9 @@ func TestDiagnostics(t *testing.T) {
 func TestInvalidFields(t *testing.T) {
 	root := fixture(t)
 	cases := []string{
-		"A int", "A float32", "A map[string]int", "A any", "A []byte", "A []B", "A [33]string", "A **string", "A *[]string", "A *Input", "A int64", "A []uint64",
+		"A uintptr", "A complex128", "A []uintptr", "A map[string]int", "A any", "A []byte", "A []B", "A [33]string", "A **string", "A *[]string", "A *Input",
+		"A int64 §json:\"x\" morph:\"bigint\"§", "A []uint64 §json:\"x,string\"§", "A float32 §json:\"x,string\"§", "A int8 §json:\"x,string\"§",
+		"A float32 §path:\"x\"§", "A int32 §path:\"x\"§", "A []int §query:\"x\"§",
 		"A string §json:\"x,string\"§", "A string §json:\"x,omitempty\"§", "A *string §json:\"x,omitzero\"§",
 		"A string §json:\"x\" morph:\"date\"§", "A string §json:\"x\" morph:\"bigint\"§",
 		"A uint64 §json:\"x,string\" morph:\"bigint\" morph:\"bigint\"§",
@@ -336,10 +338,107 @@ func TestNextRouteConflicts(t *testing.T) {
 		t.Fatal(ds)
 	}
 
-	for _, dir := range []string{"docs/[...slug]", "docs/[[...slug]]"} {
+	root = fixture(t)
+	op(root, "docs/[...slug]/(group)/edit", "PATCH", "edit")
+	check(root, "app/api/docs/[...slug]/(group)/edit/edit.go", "MORPH104", `catch-all segment "[...slug]" must be the last URL segment`)
+
+	root = fixture(t)
+	op(root, "docs/[...slug]", "GET", "read")
+	op(root, "docs/[...path]/(group)", "POST", "save")
+	check(root, "app/api/docs/[...slug]/read.go", "MORPH105", "Segment [...slug] conflicts with [...path] in app/api/docs/[...path]/(group).")
+
+	root = fixture(t)
+	op(root, "docs/[...slug]", "GET", "read")
+	op(root, "docs/[[...slug]]", "POST", "save")
+	check(root, "app/api/docs/[[...slug]]/save.go", "MORPH105", "Segment [[...slug]] conflicts with [...slug] in app/api/docs/[...slug].")
+
+	// An optional catch-all also serves the URL without its segment, in either scan order.
+	for _, dir := range []string{"docs/[[...slug]]", "(a)/docs/[[...slug]]"} {
 		root = fixture(t)
 		op(root, dir, "GET", "read")
-		check(root, "app/api/"+dir+"/read.go", "MORPH104", "catch-all segment")
+		write(t, root, "app/api/docs/list.go", "package route\nimport \"net/http\"\n// morph:POST\nfunc list(*http.Request)(bool,error){panic(0)}")
+		_, ds := Scan(root)
+		if len(ds) != 1 || ds[0].Code != "MORPH105" || !strings.Contains(ds[0].Message, "Directory app/api/"+dir+" also serves /api/docs, the URL of app/api/docs.") {
+			t.Fatalf("%s: %+v", dir, ds)
+		}
+	}
+
+	// Next.js allows [name] and a catch-all at one level, and a route at the URL of a catch-all.
+	root = fixture(t)
+	op(root, "docs/[id]", "GET", "byId")
+	op(root, "docs/[...slug]", "GET", "bySlug")
+	write(t, root, "app/api/docs/list.go", "package route\nimport \"net/http\"\n// morph:GET\nfunc list(*http.Request)(bool,error){panic(0)}")
+	if ops := valid(t, root); len(ops) != 3 {
+		t.Fatal(ops)
+	}
+}
+
+func TestCatchAll(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "app/api/docs/[...slug]/read.go", `package route
+import "net/http"
+type ReadInput struct {
+ PathParams
+ Lang *string §query:"lang"§
+}
+// morph:GET
+func read(r *http.Request, in ReadInput) ([]string, error) { return ParamValues(r, "slug"), nil }
+`)
+	write(t, root, "app/api/(files)/files/[[...path]]/list.go", `package route
+import "net/http"
+type ListInput struct {
+ Path []string §path:"path"§
+}
+// morph:GET
+func list(r *http.Request, in ListInput) ([]string, error) { return in.Path, nil }
+`)
+	ops := valid(t, root)
+	if len(ops) != 2 {
+		t.Fatal(ops)
+	}
+	docs, files := ops[0], ops[1]
+	if docs.Name != "docs.read" || docs.Path != "/api/docs/[...slug]" || !slices.Equal(docs.Params, []contract.Param{{Name: "slug", CatchAll: true}}) {
+		t.Fatalf("%+v", docs)
+	}
+	if files.Name != "files.list" || files.Path != "/api/files/[[...path]]" || files.Params != nil {
+		t.Fatalf("%+v", files)
+	}
+	want := contract.Type{Kind: "slice", Elem: &contract.Type{Kind: "string"}}
+	if f := docs.Input.Fields[0]; f.Name != "slug" || f.Source != "path" || f.Optional || !reflect.DeepEqual(f.Type, want) {
+		t.Fatalf("%+v", f)
+	}
+	if f := files.Input.Fields[0]; f.Name != "path" || f.Source != "path" || !f.Optional || !reflect.DeepEqual(f.Type, want) {
+		t.Fatalf("%+v", f)
+	}
+}
+
+func TestCatchAllDiagnostics(t *testing.T) {
+	root := fixture(t)
+	tests := []struct{ dir, code, message, input string }{
+		{"string/[...slug]", "102", `Path field "slug" of get does not match the segment [...slug].`, `Slug string §path:"slug"§`},
+		{"slice/[id]", "102", `Path field "id" of get does not match the segment [id].`, `ID []string §path:"id"§`},
+		{"ints/[...slug]", "201", "invalid catch-all path type.", `Slug []int32 §path:"slug"§`},
+		{"named/[[...slug]]", "201", "invalid catch-all path type.", `Slug Slugs §path:"slug"§`},
+		{"pointers/[...slug]", "201", "invalid catch-all path type.", `Slug []*string §path:"slug"§`},
+		{"reserved/[...slug]", "103", "ParamValues conflicts with the helper that Next.js generates", `PathParams`},
+	}
+	for _, tc := range tests {
+		src := "package route\nimport \"net/http\"\ntype Slugs []string\ntype In struct{ " + tc.input + " }\n// morph:GET\nfunc get(*http.Request, In)(bool,error){panic(0)}\n"
+		if strings.HasPrefix(tc.dir, "reserved") {
+			src += "func ParamValues(*http.Request, string) []string { return nil }\n"
+		}
+		write(t, root, "app/api/"+tc.dir+"/op.go", src)
+	}
+	_, ds := Scan(root)
+	for _, tc := range tests {
+		if !slices.ContainsFunc(ds, func(d contract.Diagnostic) bool {
+			return d.Code == "MORPH"+tc.code && d.Source == "app/api/"+tc.dir+"/op.go" && strings.Contains(d.Message, tc.message) && d.Fix != ""
+		}) {
+			t.Errorf("missing diagnostic for %s", tc.dir)
+		}
+	}
+	if t.Failed() {
+		t.Logf("%+v", ds)
 	}
 }
 
@@ -375,7 +474,7 @@ func get(*http.Request)(models.Post,error){panic(0)}`)
 	write(t, root, "models/models.go", `package models
 type Post struct{ Author *Author §json:"author"§ }
 type Author struct{
- ID int64 §json:"id"§
+ ID uintptr §json:"id"§
 }`)
 	_, ds := Scan(root)
 	if len(ds) != 1 || ds[0].Source != "models/models.go" || ds[0].Line != 4 || !strings.Contains(ds[0].Message, "Post.Author.ID") {
@@ -493,13 +592,17 @@ func TestGoWorkspace(t *testing.T) {
 func TestElementAndNumberDiagnostics(t *testing.T) {
 	cases := []struct{ field, message, fix string }{
 		{"A json.Number §json:\"a\"§", "json.Number is sent as a JSON number", "float64"},
-		{"A []int64 §json:\"a\"§", "Input.A[]: int64 elements", "struct elements with a field such as Value int64 §json:\"value,string\"§"},
-		{"A [2]uint64 §json:\"a\"§", "Input.A[]: uint64 elements", "Value uint64 §json:\"value,string\"§"},
-		{"A []int64 §json:\"a,string\"§", "string option does not apply to elements", "struct elements"},
+		{"A uintptr §json:\"a\"§", "Input.A: unsupported scalar uintptr.", "float32 or float64"},
+		{"A []int64 §json:\"a,string\"§", "string option does not apply to elements", "struct elements with a field such as Value int64 §json:\"value,string\"§"},
+		{"A [2]uint §json:\"a,string\"§", "string option does not apply to elements", "Remove the option to send the elements as JSON numbers"},
+		{"A float32 §json:\"a,string\"§", "Input.A: unexpected JSON string option.", "only for int, int64, uint and uint64"},
+		{"A int64 §json:\"a\" morph:\"bigint\"§", "Input.A: morph:\"bigint\" requires the JSON string option.", "json:\"id,string\" morph:\"bigint\""},
+		{"A []int §json:\"a\" morph:\"bigint\"§", "conversion bigint does not apply to elements", "morph:\"bigint\"§"},
+		{"A float32 §path:\"a\"§", "Input.A: invalid path type.", "int, int64, uint or uint64"},
 		{"A []time.Time §json:\"a\" morph:\"date\"§", "conversion date does not apply to elements", "Value time.Time §json:\"value\" morph:\"date\"§"},
 		{"A []int64 §json:\"a\" morph:\"bigint\"§", "conversion bigint does not apply to elements", "morph:\"bigint\"§"},
 		{"A []string §json:\"a\" morph:\"date\"§", "Input.A: morph:\"date\" applies only to a time.Time JSON field.", "change the field type to time.Time"},
-		{"A []string §json:\"a\" morph:\"bigint\"§", "Input.A: morph:\"bigint\" applies only to an int64 or uint64 field.", "int64 or uint64"},
+		{"A []string §json:\"a\" morph:\"bigint\"§", "Input.A: morph:\"bigint\" applies only to an int, int64, uint or uint64 field.", "int64 or uint64"},
 		{"A string §json:\"a\" morph:\"uuid\"§", "Input.A: unknown conversion uuid.", "morph:\"bigint\" or morph:\"date\""},
 	}
 	for _, c := range cases {
@@ -535,7 +638,7 @@ func get(*http.Request,Input)(string,error){panic(0)}
 
 func TestSharedModelDiagnosticOnce(t *testing.T) {
 	root := fixture(t)
-	write(t, root, "models/models.go", "package models\ntype Post struct{ ID int64 §json:\"id\"§ }")
+	write(t, root, "models/models.go", "package models\ntype Post struct{ ID uintptr §json:\"id\"§ }")
 	for _, name := range []string{"one", "two"} {
 		write(t, root, "app/api/"+name+"/"+name+".go", "package route\nimport \"net/http\"\nimport \"example.test/app/models\"\n// morph:GET\nfunc "+name+"(*http.Request)(models.Post,error){panic(0)}")
 	}
@@ -554,7 +657,7 @@ type helper struct { PathParams }
 func read(r *http.Request,in Input)(string,error){return helper{}.ID,nil}
 `)
 	// The scanner synthesized params.go, so the writer must emit it too.
-	if ops := valid(t, root); len(ops) != 1 || !slices.Equal(ops[0].Params, []string{"id"}) {
+	if ops := valid(t, root); len(ops) != 1 || !slices.Equal(ops[0].Params, []contract.Param{{Name: "id"}}) {
 		t.Fatal(ops)
 	}
 	write(t, root, "app/api/products/[id]/read.go", `package route
@@ -668,11 +771,11 @@ func TestUnservedRoutes(t *testing.T) {
 
 func TestSharedModelProblemOnce(t *testing.T) {
 	root := fixture(t)
-	write(t, root, "models/post.go", "package models\ntype Post struct {\n\tViews int §json:\"views\"§\n}\n")
+	write(t, root, "models/post.go", "package models\ntype Post struct {\n\tViews uintptr §json:\"views\"§\n}\n")
 	write(t, root, "app/api/posts/list.go", "package route\nimport (\"net/http\"; \"example.test/app/models\")\n// morph:GET\nfunc list(*http.Request)([]models.Post,error){panic(0)}\n")
 	write(t, root, "app/api/posts/[id]/byId.go", "package route\nimport (\"net/http\"; \"example.test/app/models\")\ntype ByIdInput struct { PathParams }\n// morph:GET\nfunc byId(*http.Request, ByIdInput)(models.Post,error){panic(0)}\n")
 	_, ds := Scan(root)
-	if len(ds) != 1 || ds[0].Code != "MORPH201" || ds[0].Message != "Post.Views: unsupported scalar int." || ds[0].Source != "models/post.go" {
+	if len(ds) != 1 || ds[0].Code != "MORPH201" || ds[0].Message != "Post.Views: unsupported scalar uintptr." || ds[0].Source != "models/post.go" {
 		t.Fatalf("%+v", ds)
 	}
 }
@@ -786,5 +889,66 @@ func get(*http.Request)(dist.Info,error){panic(0)}`)
 	_, ds := Scan(root)
 	if len(ds) != 2 || ds[1].Code != "MORPH002" || ds[1].Line != 4 || !strings.Contains(ds[1].Message, "Size redeclared") || !strings.Contains(ds[1].Message, "internal/dist/info.go:3:2: other declaration of Size") || strings.Contains(ds[1].Message, "\t") {
 		t.Fatalf("%+v", ds)
+	}
+}
+
+func TestNumberTypes(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "app/api/items/[id]/put.go", `package route
+import "net/http"
+type Count int
+type Item struct{ N uint §json:"n,string"§ }
+type Input struct{
+ ID int §path:"id"§
+ Page uint §query:"page" morph:"bigint"§
+ Ratio *float32 §query:"ratio"§
+ Big int64 §query:"big"§
+ A int §json:"a"§
+ B uint64 §json:"b"§
+ C *int64 §json:"c,omitempty"§
+ D float32 §json:"d"§
+ E Count §json:"e,string"§
+ F int64 §json:"f,string" morph:"bigint"§
+ G []int64 §json:"g"§
+ H [2]uint §json:"h"§
+ I []float32 §json:"i"§
+ J []Item §json:"j"§
+}
+// morph:PUT
+func put(*http.Request,Input)([]int,error){panic(0)}
+`)
+	ops := valid(t, root)
+	if len(ops) != 1 || ops[0].Output.Elem.Kind != "int64" || ops[0].Output.Elem.Text {
+		t.Fatal(ops)
+	}
+	got := map[string]string{}
+	for _, f := range ops[0].Input.Fields {
+		typ := f.Type
+		if typ.Elem != nil {
+			typ = *typ.Elem
+		}
+		if typ.Kind == "struct" {
+			typ = typ.Fields[0].Type
+		}
+		got[f.Name] = fmt.Sprintf("%s text=%t codec=%s", typ.Kind, typ.Text, typ.Codec)
+	}
+	want := map[string]string{
+		"id":    "int64 text=true codec=",
+		"page":  "uint64 text=true codec=bigint",
+		"ratio": "float32 text=false codec=",
+		"big":   "int64 text=true codec=",
+		"a":     "int64 text=false codec=",
+		"b":     "uint64 text=false codec=",
+		"c":     "int64 text=false codec=",
+		"d":     "float32 text=false codec=",
+		"e":     "int64 text=true codec=",
+		"f":     "int64 text=true codec=bigint",
+		"g":     "int64 text=false codec=",
+		"h":     "uint64 text=false codec=",
+		"i":     "float32 text=false codec=",
+		"j":     "uint64 text=true codec=",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v", got)
 	}
 }

@@ -224,6 +224,9 @@ func TestWireTypes(t *testing.T) {
 		{Name: "expires", Type: contract.Type{Kind: "time", Codec: "date"}, Optional: true},
 		{Name: "created", Type: contract.Type{Kind: "time"}},
 		{Name: "total", Type: contract.Type{Kind: "uint64"}},
+		{Name: "big", Type: contract.Type{Kind: "uint64", Text: true}},
+		{Name: "ratio", Type: contract.Type{Kind: "float32"}},
+		{Name: "ids", Type: contract.Type{Kind: "array", Length: 2, Elem: &contract.Type{Kind: "int64"}}},
 		{Name: "value", Type: contract.Type{Kind: "int32", Nullable: true}},
 		{Name: "scores", Type: contract.Type{Kind: "slice", Nullable: true, Elem: &contract.Type{Kind: "float64", Nullable: true}}},
 		{Name: "empty", Type: contract.Type{Kind: "array", Elem: &contract.Type{Kind: "uint8"}}},
@@ -231,7 +234,8 @@ func TestWireTypes(t *testing.T) {
 	ops := fixture()[1:2]
 	ops[0].Output = contract.Type{Kind: "struct", Name: "Date", Identity: "pkg.Date", Fields: fields}
 	code := render(t, ops)["src/morph/operations.ts"]
-	contains(t, code, `export type PkgDate = { "active": boolean; "user-id": string; "count": bigint | null; "expires"?: Date; "created": string; "total": string; "value": number | null; "scores": Array<number | null> | null; "empty": []; };`)
+	contains(t, code, `export type PkgDate = { "active": boolean; "user-id": string; "count": bigint | null; "expires"?: Date; "created": string; "total": number; "big": string; "ratio": number; "ids": [number, number]; "value": number | null; "scores": Array<number | null> | null; "empty": []; };`,
+		`{"name":"total","source":"","type":{"kind":"uint64"}},{"name":"big","source":"","type":{"kind":"uint64","text":true}},{"name":"ratio","source":"","type":{"kind":"float32"}}`)
 }
 
 func TestInvalidContract(t *testing.T) {
@@ -269,5 +273,43 @@ func TestDynamicResourceNames(t *testing.T) {
 	}
 	if all.ref(ops[0].Output, false) != "PostsRenameInput" || all.ref(ops[1].Output, false) != "BooksRenameInput" {
 		t.Fatal(all)
+	}
+}
+
+func TestCatchAll(t *testing.T) {
+	segments := contract.Type{Kind: "slice", Elem: &contract.Type{Kind: "string"}}
+	page := contract.Type{Kind: "struct", Name: "PageInput", Identity: "app/docs.PageInput", OperationLocal: true, Fields: []contract.Field{
+		{Name: "slug", Source: "path", Type: segments},
+		{Name: "tags", Source: "query", Optional: true, Type: contract.Type{Kind: "string"}},
+	}}
+	list := contract.Type{Kind: "struct", Name: "ListInput", Identity: "app/files.ListInput", OperationLocal: true, Fields: []contract.Field{
+		{Name: "path", Source: "path", Optional: true, Type: segments},
+	}}
+	ops := []contract.Operation{
+		{
+			Location: contract.Location{Source: "src/app/api/docs/[...slug]/page.go"},
+			Name:     "docs.page", Symbol: "page", Package: "route", Method: "GET", Path: "/api/docs/[...slug]",
+			Params: []contract.Param{{Name: "slug", CatchAll: true}}, Input: &page, Output: segments,
+		},
+		{
+			Location: contract.Location{Source: "src/app/api/files/[[...path]]/list.go"},
+			Name:     "files.list", Symbol: "list", Package: "route", Method: "GET", Path: "/api/files/[[...path]]",
+			Context: true, Input: &list, Output: contract.Type{Kind: "string"},
+		},
+	}
+	files := render(t, ops)
+	contains(t, files["src/app/api/docs/[...slug]/route.go"], "var morphGET = morph.Handler(page, morph.PathValues(ParamValues))\n")
+	contains(t, files["src/app/api/docs/[...slug]/params.go"], "Slug []string `path:\"slug\"`")
+	contains(t, files["src/app/api/files/[[...path]]/route.go"], "var morphGET = morph.ContextHandler(list, morph.PathValues(ParamValues))\n")
+	contains(t, files["src/morph/operations.ts"],
+		`export type DocsPageInput = { "slug": Array<string>; "tags"?: string | undefined; };`,
+		`export type FilesListInput = { "path"?: Array<string> | undefined; };`,
+		`{"name":"slug","source":"path","type":{"kind":"slice","elem":{"kind":"string"}}}`,
+		`{"name":"path","source":"path","optional":true,"type":{"kind":"slice","elem":{"kind":"string"}}}`,
+		`"path":"/api/files/[[...path]]"`,
+	)
+	// Only routes with a catch-all need ParamValues, which go test and go run do not have.
+	if bytes.Contains(render(t, fixture())["src/app/api/(blog)/posts/[id]/route.go"], []byte("ParamValues")) {
+		t.Fatal("ParamValues in a route without a catch-all")
 	}
 }

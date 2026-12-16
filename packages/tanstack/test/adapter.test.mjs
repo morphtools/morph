@@ -85,3 +85,18 @@ test("invalid input builds options without throwing, and the query reports the i
 	}
 	assert.equal(fetch.mock.callCount(), 0);
 });
+
+test("catch-all keys use the canonical URL, and no segments equal an absent optional catch-all", () => {
+	const segments = { kind: "slice", elem: { kind: "string" } };
+	const input = { kind: "struct", fields: [{ name: "slug", source: "path", optional: true, type: segments }] };
+	const spec = { name: "docs.read", method: "GET", path: "/api/docs/[[...slug]]", input, output: { kind: "string" } };
+	const read = tanstack(operation(spec));
+	assert.deepEqual(read.queryOptions({ slug: ["a/b", "c"] }).queryKey, [
+		"morph",
+		"read",
+		"docs.read",
+		"/api/docs/a%2Fb/c",
+	]);
+	assert.deepEqual(read.queryKey({ slug: [] }), ["morph", "read", "docs.read", "/api/docs"]);
+	assert.deepEqual(read.queryKey({}), read.queryKey({ slug: [] }));
+});

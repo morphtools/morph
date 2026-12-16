@@ -27,7 +27,7 @@ morph.config.json
 | File | What it contains |
 | --- | --- |
 | `byId.go`, `rename.go` | Your functions and structs. One function per file |
-| `params.go` | The `PathParams` struct, with one field for each `[param]` in the folder path |
+| `params.go` | The `PathParams` struct, with one field for each `[param]` in the folder path. A `[...param]` or `[[...param]]` folder gives a `[]string` field |
 | `route.go` | The `GET` and `PATCH` functions that Next.js calls |
 | `src/morph/operations.ts` | The TypeScript types and one function for each route |
 | `src/morph/index.ts` | The `api` object that you import in the browser |

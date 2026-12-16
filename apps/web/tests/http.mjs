@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { createOperations } from "../src/morph/operations.ts";
 import { counters, origin, request } from "./fixture.mjs";
 
 const path = "/api/posts/p1";
@@ -35,11 +36,37 @@ test("unmanaged hello and grouped Go route", async () => {
 	assert.equal(post.id, id);
 	assert.equal(post.subtitle, null);
 	assert.equal(post.createdAt, "2026-12-14T09:30:00.123456789Z");
+	assert.equal(post.views, Number.MAX_SAFE_INTEGER);
+	assert.equal(post.score, 0.1);
+	assert.deepEqual(post.revisions, [1, 2]);
 	await failure(await request(path), 401, "UNAUTHENTICATED");
 	await failure(await request(path, "unknown"), 401, "UNAUTHENTICATED");
 	await failure(await request(path + "?wait=false&wait=true", "alice"), 400, "INVALID_INPUT");
 	await failure(await request("/api/posts/missing", "alice"), 404, "POST_NOT_FOUND");
 	await failure(await request("/api/posts/failure", "alice"), 500);
+});
+
+test("catch-all segments reach Go one by one, including an encoded slash", async () => {
+	const api = createOperations({ origin });
+	assert.deepEqual(await api.docs.bySlug({ slug: ["a/b", "c d"], lang: "en" }), {
+		slug: ["a/b", "c d"],
+		joined: "a/b/c d",
+		lang: "en",
+	});
+	assert.deepEqual(await api.docs.bySlug({ slug: ["é", "%2F"] }), { slug: ["é", "%2F"], joined: "é/%2F", lang: null });
+	for (const slug of [undefined, []]) assert.deepEqual(await api.guides.bySlug({ slug }), { slug: null });
+	assert.deepEqual(await api.guides.bySlug({ slug: ["x", "y/z"] }), { slug: ["x", "y/z"] });
+	// [...slug] needs a segment. Next.js redirects an empty segment and a trailing slash.
+	assert.equal((await request("/api/docs")).status, 404);
+	for (const [url, location] of [
+		["/api/docs/a//b", "/api/docs/a/b"],
+		["/api/guides/", "/api/guides"],
+	]) {
+		const response = await request(url, null, { redirect: "manual" });
+		assert.equal(response.status, 308);
+		assert.equal(response.headers.get("location"), location);
+	}
+	await failure(await request("/api/guides?other=1"), 400, "INVALID_INPUT");
 });
 
 test("proxy rewrites before Go dispatch and preserves false", async () => {

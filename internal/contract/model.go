@@ -16,28 +16,29 @@ type Diagnostic struct {
 
 type Operation struct {
 	Location
-	Name       string   `json:"name"` // posts.byId
-	Method     string   `json:"method"`
-	Path       string   `json:"path"` // /api/posts/[id]
-	Symbol     string   `json:"symbol"`
-	Package    string   `json:"package"`
-	Doc        string   `json:"doc,omitempty"`
-	Context    bool     `json:"context,omitempty"`
-	Params     []string `json:"-"` // Dynamic segments for a generated PathParams.
-	Middleware bool     `json:"middleware,omitempty"`
-	Input      *Type    `json:"input,omitempty"`
-	Output     Type     `json:"output"`
+	Name       string  `json:"name"` // posts.byId
+	Method     string  `json:"method"`
+	Path       string  `json:"path"` // /api/posts/[id]
+	Symbol     string  `json:"symbol"`
+	Package    string  `json:"package"`
+	Doc        string  `json:"doc,omitempty"`
+	Context    bool    `json:"context,omitempty"`
+	Params     []Param `json:"-"` // Dynamic segments for a generated PathParams.
+	Middleware bool    `json:"middleware,omitempty"`
+	Input      *Type   `json:"input,omitempty"`
+	Output     Type    `json:"output"`
 }
 
 // Named models are expanded inline. Identity is the unique Go package path plus type name.
 type Type struct {
 	OperationLocal bool     `json:"-"`    // Conventional input or result owned by one operation.
 	Declaration    Location `json:"-"`    // Go type declaration of a named model, if known.
-	Kind           string   `json:"kind"` // Go scalar spelling, time, struct, slice, array or enum
+	Kind           string   `json:"kind"` // Go scalar spelling (int is int64, uint is uint64), time, struct, slice, array or enum
 	Name           string   `json:"name,omitempty"`
 	Identity       string   `json:"identity,omitempty"`
 	Nullable       bool     `json:"nullable,omitempty"`
 	Codec          string   `json:"codec,omitempty"` // bigint or date
+	Text           bool     `json:"text,omitempty"`  // An int64 or uint64 sent as decimal text, not as a JSON number.
 	Fields         []Field  `json:"fields,omitempty"`
 	Elem           *Type    `json:"elem,omitempty"`
 	Length         int      `json:"length,omitempty"`

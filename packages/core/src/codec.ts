@@ -3,6 +3,7 @@ export interface Descriptor {
 	kind: string;
 	nullable?: boolean;
 	codec?: "bigint" | "date";
+	text?: boolean;
 	fields?: readonly Field[];
 	elem?: Descriptor;
 	length?: number;
@@ -57,6 +58,16 @@ function timestamp(text: string): boolean {
 // Go rejects JSON text with a lone UTF-16 surrogate, and URL encoding would replace it.
 const loneSurrogate = /[\uD800-\uDFFF]/u;
 
+function segment(value: unknown): boolean {
+	return typeof value === "string" && value !== "" && value !== "." && value !== ".." && value.isWellFormed();
+}
+
+// A catch-all path field is a list of segments. The required form needs at least one.
+function validPath(value: unknown, optional: boolean | undefined): boolean {
+	if (Array.isArray(value)) return (optional || value.length > 0) && value.every(segment);
+	return segment(value);
+}
+
 function validDate(value: unknown): value is Date {
 	return value instanceof Date && value.getUTCFullYear() >= 0 && value.getUTCFullYear() <= 9999;
 }
@@ -96,11 +107,7 @@ export function convert(
 					continue;
 				}
 				const converted = convert(field.type, item, direction, issues, child);
-				if (
-					field.source === "path" &&
-					typeof converted === "string" &&
-					(!converted || converted === "." || converted === ".." || !converted.isWellFormed())
-				) {
+				if (field.source === "path" && converted !== undefined && !validPath(converted, field.optional)) {
 					issues.push({ path: child, code: "invalid_path", message: "Invalid path segment" });
 				}
 				result[key] = converted;
@@ -129,8 +136,17 @@ export function convert(
 		case "float64":
 			if (Number.isFinite(value)) return value;
 			break;
+		case "float32":
+			// Go rounds the number to the nearest float32 and rejects an overflow to infinity.
+			if (Number.isFinite(value) && Number.isFinite(Math.fround(value as number))) return value;
+			break;
 		case "int64":
 		case "uint64": {
+			// JSON.parse rounds an integer beyond 2^53-1, so a JSON number must be a safe integer.
+			if (!type.text) {
+				if (Number.isSafeInteger(value) && (type.kind === "int64" || (value as number) >= 0)) return value;
+				break;
+			}
 			const bigint = type.codec === "bigint";
 			if (encode && bigint && typeof value !== "bigint") return fail("Expected a bigint");
 			const text = encode && bigint ? String(value) : value;

@@ -31,5 +31,15 @@ export function checkBindings(error: unknown, input: Read, post: Post) {
 	swr.posts.byId.swrMutation();
 	// @ts-expect-error Post timestamps default to strings.
 	post.createdAt.getTime();
-	return { saved, read, options, write };
+	// [...slug] needs a list of segments. [[...slug]] also works without one.
+	const docs: Promise<{ slug: string[] | null; joined: string; lang: string | null }> = api.docs.bySlug({
+		slug: ["guides", "a/b"],
+	});
+	const guides = [api.guides.bySlug({}), api.guides.bySlug({ slug: [] }), query.guides.bySlug.queryKey({})];
+	// @ts-expect-error A catch-all is a list.
+	void api.docs.bySlug({ slug: "guides" });
+	// @ts-expect-error The catch-all of [...slug] is required.
+	void server.docs.bySlug({ lang: "en" });
+	const numbers: [number, number, number[] | null] = [post.views, post.score, post.revisions];
+	return { saved, read, options, write, docs, guides, numbers };
 }

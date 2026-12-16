@@ -3,8 +3,12 @@ package editor
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"go/parser"
+	"go/token"
 	"go/version"
 	"io"
 	"io/fs"
@@ -74,6 +78,7 @@ type listed struct {
 type overlay struct {
 	Replace map[string]string
 	dirs    map[string]string // virtual directory to actual directory
+	stubs   map[string]string // ParamValues stub in a route folder to its file in the cache
 }
 
 func (o *overlay) add(app, path, backing string) {
@@ -89,8 +94,40 @@ func (o *overlay) add(app, path, backing string) {
 	}
 }
 
+// addStub adds the ParamValues helper that Next.js generates in the route package of route.go.
+// gopls reads package files after the driver exits, so the stub lives in the user cache.
+func (o *overlay) addStub(app, route string) error {
+	f, err := parser.ParseFile(token.NewFileSet(), route, nil, parser.PackageClauseOnly)
+	if err != nil {
+		return nil // gopls reports the syntax error.
+	}
+	// os.UserCacheDir fails without HOME or with a relative XDG_CACHE_HOME, for example in a
+	// systemd unit. Then skip the stub: gopls reports only ParamValues as undefined, and the other
+	// packages keep working. A fixed name in the shared temporary folder is not safe.
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return nil
+	}
+	dir := filepath.Dir(route)
+	sum := sha256.Sum256([]byte(dir))
+	backing := filepath.Join(cache, "morph", "editor", hex.EncodeToString(sum[:8]), contract.ParamValuesFile)
+	data := contract.ParamValuesStub(f.Name.Name)
+	if old, err := os.ReadFile(backing); err != nil || !bytes.Equal(old, data) {
+		if err := os.MkdirAll(filepath.Dir(backing), 0700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(backing, data, 0600); err != nil {
+			return err
+		}
+	}
+	stub := filepath.Join(dir, contract.ParamValuesFile)
+	o.stubs[stub] = backing
+	o.add(app, stub, backing)
+	return nil
+}
+
 func makeOverlay(app, cwd, tmp string, buffers map[string][]byte) (*overlay, error) {
-	o := &overlay{Replace: map[string]string{}, dirs: map[string]string{}}
+	o := &overlay{Replace: map[string]string{}, dirs: map[string]string{}, stubs: map[string]string{}}
 	for _, base := range []string{"src/app/api", "app/api"} {
 		dir := filepath.Join(app, base)
 		if _, err := os.Stat(dir); os.IsNotExist(err) {
@@ -102,6 +139,9 @@ func makeOverlay(app, cwd, tmp string, buffers map[string][]byte) (*overlay, err
 			}
 			if d.Type().IsRegular() && strings.HasSuffix(path, ".go") {
 				o.add(app, path, path)
+				if d.Name() == "route.go" {
+					return o.addStub(app, path)
+				}
 			}
 			return nil
 		})
@@ -268,6 +308,9 @@ func (o *overlay) metadata(p listed) *metadata {
 		for i, name := range files {
 			if !filepath.IsAbs(name) {
 				files[i] = filepath.Join(dir, name)
+			}
+			if backing, ok := o.stubs[files[i]]; ok {
+				files[i] = backing
 			}
 		}
 		return files

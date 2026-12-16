@@ -13,7 +13,7 @@ import type { StandardSchemaV1 } from "@standard-schema/spec";
 
 // The generator writes optional input properties as `?: T | undefined`.
 type Input = { id: string; title?: string | undefined };
-type Post = { id: bigint; at: Date };
+type Post = { id: bigint; count: number; ratios: number[]; at: Date };
 const update = operation<Input, Post, "PATCH">({
 	name: "posts.update",
 	method: "PATCH",
@@ -28,7 +28,9 @@ const update = operation<Input, Post, "PATCH">({
 	output: {
 		kind: "struct",
 		fields: [
-			{ name: "id", source: "json", type: { kind: "int64", codec: "bigint" } },
+			{ name: "id", source: "json", type: { kind: "int64", codec: "bigint", text: true } },
+			{ name: "count", source: "json", type: { kind: "uint64" } },
+			{ name: "ratios", source: "json", type: { kind: "slice", elem: { kind: "float32" } } },
 			{ name: "at", source: "json", type: { kind: "time", codec: "date" } },
 		],
 	},
@@ -37,6 +39,30 @@ const hello = operation<void, string, "GET">({
 	name: "hello",
 	method: "GET",
 	path: "/api/hello",
+	output: { kind: "string" },
+});
+// [...slug] is a required list of segments and [[...slug]] an optional one.
+type Page = { slug: Array<string>; lang?: string | undefined };
+type Files = { path?: Array<string> | undefined };
+const segments: Descriptor = { kind: "slice", elem: { kind: "string" } };
+const page = operation<Page, string, "GET">({
+	name: "docs.page",
+	method: "GET",
+	path: "/api/docs/[...slug]",
+	input: {
+		kind: "struct",
+		fields: [
+			{ name: "slug", source: "path", type: segments },
+			{ name: "lang", source: "query", optional: true, type: { kind: "string" } },
+		],
+	},
+	output: { kind: "string" },
+});
+const files = operation<Files, string, "GET">({
+	name: "files.list",
+	method: "GET",
+	path: "/api/files/[[...path]]",
+	input: { kind: "struct", fields: [{ name: "path", source: "path", optional: true, type: segments }] },
 	output: { kind: "string" },
 });
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
@@ -58,6 +84,8 @@ export type Checks = [
 	Assert<Equal<ReturnType<typeof update.writeKey>, readonly ["morph", "write", string]>>,
 	Assert<Equal<ReturnType<typeof hello.readKey>, readonly ["morph", "read", string, string]>>,
 	Assert<Equal<Extract<ReturnType<typeof update.inputSchema.safeParse>, { success: false }>["issues"], Issue[]>>,
+	Assert<Equal<InputOf<typeof page>, Page>>,
+	Assert<Equal<InputOf<typeof files>, Files>>,
 ];
 
 const descriptor: Descriptor = { kind: "slice", elem: { kind: "string" } };
@@ -95,6 +123,21 @@ export function check(value: unknown, signal: AbortSignal) {
 		// @ts-expect-error a transport error has no status
 		if (value.kind === "transport") value.status satisfies number;
 	}
+	page({ slug: ["guides", "a/b"] });
+	page({ slug: ["guides"], lang: undefined });
+	page.readKey({ slug: [] });
+	// @ts-expect-error a catch-all is a list
+	page({ slug: "guides" });
+	// @ts-expect-error the catch-all of [...slug] is required
+	page({ lang: "en" });
+	// @ts-expect-error not nullable
+	page({ slug: null });
+	files({});
+	files({ path: undefined });
+	files({ path: [] });
+	// @ts-expect-error not nullable
+	files({ path: null });
+	if (page.isValidationError(value)) value.field satisfies "slug" | "lang";
 	if (value instanceof MorphError) value.status satisfies number | undefined;
 	if (update.isValidationError(value)) {
 		value.field satisfies "id" | "title";

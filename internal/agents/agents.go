@@ -80,7 +80,8 @@ func Block(l layout.Layout) string {
 		"After each change to a Go route, run `npx --no morph generate --json`. If `diagnostics` is not empty, apply `fix` and run it again. Then run `npx --no -- tsc --noEmit`.",
 		fmt.Sprintf("Never edit `route.go`, `params.go` or the files in `%s`. Never format that folder. If a command reports \"unowned or modified file\", delete that file and run `npx --no morph generate`.", l.Client),
 		"One route function per file. The file name is the function name. Rename a route by renaming its file.",
-		"Do not use `int`, `map`, `any` or pointers as return values. Use `int32`, structs and slices. An `int64` field needs `json:\"name,string\"`.",
+		"Do not use `map` or `any` in route types, or a pointer as a return value. Use structs and slices. `int` is fine for counts and sizes. For an ID that can pass 2^53, such as a database or Snowflake ID, use `json:\"id,string\"` or a `string`: a larger plain integer is a run-time error.",
+		"A catch-all folder `[...slug]` or `[[...slug]]` must be the last segment. `PathParams` gets `Slug []string`, and TypeScript passes `slug: [\"a\", \"b\"]`. Do not declare `ParamValues`: Next.js generates it in each route folder.",
 		"Return errors with `morph.Fail(status, \"CODE\", \"message\")`. Return field errors with `morph.Invalid(\"field\", \"message\")`.",
 		"Check the user in Go, in `Middleware` or in the route. Every route is a public URL.",
 		"A `GET` route must not change data. Morph rejects `POST`, `PUT`, `PATCH` and `DELETE` from other origins with 403 `CROSS_ORIGIN_REQUEST`. To allow an origin, return `morph.TrustOrigins(next, \"https://app.example.com\")` from `Middleware`.",
@@ -89,7 +90,7 @@ func Block(l layout.Layout) string {
 		"Put structs and code that more than one route folder uses in `internal/`. Do not define the same struct in two folders.",
 		"Do not share data between route folders in Go variables, such as a cache. In `next dev` each route folder runs in its own Go process. Use a database.",
 		"In client components import `api` from `@/morph`, or from `@/morph/tanstack` or `@/morph/swr` with those adapters. In server code use `createServerApi` from `@/morph/server`.",
-		"`go test ./...`, `go build ./...` and `go mod tidy` fail in the app, because Go does not accept folder names such as `[id]`. Use `go test ./internal/...` and `go get`.",
+		"`go test ./...`, `go build ./...` and `go mod tidy` fail in the app, because Go does not accept folder names such as `[id]`. Keep the logic of a route in `internal/`, test it with `go test ./internal/...`, and add dependencies with `go get`.",
 	} {
 		line("- %s", rule)
 	}

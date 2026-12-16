@@ -9,4 +9,7 @@ type Post struct {
 	Viewer    string    `json:"viewer"`
 	Subtitle  *string   `json:"subtitle"`
 	CreatedAt time.Time `json:"createdAt"`
+	Views     int       `json:"views"`
+	Score     float32   `json:"score"`
+	Revisions []int64   `json:"revisions"`
 }

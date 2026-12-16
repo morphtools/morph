@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -171,6 +172,72 @@ func TestPath(t *testing.T) {
 	}
 }
 
+// paramValues stands in for the ParamValues helper that Next.js generates in a
+// route package for /docs/[[...slug]]. It decodes each segment on its own.
+func paramValues(r *http.Request, name string) []string {
+	rest, ok := strings.CutPrefix(r.URL.EscapedPath(), "/docs/")
+	if name != "slug" || !ok {
+		return nil
+	}
+	var values []string
+	for _, segment := range strings.Split(rest, "/") {
+		value, err := url.PathUnescape(segment)
+		if err != nil {
+			panic(err)
+		}
+		values = append(values, value)
+	}
+	return values
+}
+
+func TestCatchAll(t *testing.T) {
+	type params struct {
+		Slug []string `path:"slug"`
+	}
+	type input struct {
+		params
+		Lang string `query:"lang"`
+	}
+	h := morph.Handler(func(_ *http.Request, in input) ([]string, error) {
+		if in.Lang != "en" {
+			t.Errorf("%+v", in)
+		}
+		return in.Slug, nil
+	}, morph.PathValues(paramValues))
+	get := func(target string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", target, nil)
+		// r.PathValue joins the segments and cannot tell an encoded slash apart.
+		r.SetPathValue("slug", "ignored")
+		h.ServeHTTP(w, r)
+		return w
+	}
+	for target, body := range map[string]string{
+		"/docs/a/b?lang=en":        `["a","b"]`,
+		"/docs/a%2Fb/c?lang=en":    `["a/b","c"]`,
+		"/docs/%C3%A9%20x?lang=en": `["é x"]`,
+		"/docs?lang=en":            "null",
+	} {
+		check(t, get(target), 200, body)
+	}
+	for _, target := range []string{"/docs/a//b", "/docs/./a", "/docs/a/..", "/docs/%2E%2E", "/docs/%ff", "/docs/a/"} {
+		check(t, get(target+"?lang=en"), 400, bad)
+	}
+}
+
+func TestCatchAllNeedsPathValues(t *testing.T) {
+	type input struct {
+		Slug []string `path:"slug"`
+	}
+	defer func() {
+		want := `morph: morph_test.input has the catch-all path field "slug"; pass morph.PathValues(ParamValues)`
+		if p := recover(); p != want {
+			t.Fatalf("panic %v, want %q", p, want)
+		}
+	}()
+	morph.Handler(func(*http.Request, input) (bool, error) { return true, nil })
+}
+
 type item struct {
 	State state    `json:"state"`
 	Pair  [2]uint8 `json:"pair"`
@@ -297,4 +364,56 @@ func TestEmbeddedPathParams(t *testing.T) {
 	h.ServeHTTP(w, r)
 	check(t, w, 200, `"a/p1/new"`)
 	check(t, serve(h, "active=false", "p1", `{"title":"new"}`), 400, bad)
+}
+
+type numbers struct {
+	ID     int       `path:"id"`
+	Page   *uint     `query:"page"`
+	Scale  *float32  `query:"scale"`
+	Int    int       `json:"int"`
+	Uint   uint      `json:"uint"`
+	Big    *int64    `json:"big,omitempty"`
+	IDs    []int64   `json:"ids"`
+	Pair   [2]uint64 `json:"pair"`
+	Quoted int       `json:"quoted,string"`
+	Ratio  float32   `json:"ratio"`
+	Ratios []float32 `json:"ratios"`
+}
+
+// A JSON number holds a 64-bit integer only up to 2^53-1, the limit of JavaScript numbers.
+// A float32 rejects a number that rounds to an infinite float32, as Math.fround does.
+func TestNumbers(t *testing.T) {
+	h := morph.Handler(func(_ *http.Request, in numbers) (numbers, error) { return in, nil })
+	const max = `{"int":-9007199254740991,"uint":9007199254740991,"big":9007199254740991,"ids":[-9007199254740991,0],"pair":[0,9007199254740991],"quoted":"-9007199254740993","ratio":3.4028235e+38,"ratios":[-3.4028235e+38,1e-45]}`
+	check(t, serve(h, "", "1", max), 200, `{"ID":1,"Page":null,"Scale":null,`+max[1:])
+	check(t, serve(h, "page=9007199254740993&scale=-3.4028235e%2B38", "9007199254740993", max), 200,
+		`{"ID":9007199254740993,"Page":9007199254740993,"Scale":-3.4028235e+38,`+max[1:])
+	for old, replacements := range map[string][]string{
+		`"int":-9007199254740991`:      {`"int":-9007199254740992`, `"int":9007199254740992`, `"int":-9223372036854775808`, `"int":1e3`, `"int":1.0`, `"int":"1"`},
+		`"uint":9007199254740991`:      {`"uint":9007199254740992`, `"uint":-1`, `"uint":18446744073709551615`, `"uint":"1"`},
+		`"big":9007199254740991`:       {`"big":9007199254740992`, `"big":9007199254740993`, `"big":"1"`},
+		`"ids":[-9007199254740991`:     {`"ids":[-9007199254740992`, `"ids":["1"`},
+		`"pair":[0,`:                   {`"pair":[-1,`, `"pair":[18446744073709551615,`},
+		`"quoted":"-9007199254740993"`: {`"quoted":1`, `"quoted":"9223372036854775808"`, `"quoted":"1e3"`},
+		// 2^128 - 2^103 is the tie between math.MaxFloat32 and infinity. It rounds to even, which is infinity.
+		`"ratio":3.4028235e+38`:    {`"ratio":3.4028236e+38`, `"ratio":-3.4028236e+38`, `"ratio":340282356779733661637539395458142568448`, `"ratio":1e39`, `"ratio":1e400`, `"ratio":"1"`},
+		`"ratios":[-3.4028235e+38`: {`"ratios":[-3.4028236e+38`},
+	} {
+		for _, replacement := range replacements {
+			body := strings.Replace(max, old, replacement, 1)
+			t.Run(replacement, func(t *testing.T) { check(t, serve(h, "", "1", body), 400, bad) })
+		}
+	}
+	for _, query := range []string{"page=-1", "page=18446744073709551616", "scale=3.4028236e%2B38", "scale=1e39"} {
+		check(t, serve(h, query, "1", max), 400, bad)
+	}
+	check(t, serve(h, "", "9223372036854775808", max), 400, bad)
+
+	// Go rounds the decimal text once to float32. Below the tie, it is math.MaxFloat32. JavaScript first
+	// reads this text as the float64 tie itself, so Math.fround makes it infinite: the client is stricter.
+	near := strings.Replace(max, "3.4028235e+38", "340282356779733661637539395458142568447", 1)
+	w := serve(h, "", "1", near)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"ratio":3.4028235e+38`) {
+		t.Fatalf("got %d %s", w.Code, w.Body)
+	}
 }

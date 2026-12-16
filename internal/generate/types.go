@@ -149,7 +149,7 @@ func qualify(t contract.Type, depth int) (name string, whole bool) {
 
 func supported(t contract.Type) bool {
 	switch t.Kind {
-	case "string", "bool", "time", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "float64", "struct":
+	case "string", "bool", "time", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "float32", "float64", "struct":
 		return true
 	case "array":
 		return t.Length >= 0 && t.Length <= 32 && t.Elem != nil
@@ -211,17 +211,22 @@ func (all models) ref(t contract.Type, input bool) string {
 
 func (all models) definition(t contract.Type, input bool) string {
 	switch t.Kind {
-	case "string", "int64", "uint64", "time":
-		switch t.Codec {
-		case "bigint":
-			return "bigint"
-		case "date":
+	case "string", "time":
+		if t.Codec == "date" {
 			return "Date"
 		}
 		return "string"
+	case "int64", "uint64":
+		switch {
+		case t.Codec == "bigint":
+			return "bigint"
+		case t.Text:
+			return "string"
+		}
+		return "number"
 	case "bool":
 		return "boolean"
-	case "int8", "int16", "int32", "uint8", "uint16", "uint32", "float64":
+	case "int8", "int16", "int32", "uint8", "uint16", "uint32", "float32", "float64":
 		return "number"
 	case "enum":
 		values := make([]string, len(t.Values))
@@ -237,7 +242,12 @@ func (all models) definition(t contract.Type, input bool) string {
 			if f.Optional {
 				b.WriteString("?")
 			}
-			b.WriteString(": " + all.ref(f.Type, input))
+			if f.Source == "path" && f.Type.Kind == "slice" {
+				// A catch-all segment is a list in the URL, never null.
+				b.WriteString(": " + all.definition(f.Type, input))
+			} else {
+				b.WriteString(": " + all.ref(f.Type, input))
+			}
 			// The client omits undefined, so allow it under exactOptionalPropertyTypes.
 			if f.Optional && input {
 				b.WriteString(" | undefined")

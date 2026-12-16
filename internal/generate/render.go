@@ -86,6 +86,11 @@ func route(ops []contract.Operation) ([]byte, error) {
 		fmt.Fprintf(&b, "morph.%s(%s", factory, op.Symbol)
 		if op.Input != nil {
 			writeEnums(&b, *op.Input, "")
+			if slices.ContainsFunc(op.Input.Fields, func(f contract.Field) bool { return f.Source == "path" && f.Type.Kind == "slice" }) {
+				// Next.js generates ParamValues in the route package. It keeps an encoded slash
+				// inside a catch-all segment apart from the slash between segments.
+				b.WriteString(", morph.PathValues(ParamValues)")
+			}
 		}
 		b.WriteString(")")
 		if op.Middleware {

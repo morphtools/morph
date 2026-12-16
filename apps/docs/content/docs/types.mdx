@@ -45,8 +45,9 @@ type Post = {
 | --- | --- |
 | `string` | `string` |
 | `bool` | `boolean` |
-| `int8`, `int16`, `int32`, `uint8`, `uint16`, `uint32`, `float64` | `number` |
-| `int64`, `uint64` | `string`, or `bigint` if you ask for it |
+| `int8`, `int16`, `int32`, `uint8`, `uint16`, `uint32` | `number` |
+| `float32`, `float64` | `number` |
+| `int`, `int64`, `uint`, `uint64` | `number` up to 2^53-1. With `,string`: `string`, or `bigint` if you ask for it. See [Integers](#integers) |
 | `time.Time` | `string`, or `Date` if you ask for it |
 | struct | object |
 | `[]T` | `Array<T> \| null` |
@@ -58,7 +59,9 @@ type Post = {
 
 Each exported struct field needs a `json` tag. Use `json:"-"` to leave a field out.
 
-A path field is a `string`, `int64`, `uint64` or enum. A query field can be any single value except `time.Time`.
+A path field is a `string`, an enum, `int`, `int64`, `uint` or `uint64`. A `[...slug]` or `[[...slug]]` folder gives a `[]string` path field. See [Catch-all folders](/docs/writing-routes#catch-all-folders). A query field can be any single value except `time.Time`.
+
+In the URL, a number is text. So an `int`, `int64`, `uint` or `uint64` path or query field is a `string` in TypeScript, or a `bigint` with `morph:"bigint"`. It does not need `,string`, and it keeps every value. Smaller integers and floats in a query field are a `number`.
 
 ## Optional and nullable fields
 
@@ -78,15 +81,27 @@ Morph writes each named type once. If an input also uses a type, the type gets `
 
 A Go slice can be `nil`, and Go writes that as `null`. This is why TypeScript shows `Array<string> | null`. If you want an empty array, return `[]string{}`.
 
-## Large integers
+## Numbers
 
-JavaScript numbers lose digits above 9,007,199,254,740,991, so Morph sends `int64` and `uint64` as text. Add `,string` to the `json` tag:
+Morph has one rule for numbers: the value is exact, or the call fails at run time. A number never changes without an error.
+
+### Integers
+
+`int` and `uint` are the same as `int64` and `uint64`. Morph treats them the same everywhere.
+
+In JSON, a 64-bit integer is a TypeScript `number`. A JavaScript number is exact only up to 9,007,199,254,740,991, which is 2^53-1. So Morph accepts only values from -9,007,199,254,740,991 to 9,007,199,254,740,991, and no negative values for `uint` and `uint64`:
+
+- In a request, the TypeScript client rejects a larger value before it sends the request. The Go route also rejects it, with status 400.
+- In a response, Go sends the value. The TypeScript client rejects it: the call fails with a `MorphError` of kind `decode`.
+
+A plain `int` is correct for counts, sizes and other values that stay small. An ID from a database or a Snowflake ID can be larger than 2^53. For these IDs, add `,string` to the `json` tag, or use a Go `string`. Then the value is text, and each value is exact:
 
 ```go
-ID int64 `json:"id,string"` // TypeScript: string
+Count int   `json:"count"`     // TypeScript: number
+ID    int64 `json:"id,string"` // TypeScript: string
 ```
 
-To get a `bigint` instead, add a `morph` tag:
+To get a `bigint` instead of the text, also add a `morph` tag. `morph:"bigint"` needs `,string`:
 
 ```go
 Views uint64 `json:"views,string" morph:"bigint"` // TypeScript: bigint
@@ -94,15 +109,19 @@ Views uint64 `json:"views,string" morph:"bigint"` // TypeScript: bigint
 
 `create-next-app` sets the TypeScript `target` to `ES2017`. With this target, a `bigint` literal such as `123n` fails `tsc`. Write `BigInt("123")`, or set `target` to `ES2020` or later in `tsconfig.json`.
 
-Path and query fields do not need `,string`.
-
-A `json` tag cannot change the items of a slice, so `[]int64` is not supported. Use `[]string` with decimal text, or a slice of structs with a tagged field:
+`[]int64` is `Array<number> | null`, and `[2]int64` is `[number, number]`. Each item has the same limit. A `json` tag cannot change the items of a slice, so `,string` and `morph:"bigint"` do not work on a slice. For items that can be larger than 2^53, use `[]string` with decimal text, or a slice of structs with a tagged field:
 
 ```go
-type Count struct {
+type ID struct {
 	Value int64 `json:"value,string"`
 }
 ```
+
+### Floats
+
+`float64` and `float32` are a `number`. Go stores a `float32` with about 7 digits, so `0.123456789` comes back as `0.12345679`. Use `float64` if you need more digits.
+
+A value that is too large for a `float32`, above about 3.4e38, is an error. The TypeScript client rejects it, and the Go route rejects it with status 400. Very near this limit, the client rejects a few values that Go accepts.
 
 ## Dates
 
@@ -135,10 +154,8 @@ Morph reports an error when you use one of these types. It never changes a type 
 
 | Go type | Use instead |
 | --- | --- |
-| `int`, `uint` | `int32`, or `int64` with `,string` |
-| `float32` | `float64` |
-| `json.Number` | `float64`, an `int32`, or `int64` with `,string` |
-| `[]int64`, `[]uint64` | `[]string`, or a slice of structs with a `,string` field |
+| `json.Number` | `float64`, an integer type such as `int64`, or `int64` with `,string` |
+| `uintptr`, `complex64`, `complex128` | An integer type or `float64` |
 | `map[string]T` | A slice of structs with a key and a value |
 | `any` and other interfaces | A concrete struct |
 | `[]byte` | `string`, or a fixed array such as `[16]byte` |
@@ -152,8 +169,8 @@ Morph reports an error when you use one of these types. It never changes a type 
 The error gives the exact field:
 
 ```text
-src/app/api/posts/[id]/byId.go:13:2 MORPH201 Post.Views: unsupported scalar int.
-Use a supported fixed-width scalar.
+src/app/api/posts/[id]/byId.go:13:2 MORPH201 Post.Meta: unsupported type map[string]string.
+Use a supported scalar, struct, slice or array.
 ```
 
 See [Diagnostics](/docs/diagnostics) for the other error codes.

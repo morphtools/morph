@@ -27,6 +27,7 @@ type field struct {
 	index    []int
 	source   string
 	optional bool
+	quoted   bool // The JSON string option: a 64-bit integer sent as decimal text.
 }
 
 type object struct {
@@ -39,6 +40,7 @@ type input struct {
 	object
 	nested map[reflect.Type]object
 	enums  map[string]map[string]bool
+	params func(*http.Request, string) []string // Reads catch-all path fields.
 }
 
 // The generator checks model declarations. Index their wire names once,
@@ -46,10 +48,24 @@ type input struct {
 func newInput(t reflect.Type, opts []Option) input {
 	s := input{nested: make(map[reflect.Type]object), enums: make(map[string]map[string]bool)}
 	for _, opt := range opts {
+		if opt.params != nil {
+			s.params = opt.params
+			continue
+		}
 		s.enums[opt.path] = opt.values
 	}
 	s.object = s.describe(t)
 	return s
+}
+
+// catchAll returns the wire name of a catch-all path field of t, if any.
+func (s input) catchAll(t reflect.Type) string {
+	for name, f := range s.fields {
+		if f.source == "path" && t.FieldByIndex(f.index).Type.Kind() == reflect.Slice {
+			return name
+		}
+	}
+	return ""
 }
 
 func (s input) describe(t reflect.Type) object {
@@ -64,7 +80,8 @@ func (s input) describe(t reflect.Type) object {
 				continue
 			}
 			optional := strings.Contains(","+options+",", ",omitempty,")
-			o.fields[name] = field{f.Index, source, optional}
+			quoted := source == "json" && strings.Contains(","+options+",", ",string,")
+			o.fields[name] = field{f.Index, source, optional, quoted}
 			if source == "json" {
 				o.body = true
 				if !optional {
@@ -125,8 +142,24 @@ func (s input) decode(r *http.Request, dst reflect.Value) error {
 		var value string
 		switch f.source {
 		case "path":
+			if v.Kind() == reflect.Slice {
+				// Next.js matches [...name] only with one or more segments, and
+				// [[...name]] also with none. ParamValues gives nil then.
+				values := s.params(r, name)
+				list := reflect.MakeSlice(v.Type(), len(values), len(values))
+				for i, value := range values {
+					if !segment(value) {
+						return invalidInput
+					}
+					list.Index(i).SetString(value)
+				}
+				if len(values) > 0 {
+					v.Set(list)
+				}
+				continue
+			}
 			value = r.PathValue(name)
-			if value == "" || value == "." || value == ".." {
+			if !segment(value) {
 				return invalidInput
 			}
 		case "query":
@@ -158,6 +191,11 @@ func (s input) decode(r *http.Request, dst reflect.Value) error {
 		return invalidInput
 	}
 	return nil
+}
+
+// segment reports whether a path value is a valid URL segment.
+func segment(value string) bool {
+	return value != "" && value != "." && value != ".." && utf8.ValidString(value)
 }
 
 // jsonMediaType accepts application/json with no parameter other than
@@ -207,13 +245,16 @@ func (s input) readObject(d *jsontext.Decoder, v reflect.Value, o object, prefix
 		if !f.optional {
 			remaining--
 		}
-		if !s.readValue(d, v.FieldByIndex(f.index), prefix+name) {
+		if !s.readValue(d, v.FieldByIndex(f.index), prefix+name, f.quoted) {
 			return false
 		}
 	}
 }
 
-func (s input) readValue(d *jsontext.Decoder, v reflect.Value, path string) bool {
+// maxSafe is the largest integer that JavaScript numbers hold exactly, 2^53-1.
+const maxSafe = 1<<53 - 1
+
+func (s input) readValue(d *jsontext.Decoder, v reflect.Value, path string, quoted bool) bool {
 	if d.PeekKind() == 'n' {
 		_, err := d.ReadToken()
 		return err == nil && (v.Kind() == reflect.Pointer || v.Kind() == reflect.Slice)
@@ -238,7 +279,7 @@ func (s input) readValue(d *jsontext.Decoder, v reflect.Value, path string) bool
 			if slice {
 				v.Set(reflect.Append(v, reflect.Zero(v.Type().Elem())))
 			}
-			if i >= v.Len() || !s.readValue(d, v.Index(i), path) {
+			if i >= v.Len() || !s.readValue(d, v.Index(i), path, false) {
 				return false
 			}
 			i++
@@ -250,12 +291,12 @@ func (s input) readValue(d *jsontext.Decoder, v reflect.Value, path string) bool
 	if err != nil {
 		return false
 	}
-	switch v.Kind() {
-	case reflect.String, reflect.Int64, reflect.Uint64, reflect.Struct:
+	switch {
+	case quoted || v.Kind() == reflect.String || v.Kind() == reflect.Struct:
 		if token.Kind() != '"' {
 			return false
 		}
-	case reflect.Bool:
+	case v.Kind() == reflect.Bool:
 		if token.Kind() != 't' && token.Kind() != 'f' {
 			return false
 		}
@@ -264,7 +305,17 @@ func (s input) readValue(d *jsontext.Decoder, v reflect.Value, path string) bool
 			return false
 		}
 	}
-	return scalar(v, token.String(), s.enums[path])
+	if !scalar(v, token.String(), s.enums[path]) {
+		return false
+	}
+	// A JSON number holds an integer exactly in JavaScript only up to 2^53-1.
+	switch v.Kind() {
+	case reflect.Int, reflect.Int64:
+		return quoted || v.Int() >= -maxSafe && v.Int() <= maxSafe
+	case reflect.Uint, reflect.Uint64:
+		return quoted || v.Uint() <= maxSafe
+	}
+	return true
 }
 
 var (
@@ -285,27 +336,34 @@ func scalar(v reflect.Value, text string, allowed map[string]bool) bool {
 			return false
 		}
 		v.SetBool(text == "true")
-	case reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		n, err := strconv.ParseInt(text, 10, v.Type().Bits())
 		if err != nil || strconv.FormatInt(n, 10) != text {
 			return false
 		}
 		v.SetInt(n)
-	case reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		n, err := strconv.ParseUint(text, 10, v.Type().Bits())
 		if err != nil || strconv.FormatUint(n, 10) != text {
 			return false
 		}
 		v.SetUint(n)
-	case reflect.Float64:
+	case reflect.Float32, reflect.Float64:
 		if !number.MatchString(text) {
 			return false
 		}
 		// ParseFloat reports overflow as an error but rounds underflow to 0.
+		// JavaScript numbers are float64, so only a float64 underflow is an error.
 		n, err := strconv.ParseFloat(text, 64)
 		mantissa, _, _ := strings.Cut(strings.ToLower(text), "e")
 		if err != nil || n == 0 && strings.ContainsAny(mantissa, "123456789") {
 			return false
+		}
+		if v.Kind() == reflect.Float32 {
+			// Round the text once, to the nearest float32, and reject an overflow to infinity.
+			if n, err = strconv.ParseFloat(text, 32); err != nil {
+				return false
+			}
 		}
 		v.SetFloat(n)
 	case reflect.Struct:

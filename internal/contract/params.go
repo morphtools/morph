@@ -41,19 +41,74 @@ func FieldName(name string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
+// Param is a dynamic route segment: [name], [...name] or [[...name]].
+type Param struct {
+	Name     string
+	CatchAll bool // [...name] or [[...name]]: one or more segments, read as []string.
+	Optional bool // [[...name]]: the URL can also have no segment for it.
+}
+
+// ParseSegment reads a dynamic folder name. ok is false for any other folder name. It does not
+// check the parameter name.
+func ParseSegment(segment string) (p Param, ok bool) {
+	switch {
+	case strings.HasPrefix(segment, "[[...") && strings.HasSuffix(segment, "]]"):
+		return Param{Name: segment[5 : len(segment)-2], CatchAll: true, Optional: true}, true
+	case strings.HasPrefix(segment, "[...") && strings.HasSuffix(segment, "]"):
+		return Param{Name: segment[4 : len(segment)-1], CatchAll: true}, true
+	case strings.HasPrefix(segment, "[") && strings.HasSuffix(segment, "]"):
+		return Param{Name: segment[1 : len(segment)-1]}, true
+	}
+	return Param{}, false
+}
+
+// Segment returns the folder name of the parameter.
+func (p Param) Segment() string {
+	switch {
+	case p.Optional:
+		return "[[..." + p.Name + "]]"
+	case p.CatchAll:
+		return "[..." + p.Name + "]"
+	}
+	return "[" + p.Name + "]"
+}
+
 // ParamsSource is shared by the in-memory type checker and the disk emitter.
-func ParamsSource(pkg string, params []string) ([]byte, error) {
+func ParamsSource(pkg string, params []Param) ([]byte, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "package %s\n\n// PathParams contains the dynamic segments of this route.\ntype PathParams struct {\n", pkg)
 	seen := map[string]bool{}
-	for _, name := range params {
-		field := FieldName(name)
+	for _, p := range params {
+		field := FieldName(p.Name)
 		if !token.IsExported(field) || field == "PathParams" || seen[field] {
-			return nil, fmt.Errorf("cannot derive a unique exported field for [%s]", name)
+			return nil, fmt.Errorf("cannot derive a unique exported field for [%s]", p.Name)
 		}
 		seen[field] = true
-		fmt.Fprintf(&b, "%s string `path:%q`\n", field, name)
+		kind := "string"
+		if p.CatchAll {
+			kind = "[]string"
+		}
+		fmt.Fprintf(&b, "%s %s `path:%q`\n", field, kind, p.Name)
 	}
 	b.WriteString("}\n")
 	return format.Source([]byte(b.String()))
 }
+
+// ParamValuesStub returns a stand-in for the file that declares ParamValues, which Next.js
+// generates in each route package as ParamValuesFile. Go tools outside Next.js need it to
+// type-check a route package that calls ParamValues. The scanner and the editor driver add it to
+// the package that they check, never to the route folder, where it would clash with the real one.
+func ParamValuesStub(pkg string) []byte {
+	return fmt.Appendf(nil, `package %s
+
+import "net/http"
+
+// ParamValues returns decoded route parameters, including individual catch-all segments.
+// Next.js generates the real helper when it compiles the route.
+func ParamValues(r *http.Request, name string) []string { return nil }
+`, pkg)
+}
+
+// ParamValuesFile is the name of the file in which Next.js 16.5 declares ParamValues. Next
+// reserves zz_next_route_*.go names for its generated code.
+const ParamValuesFile = "zz_next_route_handler.go"
