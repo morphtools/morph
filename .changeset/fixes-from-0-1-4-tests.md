@@ -23,7 +23,7 @@ Numbers:
 
 - `int`, `int64`, `uint` and `uint64` path and query fields are now TypeScript numbers with the safe-integer rule, as in JSON. Use `morph:"bigint"` for the full 64-bit range, or a Go `string`.
 - `json.Number` in a path or query field is a scan error. A `float32` value that underflows to zero is rejected. Issue messages give the allowed range.
-- The generated client has a contract version. When the runtime and the generated client have different contract versions, the client fails with a clear error when it loads. Run `morph generate` after you upgrade.
+- The generated client has a contract version. From this release, the runtime checks it: a generated client with a different contract version fails with a clear error when it loads. The 0.1.4 runtime does not check it, so upgrade `@morphtools/core` and the Go tool together. Run `morph generate` after you upgrade.
 
 CLI:
 
