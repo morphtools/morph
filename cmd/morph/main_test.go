@@ -267,6 +267,13 @@ func TestAddExample(t *testing.T) {
 	if code != 1 || !strings.HasPrefix(stderr, "MORPH401 Next.js serves every URL of /api/files/[...path] with another route, such as /api/files/[id]/[[...rest]], so the operation is unreachable.\n") {
 		t.Fatal(code, stderr)
 	}
+	// A repeat for an existing operation that a new route makes unreachable warns.
+	invoke(t, root, "add", "GET", "/notes/[...path]")
+	write(t, root, "src/app/api/notes/[id]/[[...rest]]/page.tsx", "export default function Page() { return null; }\n")
+	stdout, stderr, code := cli(t, root, "add", "GET", "/notes/[...path]")
+	if code != 0 || !strings.HasPrefix(stdout, "GET /api/notes/[...path] api.notes.byPath  src/app/api/notes/[...path]/byPath.go\nOperation already exists.\n") || !strings.HasPrefix(stderr, "warning: src/app/api/notes/[...path]/byPath.go:16:6 Next.js serves every URL of /api/notes/[...path] with another route, such as /api/notes/[id]/[[...rest]], so the operation is unreachable. Move the operation") {
+		t.Fatalf("%d\n%s\n%s", code, stdout, stderr)
+	}
 }
 
 func TestAddPreflight(t *testing.T) {

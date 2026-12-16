@@ -3,6 +3,7 @@ package scaffold
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -231,6 +232,17 @@ func TestCatchAllExample(t *testing.T) {
 	_, ds = Plan(t.TempDir(), []string{"GET", "/docs/[...slug]", "--dry-run"}, nil, []string{"/api/docs/[id]", "/api/docs/[id]/[[...rest]]"})
 	if len(ds) != 1 || ds[0].Location != (contract.Location{}) || ds[0].Message != "Next.js serves every URL of /api/docs/[...slug] with another route, such as /api/docs/[id]/[[...rest]], so the operation is unreachable." || ds[0].Fix != "Choose another path, or move or remove the route /api/docs/[id]/[[...rest]]." {
 		t.Errorf("%+v", ds)
+	}
+	// A repeat for an existing operation that no URL reaches succeeds with a warning, and without an
+	// example.
+	slug := contract.Field{Name: "slug", Source: "path", Type: contract.Type{Kind: "slice", Elem: &contract.Type{Kind: "string"}}}
+	existing := contract.Operation{Location: contract.Location{Source: "app/api/docs/[...slug]/bySlug.go", Line: 5, Column: 6}, Name: "docs.bySlug", Method: "GET", Path: "/api/docs/[...slug]", Input: &contract.Type{Kind: "struct", Fields: []contract.Field{slug}}}
+	r, ds = Plan(t.TempDir(), []string{"GET", "/docs/[...slug]"}, []contract.Operation{existing}, []string{"/api/docs/[id]", "/api/docs/[id]/[[...rest]]"})
+	if len(ds) != 0 || !r.Existing || r.Example != "" || !slices.Equal(r.Warnings, []string{"app/api/docs/[...slug]/bySlug.go:5:6 Next.js serves every URL of /api/docs/[...slug] with another route, such as /api/docs/[id]/[[...rest]], so the operation is unreachable. Move the operation to another path, or move or remove the route /api/docs/[id]/[[...rest]]."}) {
+		t.Errorf("%+v %+v", r, ds)
+	}
+	if r, ds = Plan(t.TempDir(), []string{"GET", "/docs/[...slug]"}, []contract.Operation{existing}, []string{"/api/docs/[id]"}); len(ds) != 0 || !r.Existing || r.Warnings != nil {
+		t.Errorf("%+v %+v", r, ds)
 	}
 }
 

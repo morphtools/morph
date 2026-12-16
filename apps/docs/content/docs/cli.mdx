@@ -129,7 +129,7 @@ Next.js serves every URL of /api/docs/[...slug] with another route, such as /api
 Choose another path, or move or remove the route /api/docs/[id]/[[...rest]].
 ```
 
-When you repeat `add` for an existing route that no URL reaches, it prints no example line.
+When you repeat `add` for an existing route that no URL reaches, it prints no example line. It prints the same message as a warning, after the file and line of the operation, and exits with code 0.
 
 The new Go file contains the input struct and a function that returns status 501 until you write the code:
 
