@@ -218,6 +218,7 @@ func TestAddConfigReport(t *testing.T) {
 	root := app(t)
 	write(t, root, legacyConfigFile, "{}")
 	write(t, root, configFile, `{"basePath":"/docs","trailingSlash":true}`)
+	write(t, root, "next.config.ts", "export default { basePath: '/docs', trailingSlash: true }")
 	for _, args := range [][]string{{"--dry-run", "--json"}, {"--json"}, {"--json"}, nil} {
 		stdout, stderr, code := cli(t, root, append([]string{"add", "GET", "/books/[id]"}, args...)...)
 		const path = "/docs/api/books/[id]/"
@@ -247,8 +248,10 @@ func TestHiddenBasePath(t *testing.T) {
 			t.Errorf("%s: %v %+v", next, err, r)
 		}
 		// check runs on every build, and most wrapped configs set no basePath, so only init warns.
-		if check := invoke(t, root, "check"); len(check.Warnings) != 0 {
-			t.Fatalf("check: %q", check.Warnings)
+		for _, args := range [][]string{{"check"}, {"generate"}, {"add", "GET", "/books", "--dry-run"}} {
+			if r := invoke(t, root, args...); len(r.Warnings) != 0 {
+				t.Fatalf("%v: %q", args, r.Warnings)
+			}
 		}
 	}
 }

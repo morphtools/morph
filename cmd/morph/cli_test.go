@@ -176,6 +176,17 @@ func TestTrailingSlash(t *testing.T) {
 	}
 }
 
+func TestRouteConfigWarnings(t *testing.T) {
+	root := app(t)
+	write(t, root, "next.config.ts", "export default { basePath: '/docs', trailingSlash: true }")
+	for _, args := range [][]string{{"add", "GET", "/books", "--dry-run"}, {"add", "GET", "/books"}, {"generate"}, {"check"}} {
+		r := invoke(t, root, args...)
+		if len(r.Warnings) != 2 || !strings.Contains(r.Warnings[0], "trailingSlash") || !strings.Contains(r.Warnings[1], "basePath") {
+			t.Errorf("%v: %q", args, r.Warnings)
+		}
+	}
+}
+
 func TestCheckBasePath(t *testing.T) {
 	root := app(t)
 	write(t, root, "next.config.ts", "export default {\n  basePath: '/docs',\n};\n")
@@ -204,8 +215,7 @@ func TestCheckBasePath(t *testing.T) {
 	if r := invoke(t, root, "check"); len(r.Warnings) != 1 || r.Warnings[0] != `morph.config.json sets "basePath": "/docs", but Morph found no basePath in next.config.ts. If next.config.ts gets basePath from elsewhere, such as a shared config or a plugin, keep both equal. If it sets no basePath, the generated client calls the wrong URLs and they fail with 404: remove "basePath" from morph.config.json and run morph generate.` {
 		t.Fatal(r.Warnings)
 	}
-	// generate does not warn about it.
-	if r := invoke(t, root, "generate"); len(r.Warnings) != 0 {
+	if r := invoke(t, root, "generate"); len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "found no basePath") {
 		t.Fatal(r.Warnings)
 	}
 }
