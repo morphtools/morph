@@ -176,9 +176,10 @@ func main() {
 		if err == nil {
 			r, err = setupApp(root, opts)
 		}
-		// A refused link has its own fix, as in the other commands.
+		// A refused link is a MORPH500 diagnostic with its own fix, as in the other commands.
 		if link, ok := errors.AsType[*output.LinkError](err); ok {
-			err = fmt.Errorf("%w %s Then run morph init again.", err, link.Fix)
+			r.Diagnostics = append(r.Diagnostics, contract.Diagnostic{Code: "MORPH500", Message: err.Error(), Fix: link.Fix + " Then run morph init again."})
+			err = nil
 		}
 		if *jsonOut {
 			if err != nil {

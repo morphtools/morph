@@ -78,7 +78,7 @@ To find the editor folder, Morph looks for `.vscode`, `.git` or `pnpm-workspace.
 
 - `changes` lists successful commands and the files that changed, even if a later step failed. `removed` lists any generated files that Morph deleted.
 - `manual` lists the steps that you must do by hand. For example, `init` can leave a custom `dev` script unchanged. If this list is not empty, `init` exits with code 1. It still generates the bindings. Do the steps and run `init` again.
-- `diagnostics` lists route errors from generation. A failed setup command appears in `error`. Both give exit code 1. Wrong arguments give exit code 2.
+- `diagnostics` lists route errors from generation, and a refused symbolic link as [`MORPH500`](/docs/diagnostics#commands). A failed setup command appears in `error`. Both give exit code 1. Wrong arguments give exit code 2.
 - `warnings` lists problems that do not change the exit code, such as a `basePath` that Morph cannot read or `--webpack` in a script. Without `--json`, each warning starts with `warning:`.
 
 ## add

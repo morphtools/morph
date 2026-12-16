@@ -164,9 +164,10 @@ func CheckLinks(root string) error {
 	return nil
 }
 
-// exists reports whether the app has the folder name, also through a link.
+// exists reports whether the app has name, a folder or a symbolic link, also one without a target,
+// which CheckLinks refuses.
 func exists(root, name string) bool {
-	_, err := os.Stat(filepath.Join(root, name))
+	_, err := os.Lstat(filepath.Join(root, name))
 	return err == nil
 }
 

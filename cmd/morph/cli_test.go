@@ -554,7 +554,7 @@ func TestLinkedGoFiles(t *testing.T) {
 		}
 		stdout, _, code := cli(t, root, "init", "--json", "--no-agent-files")
 		var r setupReport
-		if err := json.Unmarshal([]byte(stdout), &r); err != nil || code != 1 || r.Error != problem+" "+fix+" Then run morph init again." || len(r.Removed) != 0 {
+		if err := json.Unmarshal([]byte(stdout), &r); err != nil || code != 1 || r.Error != "" || len(r.Diagnostics) != 1 || r.Diagnostics[0] != (contract.Diagnostic{Code: "MORPH500", Message: problem, Fix: fix + " Then run morph init again."}) || len(r.Removed) != 0 {
 			t.Fatalf("%s init: exit %d %q", c.link, code, stdout)
 		}
 		for _, generated := range []string{"app/api/probe/route.go", "morph/operations.ts"} {
@@ -576,11 +576,16 @@ func TestInitLinkFix(t *testing.T) {
 	}
 	stdout, _, code := cli(t, root, "init", "--json", "--no-agent-files")
 	var r setupReport
-	if err := json.Unmarshal([]byte(stdout), &r); err != nil || code != 1 || r.Error != "app/api/dir is a symbolic link to a folder. Morph does not follow links in app/api, so it cannot see the Go routes and the generated files in that folder. Replace the link with a regular folder, or move the link out of app/api. Then run morph init again." {
+	want := contract.Diagnostic{
+		Code:    "MORPH500",
+		Message: "app/api/dir is a symbolic link to a folder. Morph does not follow links in app/api, so it cannot see the Go routes and the generated files in that folder.",
+		Fix:     "Replace the link with a regular folder, or move the link out of app/api. Then run morph init again.",
+	}
+	if err := json.Unmarshal([]byte(stdout), &r); err != nil || code != 1 || r.Error != "" || len(r.Diagnostics) != 1 || r.Diagnostics[0] != want {
 		t.Fatalf("exit %d %q", code, stdout)
 	}
 	_, stderr, code := cli(t, root, "init", "--no-agent-files")
-	if code != 1 || !strings.Contains(stderr, "Replace the link with a regular folder, or move the link out of app/api. Then run morph init again.") {
+	if code != 1 || !strings.Contains(stderr, "MORPH500 "+want.Message+"\n"+want.Fix+"\n") {
 		t.Fatalf("exit %d %q", code, stderr)
 	}
 
@@ -591,17 +596,65 @@ func TestInitLinkFix(t *testing.T) {
 	if err := os.Symlink("moved", filepath.Join(root, "app")); err != nil {
 		t.Fatal(err)
 	}
-	const want = "app is a symbolic link, and Morph does not read or write the Go routes in app/api through a link."
+	linkedApp := "app is a symbolic link, and Morph does not read or write the Go routes in app/api through a link."
 	for _, cmd := range []string{"check", "generate"} {
 		stdout, _, code := cli(t, root, cmd, "--json")
 		var r report
-		if err := json.Unmarshal([]byte(stdout), &r); err != nil || code != 1 || len(r.Diagnostics) != 1 || r.Diagnostics[0].Message != want {
+		if err := json.Unmarshal([]byte(stdout), &r); err != nil || code != 1 || len(r.Diagnostics) != 1 || r.Diagnostics[0].Message != linkedApp {
 			t.Fatalf("%s: exit %d %q", cmd, code, stdout)
 		}
 	}
 	stdout, _, code = cli(t, root, "init", "--json", "--no-agent-files")
-	if err := json.Unmarshal([]byte(stdout), &r); err != nil || code != 1 || !strings.HasPrefix(r.Error, want+" Replace the link with the folder that it points to.") {
+	r = setupReport{}
+	if err := json.Unmarshal([]byte(stdout), &r); err != nil || code != 1 || len(r.Diagnostics) != 1 || r.Diagnostics[0] != (contract.Diagnostic{Code: "MORPH500", Message: linkedApp, Fix: "Replace the link with the folder that it points to. Then run morph init again."}) {
 		t.Fatalf("init: exit %d %q", code, stdout)
+	}
+}
+
+// A link without a target in place of a base folder is refused too, before Morph removes the
+// generated files of a deleted route, and add does not switch to the src layout.
+func TestDanglingBaseLinks(t *testing.T) {
+	// A root app with src/app/api, which Next.js does not serve, as a link without a target.
+	root := readyApp(t, rootApp(t))
+	write(t, root, "app/api/old/list.go", listPosts)
+	invoke(t, root, "generate")
+	if err := os.Remove(filepath.Join(root, "app/api/old/list.go")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "src/app"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("missing", filepath.Join(root, "src/app/api")); err != nil {
+		t.Fatal(err)
+	}
+	const unserved = "src/app/api is a symbolic link, and Morph does not read or write the Go routes in src/app/api through a link."
+	for _, cmd := range []string{"check", "generate"} {
+		stdout, _, code := cli(t, root, cmd, "--json")
+		var r report
+		if err := json.Unmarshal([]byte(stdout), &r); err != nil || code != 1 || len(r.Diagnostics) != 1 || r.Diagnostics[0].Message != unserved {
+			t.Fatalf("%s: exit %d %q", cmd, code, stdout)
+		}
+	}
+	for _, args := range [][]string{{"init", "--dry-run", "--json", "--no-agent-files"}, {"init", "--json", "--no-agent-files"}} {
+		stdout, _, code := cli(t, root, args...)
+		var r setupReport
+		if err := json.Unmarshal([]byte(stdout), &r); err != nil || code != 1 || len(r.Removed) != 0 || len(r.Diagnostics) != 1 || r.Diagnostics[0].Message != unserved {
+			t.Fatalf("%v: exit %d %q", args, code, stdout)
+		}
+	}
+	if !strings.HasPrefix(read(t, root, "app/api/old/route.go"), output.Marker) {
+		t.Fatal("removed the generated route")
+	}
+
+	// A src app with a root app folder as a link without a target: add does not use src/app.
+	root = readyApp(t, app(t))
+	if err := os.Symlink("missing", filepath.Join(root, "app")); err != nil {
+		t.Fatal(err)
+	}
+	stdout, _, code := cli(t, root, "add", "GET", "/x", "--json")
+	var r report
+	if err := json.Unmarshal([]byte(stdout), &r); err != nil || code != 1 || len(r.Diagnostics) != 1 || r.Diagnostics[0].Message != "app is a symbolic link, and Morph does not read or write the Go routes in app/api through a link." || exists(root, "src/app/api/x") {
+		t.Fatalf("add: exit %d %q", code, stdout)
 	}
 }
 
