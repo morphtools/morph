@@ -124,16 +124,24 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	// npm package, at the same version as the Go tool. The package manager runs before the Go
 	// changes, because it is the step that fails most often (a registry, a lockfile, a dependency
 	// that it cannot install). When it fails, init has not changed go.mod yet.
-	if !pkg.has(corePkg) {
-		if version == "" {
-			r.Manual = append(r.Manual, fmt.Sprintf("Install %s at the same version as %s in go.mod.", corePkg, modulePath))
-		} else {
+	if version == "" && !pkg.has(corePkg) {
+		r.Manual = append(r.Manual, fmt.Sprintf("Install %s at the same version as %s in go.mod.", corePkg, modulePath))
+	}
+	if version != "" {
+		want := strings.TrimPrefix(version, "v")
+		var packages []string
+		for _, name := range pkg.morphPackages() {
+			if !pkg.has(name) || installedVersion(root, name) != want {
+				packages = append(packages, name+"@"+want)
+			}
+		}
+		if len(packages) > 0 {
 			manager := packageManager(root)
 			verb := "add"
 			if manager == "npm" {
 				verb = "install"
 			}
-			if err := command(manager, verb, corePkg+"@"+strings.TrimPrefix(version, "v")); err != nil {
+			if err := command(manager, append([]string{verb}, packages...)...); err != nil {
 				return r, err
 			}
 		}
@@ -381,7 +389,7 @@ const minNext = "16.5.0"
 // package.json allows decides. When this check cannot read that range, such as "latest", "*",
 // "catalog:" or a git URL, init stops too and asks to install the dependencies first.
 func checkNext(root string, pkg packageJSON) error {
-	version := installedNext(root)
+	version := installedVersion(root, "next")
 	found := "Next.js " + version + " is installed"
 	if version == "" {
 		version = pkg.Dependencies["next"]
@@ -405,10 +413,10 @@ func checkNext(root string, pkg packageJSON) error {
 	return fmt.Errorf("%s, but Morph needs Next.js %s or later, the first version with experimental Go routes (experimental.goRoutes).%s morph init made no changes. Upgrade Next.js to %s or later, then run morph init again", found, minNext, note, minNext)
 }
 
-// installedNext returns the version of the next package that Node.js resolves from root, or "".
-func installedNext(root string) string {
+// installedVersion looks in the app first, then in parent folders for hoisted packages.
+func installedVersion(root, name string) string {
 	for dir := root; ; dir = filepath.Dir(dir) {
-		data, err := os.ReadFile(filepath.Join(dir, "node_modules", "next", "package.json"))
+		data, err := os.ReadFile(filepath.Join(dir, "node_modules", name, "package.json"))
 		if err == nil {
 			var pkg struct{ Version string }
 			json.Unmarshal(stripBOM(data), &pkg)
@@ -600,6 +608,18 @@ type packageJSON struct {
 
 func (p packageJSON) has(name string) bool {
 	return p.Dependencies[name] != "" || p.DevDependencies[name] != ""
+}
+
+// Morph always needs core. Only manage adapters that the app itself declares.
+func (p packageJSON) morphPackages() []string {
+	names := []string{corePkg}
+	for _, adapter := range supportedAdapters {
+		name := "@morphtools/" + adapter
+		if p.has(name) {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 func readPackage(root string) (packageJSON, error) {

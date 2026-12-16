@@ -1,0 +1,54 @@
+package main
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestMorphPackageVersions(t *testing.T) {
+	workspace := t.TempDir()
+	root := filepath.Join(workspace, "apps/web")
+	write(t, workspace, "pnpm-lock.yaml", "")
+	write(t, root, "go.mod", "module example.test/app\ngo 1.27\nrequire "+modulePath+" v0.1.2\ntool "+toolPath+"\n")
+	write(t, root, "package.json", `{"dependencies":{"next":"16.5.1","@morphtools/core":"^0.1.1","@morphtools/swr":"^0.1.0"},"devDependencies":{"@morphtools/tanstack":"0.1.1"}}`)
+	install := func(dir, name, version string) {
+		write(t, dir, "node_modules/@morphtools/"+name+"/package.json", `{"version":"`+version+`"}`)
+	}
+	install(workspace, "core", "0.1.2")
+	install(root, "core", "0.1.1")
+	install(workspace, "tanstack", "0.1.1")
+	install(root, "swr", "0.1.2")
+	stdout, stderr, code := cli(t, root, "check", "--json")
+	var r report
+	if code != 1 || stderr != "" || json.Unmarshal([]byte(stdout), &r) != nil || len(r.Diagnostics) != 2 {
+		t.Fatalf("check: %d %q %q", code, stdout, stderr)
+	}
+	wantNames := []string{corePkg, "@morphtools/tanstack"}
+	for i, d := range r.Diagnostics {
+		if d.Code != "MORPH502" || !strings.Contains(d.Message, wantNames[i]) || !strings.Contains(d.Message, "0.1.1") || !strings.Contains(d.Message, "0.1.2") || !strings.Contains(d.Fix, "morph init") {
+			t.Fatal(d)
+		}
+	}
+	const want = "pnpm add @morphtools/core@0.1.2 @morphtools/tanstack@0.1.2"
+	var commands []string
+	opts := setupOptions{workspace: workspace, version: "v0.1.3", noAgentFiles: true, dryRun: true, run: func(dir, name string, args ...string) error {
+		commands = append(commands, name+" "+strings.Join(args, " "))
+		install(root, "core", "0.1.2")
+		install(root, "tanstack", "0.1.2")
+		return nil
+	}}
+	if r, err := setupApp(root, opts); err != nil || len(commands) != 0 || !slices.Contains(r.Changes, want) {
+		t.Errorf("dry run: %v %+v", err, r)
+	}
+	opts.dryRun = false
+	if r, err := setupApp(root, opts); err != nil || !slices.Equal(commands, []string{want}) {
+		t.Fatal(err, r, commands)
+	}
+	invoke(t, root, "check")
+	if r, err := setupApp(root, opts); err != nil || len(r.Changes) != 0 {
+		t.Fatal(err, r)
+	}
+}

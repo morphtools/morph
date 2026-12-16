@@ -336,10 +336,12 @@ func execute(root string, args []string, w *watchState) bool {
 				fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
 			}
 		}
-		// An add conflict leaves the bindings alone. A legacy config needs its own fix.
+		// An add conflict leaves the bindings alone. Config and package errors have their own fixes.
 		if w.retries() && len(r.Diagnostics) > 0 {
 			fmt.Fprintln(os.Stderr, "Bindings may be stale. Fix the errors and save to update them.")
-		} else if slices.ContainsFunc(r.Diagnostics, func(d contract.Diagnostic) bool { return d.Code != "MORPH401" && d.Code != "MORPH501" }) {
+		} else if slices.ContainsFunc(r.Diagnostics, func(d contract.Diagnostic) bool {
+			return d.Code != "MORPH401" && d.Code != "MORPH501" && d.Code != "MORPH502"
+		}) {
 			fmt.Fprintln(os.Stderr, "Bindings may be stale. Fix errors and run morph generate.")
 		}
 	}
@@ -376,20 +378,29 @@ func run(root string, args []string, w *watchState, r *report) error {
 	if err != nil {
 		return err
 	}
+	if args[0] == "check" {
+		mod, err := readModule(root)
+		if err != nil {
+			return err
+		}
+		if mod != nil && mod.declares(toolPath) {
+			r.Diagnostics = cfg.pkg.versionDiagnostics(root, mod.version())
+		}
+	}
 	scanned := scan.Analyze(root, "", nil)
 	ops, edits, ds := scanned.Operations, scanned.Edits, scanned.Diagnostics
 	configWarnings := r.Warnings
 	r.Warnings = append(configWarnings, scanned.Warnings...)
 	r.packages = scanned.Packages
 	if len(ds) > 0 {
-		r.Diagnostics = ds
+		r.Diagnostics = append(r.Diagnostics, ds...)
 		return nil
 	}
 	switch args[0] {
 	case "add":
 		result, ds := scaffold.Plan(root, args[1:], ops)
 		if len(ds) > 0 {
-			r.Diagnostics = ds
+			r.Diagnostics = append(r.Diagnostics, ds...)
 			return nil
 		}
 		result.Path = cfg.routePath(result.Path)
@@ -403,7 +414,7 @@ func run(root string, args []string, w *watchState, r *report) error {
 		r.Warnings = append(configWarnings, scanned.Warnings...)
 		r.packages = scanned.Packages
 		if len(ds) > 0 {
-			r.Diagnostics = ds
+			r.Diagnostics = append(r.Diagnostics, ds...)
 			return nil
 		}
 	}
@@ -426,7 +437,7 @@ func run(root string, args []string, w *watchState, r *report) error {
 	client := l.Client
 	files, ds := generate.Render(ops, client)
 	if len(ds) > 0 {
-		r.Diagnostics = ds
+		r.Diagnostics = append(r.Diagnostics, ds...)
 		return nil
 	}
 	cfg.filterAdapters(files, client)
@@ -494,6 +505,24 @@ func run(root string, args []string, w *watchState, r *report) error {
 		r.Warnings = append(r.Warnings, fmt.Sprintf("Morph moved the generated client from %s to %s. Run npx morph init to update the linter and formatter ignores.", l.Legacy, l.Client))
 	}
 	return nil
+}
+
+func (pkg packageJSON) versionDiagnostics(root, version string) []contract.Diagnostic {
+	if version == "" {
+		return nil // No published version to compare for a local Go replacement.
+	}
+	want := strings.TrimPrefix(version, "v")
+	var ds []contract.Diagnostic
+	for _, name := range pkg.morphPackages() {
+		if got := installedVersion(root, name); got != "" && got != want {
+			ds = append(ds, contract.Diagnostic{
+				Code:    "MORPH502",
+				Message: fmt.Sprintf("%s %s is installed, but go.mod requires Morph %s.", name, got, version),
+				Fix:     fmt.Sprintf("Run npx morph init to install %s@%s.", name, want),
+			})
+		}
+	}
+	return ds
 }
 
 // basePathMismatch returns a warning when the basePath of next.config and of morph.config.json
