@@ -513,6 +513,15 @@ func TestClaudeRawHTMLInContainers(t *testing.T) {
 		"- <style>\n\n  @AGENTS.md",
 		"> 1. <pre>\n>    @AGENTS.md",
 		"- > <!DOCTYPE foo\n  > hidden\n  > @AGENTS.md",
+		// A block that starts on a later line of a list item belongs to the item.
+		"Rules\n\n- item\n    <pre>\n\n  @AGENTS.md\n\n    </pre>\n",
+		"Rules\n\n- item\n    ~~~\n  @AGENTS.md\n    ~~~\n",
+		"- item\n\n  - nested\n      ~~~\n    @AGENTS.md\n      ~~~\n",
+		// It ends with the item, so the appended import is active.
+		"Rules\n\n- item\n  <pre>\n  sample\n",
+		"Rules\n\n1. item\n   <style>\n   sample\n",
+		"Rules\n\n- item\n  ~~~\n  sample\n",
+		"> ~~~\n> sample\n",
 	} {
 		got, err := ApplyClaude([]byte(in))
 		if err != nil || string(got) != strings.TrimSuffix(in, "\n")+"\n\n"+Import+"\n" {
@@ -527,6 +536,12 @@ func TestClaudeRawHTMLInContainers(t *testing.T) {
 		"> <pre>\n@AGENTS.md",
 		"> 1. <pre>\n> 2. @AGENTS.md",
 		"- > <textarea>\n  @AGENTS.md",
+		// A fence or raw block ends with the quote or list item that contains it.
+		"Rules\n\n> ~~~\n> sample\n\n@AGENTS.md\n",
+		"Rules\n\n- ~~~\n  sample\n\n@AGENTS.md\n",
+		"Rules\n\n- item\n  <pre>\n  sample\n\n@AGENTS.md\n",
+		"Rules\n\n- item\n    ~~~\n  sample\n\n@AGENTS.md\n",
+		"- ~~~\n- @AGENTS.md",
 	} {
 		if got, err := ApplyClaude([]byte(in)); err != nil || string(got) != in {
 			t.Errorf("redundant import after %q: %q, %v", in, got, err)
