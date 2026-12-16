@@ -1,0 +1,484 @@
+package setup
+
+import (
+	"bytes"
+	"strings"
+)
+
+// This file reads the object that a Next.js config file exports, without running the file. It
+// splits the JavaScript or TypeScript source into tokens and reads only a plain object literal: a
+// file that it does not understand has unknown settings, and Morph never guesses them.
+
+// token is a token of JavaScript or TypeScript source.
+type token struct {
+	text  string
+	kind  byte // One of the token kinds below.
+	nl    bool // A line break comes before the token.
+	depth int  // The number of brackets that are open before the token.
+}
+
+const (
+	identToken    = 'i' // An identifier or a keyword.
+	stringToken   = 's' // A string literal with its quotes.
+	templateToken = 't' // A template literal with its backticks.
+	numberToken   = 'n'
+	regexToken    = 'r'
+	punctToken    = 'p'
+)
+
+// punctuators are the punctuators of more than one character, longest first.
+var punctuators = []string{">>>=", "...", "===", "!==", "**=", "<<=", ">>=", ">>>", "&&=", "||=", "??=", "=>", "==", "!=", "<=", ">=", "&&", "||", "??", "?.", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "**", "<<", ">>"}
+
+// beforeExpression are the keywords after which a slash starts a regular expression.
+var beforeExpression = map[string]bool{"return": true, "typeof": true, "instanceof": true, "in": true, "of": true, "new": true, "delete": true, "void": true, "throw": true, "case": true, "do": true, "else": true, "yield": true, "await": true}
+
+// tokenize splits source into tokens, without comments. ok is false for source that it cannot
+// split, such as an unterminated string, or that has unbalanced brackets.
+func tokenize(src []byte) (tokens []token, ok bool) {
+	src = bytes.TrimPrefix(src, bom)
+	nl := false
+	for i := 0; i < len(src); {
+		c := src[i]
+		switch {
+		case c == '\n' || c == '\r':
+			nl = true
+			i++
+		case c == ' ' || c == '\t' || c == '\f' || c == '\v':
+			i++
+		case bytes.HasPrefix(src[i:], []byte("//")):
+			for i < len(src) && src[i] != '\n' && src[i] != '\r' {
+				i++
+			}
+		case bytes.HasPrefix(src[i:], []byte("/*")):
+			end := bytes.Index(src[i+2:], []byte("*/"))
+			if end < 0 {
+				return nil, false
+			}
+			nl = nl || bytes.ContainsAny(src[i:i+end+2], "\r\n")
+			i += end + 4
+		default:
+			end, kind := scanToken(src, i, tokens)
+			if end < 0 {
+				return nil, false
+			}
+			tokens = append(tokens, token{text: string(src[i:end]), kind: kind, nl: nl})
+			nl = false
+			i = end
+		}
+	}
+	// Brackets must pair up.
+	var open []string
+	for i := range tokens {
+		tokens[i].depth = len(open)
+		if tokens[i].kind != punctToken {
+			continue
+		}
+		switch t := tokens[i].text; t {
+		case "(", "[", "{":
+			open = append(open, t)
+		case ")", "]", "}":
+			if len(open) == 0 || open[len(open)-1] != map[string]string{")": "(", "]": "[", "}": "{"}[t] {
+				return nil, false
+			}
+			open = open[:len(open)-1]
+		}
+	}
+	return tokens, len(open) == 0
+}
+
+// scanToken returns the end and the kind of the token at src[i], or -1 when the token does not
+// end. prev are the tokens before it, which tell a regular expression from a division.
+func scanToken(src []byte, i int, prev []token) (int, byte) {
+	c := src[i]
+	switch {
+	case c == '"' || c == '\'':
+		for j := i + 1; j < len(src); j++ {
+			switch src[j] {
+			case '\\':
+				j++
+			case c:
+				return j + 1, stringToken
+			case '\n', '\r':
+				return -1, 0
+			}
+		}
+		return -1, 0
+	case c == '`':
+		for j := i + 1; j < len(src); j++ {
+			switch {
+			case src[j] == '\\':
+				j++
+			case src[j] == '`':
+				return j + 1, templateToken
+			case bytes.HasPrefix(src[j:], []byte("${")):
+				end := skipBraces(src, j+1)
+				if end < 0 {
+					return -1, 0
+				}
+				j = end - 1
+			}
+		}
+		return -1, 0
+	case identPart(c) && (c < '0' || c > '9'):
+		j := i + 1
+		for j < len(src) && identPart(src[j]) {
+			j++
+		}
+		return j, identToken
+	case c >= '0' && c <= '9' || c == '.' && i+1 < len(src) && src[i+1] >= '0' && src[i+1] <= '9':
+		j := i + 1
+		for j < len(src) && (identPart(src[j]) || src[j] == '.') {
+			j++
+		}
+		return j, numberToken
+	case c == '/' && regexAllowed(prev):
+		class := false
+		for j := i + 1; j < len(src); j++ {
+			switch src[j] {
+			case '\\':
+				j++
+			case '[':
+				class = true
+			case ']':
+				class = false
+			case '/':
+				if !class {
+					for j++; j < len(src) && identPart(src[j]); j++ {
+					}
+					return j, regexToken
+				}
+			case '\n', '\r':
+				return -1, 0
+			}
+		}
+		return -1, 0
+	}
+	for _, p := range punctuators {
+		if bytes.HasPrefix(src[i:], []byte(p)) {
+			return i + len(p), punctToken
+		}
+	}
+	return i + 1, punctToken
+}
+
+// identPart reports whether c can be part of an identifier. Bytes of non-ASCII characters count as
+// letters.
+func identPart(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '$' || c >= 0x80
+}
+
+// regexAllowed reports whether a slash after the tokens prev starts a regular expression.
+func regexAllowed(prev []token) bool {
+	if len(prev) == 0 {
+		return true
+	}
+	switch t := prev[len(prev)-1]; t.kind {
+	case identToken:
+		return beforeExpression[t.text]
+	case punctToken:
+		return t.text != ")" && t.text != "]" && t.text != "}" && t.text != "++" && t.text != "--"
+	}
+	return false
+}
+
+// skipBraces returns the offset after the brace that closes the brace at src[i], with the strings,
+// templates and comments in between, or -1.
+func skipBraces(src []byte, i int) int {
+	depth := 0
+	for j := i; j < len(src); j++ {
+		switch c := src[j]; {
+		case c == '{':
+			depth++
+		case c == '}':
+			if depth--; depth == 0 {
+				return j + 1
+			}
+		case c == '"' || c == '\'' || c == '`':
+			end, _ := scanToken(src, j, nil)
+			if end < 0 {
+				return -1
+			}
+			j = end - 1
+		case bytes.HasPrefix(src[j:], []byte("//")):
+			for j < len(src) && src[j] != '\n' {
+				j++
+			}
+		case bytes.HasPrefix(src[j:], []byte("/*")):
+			end := bytes.Index(src[j+2:], []byte("*/"))
+			if end < 0 {
+				return -1
+			}
+			j += end + 3
+		}
+	}
+	return -1
+}
+
+// is reports whether a token is the punctuator p.
+func (t token) is(p string) bool {
+	return t.kind == punctToken && t.text == p
+}
+
+// literal is the value of a property of the exported config object.
+type literal struct {
+	kind byte     // stringToken, identToken for true and false, '[' for a list of strings, or 0 for any other value.
+	text string   // The string, or true or false.
+	list []string // The strings of a list.
+}
+
+// readConfig reads the top-level properties of the object that the source of a Next.js config
+// exports. ok is true only when Morph can know every property: the file exports a plain object
+// literal, with export default or module.exports =, directly or through a const that the file
+// declares once at the top level and uses nowhere else, so that nothing can change the object. The
+// object has no spread, computed key, getter or setter. Any other shape, such as a plugin call, a
+// function, a required or imported config, Object.assign or a property assignment, is unknown.
+func readConfig(src []byte) (props map[string]literal, ok bool) {
+	tokens, ok := tokenize(src)
+	if !ok {
+		return nil, false
+	}
+	at, ok := exportedValue(tokens)
+	if !ok {
+		return nil, false
+	}
+	if t := tokens[at]; t.kind == identToken {
+		if !statementEnd(tokens, at+1) {
+			return nil, false
+		}
+		if at, ok = constObject(tokens, t.text); !ok {
+			return nil, false
+		}
+	}
+	if !tokens[at].is("{") {
+		return nil, false
+	}
+	props, end, ok := objectLiteral(tokens, at)
+	if !ok || !statementEnd(tokens, end) {
+		return nil, false
+	}
+	return props, true
+}
+
+// member reports whether the token at i is the name of a property, as in config.module.
+func member(tokens []token, i int) bool {
+	return i > 0 && (tokens[i-1].is(".") || tokens[i-1].is("?."))
+}
+
+// key reports whether the identifier at i is the key of a property, as in { module: 1 }, or of a
+// destructuring pattern.
+func key(tokens []token, i int) bool {
+	return i > 0 && (tokens[i-1].is("{") || tokens[i-1].is(",")) && i+1 < len(tokens) && tokens[i+1].is(":")
+}
+
+// exportedValue returns the index of the first token of the value that the file exports: the token
+// after the only export default or module.exports = of the file. ok is false when the file has
+// another export that can be the config, or another use of module or exports, which can change it.
+func exportedValue(tokens []token) (at int, ok bool) {
+	at = -1
+	for i, t := range tokens {
+		if t.kind != identToken || member(tokens, i) || key(tokens, i) {
+			continue
+		}
+		next := func(n int) token {
+			if i+n < len(tokens) {
+				return tokens[i+n]
+			}
+			return token{}
+		}
+		switch t.text {
+		case "export":
+			switch {
+			case next(1).text == "default" && next(1).kind == identToken:
+				if at >= 0 || t.depth != 0 {
+					return 0, false
+				}
+				at = i + 2
+			case next(1).is("{"), next(1).is("*"), next(1).is("="):
+				// export { config as default }, export * from and the export = of TypeScript.
+				return 0, false
+			}
+		case "module":
+			start := i == 0 || t.nl || tokens[i-1].is(";") || tokens[i-1].is("}")
+			if !start || t.depth != 0 || at >= 0 || !next(1).is(".") || next(2).text != "exports" || !next(3).is("=") {
+				return 0, false
+			}
+			at = i + 4
+		case "exports":
+			return 0, false
+		}
+	}
+	return at, at >= 0 && at < len(tokens)
+}
+
+// statementEnd reports whether the statement ends before tokens[i], after an optional TypeScript
+// as or satisfies type: at the end of the file, at a semicolon, or at a line break before a token
+// that starts a statement.
+func statementEnd(tokens []token, i int) bool {
+	for i < len(tokens) && tokens[i].kind == identToken && (tokens[i].text == "as" || tokens[i].text == "satisfies") {
+		i = skipType(tokens, i+1)
+	}
+	if i == len(tokens) || tokens[i].is(";") {
+		return true
+	}
+	t := tokens[i]
+	return t.nl && t.kind == identToken && t.text != "in" && t.text != "instanceof" && t.text != "as" && t.text != "satisfies"
+}
+
+// skipType returns the index after a type name such as NextConfig, next.NextConfig or
+// Partial<NextConfig> that starts at tokens[i].
+func skipType(tokens []token, i int) int {
+	for i < len(tokens) && tokens[i].kind == identToken {
+		if i++; i+1 >= len(tokens) || !tokens[i].is(".") {
+			break
+		}
+		i++
+	}
+	if i < len(tokens) && tokens[i].is("<") {
+		open := 0
+		for ; i < len(tokens); i++ {
+			switch tokens[i].text {
+			case "<":
+				open++
+			case ">", ">>", ">>>":
+				open -= len(tokens[i].text)
+			}
+			if open <= 0 {
+				return i + 1
+			}
+		}
+	}
+	return i
+}
+
+// constObject returns the index of the brace of the object literal that a top-level const
+// declaration of name sets. ok is false when name has another declaration, or a reference other
+// than the declaration and the export: such a reference can change the object, as Object.assign or
+// a property assignment do.
+func constObject(tokens []token, name string) (at int, ok bool) {
+	at, refs := -1, 0
+	for i, t := range tokens {
+		if t.kind != identToken || t.text != name || member(tokens, i) || key(tokens, i) {
+			continue
+		}
+		refs++
+		if i == 0 || tokens[i-1].text != "const" || tokens[i-1].kind != identToken || t.depth != 0 {
+			continue
+		}
+		if at >= 0 {
+			return 0, false
+		}
+		j := i + 1
+		if j < len(tokens) && tokens[j].is(":") {
+			// A type, such as NextConfig or import("next").NextConfig.
+			for j++; j < len(tokens) && !(tokens[j].is("=") && tokens[j].depth == 0); j++ {
+			}
+		}
+		if j+1 >= len(tokens) || !tokens[j].is("=") || !tokens[j+1].is("{") {
+			return 0, false
+		}
+		at = j + 1
+	}
+	return at, at >= 0 && refs == 2
+}
+
+// objectLiteral reads the properties of the object literal whose brace is tokens[open]. It returns
+// the index after the closing brace. ok is false for a spread, a computed key, a getter or a setter,
+// which can set any key.
+func objectLiteral(tokens []token, open int) (props map[string]literal, end int, ok bool) {
+	props = map[string]literal{}
+	inner := tokens[open].depth + 1
+	for i := open + 1; i < len(tokens); {
+		t := tokens[i]
+		if t.is("}") {
+			return props, i + 1, true
+		}
+		if i+1 < len(tokens) && startsKey(tokens[i+1]) {
+			switch {
+			case t.kind == identToken && (t.text == "get" || t.text == "set"):
+				return nil, 0, false
+			case t.kind == identToken && t.text == "async", t.is("*"):
+				i++ // An async or generator method.
+			}
+		}
+		name, ok := propertyName(tokens[i])
+		if !ok || i+1 >= len(tokens) {
+			return nil, 0, false
+		}
+		i++
+		value := literal{}
+		switch next := tokens[i]; {
+		case next.is(":"):
+			start := i + 1
+			for i = start; i < len(tokens) && !(tokens[i].depth == inner && (tokens[i].is(",") || tokens[i].is("}"))); i++ {
+			}
+			value = literalValue(tokens[start:i])
+		case next.is("("), next.is("<"):
+			// A method, with its parameters, return type and body.
+			for ; i < len(tokens) && !(tokens[i].depth == inner && (tokens[i].is(",") || tokens[i].is("}"))); i++ {
+			}
+		case next.is(","), next.is("}"):
+			// A shorthand property, set to a variable.
+		default:
+			return nil, 0, false
+		}
+		props[name] = value
+		if i < len(tokens) && tokens[i].is(",") {
+			i++
+		}
+	}
+	return nil, 0, false
+}
+
+// startsKey reports whether a token can start the key of a property, as after get or async.
+func startsKey(t token) bool {
+	return t.kind == identToken || t.kind == stringToken || t.kind == numberToken || t.is("[") || t.is("*")
+}
+
+// propertyName returns the name of a property key: an identifier, a string literal or a number.
+func propertyName(t token) (string, bool) {
+	switch t.kind {
+	case identToken, numberToken:
+		return t.text, true
+	case stringToken:
+		return stringValue(t)
+	}
+	return "", false
+}
+
+// stringValue returns the value of a string literal or a template literal without substitutions.
+// ok is false for a literal with an escape sequence, which Morph does not decode.
+func stringValue(t token) (string, bool) {
+	if t.kind != stringToken && t.kind != templateToken {
+		return "", false
+	}
+	inner := t.text[1 : len(t.text)-1]
+	if strings.Contains(inner, `\`) || t.kind == templateToken && strings.Contains(inner, "${") {
+		return "", false
+	}
+	return inner, true
+}
+
+// literalValue reads the value of a property: a string, true or false, or an array of strings.
+func literalValue(tokens []token) literal {
+	if len(tokens) == 1 {
+		if s, ok := stringValue(tokens[0]); ok {
+			return literal{kind: stringToken, text: s}
+		}
+		if t := tokens[0]; t.kind == identToken && (t.text == "true" || t.text == "false") {
+			return literal{kind: identToken, text: t.text}
+		}
+	}
+	if len(tokens) < 2 || !tokens[0].is("[") || !tokens[len(tokens)-1].is("]") {
+		return literal{}
+	}
+	list := []string{}
+	items := tokens[1 : len(tokens)-1]
+	for i := 0; i < len(items); i += 2 {
+		s, ok := stringValue(items[i])
+		if !ok || i+1 < len(items) && !items[i+1].is(",") {
+			return literal{}
+		}
+		list = append(list, s)
+	}
+	return literal{kind: '[', list: list}
+}

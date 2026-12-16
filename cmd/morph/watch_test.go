@@ -95,6 +95,24 @@ func TestSnapshotSkips(t *testing.T) {
 	}
 }
 
+// Next.js reads the config file of a parent folder in place of next.config.mts when Node.js does
+// not support TypeScript, so the watcher generates again when that file changes.
+func TestSnapshotTypeScriptConfigFallback(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "app")
+	write(t, root, "package.json", "{}")
+	write(t, root, "next.config.mts", "export default {};\n")
+	write(t, parent, "next.config.mjs", "export default {};\n")
+	before, err := snapshot(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, parent, "next.config.mjs", "export default { basePath: \"/docs\" };\n")
+	if after, err := snapshot(root, nil); err != nil || sameSources(before, after) {
+		t.Fatal("watcher missed a change of the parent config", err)
+	}
+}
+
 // A Next.js page or route next to an operation can take some of its URLs, so the watcher generates
 // again when one is created, renamed or deleted, or when next.config changes.
 func TestSnapshotNextRoutes(t *testing.T) {
@@ -318,7 +336,7 @@ func TestWatchReportsRecovery(t *testing.T) {
 	}
 	// The watcher prints a warning once, and it never asks to run morph generate.
 	b, _ := os.ReadFile(filepath.Join(logs, "stderr"))
-	if log := string(b); strings.Count(log, "not a plain string") != 1 || strings.Count(log, "Middleware runs for no route") != 1 || strings.Contains(log, "morph generate") || strings.Count(log, "Bindings may be stale. Fix the errors and save to update them.") != 1 {
+	if log := string(b); strings.Count(log, "Morph cannot read basePath") != 1 || strings.Count(log, "Middleware runs for no route") != 1 || strings.Contains(log, "morph generate") || strings.Count(log, "Bindings may be stale. Fix the errors and save to update them.") != 1 {
 		t.Fatal(log)
 	}
 }

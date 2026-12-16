@@ -130,6 +130,11 @@ func CompareRoutes(a, b []string) int {
 	return cmp.Compare(len(a), len(b))
 }
 
+// Overlap reports whether a URL matches both URL path patterns.
+func Overlap(a, b string) bool {
+	return overlap(Segments(a), Segments(b))
+}
+
 // overlap reports whether a URL matches both route patterns.
 func overlap(a, b []string) bool {
 	for i := 0; ; i++ {

@@ -240,13 +240,13 @@ If the folder has more than one config file, `generate` prints this warning:
 warning: Next.js reads next.config.js and ignores next.config.ts. Morph reads the same file. Remove the config files that Next.js ignores.
 ```
 
-Morph reads `pageExtensions` only as a property of the object that the config file exports: the object after `export default` or `module.exports =`, or the object of a `const`, `let` or `var` that these export. Write the value as an array of string literals, such as `pageExtensions: ["tsx", "ts", "mdx"]`, with no spread such as `...other` after it in the same object. If Morph cannot read the value, for example when it is a variable, or when a plugin such as `withMDX(...)` wraps the config, `generate` prints this warning:
+Morph reads `pageExtensions` only when the text of the config file proves the value, as an array of string literals such as `pageExtensions: ["tsx", "ts", "mdx"]` in a plain object that the file exports. See [Values from next.config](/docs/cli#values-from-nextconfig). If Morph cannot read the value, for example when it is a variable, or when a plugin such as `withMDX(...)` wraps the config, Morph does not count the page and route files of the app, except your own `route.go` files. The client then checks calls only against Morph routes and your own `route.go` files, and it does not reject a call that Next.js can serve with a page or route file. If such a file can take URLs of an operation, `generate` prints this warning once:
 
 ```text
-warning: Morph cannot read pageExtensions in next.config.ts, so it does not check client calls against the page and route files of the app. Next.js can serve some of those calls with one of these routes. Set pageExtensions to an array of string literals in the config object that the file exports.
+warning: Morph cannot read pageExtensions in next.config.ts, so it cannot tell whether Next.js serves app/api/posts/[slug]/page.mdx, which can take URLs of posts.read. The client does not reject calls because of such files. Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call or other change of the object.
 ```
 
-Then the client checks calls only against Morph routes and your own `route.go` files. A file such as `page.tsx` or `route.ts` in the folder of an operation gives a warning, not the error [`MORPH103`](/docs/diagnostics#routes), because Morph cannot tell whether Next.js serves it.
+A file such as `page.tsx` or `route.ts` in the folder of an operation gives a warning, not the error [`MORPH103`](/docs/diagnostics#routes), because Morph cannot tell whether Next.js serves it.
 
 If Morph cannot read the config file at all, for example because of its permissions, `generate` prints this warning, and it also cannot check `basePath` and `trailingSlash`:
 

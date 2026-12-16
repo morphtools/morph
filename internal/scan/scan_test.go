@@ -27,7 +27,11 @@ func write(t *testing.T, root, path, src string) {
 
 func fixture(t *testing.T) string {
 	t.Helper()
-	root := t.TempDir()
+	return fixtureAt(t, t.TempDir())
+}
+
+func fixtureAt(t *testing.T, root string) string {
+	t.Helper()
 	write(t, root, "go.mod", `module example.test/app
 go 1.27
 require github.com/morphtools/morph v0.0.0
@@ -381,7 +385,7 @@ func TestNextRouteConflicts(t *testing.T) {
 	// generates the operation.
 	write(t, root, "next.config.mjs", "export default { ...(process.env.MDX ? { pageExtensions: [\"mdx\"] } : {}) };\n")
 	ops, _, ds, warnings := Plan(root, "", nil)
-	if len(ds) != 0 || len(ops) != 1 || len(warnings) != 2 || !strings.HasPrefix(warnings[1], "app/api/x/[id]/read.go:5:6 route.mjs in the same directory conflicts with the generated route.go if Next.js serves it.") {
+	if len(ds) != 0 || len(ops) != 1 || len(warnings) != 2 || !strings.HasPrefix(warnings[0], "app/api/x/[id]/read.go:5:6 route.mjs in the same directory conflicts with the generated route.go if Next.js serves it.") || !strings.HasPrefix(warnings[1], "Morph cannot read pageExtensions in next.config.mjs, so it cannot tell whether Next.js serves app/api/x/[id]/page.mdx, which can take URLs of x.read.") {
 		t.Fatal(ds, ops, warnings)
 	}
 
@@ -614,13 +618,42 @@ func TestNextRoutes(t *testing.T) {
 	if got := competitors(setup("export default { pageExtensions: extensions };\n")); !slices.Equal(got, []string{"warning", "/api/items/.hidden", "/api/items/go", "/api/items/node_modules/x"}) {
 		t.Fatalf("%q", got)
 	}
+	// A config that Morph cannot read changes nothing when no page or route file can take URLs of an
+	// operation, as in most apps whose config a plugin wraps.
+	root := fixture(t)
+	write(t, root, "next.config.ts", "export default withPlugin({});\n")
+	write(t, root, "app/api/items/list.go", "package route\nimport \"net/http\"\n// morph:GET\nfunc list(*http.Request)(bool,error){panic(0)}")
+	write(t, root, "app/page.tsx", "export {}\n")
+	write(t, root, "app/api/other/route.ts", "export {}\n")
+	if ops, _, ds, warnings := Plan(root, "", nil); len(ds) > 0 || len(ops) != 1 || len(warnings) != 0 {
+		t.Fatal(ds, ops, warnings)
+	}
 	// The same for a config file that Morph cannot read.
-	root := setup("export default {};\n")
+	root = setup("export default {};\n")
 	if err := os.Chmod(filepath.Join(root, "next.config.ts"), 0); err != nil {
 		t.Fatal(err)
 	}
 	if got := competitors(root); os.Getuid() != 0 && !slices.Equal(got, []string{"warning", "/api/items/.hidden", "/api/items/go", "/api/items/node_modules/x"}) {
 		t.Fatalf("%q", got)
+	}
+}
+
+// Next.js reads next.config.mts only when Node.js supports TypeScript, and the config of a parent
+// directory otherwise, so Morph uses the settings only when both files give the same values.
+func TestTypeScriptConfigFallback(t *testing.T) {
+	outer := t.TempDir()
+	root := fixtureAt(t, filepath.Join(outer, "web"))
+	write(t, root, "app/api/[id]/list.go", "package route\nimport \"net/http\"\ntype In struct{ PathParams }\n// morph:GET\nfunc list(*http.Request,In)(bool,error){panic(0)}")
+	write(t, root, "app/api/items/route.jsx", "export {}\n")
+	write(t, outer, "next.config.mjs", "export default { pageExtensions: [\"jsx\"] };\n")
+	write(t, root, "next.config.mts", "export default { pageExtensions: [\"tsx\"] };\n")
+	ops, _, ds, warnings := Plan(root, "", nil)
+	if len(ds) > 0 || len(ops) != 1 || len(warnings) != 2 || !strings.HasPrefix(warnings[0], "Next.js reads next.config.mts only when Node.js supports TypeScript, and ../next.config.mjs otherwise.") || !strings.HasPrefix(warnings[1], "Morph cannot read pageExtensions in next.config.mts, so it cannot tell whether Next.js serves app/api/items/route.jsx") {
+		t.Fatal(ds, ops, warnings)
+	}
+	write(t, root, "next.config.mts", "export default { pageExtensions: [\"jsx\"] };\n")
+	if ops, _, ds, warnings := Plan(root, "", nil); len(ds) > 0 || len(ops) != 1 || len(warnings) != 0 || !slices.Equal(ops[0].Competitors, []string{"/api/items"}) {
+		t.Fatal(ds, ops, warnings)
 	}
 }
 

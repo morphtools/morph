@@ -24,6 +24,7 @@ import (
 	"github.com/morphtools/morph/internal/output"
 	"github.com/morphtools/morph/internal/scaffold"
 	"github.com/morphtools/morph/internal/scan"
+	"github.com/morphtools/morph/internal/setup"
 )
 
 // command is one CLI command for the usage text.
@@ -434,12 +435,7 @@ func run(root string, args []string, w *watchState, r *report) error {
 		}
 	}
 	if args[0] != "routes" {
-		if name, on := nextTrailingSlash(root); on && !cfg.TrailingSlash {
-			r.Warnings = append(r.Warnings, name+" sets trailingSlash: true, but "+configFile+" does not. Next.js redirects client requests without a trailing slash and the calls fail. Set \"trailingSlash\": true in "+configFile+" and run morph generate.")
-		}
-		if warning := basePathMismatch(root, cfg); warning != "" {
-			r.Warnings = append(r.Warnings, warning)
-		}
+		r.Warnings = append(r.Warnings, urlSettingWarnings(root, cfg)...)
 	}
 	return r.runRoutes(root, cfg, args, w, scan.Analyze(root, "", nil))
 }
@@ -594,17 +590,36 @@ func (pkg packageJSON) versionDiagnostics(root, version string) []contract.Diagn
 	return ds
 }
 
-// basePathMismatch returns a warning when the basePath of next.config and of morph.config.json
-// can differ, or "".
-func basePathMismatch(root string, cfg appConfig) string {
-	name, base, literal, warning := nextBasePath(root, cfg.BasePath)
-	switch {
-	case literal && !basePathPattern.MatchString(base):
-		return unsupportedBasePath(name, base)
-	case literal && base != cfg.BasePath:
-		return fmt.Sprintf("%s sets basePath: %q, but %s sets \"basePath\": %q. The generated client calls the wrong URLs and they fail with 404. Set \"basePath\": %q in %s and run morph generate.", name, base, configFile, cfg.BasePath, base, configFile)
+// urlSettingWarnings returns warnings when the basePath or trailingSlash of next.config and of
+// morph.config.json can differ. A value that Morph cannot read gives a warning only when the config
+// mentions it or morph.config.json sets it: many apps wrap their config in a plugin that sets
+// neither, and morph check runs on every build. The scan warns about a config file that Morph
+// cannot read.
+func urlSettingWarnings(root string, cfg appConfig) []string {
+	config := setup.FindNextConfig(root)
+	if config.Err != nil {
+		return nil
 	}
-	return warning
+	name := cmp.Or(config.Name, "next.config")
+	next := config.Settings()
+	var warnings []string
+	switch {
+	case next.TrailingSlashKnown && next.TrailingSlash && !cfg.TrailingSlash:
+		warnings = append(warnings, name+" sets trailingSlash: true, but "+configFile+" does not. Next.js redirects client requests without a trailing slash and the calls fail. Set \"trailingSlash\": true in "+configFile+" and run morph generate.")
+	case !next.TrailingSlashKnown && config.Mentions("trailingSlash"):
+		warnings = append(warnings, unknownURLSetting(name, "trailingSlash"))
+	}
+	switch base := next.BasePath; {
+	case next.BasePathKnown && !basePathPattern.MatchString(base):
+		warnings = append(warnings, unsupportedBasePath(name, base))
+	case next.BasePathKnown && base == "" && cfg.BasePath != "":
+		warnings = append(warnings, noBasePath(name, cfg.BasePath))
+	case next.BasePathKnown && base != cfg.BasePath:
+		warnings = append(warnings, fmt.Sprintf("%s sets basePath: %q, but %s sets \"basePath\": %q. The generated client calls the wrong URLs and they fail with 404. Set \"basePath\": %q in %s and run morph generate.", name, base, configFile, cfg.BasePath, base, configFile))
+	case !next.BasePathKnown && (cfg.BasePath != "" || config.Mentions("basePath")):
+		warnings = append(warnings, unknownURLSetting(name, "basePath"))
+	}
+	return warnings
 }
 
 // ignoresOutdated reports whether morph init would change the linter and formatter ignores, or

@@ -42,10 +42,14 @@ func snapshot(root string, packages []string) ([]byte, error) {
 	morphDir := filepath.Join(root, filepath.FromSlash(l.Client))
 	app := filepath.Join(root, filepath.FromSlash(l.App))
 	trees := routeTrees(root, l)
-	// Next.js reads the config file of the nearest parent folder when the app has none.
-	if config := setup.FindNextConfig(root); strings.HasPrefix(config.Name, "../") {
-		fmt.Fprintf(sources, "%s\x00%d\x00", config.Name, len(config.Source))
-		sources.Write(config.Source)
+	// Next.js reads the config file of the nearest parent folder when the app has none, and in place
+	// of next.config.mts when Node.js does not support TypeScript.
+	next := setup.FindNextConfig(root)
+	for config := &next; config != nil; config = config.Fallback {
+		if strings.HasPrefix(config.Name, "../") {
+			fmt.Fprintf(sources, "%s\x00%d\x00", config.Name, len(config.Source))
+			sources.Write(config.Source)
+		}
 	}
 	file := func(path, name string) error {
 		if strings.HasPrefix(path, morphDir+string(filepath.Separator)) && strings.HasSuffix(name, ".ts") {

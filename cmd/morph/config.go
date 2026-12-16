@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/morphtools/morph/internal/layout"
+	"github.com/morphtools/morph/internal/setup"
 )
 
 var supportedAdapters = []string{"tanstack", "swr"}
@@ -50,20 +51,19 @@ func stripBOM(data []byte) []byte {
 	return bytes.TrimPrefix(data, []byte("\xEF\xBB\xBF"))
 }
 
-// unreadableBasePath explains that the basePath of the Next.js config is not a plain string, so
-// Morph cannot compare it with the base path of morph.config.json.
-func unreadableBasePath(config string) string {
-	return fmt.Sprintf(`%s sets basePath to a value that is not a plain string, so Morph cannot compare it with "basePath" in %s. Keep both equal: if they differ, the generated client calls the wrong URLs and they fail with 404.`, config, configFile)
+// unknownURLSetting explains that Morph cannot read basePath or trailingSlash in the Next.js config,
+// so it cannot compare the value with the one of morph.config.json.
+func unknownURLSetting(config, setting string) string {
+	effect := "the generated client calls the wrong URLs and they fail with 404"
+	if setting == "trailingSlash" {
+		effect = "Next.js redirects the client requests and the calls fail"
+	}
+	return fmt.Sprintf(`Morph cannot read %s in %s, so it cannot compare it with "%s" in %s. Keep both equal: if they differ, %s. %s`, setting, config, setting, configFile, effect, setup.ReadableSettings)
 }
 
-// missingBasePath explains that morph.config.json sets a base path, but Morph found no basePath in
-// the Next.js config. The config can still get it from elsewhere, such as a shared config that it
-// spreads or a plugin that wraps it, so this is a warning and not a step by hand.
-func missingBasePath(config, base string) string {
-	if config == "" {
-		config = "next.config"
-	}
-	return fmt.Sprintf(`%s sets "basePath": %q, but Morph found no basePath in %s. If %s gets basePath from elsewhere, such as a shared config or a plugin, keep both equal. If it sets no basePath, the generated client calls the wrong URLs and they fail with 404: remove "basePath" from %s and run morph generate.`, configFile, base, config, config, configFile)
+// noBasePath explains that morph.config.json sets a base path, but the Next.js config sets none.
+func noBasePath(config, base string) string {
+	return fmt.Sprintf(`%s sets "basePath": %q, but %s sets no basePath. The generated client calls the wrong URLs and they fail with 404. Remove "basePath" from %s and run morph generate.`, configFile, base, config, configFile)
 }
 
 // diagnosticError is an error with its own MORPH code and fix.
