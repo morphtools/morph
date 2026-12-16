@@ -384,9 +384,25 @@ test("a catch-all encodes each segment and joins the segments with slashes", asy
 		assert.equal(server.readKey({ slug })[3].startsWith("invalid:"), true);
 		await assert.rejects(server({ slug }), { kind: "input" });
 	}
-	assert.deepEqual(client.inputSchema.safeParse({ slug: [] }).issues, [
-		{ path: ["slug"], code: "invalid_path", message: "Invalid path segment" },
-	]);
+	// An issue for an item has the index of the item.
+	for (const [slug, issues] of [
+		[[], [{ path: ["slug"], code: "invalid_path", message: "Expected at least one path segment" }]],
+		[["a", "."], [{ path: ["slug", 1], code: "invalid_path", message: "Invalid path segment" }]],
+		[
+			["", "b", ".."],
+			[
+				{ path: ["slug", 0], code: "invalid_path", message: "Invalid path segment" },
+				{ path: ["slug", 2], code: "invalid_path", message: "Invalid path segment" },
+			],
+		],
+		[[1], [{ path: ["slug", 0], code: "invalid_type", message: "Invalid string value" }]],
+	]) {
+		assert.deepEqual(client.inputSchema.safeParse({ slug }).issues, issues, JSON.stringify(slug));
+		await assert.rejects(client({ slug }), (error) => {
+			assert.deepEqual(error.issues, issues);
+			return true;
+		});
+	}
 	assert.equal(fetch.mock.callCount(), 0);
 	assert.equal(await server({ slug: ["a/b", "c"] }), "ok");
 	assert.equal(fetch.mock.calls[0].arguments[0], "https://example.org/api/docs/a%2Fb/c");
