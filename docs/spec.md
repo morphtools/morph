@@ -356,11 +356,13 @@ func PATCH(w http.ResponseWriter, r *http.Request) {
 Without middleware, emit `morph.Handler(rename)` directly as the handler initializer. Build each chain once. Never capture request-specific state during initialization. Reject collisions with generated names. Proposed SDK signatures:
 
 ```go
-func Handler[I, O any](fn func(*http.Request, I) (O, error)) http.Handler
-func Handler0[O any](fn func(*http.Request) (O, error)) http.Handler
-func ContextHandler[I, O any](fn func(*Context, I) (O, error)) http.Handler
-func ContextHandler0[O any](fn func(*Context) (O, error)) http.Handler
+func Handler[I, O any](fn func(*http.Request, I) (O, error), opts ...Option) http.Handler
+func Handler0[O any](fn func(*http.Request) (O, error), opts ...Option) http.Handler
+func ContextHandler[I, O any](fn func(*Context, I) (O, error), opts ...Option) http.Handler
+func ContextHandler0[O any](fn func(*Context) (O, error), opts ...Option) http.Handler
 ```
+
+The only option is `PathValues(ParamValues)`, which the generated `route.go` passes for catch-all routes.
 
 The generator chooses the factory by first parameter type and arity. The operation has no dependency on either factory. The request order is middleware, the cross-origin check, structural decoding, optional validation, operation, then response encoding. A failure skips all later application steps. A check inside the operation therefore runs after validation. Use middleware if unauthenticated callers must never receive validation details.
 
@@ -369,11 +371,11 @@ Emit `// morph:METHOD` on its own line in the doc comment of a top-level functio
 ### Derivation rules
 
 - Scan `app/api` or `src/app/api` with the precedence Next uses: a root `app` or `pages` directory wins over `src/app`. Go route files under `src/app/api` in such an app are an error, because Next does not serve them. Remove route groups, the `api` prefix and dynamic segments from the TypeScript namespace. Keep all URL segments except groups. Convert static kebab-case segments to lower camel case. Append the operation filename stem. Thus `posts/[id]` plus `byId` yields `api.posts.byId`. Moving a dynamic segment need not rename callers.
-- The HTTP method comes from the Go directive. GET means read. POST, PUT, PATCH and DELETE mean write. Explicitly reject other bound methods in v0. One binding per method per URL. Reject duplicate names, namespace conflicts and unsafe property names with both source locations where applicable. Next answers HEAD through GET and OPTIONS with 204 and an `Allow` header when the route does not define them. Other unbound methods get 405 from Next. A route that needs another method uses a different URL, because a generated `route.go` cannot share its directory with another route file. Reject the layouts that Next rejects at build time: two directories that resolve to the same URL through route groups, different parameter names for the same kind of dynamic segment at one position, both `[...name]` and `[[...name]]` at one position, a route at the URL of an optional catch-all, and a `route.ts`, `route.js` or `page` file next to a generated `route.go`. `[name]` and `[...name]` may share a position. A catch-all must be the last URL segment. No numeric suffixes.
-- One flat input object uses the tag names. Every exported input field has exactly one source, `path`, `query` or `json`. Require one path field per dynamic segment. For `[param]`, default to string and allow an enum, int, int64, uint or uint64. A catch-all `[...param]` requires `[]string` with at least one item. An optional catch-all `[[...param]]` is an optional `[]string`. An empty list is the same as an absent one and leaves out the segment. Encode each segment, and each catch-all item, once with `encodeURIComponent` and join items with `/`, so an encoded slash stays inside its item. Reject empty, dot and dot-dot segments and items. The Go runtime reads catch-all items with `morph.PathValues(ParamValues)`, which the generated `route.go` passes only for catch-all routes. Next generates `ParamValues` in each route package, so the scanner and the editor driver type-check against a stub, and a user declaration of `ParamValues` is an error. Query fields use URL encoding. A GET cannot declare a body. Only JSON fields go into the request body. Duplicate wire names across locations are an error.
+- The HTTP method comes from the Go directive. GET means read. POST, PUT, PATCH and DELETE mean write. Explicitly reject other bound methods in v0. One binding per method per URL. Reject duplicate names, namespace conflicts and unsafe property names with both source locations where applicable. Next answers HEAD through GET and OPTIONS with 204 and an `Allow` header when the route does not define them. Other unbound methods get 405 from Next. A route that needs another method uses a different URL, because a generated `route.go` cannot share its directory with another route file. Reject the layouts that Next rejects at build time: two directories that resolve to the same URL through route groups, different parameter names for the same kind of dynamic segment at one position, both `[...name]` and `[[...name]]` at one position, a route at the URL of an optional catch-all, and a `route.ts`, `route.js` or `page` file next to a generated `route.go`. `[name]` and `[...name]` may share a position. Next then routes a one-segment URL to `[name]`, so when `[name]` has routes the catch-all receives only two or more items, and an optional catch-all receives zero or two or more. The generated TypeScript type encodes this as `[string, string, ...string[]]` (with `[]` added for the optional form), and the client rejects a one-item list with an `input` error. When a static sibling directory has routes, the client rejects a one-item list whose item equals that directory name, because Next routes that URL to the static directory. A catch-all must be the last URL segment. No numeric suffixes. Parameter names must be valid identifiers in both languages: reject Go keywords, reserved JavaScript names, names of `Object.prototype` members such as `toString`, `constructor` and `__proto__`, non-ASCII characters and duplicates, and name the cause in the diagnostic (MORPH104 in the scanner, MORPH401 in `morph add`).
+- One flat input object uses the tag names. Every exported input field has exactly one source, `path`, `query` or `json`. Require one path field per dynamic segment. For `[param]`, default to string and allow an enum, int, int64, uint or uint64, with the same safe-integer rule as JSON numbers. A catch-all `[...param]` requires `[]string` with at least one item. An optional catch-all `[[...param]]` is an optional `[]string`. An empty list is the same as an absent one and leaves out the segment. Encode each segment, and each catch-all item, once with `encodeURIComponent` and join items with `/`, so an encoded slash stays inside its item. Reject empty, dot and dot-dot segments and items, and report the item index in the issue path. Next redirects (308) or normalizes `.`, `..`, `//` and `%2E%2E` before Go runs, so the Go 400 for such items is a backstop for callers that bypass Next. The Go runtime reads catch-all items with `morph.PathValues(ParamValues)`, which the generated `route.go` passes only for catch-all routes. Next generates `ParamValues` in each route package, so the scanner and the editor driver type-check against a stub, and a user declaration of `ParamValues` is an error. Query fields use URL encoding. A GET cannot declare a body. Only JSON fields go into the request body. Duplicate wire names across locations are an error.
 - Example: `rename({ id: "p1", title: "First draft" })` sends `PATCH /api/posts/p1` with `{"title":"First draft"}`. A successful response is the plain post object. No RPC envelope or separate router.
-- Follow the [Go to TypeScript contract](type-system.md) for scalars, named types, nested models, enums, dates, collection nullability and optional fields. Numbers are exact or fail at run time. A 64-bit integer in a JSON number is a TypeScript number limited to the safe integer range. With the JSON string option, and in paths and queries, it is a string. Timestamps stay strings. Use [per-field conversions](type-system.md#per-field-conversions) for `morph:"bigint"` and `morph:"date"`. Both keep the same HTTP format. The first prototype can start with the post pair. Every unsupported shape must produce a source diagnostic.
-- Check request structure in Go independently of TypeScript, including unknown fields, missing fields, wrong types, duplicate scalar query values, trailing JSON, 64-bit JSON numbers outside the safe integer range and float32 values that overflow. Limit request bytes. Reject POST, PUT, PATCH and DELETE from a browser on another origin with 403 `CROSS_ORIGIN_REQUEST` before reading the body, with `net/http.CrossOriginProtection`: it reads `Sec-Fetch-Site`, falls back to comparing `Origin` with `Host`, and lets requests without both headers through. GET operations must not change state. Require `Content-Type: application/json` (optionally `charset=utf-8`) for a non-empty body and reject others with 415 `UNSUPPORTED_MEDIA_TYPE`. Recover operation panics, log them with a stack and send 500. Check successful JSON against generated decoders before exposing typed data. Reject invalid payloads even on HTTP 200. No silent casts. Accept JSON 200 and 201 responses with the same typed result. Defer empty responses, streams and files.
+- Follow the [Go to TypeScript contract](type-system.md) for scalars, named types, nested models, enums, dates, collection nullability and optional fields. Integers are exact or fail at run time. Floats round to the nearest value of their Go type, and a float32 that would round to infinity or to zero fails. A 64-bit integer in a JSON number, a path or a query is a TypeScript number limited to the safe integer range. With the JSON string option it is a string. `morph:"bigint"` gives a bigint with the full range, in JSON together with the string option. `encoding/json.Number` is rejected in every location. Timestamps stay strings. Use [per-field conversions](type-system.md#per-field-conversions) for `morph:"bigint"` and `morph:"date"`. Both keep the same HTTP format. The first prototype can start with the post pair. Every unsupported shape must produce a source diagnostic.
+- Check request structure in Go independently of TypeScript, including unknown fields, missing fields, wrong types, duplicate scalar query values, trailing JSON, 64-bit numbers outside the safe integer range in JSON, path and query, integer fields written with a fraction, an exponent or `-0`, and float32 values that overflow or underflow to zero. A NaN or infinite float in a result cannot be encoded: send a sanitized 500 and log the cause. Limit request bytes. Reject POST, PUT, PATCH and DELETE from a browser on another origin with 403 `CROSS_ORIGIN_REQUEST` before reading the body, with `net/http.CrossOriginProtection`: it reads `Sec-Fetch-Site`, falls back to comparing `Origin` with `Host`, and lets requests without both headers through. GET operations must not change state. Require `Content-Type: application/json` (optionally `charset=utf-8`) for a non-empty body and reject others with 415 `UNSUPPORTED_MEDIA_TYPE`. Recover operation panics, log them with a stack and send 500. Check successful JSON against generated decoders before exposing typed data. Reject invalid payloads even on HTTP 200. No silent casts. Accept JSON 200 and 201 responses with the same typed result. Defer empty responses, streams and files.
 
 ### Transport errors and cache semantics
 
@@ -383,18 +385,19 @@ Derive read keys from the same normalized request used by the transport, for exa
 
 ## Generation and development
 
-Next.js 16.5.1 is the reference installation. Its [Go convention](https://nextjs.org/docs/app/api-reference/file-conventions/route-go) requires Turbopack, `experimental.goRoutes` and top-level HTTP functions in `route.go`. The current app already opts in. Next owns compilation, routing and process lifecycle. Application Go code defines the contract. Morph generates the HTTP entrypoints and TypeScript bindings.
+Next.js 16.5.1 is the reference installation. Its [Go convention](https://nextjs.org/docs/app/api-reference/file-conventions/route-go) requires Turbopack (`next build --webpack` fails, and `init` warns when a `dev` or `build` script passes `--webpack`), `experimental.goRoutes` and top-level HTTP functions in `route.go`. The current app already opts in. Next owns compilation, routing and process lifecycle. Application Go code defines the contract. Morph generates the HTTP entrypoints and TypeScript bindings.
 
 1. Locate the Go module, also inside a `go.work` workspace, and scan active Go source files even in directories without a route.go yet. Exclude Morph-generated entrypoints from type analysis so deleted or renamed callbacks cannot block regeneration. Parse package files with Go syntax and type information, respecting file selection and local imports. Collect dependencies including shared DTOs. Do not execute user packages or depend on a running HTTP endpoint.
 2. Build one internal model of operations, fields, documentation, paths and source locations. Use it for TypeScript, diagnostics and the CLI. Keep this model private until its format stabilizes.
 3. Emit one native `route.go` per managed directory and ordinary static TypeScript modules under `morph/`, or `src/morph/` when routes live in `src/app/api`, with a generated header, JSDoc copied from Go, and source references. Share codecs and transport. Write each named model's runtime descriptor once and reference it from operations. Leave Go names and package identities out of the client bundle. Keep React and both optional adapters out of the core. Keep server configuration out of browser imports. Verify bundle elimination of unused operations before claiming it.
-4. Commit generated files by default for immediate editor support. Generate deterministically with relative paths, stable ordering and no timestamps. Write changed files atomically, prune only owned files. Remove a generated entrypoint when its last operation disappears. Verify the generated marker and content checksum before replacement or removal. Report manual edits as conflicts. A logic-only edit should produce zero TypeScript writes.
+4. Commit generated files by default for immediate editor support. Generate deterministically with relative paths, stable ordering and no timestamps. Write changed files atomically, prune only owned files. Remove a generated entrypoint when its last operation disappears. Verify the generated marker and content checksum before replacement or removal. Report manual edits as conflicts. A logic-only edit should produce zero TypeScript writes. The runtime rejects a client generated by another Morph version with one clear error that says to run `npx --no morph generate`, instead of decoding with a descriptor format it does not understand.
 5. On invalid input preserve the last valid output, flag it as stale in the terminal and fail checks. Recover after the next valid edit. Never publish a partial contract as valid.
 
 ### Proposed commands
 
 - `morph add METHOD PATH` scaffolds an operation and generates both outputs.
-- `morph generate` synchronizes Go identifiers with filenames and generates bindings without Next.js.
+- `morph generate` synchronizes Go identifiers with filenames and generates bindings without Next.js. It reports written and removed files separately (`changes` and `removed` in JSON).
+- `morph init` sets up or upgrades an app and, when the app has Go routes, generates the bindings with the installed version as its last step. `--dry-run` lists the files that generation would write without writing them.
 - `morph watch` runs an initial generation and then watches independently of Next.js.
 - `morph dev` generates first, then supervises a watcher and `next dev`. Forward arguments and signals. Close both on exit, also when the supervisor itself receives SIGKILL. Watch additions, removals, renames, imported Go types and module metadata. Ignore generated output. Coalesce bursts and discard superseded runs.
 - `morph check` compares a fresh in-memory result with disk without writing. Run before type checking and production build. Return nonzero on stale output or invalid contracts.
@@ -408,22 +411,42 @@ Example agent workflow: locate `posts.rename`, edit the Go source, run generatio
 {
   "version": 1,
   "operations": [{
+    "source": "src/app/api/posts/[id]/rename.go",
+    "line": 15,
+    "column": 6,
     "name": "posts.rename",
     "method": "PATCH",
     "path": "/api/posts/[id]",
-    "source": "src/app/api/posts/[id]/rename.go",
     "symbol": "rename",
-    "input": { "id": "path:string", "title": "json:string" },
-    "output": { "id": "string", "title": "string" }
-  }]
+    "package": "route",
+    "input": {
+      "kind": "struct",
+      "name": "RenameInput",
+      "identity": "example.com/app/src/app/api/posts/_morph_5b69645d.RenameInput",
+      "fields": [
+        { "name": "id", "source": "path", "type": { "kind": "string" } },
+        { "name": "title", "source": "json", "type": { "kind": "string" } }
+      ]
+    },
+    "output": {
+      "kind": "struct",
+      "name": "Post",
+      "identity": "example.com/app/src/app/api/posts/_morph_5b69645d.Post",
+      "fields": [
+        { "name": "id", "source": "json", "type": { "kind": "string" } },
+        { "name": "title", "source": "json", "type": { "kind": "string" } }
+      ]
+    }
+  }],
+  "diagnostics": []
 }
 ```
 
 Example diagnostic:
 
 ```text
-src/app/api/posts/[id]/rename.go:6:5 MORPH102 Missing path field "id" in RenameInput.
-Add ID string `path:"id"`.
+src/app/api/posts/[id]/rename.go:6:5 MORPH102 Missing path field "id" for rename.
+Embed PathParams in the input or add a field with path:"id".
 ```
 
 ## Alternatives to test
