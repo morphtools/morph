@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/morphtools/morph/internal/layout"
@@ -268,6 +269,7 @@ func LinksTo(root, name, other string) bool {
 		return false
 	}
 	path := filepath.Join(root, name)
+	fold := ignoresCase(path)
 	for range 255 { // Bound cycles as in filepath.EvalSymlinks.
 		target, err := os.Readlink(path)
 		if err != nil {
@@ -279,7 +281,9 @@ func LinksTo(root, name, other string) bool {
 			target = dir + target
 		}
 		dir, base := filepath.Split(target)
-		if base == other {
+		// On a volume that ignores letter case, as on macOS by default, agents.md
+		// is AGENTS.md once the real run creates it.
+		if base == other || fold && strings.EqualFold(base, other) {
 			if parent, err := os.Stat(dir); err == nil && os.SameFile(parent, app) {
 				return true
 			}
@@ -287,6 +291,27 @@ func LinksTo(root, name, other string) bool {
 		path = target
 	}
 	return false
+}
+
+// ignoresCase reports whether the folder of path, an existing file or link, also finds it by its
+// name in other letter case.
+func ignoresCase(path string) bool {
+	dir, name := filepath.Split(path)
+	other := strings.Map(func(r rune) rune {
+		if unicode.IsUpper(r) {
+			return unicode.ToLower(r)
+		}
+		return unicode.ToUpper(r)
+	}, name)
+	if other == name {
+		return false
+	}
+	a, err := os.Lstat(path)
+	if err != nil {
+		return false
+	}
+	b, err := os.Lstat(dir + other)
+	return err == nil && os.SameFile(a, b)
 }
 
 // Writable checks that Morph can replace the existing file at path without a side effect.

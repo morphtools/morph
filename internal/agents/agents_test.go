@@ -247,6 +247,24 @@ func TestLinksToMissingFile(t *testing.T) {
 	}
 }
 
+// On a volume that ignores letter case, a link to agents.md reaches AGENTS.md once the real run
+// creates it, so the dry run must accept it too.
+func TestLinksToOtherCase(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Symlink("agents.md", filepath.Join(dir, "CLAUDE.md")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := os.Lstat(filepath.Join(dir, "claude.md"))
+	fold := err == nil
+	if got := LinksTo(dir, "CLAUDE.md", "AGENTS.md"); got != fold {
+		t.Errorf("dry run: got %v, want %v", got, fold)
+	}
+	write(t, dir, "AGENTS.md", Block(root)+"\n")
+	if _, err := Target(dir, "CLAUDE.md"); (err == nil) != fold {
+		t.Errorf("real run: %v", err)
+	}
+}
+
 func TestClaudeLinkChain(t *testing.T) {
 	dir := t.TempDir()
 	link := func(name, target string) {
