@@ -384,14 +384,14 @@ func runNext(args []string) {
 	}
 }
 
-// nextPath returns node_modules/.bin/next in the app folder or in the nearest parent folder that
-// has it, as npm run finds it, so that morph dev works without npm too. Otherwise it returns next,
-// which exec looks up in PATH.
+// nextPath returns the executable node_modules/.bin/next in the app folder or in the nearest
+// parent folder that has one, as npm run finds it, so that morph dev works without npm too.
+// Otherwise it returns next, which exec looks up in PATH.
 func nextPath() string {
 	dir, err := os.Getwd()
 	for err == nil {
 		path := filepath.Join(dir, "node_modules", ".bin", "next")
-		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+		if _, err := exec.LookPath(path); err == nil {
 			return path
 		}
 		parent := filepath.Dir(dir)

@@ -434,7 +434,13 @@ func TestSnapshotIgnoresDeletions(t *testing.T) {
 func TestNextPath(t *testing.T) {
 	root := t.TempDir()
 	app := filepath.Join(root, "apps/web")
-	write(t, root, "node_modules/.bin/next", "#!/bin/sh\n")
+	executable := func(dir string) {
+		write(t, dir, "node_modules/.bin/next", "#!/bin/sh\n")
+		if err := os.Chmod(filepath.Join(dir, "node_modules/.bin/next"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	executable(root)
 	if err := os.MkdirAll(app, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -442,7 +448,12 @@ func TestNextPath(t *testing.T) {
 	if got := nextPath(); got != filepath.Join(root, "node_modules/.bin/next") {
 		t.Fatal(got)
 	}
+	// A next that is not executable, as after a broken install, does not hide a working one.
 	write(t, app, "node_modules/.bin/next", "#!/bin/sh\n")
+	if got := nextPath(); got != filepath.Join(root, "node_modules/.bin/next") {
+		t.Fatal(got)
+	}
+	executable(app)
 	if got := nextPath(); got != filepath.Join(app, "node_modules/.bin/next") {
 		t.Fatal(got)
 	}
