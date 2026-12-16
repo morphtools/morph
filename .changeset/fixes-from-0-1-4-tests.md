@@ -6,8 +6,8 @@ Fixes from the tests of 0.1.4.
 
 Routes that Next.js prefers:
 
-- Each operation now knows the routes that Next.js tries before it: Morph operations, `route.ts`, `page.tsx` and handwritten `route.go` files, also in route groups and `@slot` folders. The client rejects a call when Next.js sends its URL to one of them, with an `invalid_path` issue such as "Next.js sends this URL to the route /api/guides/[topic]". Before, the call reached the wrong route.
-- A catch-all next to a `[name]` route in the same folder now has the type `[string, string, ...string[]]`, because Next.js sends a URL with one item to `[name]`. An optional catch-all also accepts an empty list. After the upgrade, a call with one item or with a plain `string[]` variable does not compile. Pass two or more items, or give the variable the tuple type.
+- Each operation now knows the routes that Next.js tries before it: Morph operations, `route.ts`, `page.tsx` and handwritten `route.go` files, also in route groups and `@slot` folders. The client rejects a call when Next.js sends its URL to one of them, with an `invalid_path` issue such as "Next.js sends this URL to the route /api/guides/[topic]".
+- A catch-all next to a `[name]` route in the same folder now has the type `[string, string, ...string[]]`, because Next.js sends a URL with one item to `[name]`. An optional catch-all also accepts an empty list.
 - Routes in dot folders such as `.well-known`, in `vendor` and in `node_modules` also count. Only `_` folders are private.
 - Morph reads `pageExtensions` from the exported `next.config` object when the file states it plainly. A file such as `page.mdx` counts only when its extension is active. Morph reads `next.config` only in a plain subset of JavaScript: an exported object literal with no spread, plugin call, condition, template substitution or later change, and ASCII code outside strings and comments. For any other file, Morph does not reject calls because of JS or TS page and route files, and it warns when such a file could take URLs of an operation. Handwritten `route.go` files still count. `exportTrailingSlash` counts when `trailingSlash` is not set.
 - A linked `page.*` or `route.*` file counts only when its target is a regular file. Morph does not follow linked folders.
@@ -23,7 +23,7 @@ Numbers:
 
 - `int`, `int64`, `uint` and `uint64` path and query fields are now TypeScript numbers with the safe-integer rule, as in JSON. Use `morph:"bigint"` for the full 64-bit range, or a Go `string`.
 - `json.Number` in a path or query field is a scan error. A `float32` value that underflows to zero is rejected. Issue messages give the allowed range.
-- The generated client has a contract version. From this release, the runtime checks it: a generated client with a different contract version fails with a clear error when it loads. The 0.1.4 runtime does not check it, so upgrade `@morphtools/core` and the Go tool together. Run `morph generate` after you upgrade.
+- The generated client has a contract version. A generated client with a different contract version fails with a clear error when it loads.
 
 CLI:
 

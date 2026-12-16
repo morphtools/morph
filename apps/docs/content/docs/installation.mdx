@@ -282,13 +282,6 @@ If TypeScript reports that `contractVersion` does not exist in `Spec` (TS2353), 
 
 Different releases can use the same contract version. Run `npx --no morph check` to detect stale files ([`MORPH301`](/docs/diagnostics#generated-files)). The build script runs this check. A plain `next build` skips it. `morph dev` generates the client again when it starts.
 
-### Calls that go to another route
-
-The client now checks each call against the [routes that Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first). After the upgrade, some calls can fail:
-
-- A catch-all next to a `[name]` route in the same folder has the type `[string, string, ...string[]]`, or `[] | [string, string, ...string[]]` for `[[...slug]]`, because Next.js sends a URL with one item to the `[name]` route. A call with one item, or with a variable of type `string[]`, no longer compiles. Pass two or more items, or give the variable the tuple type, for example `const slug: [string, string, ...string[]] = ["guides", "setup"]`. For one item, call the `[name]` route.
-- At run time, the client rejects a call that Next.js sends to another route, with an `input` error and an `invalid_path` issue, and sends no request. For example, `api.docs.byId({ id: "search" })` fails next to a `docs/search` route. Before, Next.js served such a call with the other route. Use another value, or call the other route.
-
 ### Match package versions
 
 If an installed Morph package differs from the Go tool, `check` and `generate` report [`MORPH502`](/docs/diagnostics#commands) even when the client is current. A package manager can keep an older version without an error, for example when pnpm uses `minimumReleaseAge`. If the release is too new for pnpm, wait until it meets the minimum age. Run `init` as in step 3 to install the exact version of the Go tool. If the package manager still keeps the old version, install the version from step 2 without the `v` yourself, for example `npm install @morphtools/core@X.Y.Z` or `pnpm add @morphtools/core@X.Y.Z`. Install each mismatched adapter at the same version. Use `-D` for packages in `devDependencies`. If you want to keep a newer npm version, use the `go get -tool` command in the diagnostic and repeat `init`. Run the check again.
