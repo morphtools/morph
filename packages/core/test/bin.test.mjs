@@ -43,17 +43,26 @@ test("keeps the CLI exit code and output of a usage error", () => {
 	assert.doesNotMatch(result.stderr, /not declared/);
 });
 
+// npmEnv is the environment of a launcher that npm or npx started.
+const npmEnv = () => {
+	const env = { ...process.env };
+	delete env.npm_config_user_agent;
+	return env;
+};
+
 test("explains how to set up Morph outside a module that declares the tool", (t) => {
 	const cwd = tempDir(t);
-	const result = morph(["check"], { cwd });
+	const env = npmEnv();
+	const result = morph(["check"], { cwd, env });
 	assert.equal(result.status, 2);
-	assert.match(result.stderr, /npx morph init/);
+	// `npx morph` without @morphtools/core installed can run an unrelated npm package named morph.
+	assert.ok(result.stderr.includes("\n  npx @morphtools/core@latest init\n"), result.stderr);
 	assert.equal(result.stdout, "");
 
 	// With --json, standard output has the JSON report of the command.
-	const check = morph(["check", "--json"], { cwd });
+	const check = morph(["check", "--json"], { cwd, env });
 	assert.equal(check.status, 2);
-	assert.match(check.stderr, /npx morph init/);
+	assert.ok(check.stderr.includes("npx @morphtools/core@latest init"), check.stderr);
 	// The keys and their order are those of a Go diagnostic.
 	assert.deepEqual(Object.keys(JSON.parse(check.stdout).diagnostics[0]), [
 		"source",
@@ -73,13 +82,29 @@ test("explains how to set up Morph outside a module that declares the tool", (t)
 				column: 0,
 				code: "MORPH500",
 				message: "The Morph tool is not declared here.",
-				fix: "Run morph from the root of the Next.js app. To set up Morph there, run npx morph init.",
+				fix: "Run morph from the root of the Next.js app. To set up Morph there, run npx @morphtools/core@latest init.",
 			},
 		],
 	});
 	for (const command of ["add", "generate", "routes"]) {
-		const report = JSON.parse(morph([command, "--json"], { cwd }).stdout);
+		const report = JSON.parse(morph([command, "--json"], { cwd, env }).stdout);
 		assert.equal(report.diagnostics[0].message, "The Morph tool is not declared here.", command);
+	}
+});
+
+test("gives the setup command of the package manager that runs the launcher", (t) => {
+	const cwd = tempDir(t);
+	for (const [agent, command] of [
+		["pnpm/10.20.0 npm/? node/v26.0.0 darwin arm64", "pnpm dlx @morphtools/core@latest init"],
+		["yarn/4.10.0 npm/? node/v26.0.0 darwin arm64", "yarn dlx @morphtools/core@latest init"],
+		["bun/1.3.0 npm/? node/v26.0.0 darwin arm64", "bunx @morphtools/core@latest init"],
+		["npm/11.6.0 node/v26.0.0 darwin arm64 workspaces/false", "npx @morphtools/core@latest init"],
+	]) {
+		const env = { ...process.env, npm_config_user_agent: agent };
+		const result = morph(["check"], { cwd, env });
+		assert.ok(result.stderr.includes(`\n  ${command}\n`), result.stderr);
+		const report = JSON.parse(morph(["check", "--json"], { cwd, env }).stdout);
+		assert.ok(report.diagnostics[0].fix.endsWith(`run ${command}.`), report.diagnostics[0].fix);
 	}
 });
 

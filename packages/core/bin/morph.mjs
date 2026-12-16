@@ -166,6 +166,17 @@ function exit({ code, signal }) {
 }
 
 const declared = () => spawnSync("go", ["tool", "-n", "morph"], { stdio: "ignore" }).status === 0;
+// The package manager that started the launcher, or undefined for npm and for none.
+const agent = ["pnpm", "yarn", "bun"].find((name) => process.env.npm_config_user_agent?.startsWith(`${name}/`));
+
+// setupCommand sets up Morph with the package manager that started the launcher, as the docs write it.
+// It names the package: without @morphtools/core installed, `npx morph` can run an unrelated npm
+// package named morph.
+function setupCommand() {
+	const runners = { pnpm: "pnpm dlx", yarn: "yarn dlx", bun: "bunx" };
+	return `${runners[agent] ?? "npx"} @morphtools/core@latest init`;
+}
+
 
 if (args[0] === "init" && !declared()) {
 	const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
@@ -220,11 +231,11 @@ if (args[0] === "init" && !declared()) {
 		// `go tool -n` tells the two apart without running the CLI.
 		if (result.code === 2 && !declared()) {
 			console.error(
-				"morph: the Morph tool is not declared here. Run morph from the root of the Next.js app. To set up Morph there, run:\n  npx morph init"
+				`morph: the Morph tool is not declared here. Run morph from the root of the Next.js app. To set up Morph there, run:\n  ${setupCommand()}`
 			);
 			printReport(
 				"The Morph tool is not declared here.",
-				"Run morph from the root of the Next.js app. To set up Morph there, run npx morph init."
+				`Run morph from the root of the Next.js app. To set up Morph there, run ${setupCommand()}.`
 			);
 		}
 		exit(result);
