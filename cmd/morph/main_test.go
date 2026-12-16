@@ -663,6 +663,29 @@ func TestOlderThanMinNext(t *testing.T) {
 	}
 }
 
+// Next.js reads the config file of a parent folder when the app has none. init asks to change it
+// by hand: other apps can share it, and a new file in the app would hide it.
+func TestNextConfigInParent(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "app")
+	write(t, root, "package.json", "{}")
+	write(t, parent, "next.config.js", "module.exports = {};\n")
+	var changed []string
+	change := func(name string, apply func() error) error {
+		changed = append(changed, name)
+		return apply()
+	}
+	var r setupReport
+	if err := nextConfig(root, &r, change); err != nil || changed != nil || !slices.Equal(r.Manual, []string{"Add experimental: { goRoutes: true } to the configuration in ../next.config.js."}) {
+		t.Fatal(err, changed, r.Manual)
+	}
+	write(t, parent, "next.config.js", "module.exports = { experimental: { goRoutes: true } };\n")
+	r = setupReport{}
+	if err := nextConfig(root, &r, change); err != nil || changed != nil || r.Manual != nil {
+		t.Fatal(err, changed, r.Manual)
+	}
+}
+
 func TestSetupOldNext(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "package.json", `{"scripts":{"dev":"next dev"},"dependencies":{"next":"^16.5.1"}}`)

@@ -548,6 +548,14 @@ func TestNextRoutes(t *testing.T) {
 	if got := competitors(setup("export default { pageExtensions: extensions };\n")); !slices.Equal(got, []string{"warning", "/api/items/go"}) {
 		t.Fatalf("%q", got)
 	}
+	// The same for a config file that Morph cannot read.
+	root := setup("export default {};\n")
+	if err := os.Chmod(filepath.Join(root, "next.config.ts"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := competitors(root); os.Getuid() != 0 && !slices.Equal(got, []string{"warning", "/api/items/go"}) {
+		t.Fatalf("%q", got)
+	}
 }
 
 func TestNameDiagnostics(t *testing.T) {

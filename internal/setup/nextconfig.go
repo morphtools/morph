@@ -8,18 +8,52 @@ import (
 	"strings"
 )
 
-// NextConfigNames are the names of the Next.js config file, in the order in which Morph reads them.
-var NextConfigNames = []string{"next.config.ts", "next.config.mts", "next.config.mjs", "next.config.js", "next.config.cjs"}
+// NextConfigNames are the names of the config file that Next.js 16 reads, in the order in which it
+// looks for them in a folder. It reads the first one that it finds, in the app folder or else in the
+// nearest parent folder that has one. It reads next.config.mts only in a Node.js with TypeScript
+// support, and it stops with an error on next.config.cjs or next.config.cts when it finds none of
+// these.
+var NextConfigNames = []string{"next.config.js", "next.config.mjs", "next.config.ts", "next.config.mts"}
 
-// ReadNextConfig returns the name and the content of the Next.js config of the app in root, or ""
-// and nil when the app has none.
-func ReadNextConfig(root string) (string, []byte) {
-	for _, name := range NextConfigNames {
-		if raw, err := os.ReadFile(filepath.Join(root, name)); err == nil {
-			return name, raw
+// NextConfigFile is the config file that Next.js reads for an app.
+type NextConfigFile struct {
+	// Name is the path of the file relative to the app folder, such as next.config.ts or
+	// ../next.config.js, or "" when Next.js finds none and uses its defaults.
+	Name string
+	// Source is the content of the file.
+	Source []byte
+	// Err is the error that reading the file gave. Then Morph cannot know the settings of the app.
+	Err error
+	// Ignored are the other config files in the folder of Name, which Next.js does not read.
+	Ignored []string
+}
+
+// FindNextConfig returns the config file that Next.js reads for the app in root, as Next.js finds
+// it: the first of NextConfigNames that is a file, in root or else in the nearest parent folder.
+func FindNextConfig(root string) NextConfigFile {
+	for dir := filepath.Clean(root); ; {
+		var found NextConfigFile
+		for _, name := range NextConfigNames {
+			path := filepath.Join(dir, name)
+			if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			if found.Name != "" {
+				found.Ignored = append(found.Ignored, name)
+				continue
+			}
+			found.Name = name
+			if rel, err := filepath.Rel(root, path); err == nil {
+				found.Name = filepath.ToSlash(rel)
+			}
+			found.Source, found.Err = os.ReadFile(path)
 		}
+		parent := filepath.Dir(dir)
+		if found.Name != "" || parent == dir {
+			return found
+		}
+		dir = parent
 	}
-	return "", nil
 }
 
 // DefaultPageExtensions are the extensions of the page and route files that Next.js serves when

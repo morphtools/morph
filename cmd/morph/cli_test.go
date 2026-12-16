@@ -187,6 +187,24 @@ func TestRouteConfigWarnings(t *testing.T) {
 	}
 }
 
+// Morph reads the config file that Next.js reads: next.config.js before next.config.ts.
+func TestNextConfigChoice(t *testing.T) {
+	root := app(t)
+	write(t, root, "next.config.ts", "export default { trailingSlash: true }")
+	write(t, root, "next.config.js", "module.exports = {}")
+	write(t, root, "next.config.cjs", "module.exports = { basePath: '/docs' }")
+	r := invoke(t, root, "check")
+	if len(r.Warnings) != 1 || r.Warnings[0] != "Next.js reads next.config.js and ignores next.config.ts. Morph reads the same file. Remove the config files that Next.js ignores." {
+		t.Fatal(r.Warnings)
+	}
+	if err := os.Remove(filepath.Join(root, "next.config.js")); err != nil {
+		t.Fatal(err)
+	}
+	if r := invoke(t, root, "check"); len(r.Warnings) != 1 || !strings.HasPrefix(r.Warnings[0], "next.config.ts sets trailingSlash: true") {
+		t.Fatal(r.Warnings)
+	}
+}
+
 func TestCheckBasePath(t *testing.T) {
 	root := app(t)
 	write(t, root, "next.config.ts", "export default {\n  basePath: '/docs',\n};\n")

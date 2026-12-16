@@ -567,14 +567,19 @@ func lowestVersion(version string) (numbers []int, prerelease, ok bool) {
 // nextTrailingSlash returns the name of the Next.js config and whether it clearly sets
 // trailingSlash: true.
 func nextTrailingSlash(root string) (string, bool) {
-	name, raw := setup.ReadNextConfig(root)
-	return name, setup.TrailingSlash(raw)
+	config := setup.FindNextConfig(root)
+	return config.Name, setup.TrailingSlash(config.Source)
 }
 
-// nextBasePath returns a literal base path or a warning when Morph cannot verify the prefix.
+// nextBasePath returns a literal base path or a warning when Morph cannot verify the prefix. The
+// scan warns about a config file that Morph cannot read.
 func nextBasePath(root, morphBase string) (name, value string, literal bool, warning string) {
-	name, raw := setup.ReadNextConfig(root)
-	value, set, literal := setup.BasePath(raw)
+	config := setup.FindNextConfig(root)
+	name = config.Name
+	if config.Err != nil {
+		return name, "", false, ""
+	}
+	value, set, literal := setup.BasePath(config.Source)
 	switch {
 	case literal:
 		return name, value, true, ""
@@ -590,32 +595,28 @@ func nextBasePath(root, morphBase string) (name, value string, literal bool, war
 // shared config can set a basePath that Morph cannot see, or "". Only init shows it: many apps wrap
 // their config in a plugin without a basePath, and morph check runs on every build.
 func composedBasePath(root, morphBase string) string {
-	name, raw := setup.ReadNextConfig(root)
-	if morphBase != "" || !setup.ComposedConfig(raw) {
+	config := setup.FindNextConfig(root)
+	if morphBase != "" || !setup.ComposedConfig(config.Source) {
 		return ""
 	}
-	if _, set, _ := setup.BasePath(raw); set {
+	if _, set, _ := setup.BasePath(config.Source); set {
 		return ""
 	}
-	return fmt.Sprintf("Morph cannot tell whether a plugin or shared config in %s sets basePath. If it does, set the same basePath in %s and run morph generate.", name, configFile)
+	return fmt.Sprintf("Morph cannot tell whether a plugin or shared config in %s sets basePath. If it does, set the same basePath in %s and run morph generate.", config.Name, configFile)
 }
 
 func nextConfig(root string, r *setupReport, change func(string, func() error) error) error {
-	for _, name := range setup.NextConfigNames {
-		raw, err := os.ReadFile(filepath.Join(root, name))
-		if os.IsNotExist(err) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		fix := fmt.Sprintf("Add experimental: { goRoutes: true } to the configuration in %s.", name)
-		updated, ok := setup.NextConfig(raw)
-		if !ok {
+	if config := setup.FindNextConfig(root); config.Err != nil {
+		return config.Err
+	} else if config.Name != "" {
+		fix := fmt.Sprintf("Add experimental: { goRoutes: true } to the configuration in %s.", config.Name)
+		updated, ok := setup.NextConfig(config.Source)
+		// Other apps can share a config file in a parent folder, so init does not change it.
+		if !ok || strings.HasPrefix(config.Name, "../") && !bytes.Equal(updated, config.Source) {
 			r.Manual = append(r.Manual, fix)
 			return nil
 		}
-		return writeChange(root, name, raw, updated, fix, r, change)
+		return writeChange(root, config.Name, config.Source, updated, fix, r, change)
 	}
 	_, err := os.Stat(filepath.Join(root, "tsconfig.json"))
 	name, data := setup.NewNextConfig(err == nil)

@@ -126,15 +126,7 @@ func analyze(root, source string, code []byte, previewMod string) Result {
 		}
 	}
 	l := layout.Detect(root)
-	config, raw := setup.ReadNextConfig(root)
-	exts, known := setup.PageExtensions(raw)
-	s.pageExtensions = exts
-	if !known {
-		// A page or route file next to an operation still conflicts with it: these are the
-		// extensions of almost every app.
-		s.pageExtensions = setup.DefaultPageExtensions
-		s.warnings = append(s.warnings, fmt.Sprintf("Morph cannot read pageExtensions in %s, so it does not check client calls against the page and route files of the app. Next.js can serve some of those calls with one of these routes. Set pageExtensions to an array of string literals in the config object that the file exports.", config))
-	}
+	known := s.readNextConfig()
 	s.unserved(l)
 	s.scanRoutes(l.API, source, code)
 	s.findNextRoutes(l, known)
@@ -152,6 +144,32 @@ func analyze(root, source string, code []byte, previewMod string) Result {
 	}
 	slices.SortFunc(s.operations, func(a, b contract.Operation) int { return strings.Compare(a.Name, b.Name) })
 	return Result{Operations: s.operations, Edits: s.edits, Warnings: s.warnings, Packages: s.packages, NextRoutes: s.nextRoutes}
+}
+
+// readNextConfig sets the page extensions from the Next.js config. It reports whether Morph knows
+// them, and warns when it does not.
+func (s *scanState) readNextConfig() bool {
+	config := setup.FindNextConfig(s.root)
+	if len(config.Ignored) > 0 {
+		s.warnings = append(s.warnings, fmt.Sprintf("Next.js reads %s and ignores %s. Morph reads the same file. Remove the config files that Next.js ignores.", config.Name, strings.Join(config.Ignored, ", ")))
+	}
+	if config.Err != nil {
+		err := config.Err
+		if e, ok := err.(*fs.PathError); ok {
+			err = e.Err
+		}
+		s.warnings = append(s.warnings, fmt.Sprintf("Morph cannot read %s: %v. It does not check client calls against the page and route files of the app, and it cannot check basePath and trailingSlash. Next.js can serve some of those calls with one of these routes.", config.Name, err))
+		s.pageExtensions = setup.DefaultPageExtensions
+		return false
+	}
+	exts, known := setup.PageExtensions(config.Source)
+	if !known {
+		s.pageExtensions = setup.DefaultPageExtensions
+		s.warnings = append(s.warnings, fmt.Sprintf("Morph cannot read pageExtensions in %s, so it does not check client calls against the page and route files of the app. Next.js can serve some of those calls with one of these routes. Set pageExtensions to an array of string literals in the config object that the file exports.", config.Name))
+		return false
+	}
+	s.pageExtensions = exts
+	return true
 }
 
 // scanRoutes reads the API folder that Next.js serves, with the proposed source of morph add.
