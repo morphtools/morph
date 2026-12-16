@@ -8,7 +8,12 @@ Routes that Next.js prefers:
 
 - Each operation now knows the routes that Next.js tries before it: Morph operations, `route.ts`, `page.tsx` and handwritten `route.go` files, also in route groups and `@slot` folders. The client rejects a call when Next.js sends its URL to one of them, with an `invalid_path` issue such as "Next.js sends this URL to the route /api/guides/[topic]". Before, the call reached the wrong route.
 - A catch-all next to a `[name]` folder now has the type `[string, string, ...string[]]`, because Next.js sends a URL with one item to `[name]`. After the upgrade, a call with one item or with a plain `string[]` variable does not compile. Pass two or more items, or give the variable the tuple type.
-- Morph reads `pageExtensions` from `next.config`. A file such as `page.mdx` counts only when its extension is active.
+- Routes in dot folders such as `.well-known`, in `vendor` and in `node_modules` also count. Only `_` folders are private.
+- Morph reads `pageExtensions` from the exported `next.config` object. A file such as `page.mdx` counts only when its extension is active. When Morph cannot read the value, it warns and does not reject calls because of page or route files.
+- Morph finds the Next.js config file in the same order as Next.js: `next.config.js`, `.mjs`, `.ts`, then `.mts`, also in parent folders. It warns about config files that Next.js ignores.
+- MORPH105 also reports a Morph route that has the URL shape of a route that Morph does not manage, and `morph add` refuses such a path.
+- Intercepting folders such as `(.)[id]` match as Next.js matches them.
+- With `trailingSlash: true`, the client leaves out the final slash after a last segment that looks like a file name, such as `v1.0`, as Next.js does.
 - `morph watch` and `morph dev` now run again when a `page.*` or `route.*` file or `next.config.*` changes.
 - `morph add` prints an example call that reaches the new route, and refuses a route that no URL reaches (MORPH401).
 - The names of the members of `Object.prototype`, `prototype` and `then` are reserved for path parameters and wire names (MORPH104, MORPH203, MORPH401).
@@ -23,7 +28,7 @@ CLI:
 
 - `morph init` generates the client for the existing routes, and exits 1 when a route has a generation error. A manual step for agent files no longer stops the generation.
 - `morph generate` reports a version difference between `@morphtools/core` and the Go tool (MORPH502) before it writes files, and lists removed files.
-- `kill -9` of the package manager or of the launcher, also when it stays as a zombie, now stops `next dev` and `morph watch`.
+- `kill -9` of the package manager or of the launcher, also when it stays as a zombie, now stops `next dev` and `morph watch`. The launcher gives the CLI a pipe in `MORPH_LAUNCHER_FD` for this, so use the same Morph version in `package.json` and `go.mod`.
 - The editor driver works when its cache folder is read-only.
 - Clearer messages for MORPH002, MORPH104, MORPH105, MORPH203, MORPH401, MORPH501 and MORPH502.
 - Agent file fixes for `CLAUDE.md` links and raw HTML in lists and quotes.
