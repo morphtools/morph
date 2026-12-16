@@ -163,6 +163,11 @@ func scanToken(src []byte, i int, prev []token) (int, byte) {
 		// of, await and yield are keywords only in some places. As the names of variables, as in
 		// const of = 1; of / 2, a slash after them is a division. Morph does not tell the two apart.
 		return -1, 0
+	case c == '/' && len(prev) > 0 && prev[len(prev)-1].is("!"):
+		// In TypeScript, ! after a value asserts that it is not null, as in n! / 2, and a slash after
+		// it is a division. In JavaScript, !/x/.test(s) negates a regular expression. Morph does not
+		// tell the two apart.
+		return -1, 0
 	case c == '/' && regexAllowed(prev):
 		class := false
 		for j := i + 1; j < len(src); j++ {

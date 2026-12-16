@@ -35,3 +35,4 @@ Agent files:
 - An HTML block such as `<div>` or `</pre>` now holds its lines until a blank line or the end of its quote or list item, also lines such as `> quote` or `- item`. Before, an import in such a line counted.
 - The step for a `CLAUDE.md` link to a file in a subfolder of the app no longer says that the file is outside the app.
 - `init --dry-run` now accepts a link to `agents.md` on a volume that ignores letter case, as the real run does.
+- A `/` right after a `!`, as in the TypeScript `n! / 2`, makes the file unreadable. `goRoutes` in a type with generics or optional properties, or in a destructured parameter, does not count as a key, and an object after `??=`, `||=` or `&&=` counts again.

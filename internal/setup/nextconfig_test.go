@@ -325,6 +325,18 @@ func TestNamesProperty(t *testing.T) {
 		{"export default withX(base, { goRoutes });", true},
 		{"const a = b || { goRoutes: true };\nexport default withX(a);", true},
 		{"export default withX([{ goRoutes: true }]);", true},
+		{"const config = {};\nconfig.experimental ??= { goRoutes: true };\nexport default withX(config);", true},
+		{"const config = {};\nconfig.experimental ||= { goRoutes: true };\nexport default withX(config);", true},
+		{"const config = {};\nconfig.experimental &&= { goRoutes: true };\nexport default withX(config);", true},
+		{"export default withX(f({ goRoutes: true }));", true},
+		// Types and destructuring patterns are not objects.
+		{"type Config = { experimental?: { goRoutes: boolean } };\nconst config: Config = {};\nexport default () => config;\n", false},
+		{"type Flags<T> = { goRoutes: T };\nexport default () => ({});\n", false},
+		{"const read = ({ goRoutes }) => goRoutes;\nexport default () => ({});\n", false},
+		{"const read = ({ goRoutes }: Flags) => goRoutes;\nexport default () => ({});\n", false},
+		{"function read({ goRoutes }) { return goRoutes }\nexport default () => ({});\n", false},
+		{"const read = function ({ goRoutes }) { return goRoutes };\nexport default () => ({});\n", false},
+		{"({ goRoutes } = flags);\nexport default () => ({});\n", false},
 		// Bare names, strings in brackets, text and comments do not count.
 		{"const goRoutes = true;\nexport default () => ({});\n", false},
 		{"const x = f(a) - goRoutes;\nexport default () => ({});\n", false},

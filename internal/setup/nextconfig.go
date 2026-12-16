@@ -281,10 +281,12 @@ func objectBrace(tokens []token, open int) bool {
 		return false
 	}
 	switch prev := tokens[open-1]; {
-	case prev.is("=") && open >= 3 && tokens[open-3].kind == identToken && tokens[open-3].text == "type" && !member(tokens, open-3):
-		return false // The body of a TypeScript type, as in type Flags = { name: boolean }.
-	case prev.kind == punctToken && slices.Contains([]string{"=", "(", "[", "?", "||", "&&", "??", "..."}, prev.text):
-		return true
+	case prev.is("=") && typeAlias(tokens, open-1):
+		return false // The body of a TypeScript type, as in type Flags<T> = { name: T }.
+	case prev.is("(") && parameters(tokens, open-1):
+		return false // A destructured parameter, as in ({ name }) => name.
+	case prev.kind == punctToken && slices.Contains([]string{"=", "(", "[", "?", "||", "&&", "??", "...", "??=", "||=", "&&="}, prev.text):
+		return !pattern(tokens, open)
 	case prev.kind == identToken && prev.text == "return":
 		return !tokens[open].nl && !member(tokens, open-1)
 	case prev.kind == identToken && prev.text == "default":
@@ -298,6 +300,45 @@ func objectBrace(tokens []token, open int) bool {
 	return false
 }
 
+// typeAlias reports whether the = at tokens[eq] belongs to a TypeScript type alias, as in
+// type Flags = or type Flags<T> =.
+func typeAlias(tokens []token, eq int) bool {
+	j := eq - 1
+	if j >= 0 && tokens[j].is(">") {
+		for nested := 0; j >= 0; j-- {
+			if tokens[j].is(">") {
+				nested++
+			} else if tokens[j].is("<") {
+				if nested--; nested == 0 {
+					break
+				}
+			}
+		}
+		j--
+	}
+	return j >= 1 && tokens[j].kind == identToken && tokens[j-1].kind == identToken && tokens[j-1].text == "type" && !member(tokens, j-1)
+}
+
+// parameters reports whether the parenthesis at tokens[open] holds the parameters of a function:
+// an arrow function, as in (a) =>, or a function expression or declaration, as in function f(a).
+func parameters(tokens []token, open int) bool {
+	if end := closing(tokens, open); end+1 < len(tokens) && (tokens[end+1].is("=>") || tokens[end+1].is(":")) {
+		return true
+	}
+	prev := open - 1
+	if prev >= 0 && tokens[prev].kind == identToken && tokens[prev].text != "function" {
+		prev--
+	}
+	return prev >= 0 && tokens[prev].kind == identToken && tokens[prev].text == "function" && !member(tokens, prev)
+}
+
+// pattern reports whether the brace at tokens[open] is a destructuring pattern, as in
+// ({ name } = config), and not an object literal.
+func pattern(tokens []token, open int) bool {
+	end := closing(tokens, open)
+	return end+1 < len(tokens) && tokens[end+1].is("=")
+}
+
 // conditional reports whether the colon at tokens[colon] is the colon of a conditional expression,
 // as in a ? b : { name: 1 }: the statement has a ? before it, in the same brackets.
 func conditional(tokens []token, colon int) bool {
@@ -306,7 +347,8 @@ func conditional(tokens []token, colon int) bool {
 		case tokens[j].depth > tokens[colon].depth:
 		case tokens[j].is(";"):
 			return false
-		case tokens[j].is("?"):
+		case tokens[j].is("?") && !tokens[j+1].is(":"):
+			// A ? directly before a colon marks an optional property of a type, as in { name?: T }.
 			return true
 		}
 	}

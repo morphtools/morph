@@ -165,6 +165,7 @@ func TestNextConfig(t *testing.T) {
 		{"const { await, g } = { await: 4, g: 2 }\nconst half = (await / g); if (process.env.NODE_ENV === \"production\") { return } void (0 / 1)\nmodule.exports = {}\n", GoRoutesUnknown},
 		{"const { yield: y } = { yield: 4 }\nconst half = (yield / g); if (skip) { return } void (0 / 1)\nmodule.exports = {}\n", GoRoutesUnknown},
 		{"const of = 4\nconst half = (of /= 2); if (skip) { return } void (0 / 1)\nmodule.exports = {}\n", GoRoutesUnknown},
+		{"const n = 4 as number | undefined;\nconst half = n! / 2; if (process.env.NODE_ENV === \"production\") { return } void 0 / 1\nmodule.exports = {};\n", GoRoutesUnknown},
 		// No export, or a file that the tokens can get wrong.
 		{"module.exports = {\u00a0reactStrictMode: true };\n", GoRoutesUnknown},
 		{"module.exports = { experim\\u0065ntal: { ppr: true } };\n", GoRoutesUnknown},
