@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/morphtools/morph/internal/agents"
 	"github.com/morphtools/morph/internal/editor"
@@ -294,10 +293,11 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 // step to manual and changes nothing.
 func agentFiles(root, workspace string, r *setupReport, change func(string, func() error) error) error {
 	const copySection = "Copy the Morph section from https://morphtools.dev/docs/ai-agents.md into it yourself, or set \"agentFiles\": false in " + configFile + "."
+	manual := len(r.Manual)
 	agentsPath, err := agents.Target(root, "AGENTS.md")
 	switch {
 	case errors.Is(err, agents.ErrLink):
-		r.Manual = append(r.Manual, "AGENTS.md is a symbolic link to a file in another folder, or not a regular file, so morph init did not change it. "+copySection)
+		r.Manual = append(r.Manual, "AGENTS.md is not a regular file or is a symbolic link that does not resolve to a file in this folder. Fix the file or link, then run morph init again. "+copySection)
 	case errors.Is(err, os.ErrNotExist):
 		data := agents.Block(layout.Detect(root)) + "\n"
 		if err := change("AGENTS.md", func() error { return writeNew(agentsPath, data) }); err != nil {
@@ -313,6 +313,11 @@ func agentFiles(root, workspace string, r *setupReport, change func(string, func
 		}
 	}
 
+	// Do not import an unusable AGENTS.md. It could even be a dangling link to CLAUDE.md.
+	if len(r.Manual) != manual {
+		return nil
+	}
+
 	// Claude Code reads AGENTS.md only when there is no CLAUDE.md, so an existing CLAUDE.md must
 	// import it. A new CLAUDE.md is only for apps where Claude Code is in use.
 	claudePath, err := agents.Target(root, "CLAUDE.md")
@@ -323,7 +328,7 @@ func agentFiles(root, workspace string, r *setupReport, change func(string, func
 		}
 		return nil
 	case errors.Is(err, os.ErrNotExist):
-		if !usesClaude(root, workspace) {
+		if !agents.UsesClaude(root, workspace) {
 			return nil
 		}
 		return change("CLAUDE.md", func() error { return writeNew(claudePath, agents.Import+"\n") })
@@ -335,16 +340,7 @@ func agentFiles(root, workspace string, r *setupReport, change func(string, func
 			return nil
 		}
 	}
-	return updateAgentFile(root, claudePath, r, change, func(raw []byte) ([]byte, error) {
-		if !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0 {
-			return raw, agents.ErrEncoding
-		}
-		// A CLAUDE.md with its own copy of the section needs no import.
-		if agents.HasBlock(raw) {
-			return raw, nil
-		}
-		return agents.AddImport(raw), nil
-	})
+	return updateAgentFile(root, claudePath, r, change, agents.ApplyClaude)
 }
 
 // updateAgentFile changes the existing instruction file at path with update. When update fails or
@@ -356,12 +352,17 @@ func updateAgentFile(root, path string, r *setupReport, change func(string, func
 		return err
 	}
 	updated, err := update(raw)
+	if err == nil && agents.HasLegacySection(updated) {
+		r.Warnings = append(r.Warnings, fmt.Sprintf("%s contains instructions copied from Morph 0.1.0. Remove the old \"## API routes with Morph\" section after you check it for your own notes. Keep the section between the Morph markers.", name))
+	}
 	if err == nil && !bytes.Equal(raw, updated) {
 		err = agents.Writable(path)
 	}
 	switch {
 	case errors.Is(err, agents.ErrBroken):
-		r.Manual = append(r.Manual, fmt.Sprintf("%s has a broken Morph section: the lines %s and %s must each appear once, on a line of their own, in this order. Fix or remove them, then run morph init again.", name, agents.Begin, agents.End))
+		r.Manual = append(r.Manual, fmt.Sprintf("%s has a %v. Fix or remove the markers %s and %s, then run morph init again.", name, err, agents.Begin, agents.End))
+	case errors.Is(err, agents.ErrUnclosed):
+		r.Manual = append(r.Manual, fmt.Sprintf("%s has an %v. Close it before adding %s, then run morph init again.", name, err, agents.Import))
 	case errors.Is(err, agents.ErrEncoding):
 		r.Manual = append(r.Manual, fmt.Sprintf("%s is not UTF-8 text, so morph init did not change it. Save it as UTF-8, then run morph init again.", name))
 	case errors.Is(err, agents.ErrHardLink):
@@ -374,24 +375,6 @@ func updateAgentFile(root, path string, r *setupReport, change func(string, func
 		return writeChange(root, name, raw, updated, "", r, change)
 	}
 	return nil
-}
-
-// usesClaude reports whether Claude Code works on the app: it runs this command, or the app or
-// the editor workspace has Claude Code files.
-func usesClaude(root, workspace string) bool {
-	if os.Getenv("CLAUDECODE") == "1" || strings.HasPrefix(os.Getenv("AI_AGENT"), "claude") {
-		return true
-	}
-	for _, path := range []string{
-		filepath.Join(root, ".claude"),
-		filepath.Join(workspace, ".claude"),
-		filepath.Join(workspace, "CLAUDE.md"),
-	} {
-		if _, err := os.Stat(path); err == nil {
-			return true
-		}
-	}
-	return false
 }
 
 // minNext is the first Next.js release with experimental Go routes (experimental.goRoutes).

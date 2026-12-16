@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -116,24 +115,46 @@ var (
 	ErrHardLink = errors.New("hard link")
 	// ErrReadOnly reports a file without write permission.
 	ErrReadOnly = errors.New("read-only file")
-
-	beginLine = regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(Begin) + `\r?$`)
-	endLine   = regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(End) + `\r?$`)
 )
 
 // find returns where the Morph section of src starts and ends, and whether src has one. Each
 // marker must appear once, on a line of its own, BEGIN before END. A marker inside a sentence
 // makes the section broken.
 func find(src []byte) (begin, end int, found bool, err error) {
-	begins, ends := bytes.Count(src, []byte(Begin)), bytes.Count(src, []byte(End))
-	if begins == 0 && ends == 0 {
-		return 0, 0, false, nil
+	text := bytes.TrimPrefix(src, bom)
+	offset := len(src) - len(text)
+	var line, beginLine int
+	for raw := range bytes.Lines(text) {
+		line++
+		value := strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
+		switch value {
+		case Begin:
+			if found {
+				return 0, 0, false, fmt.Errorf("%w at line %d: duplicate BEGIN", ErrBroken, line)
+			}
+			begin, beginLine, found = offset, line, true
+		case End:
+			if !found {
+				if bytes.Contains(src, []byte(Begin)) {
+					return 0, 0, false, fmt.Errorf("%w at line %d: END before BEGIN", ErrBroken, line)
+				}
+				return 0, 0, false, fmt.Errorf("%w at line %d: missing BEGIN", ErrBroken, line)
+			}
+			if end != 0 {
+				return 0, 0, false, fmt.Errorf("%w at line %d: duplicate END", ErrBroken, line)
+			}
+			end = offset + len(End)
+		default:
+			if strings.Contains(value, Begin) || strings.Contains(value, End) {
+				return 0, 0, false, fmt.Errorf("%w at line %d: each marker must be on its own line", ErrBroken, line)
+			}
+		}
+		offset += len(raw)
 	}
-	b, e := beginLine.FindAllIndex(src, -1), endLine.FindAllIndex(src, -1)
-	if begins != 1 || ends != 1 || len(b) != 1 || len(e) != 1 || e[0][0] < b[0][0] {
-		return 0, 0, true, ErrBroken
+	if found && end == 0 {
+		return 0, 0, false, fmt.Errorf("%w starting at line %d: missing END", ErrBroken, beginLine)
 	}
-	return b[0][0], e[0][0] + len(End), true, nil
+	return begin, end, found, nil
 }
 
 // Apply returns src with block in place of its Morph section, or with block added at the end when
@@ -153,19 +174,23 @@ func Apply(src []byte, block string) ([]byte, error) {
 		out := append(bytes.Clone(src[:begin]), block...)
 		return append(out, src[end:]...), nil
 	}
-	var out []byte
-	if len(bytes.TrimSpace(bytes.TrimPrefix(src, bom))) > 0 {
-		out = append(bytes.Clone(src), separator(src)...)
-	}
+	out := append(bytes.Clone(src), separator(src)...)
 	return append(append(out, block...), newline(src)...), nil
 }
 
 // separator returns the line breaks that end src with a blank line, so that a new paragraph can
 // follow without a change to the text that is already there.
 func separator(src []byte) string {
+	src = bytes.TrimPrefix(src, bom)
+	if len(src) == 0 {
+		return ""
+	}
 	nl := newline(src)
 	body, ended := bytes.CutSuffix(src, []byte("\n"))
 	if !ended {
+		if len(bytes.TrimSpace(src)) == 0 {
+			return nl
+		}
 		return nl + nl
 	}
 	if last := body[bytes.LastIndexByte(body, '\n')+1:]; len(bytes.TrimSpace(last)) == 0 {
@@ -180,18 +205,15 @@ func HasBlock(src []byte) bool {
 	return found && err == nil
 }
 
-// AddImport returns src with a line that imports AGENTS.md, unless src already imports it, as in
-// a line such as "See @AGENTS.md for the rules".
-func AddImport(src []byte) []byte {
-	for _, word := range strings.Fields(string(bytes.TrimPrefix(src, bom))) {
-		if word == Import || word == "@./AGENTS.md" {
-			return src
-		}
-	}
-	if len(bytes.TrimSpace(bytes.TrimPrefix(src, bom))) == 0 {
-		return []byte(Import + newline(src))
-	}
-	return append(bytes.Clone(src), separator(src)+Import+newline(src)...)
+// HasLegacySection recognizes the heading and opening paragraph that the
+// 0.1.0 guide asked users to copy. The heading alone could be the user's own.
+func HasLegacySection(src []byte) bool {
+	const old = "## API routes with Morph\n\n" +
+		"The API routes in `src/app/api` are Go functions. Morph generates the Next.js\n" +
+		"route files and the typed TypeScript client in `src/morph`.\n" +
+		"Docs: https://morphtools.dev/llms.txt"
+	text := strings.ReplaceAll(string(bytes.TrimPrefix(src, bom)), "\r\n", "\n")
+	return strings.Contains("\n"+text+"\n", "\n"+old+"\n")
 }
 
 var bom = []byte("\xEF\xBB\xBF")
@@ -201,6 +223,21 @@ func newline(src []byte) string {
 		return "\r\n"
 	}
 	return "\n"
+}
+
+// UsesClaude reports whether Claude Code works on the app: it runs this command, or the app or
+// the editor workspace has Claude Code files.
+func UsesClaude(root, workspace string) bool {
+	if os.Getenv("CLAUDECODE") == "1" || strings.HasPrefix(os.Getenv("AI_AGENT"), "claude") {
+		return true
+	}
+	for _, dir := range []string{root, workspace} {
+		if info, err := os.Stat(filepath.Join(dir, ".claude")); err == nil && info.IsDir() {
+			return true
+		}
+	}
+	info, err := os.Stat(filepath.Join(workspace, "CLAUDE.md"))
+	return err == nil && info.Mode().IsRegular()
 }
 
 // Target returns the file that Morph changes for the instruction file root/name. That is the file
@@ -236,7 +273,24 @@ func Target(root, name string) (string, error) {
 // when other does not exist yet.
 func LinksTo(root, name, other string) bool {
 	target, err := os.Readlink(filepath.Join(root, name))
-	return err == nil && filepath.Clean(target) == other
+	if err != nil {
+		return false
+	}
+	dir, base := filepath.Split(target)
+	if base != other {
+		return false
+	}
+	// Compare the parents because a dry run has not created the target.
+	// Keep any ".." components so the filesystem resolves them through links.
+	if !filepath.IsAbs(target) {
+		dir = root + string(filepath.Separator) + dir
+	}
+	parent, err := os.Stat(dir)
+	if err != nil {
+		return false
+	}
+	app, err := os.Stat(root)
+	return err == nil && os.SameFile(parent, app)
 }
 
 // Writable checks that Morph can replace the existing file at path without a side effect.

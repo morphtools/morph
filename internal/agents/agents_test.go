@@ -2,6 +2,7 @@ package agents
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -37,7 +38,7 @@ func TestApply(t *testing.T) {
 	block := Block(src)
 	for _, tc := range []struct{ name, in, want string }{
 		{"empty", "", block + "\n"},
-		{"blank", "\n\n", block + "\n"},
+		{"blank", "\n\n", "\n\n" + block + "\n"},
 		{"append after the Next.js section", nextBlock, nextBlock + "\n" + block + "\n"},
 		{"append without a final line break", "# Notes", "# Notes\n\n" + block + "\n"},
 		{"replace and keep the rest", "# Mine\n\n" + Begin + "\nold\n" + End + "\n\nMore of mine\n", "# Mine\n\n" + block + "\n\nMore of mine\n"},
@@ -65,12 +66,75 @@ func TestApply(t *testing.T) {
 		"Morph owns the text between `" + Begin + "` and `" + End + "`.\n",
 		"See " + Begin + "\nold\n" + End + "\n",
 	} {
-		if got, err := Apply([]byte(broken), block); err != ErrBroken || string(got) != broken {
+		if got, err := Apply([]byte(broken), block); !errors.Is(err, ErrBroken) || string(got) != broken {
 			t.Errorf("broken markers %q: %v %q", broken, err, got)
 		}
 		if HasBlock([]byte(broken)) {
 			t.Errorf("HasBlock(%q)", broken)
 		}
+		if got, err := ApplyClaude([]byte(broken)); !errors.Is(err, ErrBroken) || string(got) != broken {
+			t.Errorf("broken CLAUDE.md markers %q: %v %q", broken, err, got)
+		}
+	}
+}
+
+func TestBrokenMarkerDetails(t *testing.T) {
+	for _, tc := range []struct{ in, line, reason string }{
+		{"# Notes\r\n" + Begin, "line 2", "missing END"},
+		{End, "line 1", "missing BEGIN"},
+		{"# Notes\n\nSee " + Begin, "line 3", "own line"},
+		{Begin + "\n" + End + "\n" + Begin, "line 3", "duplicate BEGIN"},
+		{Begin + "\n" + End + "\n" + End, "line 3", "duplicate END"},
+		{End + "\n" + Begin, "line 1", "END before BEGIN"},
+	} {
+		got, err := Apply([]byte(tc.in), "new")
+		if string(got) != tc.in || !errors.Is(err, ErrBroken) || !strings.Contains(err.Error(), tc.line) || !strings.Contains(err.Error(), tc.reason) {
+			t.Errorf("%q: got %q, %v", tc.in, got, err)
+		}
+	}
+}
+
+func TestBlankFiles(t *testing.T) {
+	for _, in := range []string{"\ufeff", "\n\n\n", " \t\n\n", "\ufeff\r\n\r\n", " \t"} {
+		nl := "\n"
+		if strings.Contains(in, "\r\n") {
+			nl = "\r\n"
+		}
+		prefix := in
+		if in == " \t" {
+			prefix += nl
+		}
+		block := Begin + nl + End
+		got, err := Apply([]byte(in), Begin+"\n"+End)
+		if err != nil || string(got) != prefix+block+nl || !HasBlock(got) {
+			t.Errorf("Apply(%q) = %q, %v", in, got, err)
+		}
+		got, err = ApplyClaude([]byte(in))
+		if err != nil || string(got) != prefix+Import+nl {
+			t.Errorf("ApplyClaude(%q) = %q, %v", in, got, err)
+		}
+		if again, err := ApplyClaude(got); err != nil || string(again) != string(got) {
+			t.Errorf("second run after %q: %q, %v", in, again, err)
+		}
+	}
+}
+
+func TestBOMSection(t *testing.T) {
+	dir := t.TempDir()
+	old := "\ufeff" + Begin + "\r\nold\r\n" + End + "\r\n# Mine"
+	if !HasBlock([]byte(old)) {
+		t.Error("BOM hides the first marker")
+	}
+	if got, err := ApplyClaude([]byte(old)); err != nil || string(got) != old {
+		t.Errorf("init changed a private section: %q, %v", got, err)
+	}
+	write(t, dir, "CLAUDE.md", old)
+	if changed, err := Refresh(dir, src); err != nil || !slices.Equal(changed, []string{"CLAUDE.md"}) {
+		t.Fatal(changed, err)
+	}
+	want := "\ufeff" + strings.ReplaceAll(Block(src), "\n", "\r\n") + "\r\n# Mine"
+	if got := read(t, dir, "CLAUDE.md"); got != want {
+		t.Fatalf("refreshed CLAUDE.md = %q", got)
 	}
 }
 
@@ -107,7 +171,7 @@ func TestWritable(t *testing.T) {
 	}
 }
 
-func TestAddImport(t *testing.T) {
+func TestApplyClaude(t *testing.T) {
 	for in, want := range map[string]string{
 		"":                         "@AGENTS.md\n",
 		"# Claude\n":               "# Claude\n\n@AGENTS.md\n",
@@ -121,8 +185,8 @@ func TestAddImport(t *testing.T) {
 		"- @./AGENTS.md\n":         "- @./AGENTS.md\n",
 		"Not @AGENTS.mdx\n":        "Not @AGENTS.mdx\n\n@AGENTS.md\n",
 	} {
-		if got := string(AddImport([]byte(in))); got != want {
-			t.Errorf("%q: %q, want %q", in, got, want)
+		if got, err := ApplyClaude([]byte(in)); err != nil || string(got) != want {
+			t.Errorf("%q: %q, %v, want %q", in, got, err, want)
 		}
 	}
 }
@@ -156,6 +220,29 @@ func TestTarget(t *testing.T) {
 	for _, name := range Names {
 		if _, err := Target(link, name); err != ErrLink {
 			t.Fatal(name, err)
+		}
+	}
+}
+
+func TestLinksToMissingFile(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(dir, "CLAUDE.md")
+	for target, want := range map[string]bool{
+		"AGENTS.md":                             true,
+		"./AGENTS.md":                           true,
+		filepath.Join(dir, "AGENTS.md"):         true,
+		filepath.Join(t.TempDir(), "AGENTS.md"): false,
+		"other.md":                              false,
+		"missing/../AGENTS.md":                  false,
+	} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		if got := LinksTo(dir, "CLAUDE.md", "AGENTS.md"); got != want {
+			t.Errorf("link to %q: got %v, want %v", target, got, want)
+		}
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
 		}
 	}
 }
@@ -244,4 +331,89 @@ func read(t *testing.T, dir, name string) string {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+func TestUsesClaude(t *testing.T) {
+	t.Setenv("CLAUDECODE", "")
+	t.Setenv("AI_AGENT", "")
+	for _, inApp := range []bool{true, false} {
+		dir, workspace := t.TempDir(), t.TempDir()
+		base := workspace
+		if inApp {
+			base = dir
+		}
+		write(t, base, ".claude", "")
+		if UsesClaude(dir, workspace) {
+			t.Error("regular .claude file counted as a folder")
+		}
+		path := filepath.Join(base, ".claude")
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(path, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if !UsesClaude(dir, workspace) {
+			t.Error("missed .claude folder")
+		}
+	}
+	dir, workspace := t.TempDir(), t.TempDir()
+	write(t, workspace, "CLAUDE.md", "")
+	if !UsesClaude(dir, workspace) {
+		t.Error("missed workspace CLAUDE.md")
+	}
+}
+
+func TestClaudeImports(t *testing.T) {
+	for _, in := range []string{
+		"(@AGENTS.md)", "`@AGENTS.md`", "See ` @AGENTS.md ` here",
+		"Use `` a ` @./AGENTS.md b `` here",
+		"Use `this\n@AGENTS.md\nexample`",
+		"<!-- @AGENTS.md -->", "Example <!--\n @./AGENTS.md \n--> done",
+		"```\n@AGENTS.md\n```", "  ~~~md\n@./AGENTS.md\n  ~~~~",
+		"````md\n```\n@AGENTS.md\n```\n````",
+		"\ufeff```md\r\n@AGENTS.md\r\n```",
+		"@AGENTS.md.bak", "name@AGENTS.md", "@AGENTS.md/other", "@AGENTS.md.,",
+		"<!-- example\n    -->", "    @AGENTS.md",
+	} {
+		nl := newline([]byte(in))
+		got, err := ApplyClaude([]byte(in))
+		if err != nil || string(got) != in+nl+nl+Import+nl {
+			t.Errorf("missing active import after %q: %q, %v", in, got, err)
+		}
+		if again, err := ApplyClaude(got); err != nil || string(again) != string(got) {
+			t.Errorf("second run after %q: %q, %v", in, again, err)
+		}
+	}
+	for _, in := range []string{
+		"See @AGENTS.md.", "See @AGENTS.md, please", "- @./AGENTS.md",
+		"<!-- @AGENTS.md --> See @AGENTS.md", "Use ` @AGENTS.md ` or @./AGENTS.md.",
+		"```\n<!--\n```\n@AGENTS.md", "`<!--` See @AGENTS.md",
+		"See @AGENTS.md for rules", "@AGENTS.md",
+	} {
+		if got, err := ApplyClaude([]byte(in)); err != nil || string(got) != in {
+			t.Errorf("redundant import after %q: %q, %v", in, got, err)
+		}
+	}
+	for _, in := range []string{"```md\n@AGENTS.md", "<!-- @AGENTS.md"} {
+		if got, err := ApplyClaude([]byte(in)); err == nil || string(got) != in {
+			t.Errorf("cannot safely append to %q: %q, %v", in, got, err)
+		}
+	}
+}
+
+func TestLegacySection(t *testing.T) {
+	const heading = "## API routes with Morph"
+	const old = heading + "\n\nThe API routes in `src/app/api` are Go functions. Morph generates the Next.js\nroute files and the typed TypeScript client in `src/morph`.\nDocs: https://morphtools.dev/llms.txt"
+	for in, want := range map[string]bool{
+		nextBlock + "\n" + old + "\n\n" + Block(root):    true,
+		"\ufeff" + strings.ReplaceAll(old, "\n", "\r\n"): true,
+		heading + "\n\nMy routes":                        false,
+		"#" + old:                                        false,
+		Block(src):                                       false,
+	} {
+		if got := HasLegacySection([]byte(in)); got != want {
+			t.Errorf("HasLegacySection(%q) = %v, want %v", in, got, want)
+		}
+	}
 }
