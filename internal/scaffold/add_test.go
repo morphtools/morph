@@ -3,6 +3,7 @@ package scaffold
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -24,7 +25,7 @@ func add(t *testing.T, root, command string, ops ...contract.Operation) Result {
 func reject(t *testing.T, root, command string, ops ...contract.Operation) {
 	t.Helper()
 	_, ds := Plan(root, strings.Fields(command), ops, nil)
-	if len(ds) == 0 || ds[0].Source == "" || ds[0].Code == "" || ds[0].Message == "" || ds[0].Fix == "" {
+	if len(ds) == 0 || ds[0].Code == "" || ds[0].Message == "" || ds[0].Fix == "" {
 		t.Fatalf("%s: expected actionable diagnostic, got %+v", command, ds)
 	}
 }
@@ -226,10 +227,22 @@ func TestCatchAllExample(t *testing.T) {
 	if len(ds) != 0 || r.Example != "await api.docs.bySlug({ slug: [] })" {
 		t.Errorf("%+v %+v", r, ds)
 	}
-	// Next.js serves every URL of the route with another route.
+	// Next.js serves every URL of the route with another route. The diagnostic points to no file:
+	// add does not create the file of the operation.
 	_, ds = Plan(t.TempDir(), []string{"GET", "/docs/[...slug]", "--dry-run"}, nil, []string{"/api/docs/[id]", "/api/docs/[id]/[[...rest]]"})
-	if len(ds) != 1 || ds[0].Message != "Next.js serves every URL of /api/docs/[...slug] with another route, such as /api/docs/[id]/[[...rest]], so the operation is unreachable." || ds[0].Fix != "Choose another path, or move or remove the route /api/docs/[id]/[[...rest]]." {
+	if len(ds) != 1 || ds[0].Location != (contract.Location{}) || ds[0].Message != "Next.js serves every URL of /api/docs/[...slug] with another route, such as /api/docs/[id]/[[...rest]], so the operation is unreachable." || ds[0].Fix != "Choose another path, or move or remove the route /api/docs/[id]/[[...rest]]." {
 		t.Errorf("%+v", ds)
+	}
+	// A repeat for an existing operation that no URL reaches succeeds with a warning, and without an
+	// example.
+	slug := contract.Field{Name: "slug", Source: "path", Type: contract.Type{Kind: "slice", Elem: &contract.Type{Kind: "string"}}}
+	existing := contract.Operation{Location: contract.Location{Source: "app/api/docs/[...slug]/bySlug.go", Line: 5, Column: 6}, Name: "docs.bySlug", Method: "GET", Path: "/api/docs/[...slug]", Input: &contract.Type{Kind: "struct", Fields: []contract.Field{slug}}}
+	r, ds = Plan(t.TempDir(), []string{"GET", "/docs/[...slug]"}, []contract.Operation{existing}, []string{"/api/docs/[id]", "/api/docs/[id]/[[...rest]]"})
+	if len(ds) != 0 || !r.Existing || r.Example != "" || !slices.Equal(r.Warnings, []string{"app/api/docs/[...slug]/bySlug.go:5:6 Next.js serves every URL of /api/docs/[...slug] with another route, such as /api/docs/[id]/[[...rest]], so the operation is unreachable. Move the operation to another path, or move or remove the route /api/docs/[id]/[[...rest]]."}) {
+		t.Errorf("%+v %+v", r, ds)
+	}
+	if r, ds = Plan(t.TempDir(), []string{"GET", "/docs/[...slug]"}, []contract.Operation{existing}, []string{"/api/docs/[id]"}); len(ds) != 0 || !r.Existing || r.Warnings != nil {
+		t.Errorf("%+v %+v", r, ds)
 	}
 }
 
@@ -255,12 +268,12 @@ func TestArgumentFix(t *testing.T) {
 	}
 	// Next.js does not build a route with the URL of another one, such as one in a route group.
 	for path, message := range map[string]string{
-		"/docs/[...slug]":   "route conflicts with /api/docs/[...path], a Next.js route that Morph does not manage.",
+		"/docs/[...slug]":   "/api/docs/[...slug] conflicts with /api/docs/[...path], a Next.js route that Morph does not manage.",
 		"/blog":             "/api/blog/[[...rest]] also serves /api/blog, the URL of a Next.js route that Morph does not manage.",
 		"/news/[[...slug]]": "/api/news/[[...slug]] also serves /api/news, the URL of a Next.js route that Morph does not manage.",
 	} {
 		_, ds = Plan(t.TempDir(), []string{"GET", path, "--dry-run"}, nil, []string{"/api/docs/[...path]", "/api/blog/[[...rest]]", "/api/news"})
-		if len(ds) != 1 || ds[0].Message != message {
+		if len(ds) != 1 || ds[0].Message != message || ds[0].Source != "" {
 			t.Errorf("%s: %+v", path, ds)
 		}
 	}
@@ -385,6 +398,21 @@ func TestCatchAllConflict(t *testing.T) {
 	for existing, requested := range map[string]string{"[...slug]": "[id]", "[id]": "[[...slug]]"} {
 		if _, ds := Plan(t.TempDir(), []string{"POST", "/posts/" + requested}, []contract.Operation{op(existing)}, nil); len(ds) != 0 {
 			t.Errorf("%s %s: %+v", existing, requested, ds)
+		}
+		if _, ds := Plan(t.TempDir(), []string{"POST", "/posts/" + requested}, nil, []string{"/api/posts/" + existing}); len(ds) != 0 {
+			t.Errorf("%s %s: %+v", existing, requested, ds)
+		}
+	}
+	// The same rules hold for the Next.js routes that Morph does not manage, also deeper: next dev
+	// and next start stop on them, although next build passes.
+	routes := []string{"/api/posts/[id]/edit", "/api/files/[...path]"}
+	for requested, want := range map[string][2]string{
+		"/posts/[slug]/view": {"[slug] conflicts with [id] in /api/posts/[id]/edit, a Next.js route that Morph does not manage. Next.js requires the same name for a dynamic segment at this level: next dev and next start stop with an error, also when next build passes.", "Use [id] instead of [slug]."},
+		"/files/[[...rest]]": {"[[...rest]] conflicts with [...path] in /api/files/[...path], a Next.js route that Morph does not manage. Next.js does not allow a catch-all and an optional catch-all at the same level: next dev and next start stop with an error, also when next build passes.", "Use [...path] instead of [[...rest]]."},
+	} {
+		_, ds := Plan(t.TempDir(), []string{"GET", requested, "--dry-run"}, nil, routes)
+		if len(ds) != 1 || ds[0].Source != "" || ds[0].Message != want[0] || ds[0].Fix != want[1] {
+			t.Errorf("%s: %+v", requested, ds)
 		}
 	}
 }

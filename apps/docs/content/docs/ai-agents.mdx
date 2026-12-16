@@ -80,7 +80,7 @@ npx --no morph add PATCH '/posts/[id]' --name rename --body title:string --json
 }
 ```
 
-Then edit the file in `add.source`. The new function returns status 501 until it has real code. It is safe to run the same `add` command twice. The second time, `existing` is `true` and the Go file does not change.
+Then edit the file in `add.source`. The new function returns status 501 until it has real code. It is safe to run the same `add` command twice. The second time, `existing` is `true` and the Go file does not change. If no URL reaches the route, `warnings` says so.
 
 ## Update and check
 

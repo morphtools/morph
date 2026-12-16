@@ -29,10 +29,19 @@ type Result struct {
 	Example  string `json:"example"`
 	Existing bool   `json:"existing"`
 	DryRun   bool   `json:"dryRun"`
+	// Warnings are problems of an existing operation that do not stop add, such as a route that no
+	// URL reaches.
+	Warnings []string `json:"-"`
 }
 
 func diagnostic(source, message, fix string) []contract.Diagnostic {
 	return []contract.Diagnostic{{Location: contract.Location{Source: source, Line: 1, Column: 1}, Code: "MORPH401", Message: message, Fix: fix}}
+}
+
+// failure is a diagnostic without a file, for a problem of the arguments or of the new route. add
+// writes no file when it fails, so it cannot point to the file of the new operation.
+func failure(message, fix string) []contract.Diagnostic {
+	return []contract.Diagnostic{{Code: "MORPH401", Message: message, Fix: fix}}
 }
 
 // Plan uses the caller's validated inventory. The caller holds the generation
@@ -42,7 +51,7 @@ func Plan(root string, args []string, ops []contract.Operation, nextRoutes []str
 	p, err := parse(args)
 	if err != nil {
 		problem, fix := Explain(err)
-		return Result{}, diagnostic("add", problem, cmp.Or(fix, "Use add METHOD /path [--name operation] [--query key:type] [--body key:type]."))
+		return Result{}, failure(problem, cmp.Or(fix, "Use add METHOD /path [--name operation] [--query key:type] [--body key:type]."))
 	}
 	app, err := os.OpenRoot(root)
 	if err != nil {
@@ -65,28 +74,31 @@ func Plan(root string, args []string, ops []contract.Operation, nextRoutes []str
 	// Next.js does not build a route with the URL of another one, also in another route group.
 	for _, route := range nextRoutes {
 		if contract.Shape(route) == contract.Shape(p.Path) {
-			return p.Result, diagnostic(p.Source, fmt.Sprintf("route conflicts with %s, a Next.js route that Morph does not manage.", route), "Choose another path, or move the other route.")
+			return p.Result, failure(fmt.Sprintf("%s conflicts with %s, a Next.js route that Morph does not manage.", p.Path, route), "Choose another path, or move the other route.")
 		}
 		if catchAll, other := optionalParent(route, p.Path); catchAll != "" {
-			return p.Result, diagnostic(p.Source, fmt.Sprintf("%s also serves %s, the URL of a Next.js route that Morph does not manage.", catchAll, other), "Next.js does not allow a route at the URL of an optional catch-all. Use [...name] for the catch-all, or choose another path.")
+			return p.Result, failure(fmt.Sprintf("%s also serves %s, the URL of a Next.js route that Morph does not manage.", catchAll, other), "Next.js does not allow a route at the URL of an optional catch-all. Use [...name] for the catch-all, or choose another path.")
+		}
+		if existing, requested := contract.DynamicConflict(route, p.Path); existing != "" {
+			return p.Result, failure(fmt.Sprintf("%s conflicts with %s in %s, a Next.js route that Morph does not manage. %s", requested, existing, route, dynamicRule(existing, requested)), "Use "+existing+" instead of "+requested+".")
 		}
 	}
 	for _, op := range ops {
 		if op.Path == p.Path && op.Method == p.Method && op.Name == p.Name && p.matches(op) {
 			p.Existing = true
 			p.Source = op.Source
+			if winner != "" {
+				// A route that Next.js tries first can appear after the operation.
+				p.Warnings = append(p.Warnings, fmt.Sprintf("%s:%d:%d Next.js serves every URL of %s with another route, such as %s, so the operation is unreachable. Move the operation to another path, or move or remove the route %s.", op.Source, op.Line, op.Column, p.Path, winner, winner))
+			}
 			return p.Result, nil
 		}
 		sameRoute := op.Path == p.Path && (op.Method == p.Method || path.Dir(op.Source) != p.dir)
 		if sameRoute {
 			return p.Result, diagnostic(op.Source, fmt.Sprintf("route conflicts with %s %s in %s", op.Method, op.Path, op.Source), "Use the existing route directory and parameter names, or choose another method or path.")
 		}
-		if existing, requested := dynamicConflict(op.Path, p.Path); existing != "" {
-			why := "Next.js requires the same name for a dynamic segment at this level."
-			if strings.HasPrefix(existing, "[[") != strings.HasPrefix(requested, "[[") {
-				why = "Next.js does not allow a catch-all and an optional catch-all at the same level."
-			}
-			return p.Result, diagnostic(op.Source, fmt.Sprintf("%s conflicts with %s in %s. %s", requested, existing, op.Source, why), "Use "+existing+" instead of "+requested+".")
+		if existing, requested := contract.DynamicConflict(op.Path, p.Path); existing != "" {
+			return p.Result, diagnostic(op.Source, fmt.Sprintf("%s conflicts with %s in %s. %s", requested, existing, op.Source, dynamicRule(existing, requested)), "Use "+existing+" instead of "+requested+".")
 		}
 		if catchAll, other := optionalParent(op.Path, p.Path); catchAll != "" {
 			return p.Result, diagnostic(op.Source, fmt.Sprintf("%s also serves %s, the URL of the route %s %s in %s.", catchAll, other, op.Method, op.Path, op.Source), "Next.js does not allow a route at the URL of an optional catch-all. Use [...name] for the catch-all, or choose another path.")
@@ -96,7 +108,7 @@ func Plan(root string, args []string, ops []contract.Operation, nextRoutes []str
 		}
 	}
 	if winner != "" {
-		return p.Result, diagnostic(p.Source, fmt.Sprintf("Next.js serves every URL of %s with another route, such as %s, so the operation is unreachable.", p.Path, winner), "Choose another path, or move or remove the route "+winner+".")
+		return p.Result, failure(fmt.Sprintf("Next.js serves every URL of %s with another route, such as %s, so the operation is unreachable.", p.Path, winner), "Choose another path, or move or remove the route "+winner+".")
 	}
 	pkg, ds := p.inspect(app)
 	if ds != nil {
@@ -104,7 +116,7 @@ func Plan(root string, args []string, ops []contract.Operation, nextRoutes []str
 	}
 	src, err := p.render(pkg)
 	if err != nil {
-		return p.Result, diagnostic(p.Source, err.Error(), "Check the operation name and input fields.")
+		return p.Result, failure(err.Error(), "Check the operation name and input fields.")
 	}
 	p.Code = src
 	return p.Result, nil
@@ -135,26 +147,13 @@ func optionalParent(a, b string) (catchAll, other string) {
 	return "", ""
 }
 
-// dynamicConflict finds the first level where two route paths differ and returns their dynamic
-// segments if Next.js rejects them there. Next requires one name for each kind of dynamic segment
-// at a level, and allows only one of [...name] and [[...name]]. A [name] and a catch-all can share
-// a level.
-func dynamicConflict(a, b string) (existing, requested string) {
-	parts := strings.Split(b, "/")
-	for i, s := range strings.Split(a, "/") {
-		if i >= len(parts) {
-			break
-		}
-		if parts[i] != s {
-			x, dynamic := contract.ParseSegment(s)
-			y, both := contract.ParseSegment(parts[i])
-			if dynamic && both && x.CatchAll == y.CatchAll {
-				return s, parts[i]
-			}
-			break
-		}
+// dynamicRule explains why Next.js does not serve two routes with these dynamic segments at one
+// level, see contract.DynamicConflict.
+func dynamicRule(existing, requested string) string {
+	if strings.HasPrefix(existing, "[[") != strings.HasPrefix(requested, "[[") {
+		return "Next.js does not allow a catch-all and an optional catch-all at the same level: next dev and next start stop with an error, also when next build passes."
 	}
-	return "", ""
+	return "Next.js requires the same name for a dynamic segment at this level: next dev and next start stop with an error, also when next build passes."
 }
 
 // Ignore implementation, result, input declaration order and source filename.

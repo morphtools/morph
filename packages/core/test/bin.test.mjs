@@ -421,7 +421,7 @@ test("stops the CLI when a package manager behind a shell dies and its parent do
 	const launcher = Number(await waitFor(() => children(shell)[0], "the launcher did not start"));
 	const cli = Number(await waitFor(() => children(launcher).map(cliOf).find(Boolean), "the CLI did not start"));
 	t.after(() => {
-		for (const pid of [shell, launcher, cli]) if (alive(pid)) process.kill(pid, "SIGKILL");
+		for (const child of [shell, launcher, cli]) if (alive(child)) process.kill(child, "SIGKILL");
 	});
 	const zombie = () =>
 		spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" })

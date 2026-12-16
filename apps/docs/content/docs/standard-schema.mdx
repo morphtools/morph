@@ -64,7 +64,7 @@ Each issue has a `path`, a `code` and a `message`. The path has field names and 
 | `required` | A required field is missing |
 | `unknown_field` | The object has a field that is not in the Go struct |
 | `invalid_type` | The value has the wrong type, is out of range, is not an enum value or has a lone surrogate |
-| `invalid_path` | A segment is empty, `.` or `..`. A catch-all list is `null` or is empty when required. Or Next.js sends the URL to another route: the message is `Next.js sends this URL to the route ...`, at the field of the first segment where that route differs |
+| `invalid_path` | A segment is empty, `.` or `..`. A catch-all list is `null` or is empty when required. Or Next.js sends the URL to another route: the message is `Next.js sends this URL to the route ...`, at the field of the first segment where that route differs. The path is `[]` when the other route comes first only because of an intercepting segment, such as `(.)[id]` before `(.)photo` |
 
 For a required `[...slug]`, `{ slug: [] }` gives `Expected at least one path segment` at `["slug"]`. Omitting `slug` gives `required`. A non-string item gives `invalid_type` at its index.
 
