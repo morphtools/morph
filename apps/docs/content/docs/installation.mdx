@@ -21,7 +21,7 @@ Run this command in the root of the Next.js app, the folder that contains `packa
 npx @morphtools/core@latest init
 ```
 
-`init` installs the Morph Go tool and the npm package at the same version as the `@morphtools/core` package that runs it. In the output below, `X.Y.Z` is that version.
+For a new installation, `init` uses the version of `@morphtools/core` that runs it for both the Go tool and the npm package. In the output below, `X.Y.Z` is that version. If `go.mod` already declares the tool, its version takes precedence.
 
 ```text title="Output"
 Set up Morph in /path/to/app:
@@ -42,15 +42,17 @@ Set up Morph in /path/to/app:
 In VS Code, run "Go: Restart Language Server".
 ```
 
-The output lists each successful command and the files that changed. A file appears only once. If the app already has Go routes, `init` also generates `route.go`, `params.go` and the client at the end, and lists these files too. If a command fails, `init` reports the error and lists any files that changed before it stopped. It shows `CLAUDE.md` only when `init` creates or changes that file. See [Write the instructions for coding agents](#write-the-instructions-for-coding-agents).
+The output lists each successful command and the files that changed. A file appears only once. If a command fails, `init` reports the error and lists any files that changed before it stopped. It shows `CLAUDE.md` only when `init` creates or changes that file. See [Write the instructions for coding agents](#write-the-instructions-for-coding-agents).
 
-With pnpm, `pnpm dlx` can run an older `@latest` from its cache. With the pnpm setting `minimumReleaseAge`, pnpm also skips a release that is newer than that age. Then `@latest` can select the placeholder version `0.0.0`, which has no `morph` command, and pnpm stops with `ERR_PNPM_DLX_NO_BIN`. Run the command once without the cache and the age limit:
+If the app has Go routes, `init` generates the handlers and client after setup. It skips generation if you have steps to do by hand. If generation fails, `init` exits with code 1. It keeps earlier changes. Fix the errors and run `npx --no morph init` again.
+
+`pnpm dlx` can reuse a cached release. The pnpm setting `minimumReleaseAge` can also delay a new release. Then `@latest` can select an older version or the placeholder `0.0.0`, which gives `ERR_PNPM_DLX_NO_BIN`. Wait until the release is old enough. Then run the command again without the `dlx` cache.
 
 ```bash
-pnpm --config.dlx-cache-max-age=0 --config.minimum-release-age=0 dlx @morphtools/core@latest init
+pnpm --config.dlx-cache-max-age=0 dlx @morphtools/core@latest init
 ```
 
-`minimumReleaseAge` protects your project from new releases that nobody has checked yet. If you do not want to skip it, wait until the Morph release is older than this age. You can also write the newest version, which `npm view @morphtools/core version` shows, in place of `latest`, once. After that, `init` and the upgrade steps use the version in `go.mod`.
+Only if you need to install sooner, add `--config.minimum-release-age=0` before `dlx`. This disables the minimum age check for that command.
 
 First, `init` checks the Next.js version. If the installed `next` package is older than 16.5.0, `init` stops with exit code 1 and changes nothing. A prerelease of 16.5.0, such as `16.5.0-rc.6`, is older than 16.5.0. Upgrade Next.js and run `init` again.
 
@@ -70,7 +72,7 @@ If `init` finds a file that it cannot change safely, it does not change that fil
 | `--module PATH` | The name of the Go module, if `init` creates `go.mod`. You use it to import your own Go packages. By default, `init` uses the `name` in `package.json` |
 | `--workspace DIR` | The folder that you open in the editor. Morph normally finds it. Set it in a monorepo if Morph chooses the wrong folder, for example `--workspace ../..` |
 | `--no-agent-files` | Do not change `AGENTS.md` or `CLAUDE.md` in this run |
-| `--json` | Show the result as JSON, with the fields `changes`, `manual` and `warnings`. See [init](/docs/cli#init) |
+| `--json` | Show the [setup report](/docs/cli#init) as JSON, including any removed files and generation errors |
 
 ## What init changes
 
@@ -168,13 +170,13 @@ Go routes need Turbopack. If the `dev` or `build` script has the option `--webpa
 
 If `next.config.ts` sets `trailingSlash: true`, `init` also sets `"trailingSlash": true` in `morph.config.json`. If the app still has `morph.json`, `init` preserves the config and asks you to set `trailingSlash` by hand instead. With this setting, the generated client calls each URL with a slash at the end, as Next.js expects. If you add `trailingSlash` to `next.config.ts` later, add it to `morph.config.json` too and run `npx morph generate`. `add`, `generate` and `check` warn you if you forget.
 
-If `next.config.ts` sets `basePath` to a string, `init` copies it to `morph.config.json`. If the string has characters that Morph does not support, such as `.` or `~`, `init` tells you so. If `basePath` is not a plain string, for example a variable, `init` cannot read it. It writes an empty `basePath` and shows a warning each time it runs, and `npx morph check` shows the same warning. Keep the two values equal yourself.
+When it creates `morph.config.json`, `init` copies a literal `basePath` string from `next.config.ts`. If the string contains unsupported characters such as `.` or `~`, `init` lists a manual step and exits with code 1. If `basePath` is a variable, `init` cannot read it. It writes an empty `basePath` in the new file. Both `init` and `npx morph check` warn each time they run. Keep the two values equal yourself.
 
 `next.config.ts` can also get `basePath` from elsewhere, for example from a plugin such as `withX(config)` or from a shared config that it spreads with `...base`. Morph cannot see the value there, so `init` cannot copy it. When `next.config.ts` wraps its config in a function call or spreads another object, and `morph.config.json` has no `basePath`, `init` shows a warning. Only `init` shows this warning. An `async` arrow function or a `function` export alone does not trigger it. Set the same `basePath` in `morph.config.json` yourself and run `npx morph generate`. Without it, the generated client calls each URL without the base path, and Next.js answers with 404.
 
 If `morph.config.json` already exists, `init` does not change its `basePath`. When its `basePath` is different from the string in `next.config.ts`, `init` shows a step that you do by hand, and `npx morph check` shows a warning. When `morph.config.json` sets a `basePath` and `init` finds no `basePath` in `next.config.ts`, `init` and `npx morph check` show a warning each time they run. `next.config.ts` can get `basePath` from elsewhere, for example from a shared config that it spreads with `...base` or from a plugin, and Morph cannot see it there. Then keep the two values equal yourself. If `next.config.ts` sets no `basePath`, remove `basePath` from `morph.config.json` and run `npx morph generate`. See [Base path](/docs/deployment#base-path).
 
-If `init` sets `basePath` or `trailingSlash` in an app that has Go routes, the generation at the end of `init` updates the client to the new value.
+When `init` sets `basePath` or `trailingSlash` and setup succeeds, it updates the client for existing Go routes in the same run.
 
 Morph 0.1.0 and 0.1.1 named this file `morph.json`. If the app has a `morph.json` and no `morph.config.json`, `init` checks its options and adapter dependencies before it renames the file. The content stays the same. If validation fails, fix `morph.json` and run `init` again. If the app has both files, `init` changes neither of them and shows a step that you do by hand: copy your settings from `morph.json` to `morph.config.json` and delete `morph.json`. The commands that read the configuration, such as `add`, `generate`, `check`, `routes` and `dev`, stop with the error [`MORPH501`](/docs/diagnostics#commands) while the app has only a `morph.json`, and tell you to run `init` with the package manager of the app, for example `npx --no morph init` or `pnpm exec morph init`.
 
@@ -262,7 +264,7 @@ Use the package manager of your lockfile. The examples use npm. With pnpm, Yarn 
    - It validates and renames a legacy `morph.json` when there is no `morph.config.json`.
    - It adds the client folder, `morph` or `src/morph`, to the ignored files of your linter and formatter. Delete an old entry such as `src/morph/**` yourself if the client is now in `morph`.
    - It updates the Morph section of `AGENTS.md` and [sets up the Claude Code import](#write-the-instructions-for-coding-agents) when needed.
-   - If the app has Go routes, it generates `route.go`, `params.go` and the client with the new version, and lists the files that changed. If your Go code has an error, `init` shows it. Fix the error and run `npx --no morph generate`.
+   - If the app has Go routes, it generates the handlers, any required `params.go` files and the client with the new version. It lists changed and removed files. If your Go code has an error, `init` shows it and exits with code 1. Fix the error and run `npx --no morph generate`.
 
 4. Only for upgrades from 0.1.0 or 0.1.1, do the changes in [Changes for 0.1.0 and 0.1.1](#changes-for-010-and-011). Then run `npx --no morph generate`.
 
@@ -278,7 +280,7 @@ Different releases can use the same contract version. Run `npx --no morph check`
 
 ### Match package versions
 
-If an installed Morph package differs from the Go tool, `check` reports [`MORPH502`](/docs/diagnostics#commands) even when the client is current. A package manager can keep an older version without an error, for example when pnpm uses `minimumReleaseAge`. Run `init` as in step 3: it installs the exact version of the Go tool. If the package manager still keeps the old version, install the version from step 2 without the `v` yourself, for example `npm install @morphtools/core@X.Y.Z` or `pnpm add @morphtools/core@X.Y.Z`. Install each mismatched adapter at the same version. Use `-D` for packages in `devDependencies`. If you want to keep a newer npm version, use the `go get -tool` command in the diagnostic and repeat `init`. Run the check again.
+If an installed Morph package differs from the Go tool, `check` reports [`MORPH502`](/docs/diagnostics#commands) even when the client is current. A package manager can keep an older version without an error, for example when pnpm uses `minimumReleaseAge`. If the release is too new for pnpm, wait until it meets the minimum age. Run `init` as in step 3 to install the exact version of the Go tool. If the package manager still keeps the old version, install the version from step 2 without the `v` yourself, for example `npm install @morphtools/core@X.Y.Z` or `pnpm add @morphtools/core@X.Y.Z`. Install each mismatched adapter at the same version. Use `-D` for packages in `devDependencies`. If you want to keep a newer npm version, use the `go get -tool` command in the diagnostic and repeat `init`. Run the check again.
 
 Both `init` and `check` skip version comparisons for listed packages whose installed version they cannot read from `node_modules`, for example with Yarn Plug'n'Play. A local `replace` for `github.com/morphtools/morph` in `go.mod` also disables automatic version alignment and `MORPH502`. In these cases, keep the versions in sync yourself.
 

@@ -398,11 +398,11 @@ Next.js 16.5.1 is the reference installation. Its [Go convention](https://nextjs
 ### Proposed commands
 
 - `morph add METHOD PATH` scaffolds an operation and generates both outputs.
-- `morph generate` synchronizes Go identifiers with filenames and generates bindings without Next.js. It reports written and removed files separately (`changes` and `removed` in JSON).
-- `morph init` sets up or upgrades an app and, when the app has Go routes, generates the bindings with the installed version as its last step. `--dry-run` lists the files that generation would write without writing them.
+- `morph generate` synchronizes Go identifiers with filenames and generates bindings without Next.js. It prints written paths first, then `Removed` before each deleted path. The JSON fields are `changes` and `removed`.
+- `morph init` sets up or upgrades an app and, when the app has Go routes, generates the bindings with the installed version as its last step. Manual steps skip generation. Manual steps and generation errors both give exit code 1. The JSON report lists route errors in `diagnostics`. `--dry-run` lists planned writes and deletions without changing files.
 - `morph watch` runs an initial generation and then watches independently of Next.js.
 - `morph dev` generates first, then supervises a watcher and `next dev`. Forward arguments and signals. Close both on exit, also when the supervisor itself receives SIGKILL. Watch additions, removals, renames, imported Go types and module metadata. Ignore generated output. Coalesce bursts and discard superseded runs.
-- `morph check` compares a fresh in-memory result with disk without writing. Run before type checking and production build. Return nonzero on stale output or invalid contracts.
+- `morph check` compares a fresh in-memory result with disk without writing. Run before type checking and production build. Include planned deletions in `changes`. Return nonzero on stale output, invalid contracts or mismatched installed Morph package versions.
 - `morph routes --json` returns the current inventory directly from source without starting a server. `morph check --json` provides the same diagnostics as text with stable codes, source ranges and suggested fixes.
 
 Proposed app scripts are `morph dev` and `morph check && next build`. The monorepo's existing root commands remain unchanged. No second terminal or app provider required.

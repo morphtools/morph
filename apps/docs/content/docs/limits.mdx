@@ -45,7 +45,7 @@ This also affects `go build ./...`, `go vet ./...` and `go mod tidy`.
 - Use `npx morph check` and `npm run build` to check the route folders.
 - Add dependencies with `go get`. `go mod tidy` does not work in the app.
 
-In VS Code, `npx morph init` fixes this problem for the editor.
+In VS Code, `npx morph init` sets up the Go packages driver. If the driver cannot save the stand-in for `ParamValues` in your user cache, it skips that file. The editor can then report `undefined: ParamValues` in a catch-all route. Other packages still load.
 
 ## Behavior to know
 
