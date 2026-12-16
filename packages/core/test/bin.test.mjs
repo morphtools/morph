@@ -336,3 +336,31 @@ test("stops the CLI when the CLI has not started yet and the launcher dies", asy
 	// go tool ends when the CLI ends.
 	await waitFor(() => !alive(tool), "go tool or the CLI is still running", 60_000);
 });
+
+test("stops the CLI when a package manager with a shell between it and the launcher dies", async (t) => {
+	// As npm runs `sh -c 'morph watch; echo done'`: the shell does not exec the launcher, and stays
+	// alive when npm dies.
+	const script = `"${process.execPath}" "${bin}" watch; echo done`;
+	const manager = spawn(
+		process.execPath,
+		[
+			"-e",
+			`require("node:child_process").spawn("sh", ["-c", ${JSON.stringify(script)}], { stdio: "inherit" }); setInterval(() => {}, 60_000);`,
+		],
+		{ cwd: app, stdio: "ignore" }
+	);
+	const exited = new Promise((resolve) => manager.on("exit", resolve));
+	t.after(() => manager.kill("SIGKILL"));
+	const shell = Number(await waitFor(() => children(manager.pid)[0], "the shell did not start"));
+	const launcher = Number(await waitFor(() => children(shell)[0], "the launcher did not start"));
+	const cli = Number(await waitFor(() => children(launcher).map(cliOf).find(Boolean), "the CLI did not start"));
+	t.after(() => {
+		for (const pid of [shell, launcher, cli]) if (alive(pid)) process.kill(pid, "SIGKILL");
+	});
+	manager.kill("SIGKILL");
+	await exited;
+	await waitFor(
+		() => !alive(launcher) && !alive(cli) && !alive(shell),
+		"the shell, the launcher or the CLI is still running"
+	);
+});
