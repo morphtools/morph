@@ -953,7 +953,26 @@ func TestGenerateFallbackWarnsOnce(t *testing.T) {
 			t.Fatalf("%s: %q", cmd, r.Warnings)
 		}
 	}
+	// A parent config that Morph cannot read does not set the values differently: both files can
+	// set the same basePath. The warning says that Morph cannot read it, for every command.
+	write(t, filepath.Dir(root), "next.config.mjs", "const withX = (c) => c;\nexport default withX({ basePath: \"/b\" });\n")
+	write(t, root, "next.config.mts", "export default { experimental: { goRoutes: true }, basePath: \"/b\" };\n")
+	for _, cmd := range []string{"generate", "check"} {
+		r := invoke(t, root, cmd)
+		if len(r.Warnings) != 1 || !strings.HasPrefix(r.Warnings[0], "Next.js reads next.config.mts only when Node.js supports TypeScript, and ../next.config.mjs otherwise. Morph cannot read pageExtensions, basePath and trailingSlash in ../next.config.mjs, so it cannot tell which values the app has") || strings.Contains(r.Warnings[0], "differently") {
+			t.Fatalf("%s: %q", cmd, r.Warnings)
+		}
+	}
+	readyApp(t, root)
+	if err := os.Remove(filepath.Join(root, "next.config.mjs")); err != nil {
+		t.Fatal(err)
+	}
+	r, err := setupApp(root, setupOptions{workspace: root, noAgentFiles: true})
+	if err != nil || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "Morph cannot read pageExtensions, basePath and trailingSlash in ../next.config.mjs") || strings.Contains(r.Warnings[0], "differently") {
+		t.Fatal(err, r.Warnings)
+	}
 	// A file that Morph cannot read still gets the warning.
+	write(t, filepath.Dir(root), "next.config.mjs", "export default { basePath: \"/a\" };\n")
 	write(t, root, "next.config.mts", "export default withX({ basePath: \"/b\" });\n")
 	if r := invoke(t, root, "generate"); len(r.Warnings) != 1 || !strings.HasPrefix(r.Warnings[0], "Morph cannot read basePath in next.config.mts") {
 		t.Fatalf("%q", r.Warnings)

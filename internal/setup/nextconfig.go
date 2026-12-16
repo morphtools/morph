@@ -146,14 +146,31 @@ func (f NextConfigFile) Settings() NextSettings {
 	return s
 }
 
-// Undecided reports whether Morph cannot prove a setting only because Next.js can read Name or
-// Fallback, which set it differently.
-func (f NextConfigFile) Undecided() bool {
+// Undecided returns the settings that Morph reads in Name but cannot prove for the app, because
+// Next.js can read Fallback instead: differ are those that Fallback sets to another value, and
+// unread are those that Morph cannot read in Fallback.
+func (f NextConfigFile) Undecided() (differ, unread []string) {
 	if f.Fallback == nil {
-		return false
+		return nil, nil
 	}
-	own, both := ReadNextSettings(f.Source), f.Settings()
-	return own.PageExtensions != nil && both.PageExtensions == nil || own.BasePathKnown && !both.BasePathKnown || own.TrailingSlashKnown && !both.TrailingSlashKnown
+	own, other := ReadNextSettings(f.Source), f.Fallback.Settings()
+	for _, s := range []struct {
+		name                       string
+		ownKnown, otherKnown, same bool
+	}{
+		{"pageExtensions", own.PageExtensions != nil, other.PageExtensions != nil, slices.Equal(own.PageExtensions, other.PageExtensions)},
+		{"basePath", own.BasePathKnown, other.BasePathKnown, own.BasePath == other.BasePath},
+		{"trailingSlash", own.TrailingSlashKnown, other.TrailingSlashKnown, own.TrailingSlash == other.TrailingSlash},
+	} {
+		switch {
+		case !s.ownKnown:
+		case !s.otherKnown:
+			unread = append(unread, s.name)
+		case !s.same:
+			differ = append(differ, s.name)
+		}
+	}
+	return differ, unread
 }
 
 // Mentions reports whether the code of the config, or of its Fallback, has the name of a setting,

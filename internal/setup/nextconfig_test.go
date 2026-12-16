@@ -203,12 +203,21 @@ func TestFindNextConfig(t *testing.T) {
 	if c.Name != "next.config.mts" || c.Fallback == nil || c.Fallback.Name != "../next.config.mjs" {
 		t.Fatalf("%+v", c)
 	}
-	if s := c.Settings(); s.PageExtensions != nil || !s.BasePathKnown || s.BasePath != "/docs" || s.TrailingSlashKnown || !c.Undecided() {
-		t.Fatalf("%+v", s)
+	differ, unread := c.Undecided()
+	if s := c.Settings(); s.PageExtensions != nil || !s.BasePathKnown || s.BasePath != "/docs" || s.TrailingSlashKnown || !slices.Equal(differ, []string{"pageExtensions", "trailingSlash"}) || unread != nil {
+		t.Fatalf("%+v %v %v", s, differ, unread)
 	}
 	write("next.config.mjs", "export default { basePath: \"/docs\", trailingSlash: true }")
-	if c := FindNextConfig(root); c.Undecided() || !reflect.DeepEqual(c.Settings(), NextSettings{PageExtensions: DefaultPageExtensions, BasePath: "/docs", BasePathKnown: true, TrailingSlash: true, TrailingSlashKnown: true}) {
+	c = FindNextConfig(root)
+	if differ, unread := c.Undecided(); differ != nil || unread != nil || !reflect.DeepEqual(c.Settings(), NextSettings{PageExtensions: DefaultPageExtensions, BasePath: "/docs", BasePathKnown: true, TrailingSlash: true, TrailingSlashKnown: true}) {
 		t.Fatalf("%+v", c.Settings())
+	}
+	// A fallback that Morph cannot read leaves the settings unknown, but it does not set them
+	// differently: both files can set the same value.
+	write("next.config.mjs", "const withX = (c) => c;\nexport default withX({ basePath: \"/docs\", trailingSlash: true });\n")
+	c = FindNextConfig(root)
+	if differ, unread := c.Undecided(); differ != nil || !slices.Equal(unread, []string{"pageExtensions", "basePath", "trailingSlash"}) || c.Settings().BasePathKnown {
+		t.Fatalf("%v %v %+v", differ, unread, c.Settings())
 	}
 	// A next.config.ts next to it wins in every Node.js: Next.js compiles it by itself.
 	write("app/next.config.ts", "export default {}")

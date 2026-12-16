@@ -492,7 +492,9 @@ When Morph can read the whole object and the object does not set a value, Morph 
 Next.js reads `next.config.mts` only when Node.js supports TypeScript. Without this support, it reads the config file of the nearest parent folder. If the two files give different values, Morph cannot tell which values the app has. Then `init`, `generate` and `check` print this warning and Morph does not use the values:
 
 ```text
-warning: Next.js reads next.config.mts only when Node.js supports TypeScript, and ../next.config.mjs otherwise. The two files set pageExtensions, basePath or trailingSlash differently, so Morph cannot tell which values the app has and does not use them. Keep one of the files, or set the same values in both.
+warning: Next.js reads next.config.mts only when Node.js supports TypeScript, and ../next.config.mjs otherwise. The two files set basePath differently, so Morph cannot tell which values the app has and does not use them. Keep one of the files, or set the same values in both.
 ```
+
+If Morph can read a value in `next.config.mts` but not in the parent file, the warning says that Morph cannot read the value in the parent file, as in `Morph cannot read basePath in ../next.config.mjs`. Morph does not use the value then either.
 
 If a command prints an error code that you do not know, look it up in [Diagnostics](/docs/diagnostics).
