@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -289,8 +288,8 @@ func TestSetupEdgeCases(t *testing.T) {
 	}
 }
 
-// morph dev stops when its first run fails, so its output asks to run a command again. morph watch
-// goes on and generates again after the next save.
+// morph dev and morph watch stop when their first run fails, so their output asks to run a command
+// again.
 func TestFirstRunFailureWording(t *testing.T) {
 	root := app(t)
 	write(t, root, "src/app/api/posts/list.go", "package route\nimport \"net/http\"\n// morph:GET\nfunc list(*http.Request)(bool,error){return 1,nil}\n")
@@ -300,48 +299,20 @@ func TestFirstRunFailureWording(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	_, stderr, code := cli(t, root, "dev")
-	if code != 1 || exists(root, "next-started") || !strings.Contains(stderr, "Bindings may be stale. Fix errors and run morph generate.") || !strings.Contains(stderr, "generation failed before next dev") || strings.Contains(stderr, "save") || strings.Contains(stderr, "watcher") {
-		t.Fatalf("dev: exit %d: %s", code, stderr)
-	}
-
-	var log bytes.Buffer
-	cmd := exec.Command(os.Args[0], "watch")
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "MORPH_TEST_MAIN=1")
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd.Stderr = w
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	w.Close()
-	read := make(chan struct{})
-	go func() {
-		buf := make([]byte, 4096)
-		for {
-			n, err := r.Read(buf)
-			log.Write(buf[:n])
-			if err != nil || strings.Contains(log.String(), "save to update them") {
-				close(read)
-				return
-			}
+	for _, command := range []string{"dev", "watch"} {
+		_, stderr, code := cli(t, root, command)
+		if code != 1 || exists(root, "next-started") || !strings.Contains(stderr, "Bindings may be stale. Fix errors and run morph generate.") || !strings.Contains(stderr, "morph "+command) || !strings.Contains(stderr, "Fix them and start it again") || strings.Contains(stderr, "save") || strings.Contains(stderr, "watcher") {
+			t.Fatalf("%s: exit %d: %s", command, code, stderr)
 		}
-	}()
-	select {
-	case <-read:
-	case <-time.After(20 * time.Second):
 	}
-	// watch keeps running after a failed first run.
-	time.Sleep(500 * time.Millisecond)
-	alive := cmd.ProcessState == nil && cmd.Process.Signal(syscall.Signal(0)) == nil
-	cmd.Process.Signal(syscall.SIGTERM)
-	cmd.Wait()
-	r.Close()
-	<-read
-	if !alive || !strings.Contains(log.String(), "Bindings may be stale. Fix the errors and save to update them.") || strings.Contains(log.String(), "morph generate") {
-		t.Fatalf("watch: alive %v: %s", alive, log.String())
+}
+
+// A config error at the start stops morph watch too, as the docs say.
+func TestWatchStopsOnConfigError(t *testing.T) {
+	root := app(t)
+	write(t, root, legacyConfigFile, "{}\n")
+	_, stderr, code := cli(t, root, "watch")
+	if code != 1 || !strings.Contains(stderr, "MORPH501") {
+		t.Fatalf("exit %d: %s", code, stderr)
 	}
 }

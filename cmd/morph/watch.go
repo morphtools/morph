@@ -215,17 +215,19 @@ func watch(ctx context.Context, root string, args []string) error {
 	if err != nil {
 		return err
 	}
-	// morph dev stops when its first run fails, so that run has the output of morph generate.
-	state := &watchState{final: args[0] == "dev"}
-	ok := execute(root, []string{"generate"}, state)
+	// The watcher stops when its first run fails, so that run has the output of morph generate.
+	state := &watchState{final: true}
+	if !execute(root, []string{"generate"}, state) {
+		if args[0] == "dev" {
+			return errors.New("morph dev did not start next dev because of the errors above. Fix them and start it again")
+		}
+		return errors.New("morph watch stopped because of the errors above. Fix them and start it again")
+	}
 	state.final = false
-	failed := !ok
+	var failed bool
 	prev, _ := settle(root, before, nil, state.packages)
 	var done chan error
 	if args[0] == "dev" {
-		if !ok {
-			return fmt.Errorf("generation failed before next dev")
-		}
 		// Like next dev with its own section, keep the Morph section of AGENTS.md in step with the
 		// installed version. A failure here must not stop the dev server.
 		if cfg, err := loadConfig(root); err == nil && !cfg.NoAgentFiles {
