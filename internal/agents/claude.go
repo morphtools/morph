@@ -29,6 +29,8 @@ func ApplyClaude(src []byte) ([]byte, error) {
 }
 
 var (
+	blockPrefix     = regexp.MustCompile(`^(?: {0,3}(?:>[ \t]?|(?:[-*+]|\d+[.)])[ \t]+))+`)
+	htmlBlock       = regexp.MustCompile(`^ {0,3}<[a-zA-Z/]`)
 	codeFence       = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})")
 	inlineDelimiter = regexp.MustCompile("<!--|-->|`+")
 )
@@ -37,8 +39,18 @@ var (
 // also resolves an import before a sentence-ending period or a comma.
 func claudeImport(text string) (bool, error) {
 	var fence, span string
-	var comment bool
+	var comment, html bool
 	for line := range strings.SplitSeq(text, "\n") {
+		// Quotes and list items can contain fenced examples and HTML blocks.
+		line = strings.TrimPrefix(line, blockPrefix.FindString(line))
+		if html {
+			html = strings.TrimSpace(line) != ""
+			continue
+		}
+		if fence == "" && !comment && htmlBlock.MatchString(line) {
+			html, span = true, ""
+			continue
+		}
 		match := codeFence.FindStringSubmatch(line)
 		if fence != "" {
 			// A closing fence can be longer, but cannot have a language tag.

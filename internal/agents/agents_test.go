@@ -374,7 +374,14 @@ func TestClaudeImports(t *testing.T) {
 		"````md\n```\n@AGENTS.md\n```\n````",
 		"\ufeff```md\r\n@AGENTS.md\r\n```",
 		"@AGENTS.md.bak", "name@AGENTS.md", "@AGENTS.md/other", "@AGENTS.md.,",
-		"<!-- example\n    -->", "    @AGENTS.md",
+		"<!-- example\n    -->", "    @AGENTS.md", "See @AGENTS.md;", "See\n    @AGENTS.md",
+		"<instructions>\n@AGENTS.md\n</instructions>",
+		"<rules>\nRead the project rules in @AGENTS.md before you work.\n</rules>",
+		"<details>\n@AGENTS.md\n</details>", "   <div>\n@AGENTS.md\n</div>",
+		"> ~~~\n> @AGENTS.md\n> ~~~", "- ~~~\n  @AGENTS.md\n  ~~~",
+		"> ```\n> @AGENTS.md\n> ```", "- ```\n  @AGENTS.md\n  ```",
+		"* ~~~md\n  @AGENTS.md\n  ~~~", "+ ~~~\n  @AGENTS.md\n  ~~~",
+		"> 1. ~~~\n>    @AGENTS.md\n>    ~~~",
 	} {
 		nl := newline([]byte(in))
 		got, err := ApplyClaude([]byte(in))
@@ -389,7 +396,9 @@ func TestClaudeImports(t *testing.T) {
 		"See @AGENTS.md.", "See @AGENTS.md, please", "- @./AGENTS.md",
 		"<!-- @AGENTS.md --> See @AGENTS.md", "Use ` @AGENTS.md ` or @./AGENTS.md.",
 		"```\n<!--\n```\n@AGENTS.md", "`<!--` See @AGENTS.md",
-		"See @AGENTS.md for rules", "@AGENTS.md",
+		"See @AGENTS.md for rules", "@AGENTS.md", "See @./AGENTS.md.",
+		"<!-- note --> See @AGENTS.md", "<!--\nnote\n--> @AGENTS.md", "<!-- a -->\n@AGENTS.md",
+		"<details>\n\n@AGENTS.md\n\n</details>",
 	} {
 		if got, err := ApplyClaude([]byte(in)); err != nil || string(got) != in {
 			t.Errorf("redundant import after %q: %q, %v", in, got, err)
