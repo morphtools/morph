@@ -17,7 +17,9 @@ Morph needs Next.js 16.5.0 or later. First check the version of `next` in the pr
 
 If `next` is not installed and its range in `package.json` has no version that `init` can read, such as `*`, `latest`, a Git or URL address, or `catalog:`, `init` stops with an `error` and changes nothing. Install the dependencies first.
 
-Run this command in the root of the Next.js app:
+If `package.json` lists `@morphtools/core`, install the app dependencies first and follow [Upgrade Morph](/docs/installation#upgrade-morph). Use `npx --no morph init --json` for an existing app.
+
+For a new installation, run this command in the root of the Next.js app.
 
 ```bash
 npx -y @morphtools/core@latest init --json
@@ -108,7 +110,7 @@ If the Go code has a problem, `diagnostics` has the place and the fix, and the e
 }
 ```
 
-`tsc` then finds the TypeScript code that uses a field or a route that changed. `npx --no morph check --json` does the same check as `generate` but writes nothing.
+`tsc` then finds the TypeScript code that uses a field or a route that changed. `npx --no morph check --json` checks the generated files without writing them. It also checks the installed Morph npm versions against `go.mod`. Even with a current client and no file changes, `MORPH502` can fail the check. [Match the versions](/docs/installation#match-package-versions) and check again.
 
 ## The Morph section of AGENTS.md
 

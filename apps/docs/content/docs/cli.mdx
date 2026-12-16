@@ -38,10 +38,10 @@ In daily work you need two commands: `npm run dev`, which runs `morph dev`, and 
 Sets up Morph in a Next.js app: `go.mod`, the npm package, `next.config.ts`, the `package.json` scripts, `morph.config.json`, VS Code, the ignored files of linters and formatters, and the Morph section of `AGENTS.md` for coding agents. [Installation](/docs/installation#what-init-changes) shows each step.
 
 ```bash
-npx morph init [--dry-run] [--module PATH] [--workspace DIR] [--no-agent-files] [--json]
+npx --no morph init [--dry-run] [--module PATH] [--workspace DIR] [--no-agent-files] [--json]
 ```
 
-In an app without Morph, run `npx @morphtools/core@latest init`. It runs the Morph CLI of that npm version, and `init` then adds the same version to `go.mod`. After that, `npx morph init` runs the version in `go.mod`.
+In an app without Morph, run `npx @morphtools/core@latest init`. It runs the Morph CLI of that npm version, and `init` then adds the same version to `go.mod`. In an existing checkout, install the app dependencies first. Then `npx --no morph init` runs the version in `go.mod`.
 
 ```text title="Output"
 Morph is already set up in /path/to/app.
@@ -257,7 +257,9 @@ Checks that your Go routes are correct and that the generated files match them. 
 npx morph check [--json]
 ```
 
-If everything is up to date, it prints nothing and exits with code 0. If not, it lists the files that `generate` would change and exits with code 1:
+If the checks pass, the exit code is 0. Unlike `generate`, `check` also compares installed Morph npm versions with the Go tool in `go.mod`. A mismatch gives [`MORPH502`](/docs/diagnostics#commands) and exit code 1 even when the generated client is current and the list of changes is empty. A local Go replacement or an unknown installed version skips this comparison. See [Match package versions](/docs/installation#match-package-versions).
+
+If the generated files are stale, `check` lists the files that `generate` would change and exits with code 1.
 
 ```text title="Output"
 src/morph/operations.ts
@@ -417,6 +419,6 @@ Without `--json`, errors and warnings go to standard error, and everything else 
 
 Run `npx morph generate` after a change. If you remove an adapter from the list, Morph deletes its files from the client folder.
 
-Morph 0.1.0 and 0.1.1 named this file `morph.json`. If the app has only a `morph.json`, the commands that read the configuration, such as `add`, `generate`, `check`, `routes` and `dev`, stop with the error [`MORPH501`](/docs/diagnostics#commands). Run `npx morph init`: it renames the file and keeps its content. See [Upgrade Morph](/docs/installation#upgrade-morph).
+Morph 0.1.0 and 0.1.1 named this file `morph.json`. If the app has only a `morph.json`, the commands that read the configuration, such as `add`, `generate`, `check`, `routes` and `dev`, stop with the error [`MORPH501`](/docs/diagnostics#commands). Run `npx --no morph init` to validate and rename the file without changing its content. See [Upgrade Morph](/docs/installation#upgrade-morph).
 
 If a command prints an error code that you do not know, look it up in [Diagnostics](/docs/diagnostics).
