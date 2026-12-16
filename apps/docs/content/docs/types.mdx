@@ -120,7 +120,12 @@ A `Date` has milliseconds only. Keep the string if you need more precision or th
 
 ## Enums
 
-Put `// morph:enum` above a string type. Morph collects all the constants of that type in the same package, also the ones that are not exported. It rejects any other value in requests and responses.
+Put `// morph:enum` above a string type. Morph collects all the constants of that type in the same package, also the ones that are not exported. The TypeScript type is the union of their values.
+
+Morph checks the values in two places:
+
+- In a request, the Go route rejects any other value with status 400 before your function runs.
+- In a response, Go sends the value that your function returns, without a check. The generated TypeScript client rejects a response with any other value: the call fails with a `MorphError` of kind `decode`. A caller that does not use the client, such as `curl`, gets the value as it is.
 
 Without the comment, a string type becomes `string`.
 

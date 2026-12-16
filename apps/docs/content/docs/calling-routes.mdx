@@ -5,6 +5,8 @@ description: Call your Go routes from client components, Server Components and S
 
 This page shows how to call a Go route from the browser and from server code. In both places you get the same typed functions.
 
+The file paths on this page are for an app with a `src` folder. If the root of your app has an `app` or `pages` folder, remove `src/` from each path: `src/app/...` becomes `app/...` and `src/lib/...` becomes `lib/...`. The imports stay the same. See [Folder layout](/docs/installation#folder-layout).
+
 ## From a client component
 
 Import `api` and call the function:
@@ -57,6 +59,8 @@ APP_ORIGIN=http://localhost:3000
 ```
 
 `APP_ORIGIN` and the `session` cookie are examples, so use your own names. The origin has no path, for example `https://example.com`. Set it in your configuration. Do not take it from a request header, because the visitor controls that value.
+
+The origin must have the port on which this app runs. `http://localhost:3000` is right only for `next dev` and `next start` on the default port. If you start the app with `--port 3001`, set `APP_ORIGIN=http://localhost:3001`. Otherwise the server code calls the app that runs on port 3000, or nothing.
 
 ### Server Component
 
