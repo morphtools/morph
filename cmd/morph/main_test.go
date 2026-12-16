@@ -698,6 +698,31 @@ func TestNextConfigInParent(t *testing.T) {
 	}
 }
 
+// init does not change a config that it cannot read. If the file names goRoutes, it may enable it,
+// so init warns. Otherwise init asks to add it.
+func TestNextConfigUnreadable(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "package.json", "{}")
+	const enabled = "module.exports = {\u00a0experimental: { goRoutes: true } };\n"
+	write(t, root, "next.config.js", enabled)
+	change := func(name string, apply func() error) error {
+		t.Fatal("changed", name)
+		return nil
+	}
+	var r setupReport
+	if err := nextConfig(root, &r, change); err != nil || r.Manual != nil || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "Morph cannot read next.config.js") {
+		t.Fatal(err, r.Manual, r.Warnings)
+	}
+	write(t, root, "next.config.js", "module.exports = {\u00a0reactStrictMode: true };\n")
+	r = setupReport{}
+	if err := nextConfig(root, &r, change); err != nil || r.Warnings != nil || !slices.Equal(r.Manual, []string{"Add experimental: { goRoutes: true } to the configuration in next.config.js."}) {
+		t.Fatal(err, r.Manual, r.Warnings)
+	}
+	if read(t, root, "next.config.js") != "module.exports = {\u00a0reactStrictMode: true };\n" {
+		t.Fatal("changed next.config.js")
+	}
+}
+
 func TestSetupOldNext(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "package.json", `{"scripts":{"dev":"next dev"},"dependencies":{"next":"^16.5.1"}}`)

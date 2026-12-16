@@ -81,6 +81,13 @@ func NextConfig(src []byte) ([]byte, bool) {
 	return src, false
 }
 
+// Readable reports whether Morph can split the source of a config into tokens, see tokenize.
+// NextConfig changes only a file that it can read.
+func Readable(src []byte) bool {
+	_, ok := tokenize(src)
+	return ok
+}
+
 // named reports whether a token is the identifier name, or a string with it, as in "name": 1 or
 // config["name"].
 func named(t token, name string) bool {
