@@ -157,6 +157,14 @@ func TestNextConfig(t *testing.T) {
 		{"const a = b\ndelete a.c\nmodule.exports = {};\n", GoRoutesUnknown},
 		{"const a = 1\ndebugger\nmodule.exports = {};\n", GoRoutesUnknown},
 		{"const a = 1\nwith (a) {}\nmodule.exports = {};\n", GoRoutesUnknown},
+		// of, await and yield can be the names of variables, so a slash after them can be a
+		// division and not the start of a regular expression that hides the code up to the next
+		// slash.
+		{"const of = 1;\nconst value = of / 2; if (process.env.NODE_ENV === \"production\") return; // skip production\nmodule.exports = {};\n", GoRoutesUnknown},
+		{"const of = 4, g = 2\nconst half = of / g; if (process.env.NODE_ENV === \"production\") { return } void 0 / 1\nmodule.exports = {}\n", GoRoutesUnknown},
+		{"const { await, g } = { await: 4, g: 2 }\nconst half = (await / g); if (process.env.NODE_ENV === \"production\") { return } void (0 / 1)\nmodule.exports = {}\n", GoRoutesUnknown},
+		{"const { yield: y } = { yield: 4 }\nconst half = (yield / g); if (skip) { return } void (0 / 1)\nmodule.exports = {}\n", GoRoutesUnknown},
+		{"const of = 4\nconst half = (of /= 2); if (skip) { return } void (0 / 1)\nmodule.exports = {}\n", GoRoutesUnknown},
 		// No export, or a file that the tokens can get wrong.
 		{"module.exports = {\u00a0reactStrictMode: true };\n", GoRoutesUnknown},
 		{"module.exports = { experim\\u0065ntal: { ppr: true } };\n", GoRoutesUnknown},
@@ -274,6 +282,36 @@ func TestRealWorldConfigs(t *testing.T) {
 			"interface body on the next line",
 			"import type { NextConfig } from \"next\";\ninterface Extra\n{\n  a: string;\n}\nexport interface More extends Extra\n{\n  b: string;\n}\nconst config: NextConfig = {};\nexport default config;\n",
 			"const config: NextConfig = { " + on + " };",
+		},
+		{
+			"import type split before its braces",
+			"import type\n{ NextConfig } from \"next\";\nconst config = {} satisfies NextConfig;\nexport default config;\n",
+			"const config = { " + on + " } satisfies NextConfig;",
+		},
+		{
+			"multi-line named imports",
+			"import {\n  PHASE_DEVELOPMENT_SERVER,\n  PHASE_PRODUCTION_BUILD,\n} from \"next/constants\";\nimport type {\n  NextConfig,\n} from \"next\";\nconst config: NextConfig = { env: { PHASE: PHASE_DEVELOPMENT_SERVER + PHASE_PRODUCTION_BUILD } };\nexport default config;\n",
+			"const config: NextConfig = { " + on + ", env:",
+		},
+		{
+			"one-argument Sentry",
+			"import { withSentryConfig } from \"@sentry/nextjs\";\nimport type { NextConfig } from \"next\";\n\nconst nextConfig: NextConfig = {};\n\nexport default withSentryConfig(nextConfig);\n",
+			"const nextConfig: NextConfig = { " + on + " };",
+		},
+		{
+			"next-intl around MDX",
+			"import createNextIntlPlugin from \"next-intl/plugin\";\nimport createMDX from \"@next/mdx\";\n\nconst withNextIntl = createNextIntlPlugin();\nconst withMDX = createMDX({});\nconst nextConfig = { pageExtensions: [\"ts\", \"tsx\", \"mdx\"] };\n\nexport default withNextIntl(withMDX(nextConfig));\n",
+			"const nextConfig = { " + on + ", pageExtensions:",
+		},
+		{
+			"images and webpack with the brace on the next line",
+			"/** @type {import('next').NextConfig} */\nconst nextConfig = {\n  images: {\n    remotePatterns: [new URL(\"https://example.com/**\"), { protocol: \"https\", hostname: \"cdn.example.com\" }],\n  },\n  webpack(config, { isServer })\n  {\n    if (isServer) return config\n    return config\n  },\n}\nmodule.exports = nextConfig\n",
+			"const nextConfig = {\n  " + on + ",\n  images:",
+		},
+		{
+			"existing experimental options",
+			"import type { NextConfig } from \"next\";\n\nconst nextConfig: NextConfig = {\n  experimental: { typedRoutes: true, serverActions: { bodySizeLimit: \"2mb\" } },\n};\n\nexport default nextConfig;\n",
+			"experimental: { goRoutes: true, typedRoutes: true,",
 		},
 	} {
 		got, state := NextConfig([]byte(tc.in))

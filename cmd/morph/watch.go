@@ -212,7 +212,13 @@ func recovered(failed *bool, ok, sourcesSame bool) bool {
 // sources stayed the same during the run: then the snapshot takes in the generated files that the
 // run wrote, and it uses the packages that the run loaded, so that a new import does not count as
 // a change. Otherwise it is now, and the watcher generates again.
-func settle(root string, now []byte, old, packages []string) ([]byte, bool) {
+//
+// outputs are the generated files that the run left on disk. A user or a script can remove one
+// after the run wrote it and before the snapshot sees it. The snapshot would then take in the
+// removal as output of the run, and the watcher would not generate the file again. So a missing
+// output gives nil, which no snapshot equals, and the watcher generates again. The check comes
+// after the snapshot, so a removal after the check is a change in the next snapshot.
+func settle(root string, now []byte, old, packages, outputs []string) ([]byte, bool) {
 	after, err := snapshot(root, old)
 	if err != nil || !sameSources(now, after) {
 		return now, false
@@ -220,6 +226,11 @@ func settle(root string, now []byte, old, packages []string) ([]byte, bool) {
 	if !slices.Equal(old, packages) {
 		if after, err = snapshot(root, packages); err != nil {
 			return now, false
+		}
+	}
+	for _, name := range outputs {
+		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(name))); err != nil {
+			return nil, false
 		}
 	}
 	return after, true
@@ -300,7 +311,7 @@ func watch(ctx context.Context, root string, args []string) error {
 		return nil
 	}
 	var failed bool
-	prev, _ := settle(root, before, nil, state.packages)
+	prev, _ := settle(root, before, nil, state.packages, state.outputs)
 	var done chan error
 	if args[0] == "dev" {
 		// Like next dev with its own section, keep the Morph section of AGENTS.md in step with the
@@ -386,7 +397,7 @@ func watch(ctx context.Context, root string, args []string) error {
 			old := state.packages
 			ok := execute(root, []string{"generate"}, state)
 			var same bool
-			prev, same = settle(root, now, old, state.packages)
+			prev, same = settle(root, now, old, state.packages, state.outputs)
 			if recovered(&failed, ok, same) {
 				fmt.Println("Errors fixed. Bindings are up to date.")
 			}

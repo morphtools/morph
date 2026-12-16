@@ -34,6 +34,9 @@ var punctuators = []string{">>>=", "...", "===", "!==", "**=", "<<=", ">>=", ">>
 // beforeExpression are the keywords after which a slash starts a regular expression.
 var beforeExpression = map[string]bool{"return": true, "typeof": true, "instanceof": true, "in": true, "of": true, "new": true, "delete": true, "void": true, "throw": true, "case": true, "do": true, "else": true, "yield": true, "await": true}
 
+// contextual are the keywords of beforeExpression that can also be the names of variables.
+var contextual = map[string]bool{"of": true, "yield": true, "await": true}
+
 // tokenize splits source into tokens, without comments. ok is false for source that it cannot
 // split, such as an unterminated string, or that has unbalanced brackets. ok is also false for
 // source that the tokens can get wrong, which a plain config does not need:
@@ -44,7 +47,8 @@ var beforeExpression = map[string]bool{"return": true, "typeof": true, "instance
 //   - a backslash outside string, template and regular expression literals, as in the escaped
 //     identifier c\u006fnfig;
 //   - <!-- or -->, which start a comment in a CommonJS file;
-//   - a slash after a closing brace, which can be a division or start a regular expression.
+//   - a slash after a closing brace, or after of, await or yield that is not a property name,
+//     which can be a division or start a regular expression.
 //
 // A byte order mark at the start is skipped. The offsets of the tokens are offsets in src.
 func tokenize(src []byte) (tokens []token, ok bool) {
@@ -154,6 +158,10 @@ func scanToken(src []byte, i int, prev []token) (int, byte) {
 		// After a closing brace, a slash is a division when the brace ends an object literal, and
 		// starts a regular expression when it ends a block or a function declaration. A plain
 		// config has neither, so Morph does not tell them apart and reads no such source.
+		return -1, 0
+	case c == '/' && len(prev) > 0 && contextual[prev[len(prev)-1].text] && prev[len(prev)-1].kind == identToken && !member(prev, len(prev)-1):
+		// of, await and yield are keywords only in some places. As the names of variables, as in
+		// const of = 1; of / 2, a slash after them is a division. Morph does not tell the two apart.
 		return -1, 0
 	case c == '/' && regexAllowed(prev):
 		class := false
@@ -462,7 +470,7 @@ var continuing = map[string]bool{"as": true, "satisfies": true, "in": true, "ins
 // it also starts after a closing brace, as in interface A {} if (x) {}, unless the token goes on
 // with the statement. After a line break, it starts after a value when the token cannot go on with
 // the expression, see automatic semicolon insertion in JavaScript. The module string after from
-// and the body of an interface go on with their statement.
+// and the body of an interface or the braces of an import go on with their statement.
 func newStatement(tokens []token, start, i int) bool {
 	prev, t := tokens[i-1], tokens[i]
 	keyword := prev.kind == identToken && !member(tokens, i-1)
@@ -476,8 +484,8 @@ func newStatement(tokens []token, start, i int) bool {
 		return false
 	case t.nl && keyword && prev.text == "from" && t.kind == stringToken:
 		return false // import type { NextConfig } from\n  "next"
-	case t.nl && t.is("{") && interfaceHead(tokens[start:i]):
-		return false // interface Extra\n{ ... }
+	case t.nl && t.is("{") && (interfaceHead(tokens[start:i]) || importHead(tokens[start:i])):
+		return false // interface Extra\n{ ... } or import type\n{ NextConfig } from "next"
 	case t.kind == identToken:
 		return !continuing[t.text]
 	case t.kind == punctToken:
@@ -493,6 +501,12 @@ func interfaceHead(s []token) bool {
 		s = s[1:]
 	}
 	return len(s) >= 2 && s[0].kind == identToken && s[0].text == "interface" && !slices.ContainsFunc(s, func(t token) bool { return t.is("{") })
+}
+
+// importHead reports whether the statement s is an import before its braces, as in import or
+// import type.
+func importHead(s []token) bool {
+	return len(s) >= 1 && len(s) <= 2 && s[0].kind == identToken && s[0].text == "import" && (len(s) == 1 || s[1].kind == identToken && s[1].text == "type")
 }
 
 // allowed reports whether a top-level statement is one that topLevel allows.

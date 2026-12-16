@@ -317,6 +317,14 @@ func TestNamesProperty(t *testing.T) {
 		{"export default withX({ experimental: base.experimental?.goRoutes ? {} : {} });", true},
 		{"export default withX({ experimental: { goRoutes: true }, \u00e4: 1 });", true},
 		{"\ufeffexport default { goRoutes };", true},
+		{"export default isDev ? {} : { experimental: { goRoutes: true } };", true},
+		{"export default process.env.X\n  ? {}\n  : { experimental: { goRoutes: true } };", true},
+		{"export default () => ({ experimental: { goRoutes: true } });", true},
+		{"export default function () { return { experimental: { goRoutes: true } } }", true},
+		{"module.exports = { ...base, experimental: { ...base.experimental, goRoutes: true } };", true},
+		{"export default withX(base, { goRoutes });", true},
+		{"const a = b || { goRoutes: true };\nexport default withX(a);", true},
+		{"export default withX([{ goRoutes: true }]);", true},
 		// Bare names, strings in brackets, text and comments do not count.
 		{"const goRoutes = true;\nexport default () => ({});\n", false},
 		{"const x = f(a) - goRoutes;\nexport default () => ({});\n", false},
@@ -348,6 +356,22 @@ func TestNamesProperty(t *testing.T) {
 		{"import \"node:path\"\n/{goRoutes:1}/.test(\"x\");\nexport default () => ({});\n", false},
 		{"export default withX({ experimental: { goRoutes: true }, a: 1 / 2 });", false},
 		{"let a = 1; a /= 2;\nexport default withX({ experimental: { goRoutes: true } });", false},
+		// The braces of an import or an export, a block and a block label are not an object
+		// literal, so a name there is not a key or a shorthand property.
+		{"import { goRoutes } from \"./flags.mjs\";\nexport default () => ({});\n", false},
+		{"import flags, { goRoutes } from \"./flags.mjs\";\nexport default () => ({});\n", false},
+		{"import {\n  goRoutes,\n} from \"./flags.mjs\";\nexport default () => ({});\n", false},
+		{"const goRoutes = false;\nexport { goRoutes };\nexport default () => ({});\n", false},
+		{"export { goRoutes } from \"./flags.mjs\";\nexport default () => ({});\n", false},
+		{"export default () => { goRoutes };\n", false},
+		{"export default () => { goRoutes: true };\n", false},
+		{"import \"node:path\"\nif (process.env.X) { goRoutes: for (;;) break goRoutes }\nexport default () => ({})\n", false},
+		{"goRoutes: { break goRoutes }\nexport default () => ({});\n", false},
+		{"switch (a) { case 1: { goRoutes: 1 } }\nexport default () => ({});\n", false},
+		{"function f() { return\n{ goRoutes: true } }\nexport default () => ({});\n", false},
+		{"const c: { goRoutes: boolean } = f();\nexport default () => ({});\n", false},
+		{"type Flags = { goRoutes: boolean };\nexport default () => ({});\n", false},
+		{"export type Flags = {goRoutes: boolean};\nexport default () => ({});\n", false},
 		// Source that Morph cannot split into tokens names nothing.
 		{"export default { goRoutes: true, a: \"", false},
 	} {
@@ -355,8 +379,9 @@ func TestNamesProperty(t *testing.T) {
 			t.Errorf("NamesProperty in %q = %v, want %v", tc.src, got, tc.want)
 		}
 	}
+	// init asks about the fallback separately, so only the file itself counts.
 	fallback := NextConfigFile{Name: "next.config.mts", Source: []byte("export default withX({});\n"), Fallback: &NextConfigFile{Name: "../next.config.mjs", Source: []byte("export default withX({ experimental: { goRoutes: true } });\n")}}
-	if !fallback.NamesProperty("goRoutes") {
+	if fallback.NamesProperty("goRoutes") || !fallback.Fallback.NamesProperty("goRoutes") {
 		t.Error("fallback")
 	}
 }
