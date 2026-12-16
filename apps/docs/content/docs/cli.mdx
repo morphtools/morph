@@ -89,7 +89,7 @@ npx morph add PATCH '/posts/[id]' --name rename --body title:string
 ```
 
 ```text title="Output"
-/api/posts/[id] api.posts.rename  src/app/api/posts/[id]/rename.go
+PATCH /api/posts/[id] api.posts.rename  src/app/api/posts/[id]/rename.go
 await api.posts.rename({ id: "example", title: "example" })
 src/app/api/posts/[id]/rename.go
 src/app/api/posts/[id]/route.go
@@ -98,7 +98,7 @@ src/morph/operations.ts
 
 The output has three parts:
 
-1. The URL, the TypeScript name and the Go file that you edit.
+1. The HTTP method, the URL, the TypeScript name and the Go file that you edit.
 2. An example call.
 3. All the files that Morph created or changed.
 

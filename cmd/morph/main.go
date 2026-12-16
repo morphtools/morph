@@ -317,7 +317,7 @@ func execute(root string, args []string, w *watchState) bool {
 		}
 	} else {
 		if a := r.Add; a != nil {
-			fmt.Printf("%s api.%s  %s\n%s\n", a.Path, a.Name, a.Source, a.Example)
+			fmt.Printf("%s %s api.%s  %s\n%s\n", a.Method, a.Path, a.Name, a.Source, a.Example)
 			if a.Existing {
 				fmt.Println("Operation already exists.")
 			}

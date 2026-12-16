@@ -224,7 +224,7 @@ func TestAddConfigReport(t *testing.T) {
 		const path = "/docs/api/books/[id]/"
 		const warning = "ignores morph.json"
 		if args == nil {
-			if code != 0 || !strings.HasPrefix(stdout, path+" ") || !strings.Contains(stderr, warning) {
+			if code != 0 || !strings.HasPrefix(stdout, "GET "+path+" ") || !strings.Contains(stderr, warning) {
 				t.Fatalf("%d %q %q", code, stdout, stderr)
 			}
 			continue

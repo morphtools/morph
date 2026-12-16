@@ -18,7 +18,7 @@ npx morph add GET '/posts/[id]'
 ```
 
 ```text title="Output"
-/api/posts/[id] api.posts.byId  src/app/api/posts/[id]/byId.go
+GET /api/posts/[id] api.posts.byId  src/app/api/posts/[id]/byId.go
 await api.posts.byId({ id: "example" })
 src/app/api/posts/[id]/byId.go
 src/app/api/posts/[id]/params.go
@@ -129,7 +129,7 @@ npx morph add PATCH '/posts/[id]' --name rename --body title:string
 ```
 
 ```text title="Output"
-/api/posts/[id] api.posts.rename  src/app/api/posts/[id]/rename.go
+PATCH /api/posts/[id] api.posts.rename  src/app/api/posts/[id]/rename.go
 await api.posts.rename({ id: "example", title: "example" })
 src/app/api/posts/[id]/rename.go
 src/app/api/posts/[id]/route.go
