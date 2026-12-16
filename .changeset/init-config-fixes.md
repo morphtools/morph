@@ -25,6 +25,7 @@ CLI:
 
 - `init` now generates the bindings also when it leaves a step by hand, so `morph check` passes.
 - `init` removes the generated files of the last deleted route, as `morph generate` does. Before, it said "already set up" and `morph check` failed with MORPH301.
+- `morph dev` and `morph watch` now create a generated file again when it is removed while a run writes the generated files. Before, the watcher could take in the removal as its own output and not create the file again until a source changed.
 - `morph dev` and `morph watch` now stop with MORPH502 at start when the npm package and the Go tool have different versions, as `morph generate` does.
 
 Agent files:

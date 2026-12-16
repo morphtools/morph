@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -287,6 +288,7 @@ type report struct {
 	Add         *scaffold.Result      `json:"add,omitempty"`
 	Warnings    []string              `json:"warnings,omitempty"`
 	packages    []string              // See scan.Result.Packages.
+	outputs     []string              // The generated files that the run left on disk, after Apply.
 }
 
 // watchState is what the watcher keeps between generation runs. The watcher generates again
@@ -295,6 +297,9 @@ type watchState struct {
 	before      []byte                // The snapshot before this run, or nil for the first run.
 	warnings    []string              // The warnings of the last run.
 	diagnostics []contract.Diagnostic // The errors of the last run.
+	// outputs are the generated files that the last run left on disk, relative to the root, or
+	// nil when it did not write. settle checks that they still exist.
+	outputs []string
 	// packages are the folders of the packages that the routes imported in the last run that
 	// loaded them, which the snapshot walk skips. The snapshots watch them too.
 	packages []string
@@ -384,6 +389,7 @@ func execute(root string, args []string, w *watchState) bool {
 	if w != nil {
 		w.warnings = r.Warnings
 		w.diagnostics = r.Diagnostics
+		w.outputs = r.outputs
 		if r.packages != nil {
 			w.packages = skippedDirs(root, r.packages)
 		}
@@ -572,6 +578,7 @@ func (r *report) runRoutes(root string, cfg appConfig, args []string, w *watchSt
 	if err := output.Apply(root, changes); err != nil {
 		return regenerate(err)
 	}
+	r.outputs = slices.Sorted(maps.Keys(files))
 	return nil
 }
 

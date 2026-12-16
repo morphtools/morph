@@ -365,6 +365,45 @@ func TestWatchRunRestoresGeneratedFile(t *testing.T) {
 	}
 }
 
+// A generated file that is removed after a watcher run wrote it and before settle takes its
+// snapshot is not taken in as output of the run: settle gives a snapshot that no later one equals,
+// so the watcher generates again. This is the window in which TestWatchRecreatesOutputs failed
+// now and then.
+func TestSettleSeesRemovedOutput(t *testing.T) {
+	root := rootApp(t)
+	write(t, root, "app/api/posts/list.go", listPosts)
+	before, err := snapshot(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := &watchState{}
+	if !execute(root, []string{"generate"}, state) || !slices.Contains(state.outputs, "morph/operations.ts") {
+		t.Fatal("run did not record its output", state.outputs)
+	}
+	if err := os.Remove(filepath.Join(root, "morph/operations.ts")); err != nil {
+		t.Fatal(err)
+	}
+	prev, same := settle(root, before, nil, state.packages, state.outputs)
+	now, err := snapshot(root, state.packages)
+	if err != nil || same || slices.Equal(prev, now) {
+		t.Fatal("settle took in the removal of morph/operations.ts", err, same)
+	}
+	// The next run writes the file again, and settle takes in its output.
+	state.before = now
+	if !execute(root, []string{"generate"}, state) || !exists(root, "morph/operations.ts") {
+		t.Fatal("run did not generate morph/operations.ts again")
+	}
+	prev, same = settle(root, now, state.packages, state.packages, state.outputs)
+	if now, err = snapshot(root, state.packages); err != nil || !same || !slices.Equal(prev, now) {
+		t.Fatal("settle did not take in the output of the run", err, same)
+	}
+	// A failed run records no output, so a missing file does not start a run after each one.
+	write(t, root, "app/api/posts/list.go", "package posts\n\nfunc broken(\n")
+	if execute(root, []string{"generate"}, state) || state.outputs != nil {
+		t.Fatal("failed run recorded output", state.outputs)
+	}
+}
+
 func TestWatchReportsRecovery(t *testing.T) {
 	root := rootApp(t)
 	write(t, root, "next.config.ts", "export default { basePath: process.env.BASE_PATH }")
