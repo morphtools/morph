@@ -1,5 +1,41 @@
 # @morphtools/core
 
+## 0.1.7
+
+### Patch Changes
+
+- [#29](https://github.com/morphtools/morph/pull/29) [`d5f323f`](https://github.com/morphtools/morph/commit/d5f323f8c803ede85533d6d5151a75b5c6451f7d) Thanks [@TheEdoRan](https://github.com/TheEdoRan)! - Fixes for the client, `morph add` and agent files from the tests of 0.1.6.
+  
+  - A stale client now suggests `morph generate` when a response value is outside the range of an `int8` to `int32`, `uint8` to `uint32`, `float32` or `float64` field, or of a 64-bit integer with `,string`. Go cannot send such a value, so the Go type changed, as from `int32` to `int64`. A negative value in a `uint64` field, as after a change from `uint64` to `int64`, also gets the hint. Only an integer outside the safe range, beyond 2^53-1, in a 64-bit field without `,string` still says that the value is outside the range of its type.
+  - `morph add` for a route at the URL of an existing optional catch-all, as `morph add GET /guides` next to `/api/guides/[[...slug]]`, now names the new route `GET /api/guides` as the route at that URL.
+  - A repeat of `morph add` with other flags, for example without the original `--body` fields, now says that the operation exists with other input fields, types or `--context`, and asks to repeat the matching flags or to edit the file. Before, it reported a conflict of the route with itself.
+  - In `CLAUDE.md`, a line with less indent right after an open code fence or HTML block in a list item now counts as part of the item, as Claude Code reads it, so an `@AGENTS.md` import on that line does not count and `init` appends its own import. Before, `init` reported no changes, and Claude Code did not load the rules. A blank line in the item, a new block such as a heading or a list item, or a line after the opening fence still ends the item.
+  - A `CLAUDE.md` link to a file in another folder is also accepted when that file imports the `AGENTS.md` of the app by its absolute path, which Claude Code reads.
+
+- [#29](https://github.com/morphtools/morph/pull/29) [`56756ec`](https://github.com/morphtools/morph/commit/56756ec0d4d537fe4c6902bf404c8140a21f01bc) Thanks [@TheEdoRan](https://github.com/TheEdoRan)! - Docs: the adapter pages say that pnpm `minimumReleaseAge` can install an older release, not only the placeholder `0.0.0`, and that `check`, `generate`, `dev` and `watch` then stop with MORPH502 until `init` matches the versions. The upgrade steps, the AI agents page and the AGENTS.md section say to run `next typegen` before `tsc` when there is no `.next` folder. The upgrade section names TS2345 for a generated client that is older than the installed core package. The quick start, Writing routes and Limits say that Go variables are not shared between route folders in `next dev`, and to use a file, SQLite or an external store for shared data.
+
+- [#29](https://github.com/morphtools/morph/pull/29) [`02b5b9c`](https://github.com/morphtools/morph/commit/02b5b9c6a26e21dca05830f64b4a1bd47cb4e89a) Thanks [@TheEdoRan](https://github.com/TheEdoRan)! - Launcher and message fixes from the tests of 0.1.6.
+  
+  - Outside an app, the `morph` command now suggests `npx @morphtools/core@latest init`, or `pnpm dlx`, `yarn dlx` or `bunx` with the same package for the package manager that runs it. Before, it suggested `npx morph init`, which can download an unrelated npm package named `morph` when `@morphtools/core` is not installed.
+  - When `go.mod` declares the Morph tool but a `go.work` file in a parent folder does not list the app module, every command now names the `go.work` file and suggests `go work use .` or `GOWORK=off`. Before, it said that the tool is not declared and suggested `init`, which then said that Morph is already set up.
+  - When `@morphtools/core` is newer than the Morph release in `go.mod`, `add`, `generate`, `routes`, `check`, `watch` and `dev` now stop with `MORPH502` before they start the Go tool, with the same message and fix as the Go CLI. Before, an older Go tool could start `next dev` without a version check.
+  - The `MORPH500` fix for a symbolic link without a target now says to remove the link or replace it with a regular file or folder. Before, it said to copy the target of the link.
+
+- [#29](https://github.com/morphtools/morph/pull/29) [`c3dddb4`](https://github.com/morphtools/morph/commit/c3dddb4fc51d5ee93731d36798af986ba4878502) Thanks [@TheEdoRan](https://github.com/TheEdoRan)! - Optional lists in request bodies and query strings.
+  
+  - `[]T` with `omitempty` is now an optional JSON field, such as `` Tags []string `json:"tags,omitempty"` ``. TypeScript gets `tags?: Array<string> | undefined` in an input and `tags?: Array<string>` in an output. A missing key gives a `nil` slice, `[]` gives an empty slice that is not `nil`, and `null` is an error. So a `PATCH` route can tell "do not change" from "remove all the items". Before, `omitempty` on a slice gave MORPH201 and a plain `[]T` was required.
+  - A `[]T` query field of scalars, such as `` Tags []string `query:"tag"` ``, is now an optional list. The client sends one `tag=` key for each item, in order, and Go reads all of them. A missing key or an empty list gives `nil`. Before, a slice in a query gave MORPH201.
+  - The MORPH201 fixes for `*[]T` and for `omitempty` on a value now name the slice form. A query list of times, structs, pointers or other lists gives MORPH201 with the supported item types.
+
+- [#29](https://github.com/morphtools/morph/pull/29) [`181b2e9`](https://github.com/morphtools/morph/commit/181b2e943bef2c01ec277084aad39129c63cfbd5) Thanks [@TheEdoRan](https://github.com/TheEdoRan)! - Fixes for `morph init`, the editor setup and the next.config reader from the tests of 0.1.6.
+  
+  - In a monorepo with a second Morph app, `init` now does every step, exits with code 0 and warns about the editor when the editor folder already has the driver of another app. The warning names that app and says what to do: run `init --workspace .` in the new app and open its folder as its own workspace folder. Before, `init` stopped with `existing .../.vscode/morph-packages differs` and skipped the ESLint ignore, `AGENTS.md` and `CLAUDE.md`. `--dry-run` gives the same warning. A driver that an older release wrote for the same app is now replaced.
+  - `init` now checks for refused symbolic links before it changes any file. Before, in a `src` app with a root `app` link without a target, it wrote the ESLint ignore and the `AGENTS.md` section of the root layout before it stopped with MORPH500, and the wrong `morph/**` ignore stayed.
+  - A `goRoutes` key in the type of a parameter, as in `export default (c: { goRoutes: boolean }) => ({})`, and in a destructured parameter after the first one no longer counts as a property, so `init` gives the step by hand. Before, it only warned, and `next build` failed. A label on the line after a ternary without a semicolon no longer counts either.
+  - The step by hand for `goRoutes` now names the first thing in next.config that Morph cannot read or follow, with its line, such as `the slash after ! on line 3 can be a division or start a regular expression` or `the plugin call on line 5 has more than one argument`. Before, it gave no reason for a file that Morph cannot read, and a long list of possible reasons for the others. The warning for a file that names `goRoutes` gives the reason too, and the text of the readable settings now names the rule for a `/` after `}`, `!`, `of`, `await` or `yield`.
+  - When `init` changes nothing and warns that it cannot tell whether next.config sets `experimental: { goRoutes: true }`, as for `{ experimental: { goRoutes: true }, ...shared }`, it no longer prints `Morph is already set up`. It says that it cannot tell whether Next.js receives the setting.
+  - When `init` or `generate` removes the generated files of the last route in a folder, it now also removes the parent folders that become empty, such as `app/api/hello` for `app/api/hello/[id]`, up to the API folder. Before, the empty parent stayed.
+
 ## 0.1.6
 
 ### Patch Changes
