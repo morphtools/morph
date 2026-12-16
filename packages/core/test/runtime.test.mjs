@@ -306,6 +306,17 @@ test("numeric issues show the applicable range or rounding rule", async (t) => {
 	});
 });
 
+test("unsafe integer elements suggest a tagged Go struct field", async (t) => {
+	const op = operation({ ...hello, output: { kind: "slice", elem: { kind: "int64" } } });
+	t.mock.method(globalThis, "fetch", async () => Response.json([2 ** 53]));
+	await assert.rejects(op(), (error) => {
+		assert.equal(error.kind, "decode");
+		assert.deepEqual(error.issues[0].path, [0]);
+		assert.match(error.issues[0].message, /Go struct field.*json:"id,string".*morph:"bigint"/);
+		return true;
+	});
+});
+
 test("issues identify nested fields and indices", () => {
 	const op = operation({ ...write, input: struct(field("authors", { kind: "slice", elem: struct(field("name")) })) });
 	const data = { authors: [{ name: "A" }, { Name: "B" }] };

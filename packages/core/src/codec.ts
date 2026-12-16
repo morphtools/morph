@@ -189,7 +189,7 @@ export function convert(
 				return fail(
 					encode
 						? rule + "."
-						: `${rule} (${type.kind}). For larger values, use ,string in Go and add morph:"bigint" for TypeScript bigint.`
+						: `${rule} (${type.kind}). For larger values, use a Go struct field tagged json:"id,string". For TypeScript bigint, also add morph:"bigint".`
 				);
 			}
 			const bigint = type.codec === "bigint";
