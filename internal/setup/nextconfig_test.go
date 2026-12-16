@@ -114,9 +114,22 @@ func TestReadNextSettings(t *testing.T) {
 		{"module.exports = { basePath: \"/site\" } + 1;\n", settings{}},
 		{"module.exports = { basePath: \"/site\" }\n.basePath\n", settings{}},
 		{"const path = require(\"node:path\")\nmodule.exports = { basePath: \"/docs\" }\n", known(def, "/docs", false)},
-		{"if (dev) { console.log(1) } module.exports = { basePath: \"/docs\" }\n", known(def, "/docs", false)},
 		{"import type { NextConfig } from \"next\"\nconst nextConfig = { basePath: \"/docs\" } as const satisfies import(\"next\").NextConfig\nexport default nextConfig\n", known(def, "/docs", false)},
-		{"export default { basePath: \"/docs\" } satisfies next.NextConfig as NextConfig\nconsole.log(1)\n", known(def, "/docs", false)},
+		{"\"use strict\";\n;\ntype A = { a: 1 } | { b: 2 }\ninterface B { b: 2 }\nexport type C = A\nconst {\n  a,\n} = require(\"x\")\nexport default { basePath: \"/docs\" }\n", known(def, "/docs", false)},
+		// Only imports, const, type and interface declarations and the export can be top-level
+		// statements. Any other statement can skip the export or change the object.
+		{"if (dev) { console.log(1) } module.exports = { basePath: \"/docs\" }\n", settings{}},
+		{"export default { basePath: \"/docs\" } satisfies next.NextConfig as NextConfig\nconsole.log(1)\n", settings{}},
+		{"if (process.env.NODE_ENV === \"production\") {\n  return;\n}\nmodule.exports = { basePath: \"/docs\" };\n", settings{}},
+		{"{ if (skip) return }\nmodule.exports = { basePath: \"/docs\" };\n", settings{}},
+		{"const a = 1\n{ if (skip) return }\nmodule.exports = { basePath: \"/docs\" };\n", settings{}},
+		{"interface A {} if (skip) { return }\nmodule.exports = { basePath: \"/docs\" };\n", settings{}},
+		{"try { if (skip) return } finally {}\nmodule.exports = { basePath: \"/docs\" };\n", settings{}},
+		{"function f() {}\nmodule.exports = { basePath: \"/docs\" };\n", settings{}},
+		{"let x = 1\nmodule.exports = { basePath: \"/docs\" };\n", settings{}},
+		{"process.exitCode = 0\nmodule.exports = { basePath: \"/docs\" };\n", settings{}},
+		{"const a = 1; for (;;) break; module.exports = { basePath: \"/docs\" };\n", settings{}},
+		{"import(\"./x.mjs\")\nexport default { basePath: \"/docs\" };\n", settings{}},
 		// Other changes of the object through another name.
 		{"const config = { experimental: {} }; const alias = config; Object.assign(alias, { basePath: \"/site\" }); module.exports = config\n", settings{}},
 		{"const config = { experimental: {} }; function setup(o) { Object.assign(o, { basePath: \"/site\" }) } setup(config); module.exports = config\n", settings{}},
@@ -236,6 +249,20 @@ func TestMentions(t *testing.T) {
 		{"export default f(\"goRoutes\", { a: [1, \"goRoutes\"] });", "goRoutes", false},
 		{"export default x(`basePath`);", "basePath", false},
 		{"export default {}; // goRoutes", "goRoutes", false},
+		// A statement follows the condition of if, while, for and with, and a block or a function
+		// declaration, so a slash there starts a regular expression and a bracket an array.
+		{"if (process.env.DEBUG) /goRoutes/.test(\"x\");\nexport default () => ({});\n", "goRoutes", false},
+		{"if (process.env.DEBUG) [\"goRoutes\"].forEach(console.log);\nexport default () => ({});\n", "goRoutes", false},
+		{"while (f(a)) /goRoutes/.test(\"x\");\nexport default () => ({});\n", "goRoutes", false},
+		{"for (const a of b) [\"goRoutes\"].forEach(console.log);\nexport default () => ({});\n", "goRoutes", false},
+		{"for await (const a of b) /goRoutes/.test(a);\nexport default () => ({});\n", "goRoutes", false},
+		{"function f() {}\n/goRoutes/.test(\"x\");\nexport default () => ({});\n", "goRoutes", false},
+		{"function f() {}\n[\"goRoutes\"].forEach(console.log);\nexport default () => ({});\n", "goRoutes", false},
+		{"if (a) {}\n/goRoutes/.test(\"x\");\nexport default () => ({});\n", "goRoutes", false},
+		// After other parentheses, a slash is a division and a bracket an index.
+		{"const x = f(a) / goRoutes;\nexport default () => ({});\n", "goRoutes", true},
+		{"const x = a.if(b) / goRoutes;\nexport default () => ({});\n", "goRoutes", true},
+		{"getConfig()[\"goRoutes\"] = true;\nexport default () => ({});\n", "goRoutes", true},
 		// Identifiers, keys, computed keys and indexes are code.
 		{"export default { experimental: { [\"goRoutes\"]: true } };", "goRoutes", true},
 		{"config.experimental.goRoutes = true;", "goRoutes", true},

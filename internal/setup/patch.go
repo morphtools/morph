@@ -176,13 +176,19 @@ func pluginCall(tokens []token, at int) (open, end int, ok bool) {
 	if args < 0 {
 		return 0, 0, false
 	}
+	// last is the index after the argument, before its closing parenthesis and an optional
+	// trailing comma, as in withPlugin(\n  nextConfig,\n).
+	last := end - 1
+	if last > args+1 && tokens[last-1].is(",") {
+		last--
+	}
 	switch arg := tokens[args+1]; {
-	case end == args+3 && arg.kind == identToken:
+	case last == args+2 && arg.kind == identToken:
 		open, ok = constObject(tokens, arg.text)
-	case end > args+3:
+	case last > args+2:
 		var inner int
 		open, inner, ok = pluginCall(tokens, args+1)
-		ok = ok && inner == end-1
+		ok = ok && inner == last
 	}
 	return open, end, ok
 }

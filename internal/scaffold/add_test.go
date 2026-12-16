@@ -255,9 +255,14 @@ func TestArgumentFix(t *testing.T) {
 		// Every folder after the catch-all moves, not only the first one.
 		"GET /docs/[[...slug]]/x/(g)/y": "Next.js requires a catch-all folder to be the last folder of the URL. Move x/y out of [[...slug]]: before it, as in /docs/x/y/[[...slug]], or next to it, as in /docs/x/y.",
 	} {
-		problem, got := Explain(Check(strings.Fields(command)))
+		err := Check(strings.Fields(command))
+		problem, got := Explain(err)
 		if got != fix || strings.Contains(problem, fix) {
 			t.Errorf("%s: %q %q", command, problem, got)
+		}
+		// The text output ends with a period, as the other messages do.
+		if err.Error() != problem+". "+fix {
+			t.Errorf("%s: %q", command, err)
 		}
 	}
 	if problem, fix := Explain(Check([]string{"GET"})); problem != "expected METHOD PATH" || fix != "" {
@@ -514,6 +519,24 @@ func TestReusePathTypes(t *testing.T) {
 	if again := add(t, root, "DELETE /posts/[id]", op("/api/posts/[id]", "posts.byId", id), removed); !again.Existing {
 		t.Fatalf("%+v", again)
 	}
+	// A repeat of an operation with a string parameter stays the existing operation after another
+	// operation changes the parameter to an integer, in a parent folder or in the same folder.
+	str := contract.Field{Name: "id", Source: "path", Type: contract.Type{Kind: "string"}}
+	for _, tc := range []struct{ command, other string }{
+		{"GET /projects/[id]/notes", "GET /projects/[id]"},
+		{"POST /projects/[id]", "GET /projects/[id]"},
+	} {
+		root := t.TempDir()
+		first := add(t, root, tc.command)
+		existing := contract.Operation{Location: contract.Location{Source: first.Source}, Name: first.Name, Method: first.Method, Path: first.Path, Input: &contract.Type{Kind: "struct", Fields: []contract.Field{str}}}
+		method, url, _ := strings.Cut(tc.other, " ")
+		other := op("/api"+url, "projects.byId", id)
+		other.Method = method
+		again := add(t, root, tc.command, other, existing)
+		if !again.Existing || again.Source != first.Source || !strings.Contains(again.Example, `id: "example"`) {
+			t.Errorf("%s: %+v", tc.command, again)
+		}
+	}
 }
 
 // A static route that takes a name from a catch-all route gets a warning that names both.
@@ -522,6 +545,9 @@ func TestStaticRouteNextToCatchAll(t *testing.T) {
 		return contract.Operation{Location: contract.Location{Source: "src/app/api/docs/" + folder + "/" + name + ".go"}, Name: "docs." + name, Method: method, Path: "/api/docs/" + folder}
 	}
 	byPath := contract.Operation{Location: contract.Location{Source: "src/app/api/files/[[...path]]/byPath.go"}, Name: "files.byPath", Method: "GET", Path: "/api/files/[[...path]]"}
+	teams := func(folder, name string) contract.Operation {
+		return contract.Operation{Location: contract.Location{Source: "src/app/api/teams/" + folder + "/" + name + ".go"}, Name: "teams." + name, Method: "GET", Path: "/api/teams/" + folder}
+	}
 	for _, tc := range []struct {
 		command string
 		ops     []contract.Operation
@@ -537,6 +563,11 @@ func TestStaticRouteNextToCatchAll(t *testing.T) {
 		// or a route of another method has the path.
 		{"GET /docs/archive --dry-run", []contract.Operation{docs("[id]", "GET", "byId"), docs("[...slug]", "GET", "bySlug")}, nil, nil},
 		{"POST /docs/archive --dry-run", []contract.Operation{docs("archive", "GET", "list"), docs("[...slug]", "GET", "bySlug")}, nil, nil},
+		// A static route for one team does not hide the URLs that the catch-all serves for the
+		// other teams, and a route for one team takes the name from the catch-all for that team.
+		{"GET /teams/[team]/files/archive --dry-run", []contract.Operation{teams("[team]/files/[...path]", "byPath"), teams("foo/files/archive", "list")}, nil, []string{`/api/teams/[team]/files/archive takes the name "archive" from the catch-all /api/teams/[team]/files/[...path]: Next.js now sends /api/teams/[team]/files/archive to the new route, and the client rejects teams.byPath with path: ["archive"]. If the catch-all needs this name, choose another path.`}},
+		{"GET /teams/foo/files/archive --dry-run", []contract.Operation{teams("[team]/files/[...path]", "byPath")}, nil, []string{`/api/teams/foo/files/archive takes the name "archive" from the catch-all /api/teams/[team]/files/[...path]: Next.js now sends /api/teams/foo/files/archive to the new route, and the client rejects teams.byPath with path: ["archive"]. If the catch-all needs this name, choose another path.`}},
+		{"GET /teams/[team]/files/archive --dry-run", []contract.Operation{teams("[team]/files/[...path]", "byPath"), teams("[team]/files/[name]", "byName")}, nil, nil},
 		// A catch-all page outside the API folder, as in a CMS, does not need the names of API
 		// routes. One in the API folder does.
 		{"GET /items", nil, []string{"/[...slug]"}, nil},

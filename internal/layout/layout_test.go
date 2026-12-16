@@ -40,6 +40,18 @@ func TestDetect(t *testing.T) {
 	if l := Detect(root); l.Client != "src/morph" {
 		t.Errorf("file app: got %+v", l)
 	}
+	// A link in place of app keeps the root layout, also without a target, so that the commands
+	// refuse it and do not use src/app.
+	root = t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "src/app"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("missing", filepath.Join(root, "app")); err != nil {
+		t.Skip(err)
+	}
+	if l := Detect(root); l.Client != "morph" {
+		t.Errorf("dangling app link: got %+v", l)
+	}
 }
 
 func TestRouteFile(t *testing.T) {

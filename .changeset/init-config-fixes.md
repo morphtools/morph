@@ -11,8 +11,11 @@ next.config:
 - A config passed to a plugin as a const now gets the setting when the const is the only argument of the plugin call, as in `withX(config)`, `withA(withB(config))` or `withX(options)(config)`, and not only for `nextConfig`. Any other call gives the step by hand, which now says why and what to write: a config written inside the plugin call, as in `withBundleAnalyzer({ ... })`, more than one argument, as in `withSentryConfig(config, options)` or `Object.assign({}, base, { ... })`, or a const passed to a plugin factory, as in `withPlugin(options)({ ... })`. Before, `init` could add the setting to the plugin options.
 - An exported function, a template literal with a substitution or a call of `eval` anywhere in the file now gives the step by hand. Before, `init` could add the setting to a const that the function does not return, or that a substitution such as `${delete config.experimental}` changes.
 - `goRoutes` in a string, a template literal, a regular expression or a comment no longer hides the step by hand. Only `goRoutes` as a name or a property key in code turns the step into a warning.
+- Next to the export, a config can now have only imports and `const`, `type` and `interface` declarations as top-level statements. Any other statement, such as `if`, a `function` declaration, `let` or a call, gives the step by hand and makes the settings unknown. Before, `init` changed the export of a CommonJS config that a `return` inside `if` can skip.
+- `goRoutes` in a regular expression or an array after `if (...)` or after a function declaration no longer hides the step by hand. A `/` right after a `}` makes the file unreadable, because Morph does not tell a division from a regular expression there.
+- A trailing comma after the only argument of a plugin call, as in `withPlugin(nextConfig,)`, no longer gives the step by hand.
 - `init` warns when the app folder, or the folder of the config file that Next.js reads, has `next.config.cjs` or `next.config.cts`, which Next.js does not read.
-- When `next.config.mts` and a parent config set different `basePath` values, `init` now gives one warning, which names the real reason: Next.js reads `next.config.mts` only when Node.js supports TypeScript.
+- When `next.config.mts` and a parent config set different `basePath` values, `init`, `generate` and `check` now give one warning, which names the real reason: Next.js reads `next.config.mts` only when Node.js supports TypeScript.
 
 CLI:
 

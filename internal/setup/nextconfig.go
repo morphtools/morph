@@ -87,7 +87,7 @@ type NextSettings struct {
 }
 
 // ReadableSettings explains, for a warning, which settings of a Next.js config Morph can read.
-const ReadableSettings = "Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call, condition, template substitution or other change of the object. Code outside strings, template literals, regular expressions and comments must be ASCII, with no backslash, and U+2028 and U+2029 can appear only in strings and template literals."
+const ReadableSettings = "Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call, condition, template substitution or other change of the object. The only other top-level statements can be imports and const, type and interface declarations. Code outside strings, template literals, regular expressions and comments must be ASCII, with no backslash, and U+2028 and U+2029 can appear only in strings and template literals."
 
 // ReadNextSettings returns the settings of the source of a Next.js config. Morph knows a setting
 // only when it knows the whole exported config object, see readConfig, and the object leaves the
@@ -202,7 +202,8 @@ func mentions(src []byte, names []string) bool {
 
 // keyOrIndex reports whether the string at tokens[i] is a property key, as in { "basePath": x }, a
 // computed key, as in { ["basePath"]: x }, or an index, as in config["basePath"]. An index comes
-// after a value, where a slash is a division, see regexAllowed. Any other string, as in
+// after a value, where a slash is a division, see regexAllowed, but not after a closing brace,
+// which can end a block, as in if (a) {} ["basePath"].map(f). Any other string, as in
 // ["basePath"] or a ? "basePath" : "", is text.
 func keyOrIndex(tokens []token, i int) bool {
 	at := func(j int) token {
@@ -215,7 +216,7 @@ func keyOrIndex(tokens []token, i int) bool {
 	case at(i + 1).is(":"):
 		return at(i-1).is("{") || at(i-1).is(",")
 	case at(i-1).is("[") && at(i+1).is("]"):
-		return i >= 1 && !regexAllowed(tokens[:i-1]) || at(i+2).is(":") && (at(i-2).is("{") || at(i-2).is(","))
+		return i >= 1 && !at(i-2).is("}") && !regexAllowed(tokens[:i-1]) || at(i+2).is(":") && (at(i-2).is("{") || at(i-2).is(","))
 	}
 	return false
 }

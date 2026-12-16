@@ -39,7 +39,8 @@ func nameProblem(name string) string {
 // FixError is an error in the arguments of add, with the change that fixes it.
 type FixError struct{ Problem, Fix string }
 
-func (e *FixError) Error() string { return e.Problem + ". " + strings.TrimSuffix(e.Fix, ".") }
+// Error ends with a period, as the other messages of the CLI do.
+func (e *FixError) Error() string { return e.Problem + ". " + strings.TrimSuffix(e.Fix, ".") + "." }
 
 // Explain splits an error of add into the problem and its fix. fix is "" when the error has none.
 func Explain(err error) (problem, fix string) {

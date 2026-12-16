@@ -176,9 +176,10 @@ func main() {
 		if err == nil {
 			r, err = setupApp(root, opts)
 		}
-		// A refused link has its own fix, as in the other commands.
+		// A refused link is a MORPH500 diagnostic with its own fix, as in the other commands.
 		if link, ok := errors.AsType[*output.LinkError](err); ok {
-			err = fmt.Errorf("%w %s Then run morph init again.", err, link.Fix)
+			r.Diagnostics = append(r.Diagnostics, contract.Diagnostic{Code: "MORPH500", Message: err.Error(), Fix: link.Fix + " Then run morph init again."})
+			err = nil
 		}
 		if *jsonOut {
 			if err != nil {
@@ -608,11 +609,15 @@ func urlSettingWarnings(root string, cfg appConfig) []string {
 	}
 	name := cmp.Or(config.Name, "next.config")
 	next := config.Settings()
+	// When the file sets a literal that only its fallback can change, the scan already gives the
+	// real reason: Next.js reads next.config.mts only when Node.js supports TypeScript.
+	own := setup.ReadNextSettings(config.Source)
+	fallback := config.Fallback != nil
 	var warnings []string
 	switch {
 	case next.TrailingSlashKnown && next.TrailingSlash && !cfg.TrailingSlash:
 		warnings = append(warnings, name+" sets trailingSlash: true, but "+configFile+" does not. Next.js redirects client requests without a trailing slash and the calls fail. Set \"trailingSlash\": true in "+configFile+" and run morph generate.")
-	case !next.TrailingSlashKnown && config.Mentions("trailingSlash"):
+	case !next.TrailingSlashKnown && !(fallback && own.TrailingSlashKnown) && config.Mentions("trailingSlash"):
 		warnings = append(warnings, unknownURLSetting(name, "trailingSlash"))
 	}
 	switch base := next.BasePath; {
@@ -622,7 +627,7 @@ func urlSettingWarnings(root string, cfg appConfig) []string {
 		warnings = append(warnings, noBasePath(name, cfg.BasePath))
 	case next.BasePathKnown && base != cfg.BasePath:
 		warnings = append(warnings, fmt.Sprintf("%s sets basePath: %q, but %s sets \"basePath\": %q. The generated client calls the wrong URLs and they fail with 404. Set \"basePath\": %q in %s and run morph generate.", name, base, configFile, cfg.BasePath, base, configFile))
-	case !next.BasePathKnown && (cfg.BasePath != "" || config.Mentions("basePath")):
+	case !next.BasePathKnown && !(fallback && own.BasePathKnown) && (cfg.BasePath != "" || config.Mentions("basePath")):
 		warnings = append(warnings, unknownURLSetting(name, "basePath"))
 	}
 	return warnings
