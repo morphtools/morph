@@ -346,7 +346,8 @@ func TestDevStopsWhenParentDies(t *testing.T) {
 func TestDevStopsWhenLauncherDies(t *testing.T) {
 	root := app(t)
 	bin := t.TempDir()
-	write(t, bin, "next", "#!/bin/sh\nsleep 60 &\necho $! > route\necho $$ > pid\nwait\n")
+	// next records whether it got the variable: next dev and the processes it starts must not.
+	write(t, bin, "next", "#!/bin/sh\necho \"${"+launcherEnv+"-unset}\" > env\nsleep 60 &\necho $! > route\necho $$ > pid\nwait\n")
 	if err := os.Chmod(filepath.Join(bin, "next"), 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -371,6 +372,9 @@ func TestDevStopsWhenLauncherDies(t *testing.T) {
 		<-exited
 	})
 	pids := waitPIDs(t, root, "pid", "route")
+	if got := read(t, root, "env"); got != "unset\n" {
+		t.Fatalf("next dev got %s=%s", launcherEnv, got)
+	}
 	// The launcher is reaped at once, as npm reaps it.
 	launcher.Process.Kill()
 	launcher.Wait()
@@ -384,6 +388,32 @@ func TestDevStopsWhenLauncherDies(t *testing.T) {
 		t.Fatal("morph dev is still running")
 	}
 	waitStopped(t, pids...)
+}
+
+// The launcher can die while go tool still builds the CLI. morph dev and morph watch then start
+// with the PID of a dead launcher, and they stop at once: next dev does not start.
+func TestStopsWhenLauncherDiedBeforeStart(t *testing.T) {
+	root := app(t)
+	bin := t.TempDir()
+	write(t, bin, "next", "#!/bin/sh\necho started > next-started\nexec sleep 60\n")
+	if err := os.Chmod(filepath.Join(bin, "next"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	launcher := exec.Command("true")
+	if err := launcher.Run(); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"dev", "watch"} {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		cmd := exec.CommandContext(ctx, os.Args[0], command)
+		cmd.Dir = root
+		cmd.Env = append(os.Environ(), "MORPH_TEST_MAIN=1", "PATH="+bin+":"+os.Getenv("PATH"), fmt.Sprintf("%s=%d", launcherEnv, launcher.Process.Pid))
+		out, err := cmd.CombinedOutput()
+		cancel()
+		if err != nil || exists(root, "next-started") {
+			t.Fatalf("%s: %v, next started %v: %s", command, err, exists(root, "next-started"), out)
+		}
+	}
 }
 
 // The helper of morph dev prints no error when next ends by the signals that stop morph dev.
@@ -435,7 +465,13 @@ func TestSnapshotIgnoresDeletions(t *testing.T) {
 func TestNextPath(t *testing.T) {
 	root := t.TempDir()
 	app := filepath.Join(root, "apps/web")
-	write(t, root, "node_modules/.bin/next", "#!/bin/sh\n")
+	executable := func(dir string) {
+		write(t, dir, "node_modules/.bin/next", "#!/bin/sh\n")
+		if err := os.Chmod(filepath.Join(dir, "node_modules/.bin/next"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	executable(root)
 	if err := os.MkdirAll(app, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -443,7 +479,12 @@ func TestNextPath(t *testing.T) {
 	if got := nextPath(); got != filepath.Join(root, "node_modules/.bin/next") {
 		t.Fatal(got)
 	}
+	// A next that is not executable, as after a broken install, does not hide a working one.
 	write(t, app, "node_modules/.bin/next", "#!/bin/sh\n")
+	if got := nextPath(); got != filepath.Join(root, "node_modules/.bin/next") {
+		t.Fatal(got)
+	}
+	executable(app)
 	if got := nextPath(); got != filepath.Join(app, "node_modules/.bin/next") {
 		t.Fatal(got)
 	}

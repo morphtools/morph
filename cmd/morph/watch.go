@@ -183,21 +183,31 @@ func settle(root string, now []byte, old, packages []string) ([]byte, bool) {
 	return after, true
 }
 
-// launcherEnv names the variable in which the npm launcher passes its PID. go tool runs between
-// the launcher and this process, and it stays alive when the launcher gets SIGKILL.
+// launcherEnv names the variable in which the npm launcher passes its PID to morph dev and morph
+// watch. go tool runs between the launcher and this process, and it stays alive when the launcher
+// gets SIGKILL.
 const launcherEnv = "MORPH_LAUNCHER_PID"
 
+// launcherPID is the PID from launcherEnv, or 0. takeLauncher sets it.
+var launcherPID int
+
+// takeLauncher reads launcherEnv and removes it from the environment before this process starts
+// others, so that next dev, the processes of the routes and a morph command that they run do not
+// stop when this launcher dies.
+func takeLauncher() {
+	if pid, err := strconv.Atoi(os.Getenv(launcherEnv)); err == nil && pid > 1 {
+		launcherPID = pid
+	}
+	os.Unsetenv(launcherEnv)
+}
+
 // parents records the processes that started this one, so that the watcher can stop as on
-// SIGTERM when they die without stopping it, as on SIGKILL.
+// SIGTERM when they die without stopping it, as on SIGKILL. The launcher can be dead already: it
+// can die while go tool builds this program.
 type parents struct{ ppid, launcher int }
 
 func currentParents() parents {
-	p := parents{ppid: os.Getppid()}
-	// A launcher that is already gone is not this process's: the variable came from elsewhere.
-	if pid, err := strconv.Atoi(os.Getenv(launcherEnv)); err == nil && pid > 1 && alive(pid) {
-		p.launcher = pid
-	}
-	return p
+	return parents{ppid: os.Getppid(), launcher: launcherPID}
 }
 
 // gone reports whether the parent died, so that this process now has another parent, or the
@@ -213,6 +223,9 @@ func alive(pid int) bool {
 
 func watch(ctx context.Context, root string, args []string) error {
 	started := currentParents()
+	if started.gone() {
+		return nil
+	}
 	// Before the first run, the imports of the routes are unknown, so the snapshot only walks.
 	before, err := snapshot(root, nil)
 	if err != nil {
@@ -222,11 +235,15 @@ func watch(ctx context.Context, root string, args []string) error {
 	state := &watchState{final: true}
 	if !execute(root, []string{"generate"}, state) {
 		if args[0] == "dev" {
-			return errors.New("morph dev did not start next dev because of the errors above. Fix them and start it again")
+			return errors.New("morph dev did not start next dev because of the errors above. Fix them and start it again.")
 		}
-		return errors.New("morph watch stopped because of the errors above. Fix them and start it again")
+		return errors.New("morph watch stopped because of the errors above. Fix them and start it again.")
 	}
 	state.final = false
+	// The first run can take a while, and next dev must not start without the launcher.
+	if started.gone() {
+		return nil
+	}
 	var failed bool
 	prev, _ := settle(root, before, nil, state.packages)
 	var done chan error
@@ -384,14 +401,14 @@ func runNext(args []string) {
 	}
 }
 
-// nextPath returns node_modules/.bin/next in the app folder or in the nearest parent folder that
-// has it, as npm run finds it, so that morph dev works without npm too. Otherwise it returns next,
-// which exec looks up in PATH.
+// nextPath returns the executable node_modules/.bin/next in the app folder or in the nearest
+// parent folder that has one, as npm run finds it, so that morph dev works without npm too.
+// Otherwise it returns next, which exec looks up in PATH.
 func nextPath() string {
 	dir, err := os.Getwd()
 	for err == nil {
 		path := filepath.Join(dir, "node_modules", ".bin", "next")
-		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+		if _, err := exec.LookPath(path); err == nil {
 			return path
 		}
 		parent := filepath.Dir(dir)

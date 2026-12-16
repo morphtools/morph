@@ -8,7 +8,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 const goDownload = "https://go.dev/dl/";
 // The CLI uses Unix process and file APIs, so on Windows `go install` and `go tool` fail with a compile error.
@@ -55,26 +55,69 @@ function goMissing() {
 // and its `next dev` cleanly. The CLI ignores a repeated signal while it shuts down.
 const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
 
+// dev and watch run until they are stopped. Other commands end by themselves, and must finish even
+// when their parent dies, as in a build script.
+const runsUntilStopped = args[0] === "dev" || args[0] === "watch";
+const shells = new Set(["sh", "bash", "dash", "zsh", "ksh", "ash"]);
+
+// watchedParents returns the PID of the parent of this process and, while that process is a shell,
+// the PIDs of the processes above it, up to the first one that is not a shell. A package manager
+// can run `sh -c 'morph watch; echo done'`, and that shell stays alive when the package manager dies.
+function watchedParents() {
+	const parents = [process.ppid];
+	const ps = spawnSync("ps", ["-A", "-o", "pid=,ppid=,comm="], { encoding: "utf8" });
+	if (ps.status !== 0) return parents;
+	const table = new Map();
+	for (const line of ps.stdout.split("\n")) {
+		const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+		// A login shell has a name such as -zsh.
+		if (match)
+			table.set(Number(match[1]), { ppid: Number(match[2]), name: basename(match[3].trim()).replace(/^-/, "") });
+	}
+	let pid = process.ppid;
+	while (shells.has(table.get(pid)?.name)) {
+		pid = table.get(pid).ppid;
+		if (pid <= 1 || parents.includes(pid)) break;
+		parents.push(pid);
+	}
+	return parents;
+}
+
+// alive reports whether a process runs. A process of another user gives EPERM.
+function alive(pid) {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return error.code === "EPERM";
+	}
+}
+
 // start runs a child process with the signals forwarded to it, and calls done once with
 // { code, signal } when it exits or with { error } when it cannot start. "close" comes after
 // "exit", when a piped standard error has no more data.
 //
-// A SIGKILL cannot be forwarded. When the parent of this launcher dies, as after a SIGKILL of npm,
-// the launcher has a new parent, and it stops the child as on SIGTERM. The child gets the PID of
+// A SIGKILL cannot be forwarded. For dev and watch, when a watched parent of this launcher dies, as
+// after a SIGKILL of npm, the launcher stops the child as on SIGTERM. The child gets the PID of
 // the launcher in MORPH_LAUNCHER_PID, so `morph dev` and `morph watch` stop when the launcher dies:
-// `go tool` runs between them and stays alive.
+// `go tool` runs between them and stays alive. Other commands never get the variable.
 function start(program, command, options, done) {
-	const env = { ...(options.env ?? process.env), MORPH_LAUNCHER_PID: String(process.pid) };
+	const env = { ...(options.env ?? process.env) };
+	delete env.MORPH_LAUNCHER_PID;
+	if (runsUntilStopped) env.MORPH_LAUNCHER_PID = String(process.pid);
 	const child = spawn(program, command, { stdio: "inherit", ...options, env });
 	const forward = (signal) => child.kill(signal);
 	for (const signal of signals) process.on(signal, forward);
-	const parent = process.ppid;
-	const orphaned = setInterval(() => {
-		if (process.ppid === parent) return;
-		clearInterval(orphaned);
-		child.kill("SIGTERM");
-	}, 200);
-	orphaned.unref();
+	let orphaned;
+	if (runsUntilStopped) {
+		const [parent, ...ancestors] = watchedParents();
+		orphaned = setInterval(() => {
+			if (process.ppid === parent && ancestors.every(alive)) return;
+			clearInterval(orphaned);
+			child.kill("SIGTERM");
+		}, 200);
+		orphaned.unref();
+	}
 	let finished = false;
 	const finish = (result) => {
 		if (finished) return;

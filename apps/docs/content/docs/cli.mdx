@@ -199,11 +199,11 @@ All options go to `next dev`:
 - Next.js watches your files too, and it can react to a save before Morph does. So a short error can show in dev and go away without action. After you change a Go type that a route returns, an open page can get one `MorphError` of kind `decode`, because the Go process of the route still sends the old type. Reload the page. After you delete a route file, Next.js can show one `Go compiler error` for the old `route.go`, until Morph writes the new one.
 - When `next dev` stops, `dev` stops with the same exit code.
 - After each change, it prints only the warnings that the run before did not have. A warning that stays is not printed again. A warning that goes away and comes back later is printed again.
-- Stop it with Ctrl+C or `SIGTERM`. Then `next dev` and the Go processes of your routes stop too. They also stop within about one second after a `SIGKILL` of any process of the chain: `npm`, the `node` process of the `morph` command, `go tool morph`, or the `morph dev` program that `go tool morph` starts.
+- Stop it with Ctrl+C or `SIGTERM`. Then `next dev` and the Go processes of your routes stop too. They also stop after a `SIGKILL` of a process of this chain: the package manager that runs the `morph` command, such as `npm`, a shell between the package manager and the `morph` command, as in a `package.json` script `morph dev && echo done`, the `node` process of the `morph` command, `go tool morph`, or the `morph dev` program that `go tool morph` starts. This also applies when the `node` process stops before `go tool morph` starts the program.
 
 ## watch
 
-Does the same as `dev` but does not start Next.js. Use it when Next.js already runs in another way.
+Does the same as `dev` but does not start Next.js, and does not update the Morph section of `AGENTS.md` or `CLAUDE.md`. Use it when Next.js already runs in another way. It stops in the same way as `dev`.
 
 ```bash
 npx morph watch
@@ -319,7 +319,7 @@ It is the Go packages driver that `init` sets up: `GOPACKAGESDRIVER` in `.vscode
 
 ## JSON output
 
-`add`, `generate`, `check` and `routes` accept `--json`. `init` too, with [its own format](#init). They print one JSON object on one line to standard output. The only exception is when Go cannot find the Morph tool, see [Exit codes](#exit-codes). Here it is formatted:
+`add`, `generate`, `check` and `routes` accept `--json`. `init` too, with [its own format](#init). They print one JSON object on one line to standard output. If the app does not declare the Morph tool, `npx morph` prints a report with the code `MORPH500`. A direct `go tool morph` call then prints only the error of Go, see [Exit codes](#exit-codes). Here it is formatted:
 
 ```bash
 npx morph check --json
@@ -393,7 +393,7 @@ This is one entry of `operations` from `routes --json`:
 | 1 | There is an error, `check` found files that are out of date, or `init` lists steps to do by hand |
 | 2 | The command does not exist, an option or argument is wrong, or Go cannot find the tool |
 
-`go: no such tool "morph"` means that this module does not have the Go tool. Go to the root of the Next.js app, or run `npx @morphtools/core@latest init` to set up Morph. `npx morph` then also prints this command. With `--json`, the error is also on standard output as a JSON object.
+`go: no such tool "morph"` means that this module does not have the Go tool. Go to the root of the Next.js app, or run `npx @morphtools/core@latest init` to set up Morph. `npx morph` then also prints `npx morph init`, which sets up Morph with the version of the installed `@morphtools/core` package. With `--json`, the error is also on standard output as a JSON object.
 
 `morph: Go is not installed or not on PATH` means that the `morph` command cannot find Go. Install Go 1.27 and open a new terminal. The exit code is 1. With `--json`, the error is also on standard output as a JSON object.
 

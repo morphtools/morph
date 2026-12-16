@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -16,6 +16,12 @@ const children = (pid) =>
 	spawnSync("pgrep", ["-P", String(pid)], { encoding: "utf8" })
 		.stdout.split("\n")
 		.filter(Boolean);
+
+// The Morph CLI among the children of `go tool`. Before it, `go tool` can run the compiler and the linker.
+const cliOf = (tool) =>
+	children(tool).find(
+		(pid) => basename(spawnSync("ps", ["-o", "comm=", "-p", pid], { encoding: "utf8" }).stdout.trim()) === "morph"
+	);
 
 function tempDir(t) {
 	const dir = mkdtempSync(join(tmpdir(), "morph-bin-"));
@@ -215,7 +221,7 @@ test("forwards a termination signal to the CLI", async () => {
 	const exited = new Promise((resolve) => child.on("exit", (code, signal) => resolve({ code, signal })));
 	// Wait until `go tool` has started the CLI as its child, then signal only the launcher.
 	const started = Date.now();
-	while (children(child.pid).flatMap(children).length === 0) {
+	while (!children(child.pid).some(cliOf)) {
 		assert.ok(Date.now() - started < 30_000, "the CLI did not start");
 		await delay(100);
 	}
@@ -252,7 +258,7 @@ test("stops the CLI when the parent of the launcher dies", async (t) => {
 	const exited = new Promise((resolve) => parent.on("exit", resolve));
 	t.after(() => parent.kill("SIGKILL"));
 	const launcher = Number(await waitFor(() => children(parent.pid)[0], "the launcher did not start"));
-	const cli = Number(await waitFor(() => children(launcher).flatMap(children)[0], "the CLI did not start"));
+	const cli = Number(await waitFor(() => children(launcher).map(cliOf).find(Boolean), "the CLI did not start"));
 	t.after(() => {
 		for (const pid of [launcher, cli]) if (alive(pid)) process.kill(pid, "SIGKILL");
 	});
@@ -266,11 +272,95 @@ test("passes its PID to the CLI, which stops when the launcher dies", async (t) 
 	const exited = new Promise((resolve) => child.on("exit", resolve));
 	t.after(() => child.kill("SIGKILL"));
 	const tool = Number(await waitFor(() => children(child.pid)[0], "go tool did not start"));
-	const cli = Number(await waitFor(() => children(tool)[0], "the CLI did not start"));
+	const cli = Number(await waitFor(() => cliOf(tool), "the CLI did not start"));
 	t.after(() => {
 		for (const pid of [tool, cli]) if (alive(pid)) process.kill(pid, "SIGKILL");
 	});
 	child.kill("SIGKILL");
 	await exited;
 	await waitFor(() => !alive(tool) && !alive(cli), "go tool or the CLI is still running");
+});
+
+// fakeTool puts a go command into a new folder that runs the given shell code for `go tool morph`.
+function fakeTool(t, code) {
+	const path = tempDir(t);
+	writeFileSync(join(path, "go"), `#!/bin/sh\n${code}\n`);
+	chmodSync(join(path, "go"), 0o755);
+	return { path, env: { ...process.env, PATH: `${path}:/bin:/usr/bin` } };
+}
+
+test("passes its PID only to dev and watch", (t) => {
+	const { env } = fakeTool(t, 'echo "${MORPH_LAUNCHER_PID-unset}"');
+	// A variable from elsewhere, such as an older launcher, does not reach the CLI either.
+	const inherited = { ...env, MORPH_LAUNCHER_PID: "123" };
+	for (const command of ["dev", "watch"]) {
+		const result = morph([command], { cwd: tempDir(t), env: inherited });
+		assert.equal(result.stdout, `${result.pid}\n`, command);
+	}
+	for (const command of ["check", "generate", "init", "routes", "add"]) {
+		const result = morph([command], { cwd: tempDir(t), env: inherited });
+		assert.equal(result.stdout, "unset\n", command);
+	}
+});
+
+test("lets a short command finish when the parent of the launcher dies", async (t) => {
+	const dir = tempDir(t);
+	const { env } = fakeTool(t, `echo $$ > "${dir}/pid"; sleep 1; echo finished > "${dir}/finished"`);
+	const parent = spawn("sh", ["-c", `"${process.execPath}" "${bin}" check & wait`], { cwd: dir, env, stdio: "ignore" });
+	const exited = new Promise((resolve) => parent.on("exit", resolve));
+	t.after(() => parent.kill("SIGKILL"));
+	await waitFor(() => existsSync(join(dir, "pid")), "the CLI did not start");
+	parent.kill("SIGKILL");
+	await exited;
+	await waitFor(() => existsSync(join(dir, "finished")), "the CLI did not finish", 10_000);
+});
+
+test("stops the CLI when the CLI has not started yet and the launcher dies", async (t) => {
+	// go tool can take a while to build the CLI: the launcher dies before the CLI starts.
+	const go = spawnSync("sh", ["-c", "command -v go"], { encoding: "utf8" }).stdout.trim();
+	const dir = tempDir(t);
+	const { path } = fakeTool(t, `echo $$ > "${dir}/pid"; sleep 1; exec "${go}" "$@"`);
+	const env = { ...process.env, PATH: `${path}:${process.env.PATH}` };
+	const child = spawn(process.execPath, [bin, "watch"], { cwd: app, env, stdio: "ignore" });
+	const exited = new Promise((resolve) => child.on("exit", resolve));
+	t.after(() => child.kill("SIGKILL"));
+	const tool = Number(
+		await waitFor(() => existsSync(join(dir, "pid")) && readFileSync(join(dir, "pid"), "utf8"), "go did not start")
+	);
+	t.after(() => {
+		const cli = cliOf(tool);
+		for (const pid of [tool, cli]) if (pid && alive(Number(pid))) process.kill(Number(pid), "SIGKILL");
+	});
+	child.kill("SIGKILL");
+	await exited;
+	// go tool ends when the CLI ends.
+	await waitFor(() => !alive(tool), "go tool or the CLI is still running", 60_000);
+});
+
+test("stops the CLI when a package manager with a shell between it and the launcher dies", async (t) => {
+	// As npm runs `sh -c 'morph watch; echo done'`: the shell does not exec the launcher, and stays
+	// alive when npm dies.
+	const script = `"${process.execPath}" "${bin}" watch; echo done`;
+	const manager = spawn(
+		process.execPath,
+		[
+			"-e",
+			`require("node:child_process").spawn("sh", ["-c", ${JSON.stringify(script)}], { stdio: "inherit" }); setInterval(() => {}, 60_000);`,
+		],
+		{ cwd: app, stdio: "ignore" }
+	);
+	const exited = new Promise((resolve) => manager.on("exit", resolve));
+	t.after(() => manager.kill("SIGKILL"));
+	const shell = Number(await waitFor(() => children(manager.pid)[0], "the shell did not start"));
+	const launcher = Number(await waitFor(() => children(shell)[0], "the launcher did not start"));
+	const cli = Number(await waitFor(() => children(launcher).map(cliOf).find(Boolean), "the CLI did not start"));
+	t.after(() => {
+		for (const pid of [shell, launcher, cli]) if (alive(pid)) process.kill(pid, "SIGKILL");
+	});
+	manager.kill("SIGKILL");
+	await exited;
+	await waitFor(
+		() => !alive(launcher) && !alive(cli) && !alive(shell),
+		"the shell, the launcher or the CLI is still running"
+	);
 });
