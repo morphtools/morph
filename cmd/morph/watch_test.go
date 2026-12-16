@@ -410,50 +410,60 @@ func TestDevStopsWhenParentDies(t *testing.T) {
 // The npm launcher runs go tool, which runs morph dev. When the launcher dies, go tool stays
 // alive, so morph dev also stops when the process in MORPH_LAUNCHER_PID dies.
 func TestDevStopsWhenLauncherDies(t *testing.T) {
-	root := app(t)
-	bin := t.TempDir()
-	// next records whether it got the variable: next dev and the processes it starts must not.
-	write(t, bin, "next", "#!/bin/sh\necho \"${"+launcherEnv+"-unset}\" > env\nsleep 60 &\necho $! > route\necho $$ > pid\nwait\n")
-	if err := os.Chmod(filepath.Join(bin, "next"), 0755); err != nil {
-		t.Fatal(err)
+	// npm collects the launcher at once. A parent that does not collect it leaves a zombie, for
+	// which kill(pid, 0) still succeeds.
+	for _, reaped := range []bool{true, false} {
+		t.Run(fmt.Sprintf("reaped=%v", reaped), func(t *testing.T) {
+			root := app(t)
+			bin := t.TempDir()
+			// next records whether it got the variable: next dev and the processes it starts must not.
+			write(t, bin, "next", "#!/bin/sh\necho \"${"+launcherEnv+"-unset}\" > env\nsleep 60 &\necho $! > route\necho $$ > pid\nwait\n")
+			if err := os.Chmod(filepath.Join(bin, "next"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			launcher := exec.Command("sleep", "60")
+			if err := launcher.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				launcher.Process.Kill()
+				launcher.Wait()
+			})
+			cmd := exec.Command(os.Args[0], "dev")
+			cmd.Dir = root
+			cmd.Env = append(os.Environ(), "MORPH_TEST_MAIN=1", "PATH="+bin+":"+os.Getenv("PATH"), fmt.Sprintf("%s=%d", launcherEnv, launcher.Process.Pid))
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			exited := make(chan error, 1)
+			go func() { exited <- cmd.Wait() }()
+			t.Cleanup(func() {
+				cmd.Process.Kill()
+				<-exited
+			})
+			pids := waitPIDs(t, root, "pid", "route")
+			if got := read(t, root, "env"); got != "unset\n" {
+				t.Fatalf("next dev got %s=%s", launcherEnv, got)
+			}
+			launcher.Process.Kill()
+			if reaped {
+				launcher.Wait()
+			}
+			select {
+			case err := <-exited:
+				exited <- err
+				if err != nil {
+					t.Fatalf("morph dev: %v", err)
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("morph dev is still running")
+			}
+			waitStopped(t, pids...)
+			if !reaped && !zombie(launcher.Process.Pid) {
+				t.Fatal("the launcher is not a zombie")
+			}
+		})
 	}
-	launcher := exec.Command("sleep", "60")
-	if err := launcher.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		launcher.Process.Kill()
-		launcher.Wait()
-	})
-	cmd := exec.Command(os.Args[0], "dev")
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "MORPH_TEST_MAIN=1", "PATH="+bin+":"+os.Getenv("PATH"), fmt.Sprintf("%s=%d", launcherEnv, launcher.Process.Pid))
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
-	t.Cleanup(func() {
-		cmd.Process.Kill()
-		<-exited
-	})
-	pids := waitPIDs(t, root, "pid", "route")
-	if got := read(t, root, "env"); got != "unset\n" {
-		t.Fatalf("next dev got %s=%s", launcherEnv, got)
-	}
-	// The launcher is reaped at once, as npm reaps it.
-	launcher.Process.Kill()
-	launcher.Wait()
-	select {
-	case err := <-exited:
-		exited <- err
-		if err != nil {
-			t.Fatalf("morph dev: %v", err)
-		}
-	case <-time.After(15 * time.Second):
-		t.Fatal("morph dev is still running")
-	}
-	waitStopped(t, pids...)
 }
 
 // The launcher can die while go tool still builds the CLI. morph dev and morph watch then start
