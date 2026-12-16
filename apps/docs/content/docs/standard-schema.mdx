@@ -63,9 +63,9 @@ Each issue has a `path`, a `code` and a `message`. The path has field names and 
 | `required` | A required field is missing |
 | `unknown_field` | The object has a field that is not in the Go struct |
 | `invalid_type` | The value has the wrong type, is out of range, is not an enum value or has a lone surrogate |
-| `invalid_path` | A segment is empty, `.` or `..`, a required catch-all list is empty, or a list matches a sibling route |
+| `invalid_path` | A segment is empty, `.` or `..`. A catch-all list is `null`, is empty when required or matches a sibling route |
 
-For a required `[...slug]`, `{ slug: [] }` gives `Expected at least one path segment` at `["slug"]`. Omitting `slug` gives `required`.
+For a required `[...slug]`, `{ slug: [] }` gives `Expected at least one path segment` at `["slug"]`. Omitting `slug` gives `required`. A non-string item gives `invalid_type` at its index.
 
 ## Use it in forms
 

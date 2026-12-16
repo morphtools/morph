@@ -72,7 +72,7 @@ The input is a struct. The tag on each field tells Morph where the value comes f
 
 In TypeScript, all the fields are in one object: `{ id: "p1", title: "Second" }`.
 
-For `[postId]`, the generated `PathParams` always has `PostID string`. To take a number, replace `PathParams` in your input with an explicit field. For example, for `[id]` use this input in `byId.go`.
+The generated `PathParams` uses strings for single segments. For example, `[postId]` gives `PostID string`. To take a number in `posts/[id]`, replace the embedded `PathParams` in `byId.go` with an explicit field.
 
 ```go
 type ByIdInput struct {
