@@ -553,6 +553,18 @@ func TestClaudeRawHTMLInContainers(t *testing.T) {
 		"Rules\n\n1. item\n   <style>\n   sample\n",
 		"Rules\n\n- item\n  ~~~\n  sample\n",
 		"> ~~~\n> sample\n",
+		// Claude Code keeps a line with less indent in the list item, as a lazy continuation, until
+		// a blank line or a new block. An open fence or HTML block in the item hides it.
+		"# N\n\n- Start the app:\n  ```sh\n  npm run dev\n@AGENTS.md\n",
+		"- item\n  <pre>\n  x\n@AGENTS.md\n",
+		"- item\n  <div>\n@AGENTS.md\n",
+		"- item\n  <div>\n  x\n@AGENTS.md\n",
+		"1. Install:\n   ~~~\n   npm i\nThen read the rules: @AGENTS.md\n",
+		"1. a\n   ```\n   x\n  @AGENTS.md\n",
+		"- item\n  ```sh\n  x\nfoo\n@AGENTS.md\n",
+		"- item\n  ```sh\n  x\n> @AGENTS.md\n",
+		"> - item\n>   ```\n>   x\n> @AGENTS.md\n",
+		"- a\n  - b\n    ```\n    x\n@AGENTS.md\n",
 	} {
 		got, err := ApplyClaude([]byte(in))
 		if err != nil || string(got) != strings.TrimSuffix(in, "\n")+"\n\n"+Import+"\n" {
@@ -580,6 +592,21 @@ func TestClaudeRawHTMLInContainers(t *testing.T) {
 		"> <div>\nSee @AGENTS.md",
 		"- <div>\n  text\n\n  @AGENTS.md",
 		"> <div>\n>\n> @AGENTS.md",
+		// A lazy continuation ends after a blank line in the item, before a new block, and after a
+		// line that starts a fence, a heading or a rule or has four columns of indent.
+		"- item\n  ```sh\n  x\n\n@AGENTS.md\n",
+		"- item\n\n  ```sh\n  x\n@AGENTS.md\n",
+		"- item\n  ```sh\n\n  x\n@AGENTS.md\n",
+		"- a\n\n  - b\n    ```\n    x\n@AGENTS.md\n",
+		"- Start the app:\n  ```sh\n@AGENTS.md\n",
+		"- a\n  ```sh\n  # install\n@AGENTS.md\n",
+		"- a\n  ```sh\n      x\n@AGENTS.md\n",
+		"- item\n  ```sh\n  x\n# H\n@AGENTS.md\n",
+		"- item\n  ```sh\n  x\n---\n@AGENTS.md\n",
+		"- a\n  <div>\n  x\n---\n@AGENTS.md\n",
+		"- item\n  ```sh\n  x\n- @AGENTS.md\n",
+		"- item\n  ```sh\n  x\n<div>\n\n@AGENTS.md\n",
+		"- item\n  <pre>\n  x\nend </pre>\n@AGENTS.md\n",
 	} {
 		if got, err := ApplyClaude([]byte(in)); err != nil || string(got) != in {
 			t.Errorf("redundant import after %q: %q, %v", in, got, err)
