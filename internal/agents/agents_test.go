@@ -296,8 +296,20 @@ func TestRefresh(t *testing.T) {
 	if changed, err := Refresh(dir, src); err != nil || !slices.Equal(changed, []string{"AGENTS.md"}) {
 		t.Fatal(changed, err)
 	}
-	if got := read(t, dir, "AGENTS.md"); got != nextBlock+"\n"+Block(src)+"\n\n# Mine\n" {
+	got := read(t, dir, "AGENTS.md")
+	if got != nextBlock+"\n"+Block(src)+"\n\n# Mine\n" {
 		t.Fatalf("%q", got)
+	}
+	for _, rule := range []string{
+		"move the file aside, check it for your own code, then run `npx --no morph generate`",
+		"`go test` also fails inside a catch-all folder", "only Next.js builds provide `ParamValues`",
+		"counts, sizes and limits, including in path and query fields", "safe integers only",
+		"`json:\"id,string\" morph:\"bigint\"`", "For such an ID in a path or query field, use `morph:\"bigint\"` (TypeScript `bigint`) or a Go `string`",
+		"only within one route folder in `next dev` and across folders in production",
+	} {
+		if !strings.Contains(got, rule) {
+			t.Errorf("refreshed section is missing %q", rule)
+		}
 	}
 	if changed, err := Refresh(dir, src); err != nil || len(changed) > 0 {
 		t.Fatal("second refresh", changed, err)
