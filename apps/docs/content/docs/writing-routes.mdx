@@ -64,10 +64,14 @@ The input is a struct. The tag on each field tells Morph where the value comes f
 | Source | In Go | Notes |
 | --- | --- | --- |
 | Path | `PathParams` | Morph writes this struct. `[id]` becomes `in.ID`, `[slug]` becomes `in.Slug`, `[postId]` becomes `in.PostID`. `[...slug]` becomes `in.Slug` of type `[]string`. See [Catch-all folders](#catch-all-folders) |
-| Query string | `` Limit int32 `query:"limit"` `` | All methods |
+| Query string | `` Limit int `query:"limit"` `` | All methods |
 | JSON body | `` Title string `json:"title"` `` | All methods except `GET` |
 
 In TypeScript, all the fields are in one object: `{ id: "p1", title: "Second" }`.
+
+A number in a path or query field follows the same rules as in a JSON body. An `int` or `int64` field is a TypeScript `number`, limited to 2^53-1. See [Types](/docs/types#integers).
+
+A parameter name, such as `id` in `[id]`, has only ASCII letters, digits and `_`. It cannot be a Go keyword such as `type`, a reserved JavaScript name, or the name of a member of `Object.prototype`, such as `toString`, `constructor` or `__proto__`. Morph reports the cause with [`MORPH104`](/docs/diagnostics#routes), or with `MORPH401` in `morph add`.
 
 A route without input leaves out the second parameter:
 
@@ -86,12 +90,12 @@ Use a pointer for an optional query field. It is `nil` when the caller does not 
 
 ```go title="src/app/api/posts/list.go"
 type ListInput struct {
-	Limit *int32 `query:"limit"`
+	Limit *int `query:"limit"`
 }
 
 // morph:GET
 func list(r *http.Request, in ListInput) ([]posts.Post, error) {
-	limit := int32(20)
+	limit := 20
 	if in.Limit != nil {
 		limit = *in.Limit
 	}
@@ -146,9 +150,32 @@ await api.docs.bySlug({ slug: ["guides", "setup"] });
 | `[[...slug]]` | `slug?: Array<string> \| undefined` | The URL without the segment, such as `/api/docs`. `in.Slug` is `nil` |
 
 - The client encodes each item. A `/` in an item stays in that item: `["a/b", "c"]` sends `/api/docs/a%2Fb/c`, and `in.Slug` is `[]string{"a/b", "c"}`.
-- An item cannot be empty, `.` or `..`. The client rejects it, and Go rejects it with status 400.
-- The catch-all folder must be the last folder of the URL. A `[id]` folder and a `[...slug]` folder can be in the same folder. A `[...slug]` folder and a `[[...slug]]` folder cannot. A `[[...slug]]` folder also serves the URL of its parent folder, so the parent folder cannot have routes. See [`MORPH105`](/docs/diagnostics#routes).
+- An item cannot be empty, `.` or `..`. The client rejects it with an `input` error. The path of the issue has the index of the item, such as `["slug", 1]`.
+- Next.js changes such a URL before your Go route runs. It redirects some URLs with status 308, such as `/api/docs/a//b`, and resolves others: `/api/docs/a/./b` gives `["a", "b"]`, and `/api/docs/a/%2E%2E/b` gives `["b"]`. So a route always gets the resolved path. The Go route also rejects an empty, `.` or `..` item with status 400, but only a request that does not go through Next.js can reach this check.
+- The catch-all folder must be the last folder of the URL. A `[id]` folder and a `[...slug]` folder can be in the same folder, see [Catch-all next to other folders](#catch-all-next-to-other-folders). A `[...slug]` folder and a `[[...slug]]` folder cannot. A `[[...slug]]` folder also serves the URL of its parent folder, so the parent folder cannot have routes. See [`MORPH105`](/docs/diagnostics#routes).
 - The generated `route.go` calls `ParamValues`, a function that Next.js generates in the folder. Do not declare your own `ParamValues`.
+
+### Catch-all next to other folders
+
+Next.js sends a URL with one segment to a `[id]` folder before a catch-all folder at the same place. So when the `[id]` folder has routes, the catch-all route gets only lists with two or more items. A `[[...slug]]` route gets an empty list or two or more items. The TypeScript type of the field requires this, and the client rejects a list with one item with an `input` error:
+
+```text
+src/app/api/docs/[id]/byId.go
+src/app/api/docs/[...slug]/bySlug.go
+```
+
+```ts
+await api.docs.byId({ id: "intro" }); // GET /api/docs/intro
+await api.docs.bySlug({ slug: ["guides", "setup"] }); // GET /api/docs/guides/setup
+await api.docs.bySlug({ slug: ["intro"] }); // TypeScript error. Use api.docs.byId
+```
+
+| Folder next to `[id]` | TypeScript |
+| --- | --- |
+| `[...slug]` | `slug: [string, string, ...Array<string>]` |
+| `[[...slug]]` | `slug?: [] \| [string, string, ...Array<string>] \| undefined` |
+
+A static folder with routes at the same place, such as `docs/search`, gets the URL `/api/docs/search`. So the client rejects the one-item list `["search"]` for the catch-all route with an `input` error. Other lists with one item still work.
 
 ## Outputs
 

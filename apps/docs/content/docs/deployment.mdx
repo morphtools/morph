@@ -17,7 +17,7 @@ go mod download
 npm run build
 ```
 
-With the `build` script from [Installation](/docs/installation), this first runs `npx morph check`. If it fails, run `npx morph generate` on your own machine, commit the changes and build again. Do not fix it on the server.
+With the `build` script from [Installation](/docs/installation), this first runs `npx morph check`. If it fails, run `npx morph generate` on your own machine, commit the changes and build again. Do not fix it on the server. Go routes need Turbopack, so the `build` script must not use `--webpack`.
 
 Next.js compiles Go with CGO turned off. Use Go packages that work without it. For example, choose a SQLite driver that is written in Go.
 

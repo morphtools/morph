@@ -86,4 +86,25 @@ const post = useSWR(...api.posts.byId.swr(id ? { id } : null));
 
 Building the key never throws. If the input is not valid, for example an empty `id`, the request fails with an `input` error in `post.error`. No request goes to the server.
 
+## Errors that a retry does not fix
+
+After an error, SWR loads the same key again and again, with a growing pause. A Morph error of kind `input` or `decode`, and a response with a 4xx status, are the same on each new try. Turn off the retry for these errors, for example for all hooks with `SWRConfig`:
+
+```tsx title="src/app/providers.tsx"
+"use client";
+
+import { SWRConfig } from "swr";
+import { isMorphError } from "@/morph";
+
+function shouldRetryOnError(error: Error) {
+  if (!isMorphError(error)) return true;
+  if (error.kind === "input" || error.kind === "decode") return false;
+  return !(error.kind === "http" && error.status < 500);
+}
+
+export function Providers({ children }: { children: React.ReactNode }) {
+  return <SWRConfig value={{ shouldRetryOnError }}>{children}</SWRConfig>;
+}
+```
+
 To show a validation message when a write fails, see [Validation and errors](/docs/validation-and-errors).
