@@ -9,6 +9,25 @@ import (
 	"github.com/morphtools/morph/internal/contract"
 )
 
+// reservedNameError is a wire name that is a reserved JavaScript name, such as query:"constructor".
+type reservedNameError struct{ source, name string }
+
+func (e reservedNameError) Error() string {
+	return fmt.Sprintf("field name %q is a reserved JavaScript name", e.name)
+}
+
+// fix tells how to rename the field. A path name also names the dynamic folder of the route.
+func (e reservedNameError) fix() string {
+	example := fmt.Sprintf("%s:%q", e.source, e.name+"Value")
+	switch e.source {
+	case "path":
+		return fmt.Sprintf("Rename the dynamic folder and the path parameter, for example [%sValue] and %s.", e.name, example)
+	case "query":
+		return "Rename the query parameter, for example " + example + "."
+	}
+	return "Rename the JSON field, for example " + example + "."
+}
+
 // Read each key explicitly because reflect.StructTag.Lookup hides duplicate tags.
 func tags(raw string, input bool) (string, fieldOptions, error) {
 	var opt fieldOptions
@@ -55,7 +74,7 @@ func tags(raw string, input bool) (string, fieldOptions, error) {
 				return "", opt, fmt.Errorf("empty field name")
 			}
 			if contract.ReservedName(name) {
-				return "", opt, fmt.Errorf("field name %q is a reserved JavaScript name", name)
+				return "", opt, reservedNameError{key, name}
 			}
 			if key == "json" {
 				for _, r := range name {
