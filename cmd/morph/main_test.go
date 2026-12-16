@@ -911,6 +911,68 @@ func TestNextConfigIgnoredCJS(t *testing.T) {
 // When next.config.mts sets a literal basePath and a parent config sets another, the scan warns
 // that Next.js reads next.config.mts only when Node.js supports TypeScript. init adds no second
 // warning about the same files.
+// Next.js reads the parent config in place of next.config.mts when Node.js runs without TypeScript
+// support. init changes next.config.mts and asks to enable goRoutes in the parent config by hand,
+// unless the parent provably enables it, without changing the parent: other apps can share it.
+func TestNextConfigFallbackGoRoutes(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "app")
+	write(t, root, "package.json", "{}")
+	const step = "Add experimental: { goRoutes: true } to the configuration in ../next.config.mjs. Next.js reads it in place of next.config.mts when Node.js runs without TypeScript support, for example on Node.js 20 or with --no-strip-types."
+	for _, tc := range []struct {
+		parent   string
+		manual   []string
+		warnings int
+	}{
+		{"export default {};\n", []string{step}, 0},
+		{"export default { experimental: { goRoutes: false } };\n", []string{step}, 0},
+		{"export default withX({});\n", []string{step}, 0},
+		{"export default { experimental: { goRoutes: true } };\n", nil, 0},
+		{"export default withX({ experimental: { goRoutes: true } });\n", nil, 1},
+	} {
+		write(t, parent, "next.config.mjs", tc.parent)
+		write(t, root, "next.config.mts", "export default {};\n")
+		var changed []string
+		change := func(name string, apply func() error) error {
+			changed = append(changed, name)
+			return apply()
+		}
+		var r setupReport
+		if err := nextConfig(root, &r, change); err != nil || !slices.Equal(changed, []string{"next.config.mts"}) {
+			t.Fatal(tc.parent, err, changed)
+		}
+		if !slices.Equal(r.Manual, tc.manual) || len(r.Warnings) != tc.warnings {
+			t.Fatalf("%q: %q %q", tc.parent, r.Manual, r.Warnings)
+		}
+		if tc.warnings > 0 && !strings.Contains(r.Warnings[0], "../next.config.mjs") {
+			t.Fatal(r.Warnings)
+		}
+		if read(t, parent, "next.config.mjs") != tc.parent || !strings.Contains(read(t, root, "next.config.mts"), "goRoutes: true") {
+			t.Fatal(read(t, parent, "next.config.mjs"), read(t, root, "next.config.mts"))
+		}
+	}
+}
+
+// The repro of the review: on Node.js 20, Next.js reads the parent next.config.mjs, so init must not
+// report success after it changes only next.config.mts.
+func TestInitFallbackGoRoutes(t *testing.T) {
+	root := readyApp(t, app(t))
+	os.Remove(filepath.Join(root, "next.config.mjs"))
+	write(t, root, "next.config.mts", "export default {};\n")
+	write(t, filepath.Dir(root), "next.config.mjs", "export default {};\n")
+	stdout, _, code := cli(t, root, "init", "--no-agent-files")
+	if code != 1 || !strings.Contains(stdout, "../next.config.mjs. Next.js reads it in place of next.config.mts when Node.js runs without TypeScript support") {
+		t.Fatalf("%d %q", code, stdout)
+	}
+	if read(t, filepath.Dir(root), "next.config.mjs") != "export default {};\n" || !strings.Contains(read(t, root, "next.config.mts"), "goRoutes: true") {
+		t.Fatal("init changed the wrong file")
+	}
+	write(t, filepath.Dir(root), "next.config.mjs", "export default { experimental: { goRoutes: true } };\n")
+	if stdout, _, code := cli(t, root, "init", "--no-agent-files"); code != 0 || !strings.Contains(stdout, "Morph is already set up in") {
+		t.Fatalf("%d %q", code, stdout)
+	}
+}
+
 func TestUnknownInitSettingsFallback(t *testing.T) {
 	parent := t.TempDir()
 	root := filepath.Join(parent, "app")

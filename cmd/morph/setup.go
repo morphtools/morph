@@ -596,6 +596,9 @@ func nextConfig(root string, r *setupReport, change func(string, func() error) e
 		return change(name, func() error { return writeNew(filepath.Join(root, name), string(data)) })
 	}
 	r.Warnings = append(r.Warnings, ignoredConfigs(root, config.Name, false)...)
+	if config.Fallback != nil {
+		fallbackGoRoutes(*config.Fallback, config.Name, r)
+	}
 	fix := fmt.Sprintf("Add experimental: { goRoutes: true } to the configuration in %s.", config.Name)
 	updated, goRoutes := setup.NextConfig(config.Source)
 	switch {
@@ -620,6 +623,24 @@ func nextConfig(root string, r *setupReport, change func(string, func() error) e
 		return nil
 	}
 	return writeChange(root, config.Name, config.Source, updated, fix, r, change)
+}
+
+// fallbackGoRoutes asks for goRoutes in fallback, the parent config that Next.js reads in place of
+// name, a next.config.mts, when Node.js runs without TypeScript support. init does not change it,
+// because other apps can share it. It asks for nothing when the exported object of fallback sets
+// goRoutes: true, and warns in place of a step when fallback names goRoutes in code that Morph
+// cannot follow, see NamesProperty.
+func fallbackGoRoutes(fallback setup.NextConfigFile, name string, r *setupReport) {
+	updated, goRoutes := setup.NextConfig(fallback.Source)
+	if fallback.Err == nil && goRoutes == setup.GoRoutesOn && bytes.Equal(updated, fallback.Source) {
+		return
+	}
+	when := fmt.Sprintf("Next.js reads it in place of %s when Node.js runs without TypeScript support, for example on Node.js 20 or with --no-strip-types.", name)
+	if fallback.Err == nil && goRoutes == setup.GoRoutesUnknown && fallback.NamesProperty("goRoutes") {
+		r.Warnings = append(r.Warnings, fmt.Sprintf("Morph cannot tell whether %s sets experimental: { goRoutes: true }, and does not change it. %s If it does not set it, add it by hand.", fallback.Name, when))
+		return
+	}
+	r.Manual = append(r.Manual, fmt.Sprintf("Add experimental: { goRoutes: true } to the configuration in %s. %s", fallback.Name, when))
 }
 
 // ignoredConfigs warns about next.config.cjs and next.config.cts in the app folder and in the
