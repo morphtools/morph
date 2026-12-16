@@ -346,11 +346,20 @@ func plain(tokens []token) bool {
 // module.exports = statement, a "use strict" directive or an empty statement. Any other statement,
 // such as if, return, a loop, a block, a function or class declaration, let, var or a bare call,
 // can skip the export, as an early return does in a CommonJS file, or change the object out of
-// sight. A wrong split only makes the file unknown: newStatement starts a statement where in doubt.
+// sight.
+//
+// The split into statements follows automatic semicolon insertion only roughly. So that a wrong
+// split cannot hide a statement in the one before it, topLevel does not depend on it for the
+// statements that can skip the export: a statement keyword or ++ or -- outside brackets, and a
+// return outside a function, make the file unknown wherever they are, see dangerous and
+// moduleReturn.
 func topLevel(tokens []token) bool {
+	if dangerous(tokens) || moduleReturn(tokens) {
+		return false
+	}
 	start := 0
 	for i := 1; i <= len(tokens); i++ {
-		if i < len(tokens) && (tokens[i].depth != 0 || !newStatement(tokens, i)) {
+		if i < len(tokens) && (tokens[i].depth != 0 || !newStatement(tokens, start, i)) {
 			continue
 		}
 		if !allowed(tokens[start:i]) {
@@ -361,31 +370,129 @@ func topLevel(tokens []token) bool {
 	return true
 }
 
+// statements are the keywords that start or continue a statement that topLevel does not allow, or
+// that only such a statement can have, as break and case. Outside brackets, a plain config never
+// has them, also inside a const declaration, as in const f = function () {}.
+var statements = map[string]bool{"if": true, "else": true, "return": true, "for": true, "while": true, "do": true, "switch": true, "case": true, "try": true, "catch": true, "finally": true, "throw": true, "function": true, "class": true, "let": true, "var": true, "with": true, "delete": true, "await": true, "yield": true, "break": true, "continue": true, "debugger": true}
+
+// dangerous reports whether the tokens outside brackets have a keyword of statements that is not
+// the name of a property, as in promise.catch, or ++ or --, which can end a statement where the
+// split does not see it. The with of import attributes, as in import data from "./data.json" with
+// { type: "json" }, is not the with statement, which takes parentheses.
+func dangerous(tokens []token) bool {
+	for i, t := range tokens {
+		switch {
+		case t.depth != 0:
+		case t.is("++"), t.is("--"):
+			return true
+		case t.kind == identToken && statements[t.text] && !member(tokens, i):
+			if t.text != "with" || i+1 == len(tokens) || !tokens[i+1].is("{") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// blocks are the keywords before the braces of a block, not of a function or an object.
+var blocks = map[string]bool{"if": true, "for": true, "while": true, "switch": true, "catch": true, "with": true}
+
+// moduleReturn reports whether a return can be outside a function, as in a block at the top
+// level: { if (skip) return }. Such a return ends a CommonJS file before its export. A return
+// counts as one in a function only when one of the brackets around it is a parenthesis or a square
+// bracket, where only a function can have a statement, or a brace after =>, after = or export
+// default, which start an object or a function body, or after the parameters of a function or a
+// method on the same line, as in headers() { or function () {. In doubt, as after a TypeScript
+// return type in headers(): Promise<Header[]> {, the brace counts as a block and the check goes on
+// with the brackets around it.
+func moduleReturn(tokens []token) bool {
+	for i, t := range tokens {
+		if t.kind != identToken || t.text != "return" || member(tokens, i) || key(tokens, i) {
+			continue
+		}
+		inFunction := false
+		for open := enclosing(tokens, i); open >= 0 && !inFunction; open = enclosing(tokens, open) {
+			inFunction = !tokens[open].is("{") || functionBrace(tokens, open)
+		}
+		if !inFunction {
+			return true
+		}
+	}
+	return false
+}
+
+// enclosing returns the index of the bracket that encloses tokens[i], or -1 at the top level.
+func enclosing(tokens []token, i int) int {
+	for j := i - 1; j >= 0; j-- {
+		if tokens[j].depth < tokens[i].depth {
+			return j
+		}
+	}
+	return -1
+}
+
+// functionBrace reports whether the brace at tokens[open] starts a function body or an object, see
+// moduleReturn.
+func functionBrace(tokens []token, open int) bool {
+	if open == 0 {
+		return false
+	}
+	switch prev := tokens[open-1]; {
+	case prev.is("=>"), prev.is("="):
+		return true
+	case prev.kind == identToken && prev.text == "default":
+		return open >= 2 && tokens[open-2].kind == identToken && tokens[open-2].text == "export"
+	case prev.is(")") && !tokens[open].nl:
+		// The parameters of a function or a method, not the condition of a block, as in if (x) {.
+		before := enclosing(tokens, open-1) - 1 // The token before the parenthesis.
+		if before >= 1 && tokens[before].kind == identToken && tokens[before].text == "await" && tokens[before-1].text == "for" {
+			before-- // for await (...) {
+		}
+		return !(before >= 0 && tokens[before].kind == identToken && blocks[tokens[before].text] && !member(tokens, before))
+	}
+	return false
+}
+
 // continuing are the identifiers that go on with the statement before them, as in
 // } satisfies NextConfig or } from "next".
 var continuing = map[string]bool{"as": true, "satisfies": true, "in": true, "instanceof": true, "from": true}
 
-// newStatement reports whether the top-level token at tokens[i] starts a statement. A statement
-// starts after a semicolon. On the same line, it also starts after a closing brace, as in
-// interface A {} if (x) {}, unless the token goes on with the statement. After a line break, it
-// starts after a value when the token cannot go on with the expression, see automatic semicolon
-// insertion in JavaScript.
-func newStatement(tokens []token, i int) bool {
+// newStatement reports whether the top-level token at tokens[i] starts a statement, in the
+// statement that starts at tokens[start]. A statement starts after a semicolon. On the same line,
+// it also starts after a closing brace, as in interface A {} if (x) {}, unless the token goes on
+// with the statement. After a line break, it starts after a value when the token cannot go on with
+// the expression, see automatic semicolon insertion in JavaScript. The module string after from
+// and the body of an interface go on with their statement.
+func newStatement(tokens []token, start, i int) bool {
 	prev, t := tokens[i-1], tokens[i]
+	keyword := prev.kind == identToken && !member(tokens, i-1)
 	switch {
 	case prev.is(";"):
 		return true
 	case !t.nl && !prev.is("}"):
 		return false
-	case t.nl && (prev.kind == punctToken && !prev.is(")") && !prev.is("]") && !prev.is("}") || prev.kind == identToken && openers[prev.text]):
+	case t.nl && (prev.kind == punctToken && !prev.is(")") && !prev.is("]") && !prev.is("}") || keyword && openers[prev.text]):
 		// An operator or a keyword such as typeof before the line break: the expression goes on.
 		return false
+	case t.nl && keyword && prev.text == "from" && t.kind == stringToken:
+		return false // import type { NextConfig } from\n  "next"
+	case t.nl && t.is("{") && interfaceHead(tokens[start:i]):
+		return false // interface Extra\n{ ... }
 	case t.kind == identToken:
 		return !continuing[t.text]
 	case t.kind == punctToken:
 		return t.is("{") || t.is("!") || t.is("~") || t.is("++") || t.is("--") || t.is("@")
 	}
 	return true
+}
+
+// interfaceHead reports whether the statement s is an interface declaration before its body, as in
+// interface Extra or export interface Extra extends Base.
+func interfaceHead(s []token) bool {
+	if len(s) > 0 && s[0].kind == identToken && s[0].text == "export" {
+		s = s[1:]
+	}
+	return len(s) >= 2 && s[0].kind == identToken && s[0].text == "interface" && !slices.ContainsFunc(s, func(t token) bool { return t.is("{") })
 }
 
 // allowed reports whether a top-level statement is one that topLevel allows.
@@ -492,7 +599,7 @@ func statementStart(tokens []token, i int) bool {
 	case !tokens[i].nl:
 		return false
 	case prev.kind == identToken:
-		return !openers[prev.text]
+		return !openers[prev.text] || member(tokens, i-1)
 	case prev.is(")"):
 		return !header(tokens, i-1)
 	default:
@@ -507,7 +614,7 @@ func header(tokens []token, i int) bool {
 	for open >= 0 && tokens[open].depth != tokens[i].depth-1 {
 		open--
 	}
-	return open > 0 && tokens[open-1].kind == identToken && openers[tokens[open-1].text]
+	return open > 0 && tokens[open-1].kind == identToken && openers[tokens[open-1].text] && !member(tokens, open-1)
 }
 
 // statementEnd reports whether the statement ends before tokens[i], after an optional TypeScript

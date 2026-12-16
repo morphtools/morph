@@ -146,14 +146,31 @@ func (f NextConfigFile) Settings() NextSettings {
 	return s
 }
 
-// Undecided reports whether Morph cannot prove a setting only because Next.js can read Name or
-// Fallback, which set it differently.
-func (f NextConfigFile) Undecided() bool {
+// Undecided returns the settings that Morph reads in Name but cannot prove for the app, because
+// Next.js can read Fallback instead: differ are those that Fallback sets to another value, and
+// unread are those that Morph cannot read in Fallback.
+func (f NextConfigFile) Undecided() (differ, unread []string) {
 	if f.Fallback == nil {
-		return false
+		return nil, nil
 	}
-	own, both := ReadNextSettings(f.Source), f.Settings()
-	return own.PageExtensions != nil && both.PageExtensions == nil || own.BasePathKnown && !both.BasePathKnown || own.TrailingSlashKnown && !both.TrailingSlashKnown
+	own, other := ReadNextSettings(f.Source), f.Fallback.Settings()
+	for _, s := range []struct {
+		name                       string
+		ownKnown, otherKnown, same bool
+	}{
+		{"pageExtensions", own.PageExtensions != nil, other.PageExtensions != nil, slices.Equal(own.PageExtensions, other.PageExtensions)},
+		{"basePath", own.BasePathKnown, other.BasePathKnown, own.BasePath == other.BasePath},
+		{"trailingSlash", own.TrailingSlashKnown, other.TrailingSlashKnown, own.TrailingSlash == other.TrailingSlash},
+	} {
+		switch {
+		case !s.ownKnown:
+		case !s.otherKnown:
+			unread = append(unread, s.name)
+		case !s.same:
+			differ = append(differ, s.name)
+		}
+	}
+	return differ, unread
 }
 
 // Mentions reports whether the code of the config, or of its Fallback, has the name of a setting,
@@ -169,17 +186,10 @@ func (f NextConfigFile) Mentions(setting string) bool {
 	return mentions(f.Source, names) || f.Fallback != nil && f.Fallback.Mentions(setting)
 }
 
-// mentions reports whether the code of src names one of names, see Mentions. It reads a character
-// outside ASCII as a letter, so it also reads a file that tokenize rejects only for such a
-// character, as in const città = 1. It is false for source that it cannot split into tokens.
+// mentions reports whether the code of src names one of names, see Mentions. It is false for
+// source that it cannot split into tokens, see codeTokens.
 func mentions(src []byte, names []string) bool {
-	ascii := bytes.Clone(src)
-	for i := len(src) - len(bytes.TrimPrefix(src, bom)); i < len(ascii); i++ {
-		if ascii[i] >= 0x80 {
-			ascii[i] = '_'
-		}
-	}
-	tokens, ok := tokenize(ascii)
+	tokens, ok := codeTokens(src)
 	if !ok {
 		return false
 	}
@@ -194,6 +204,68 @@ func mentions(src []byte, names []string) bool {
 			continue
 		}
 		if slices.Contains(names, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// codeTokens splits src into tokens, see tokenize. It reads a character outside ASCII as a letter,
+// so it also reads a file that tokenize rejects only for such a character, as in const città = 1.
+func codeTokens(src []byte) ([]token, bool) {
+	ascii := bytes.Clone(src)
+	for i := len(src) - len(bytes.TrimPrefix(src, bom)); i < len(ascii); i++ {
+		if ascii[i] >= 0x80 {
+			ascii[i] = '_'
+		}
+	}
+	return tokenize(ascii)
+}
+
+// NamesProperty reports whether the code of the config, or of its Fallback, names the property
+// name: as the key of an object literal, as in { name: x }, { "name": x } or the shorthand
+// { name }, or after a dot, as in config.name or config?.name. A bare identifier, as in
+// const x = a / name, and a string in square brackets, as in config["name"] or ["name"].map(f),
+// do not count, and neither does any name in a file with a slash that Morph reads as a division:
+// Morph does not tell a division from a regular expression for sure, and the text of a regular
+// expression read as code, as in /a.name/, could count. A file that Morph cannot split into
+// tokens names nothing.
+//
+// init uses it for goRoutes: a file that names it can enable it in code that Morph cannot follow,
+// so init warns instead of asking for a step by hand. A name that NamesProperty misses only gives
+// that step.
+func (f NextConfigFile) NamesProperty(name string) bool {
+	return namesProperty(f.Source, name) || f.Fallback != nil && f.Fallback.NamesProperty(name)
+}
+
+func namesProperty(src []byte, name string) bool {
+	tokens, ok := codeTokens(src)
+	if !ok || slices.ContainsFunc(tokens, func(t token) bool { return t.is("/") || t.is("/=") }) {
+		return false
+	}
+	at := func(i int) token {
+		if i >= 0 && i < len(tokens) {
+			return tokens[i]
+		}
+		return token{}
+	}
+	for i, t := range tokens {
+		text := t.text
+		if t.kind == stringToken {
+			text, _ = stringValue(t)
+		} else if t.kind != identToken {
+			continue
+		}
+		if text != name {
+			continue
+		}
+		if t.kind == identToken && member(tokens, i) {
+			return true
+		}
+		// A key or a shorthand property, directly in braces.
+		next := at(i + 1)
+		shorthand := t.kind == identToken && (next.is(",") || next.is("}"))
+		if (at(i-1).is("{") || at(i-1).is(",")) && (next.is(":") || shorthand) && at(enclosing(tokens, i)).is("{") {
 			return true
 		}
 	}

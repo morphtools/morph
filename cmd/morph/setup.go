@@ -554,8 +554,9 @@ func lowestVersion(version string) (numbers []int, prerelease, ok bool) {
 
 // unknownInitSettings returns warnings when Morph cannot read basePath or trailingSlash in
 // next.config, so init does not copy them to morph.config.json. s are the settings of next. A
-// setting that next sets as a literal is unknown only because its Fallback sets it differently:
-// then the scan already warns about the two files, so this gives no second warning.
+// setting that next sets as a literal is unknown only because of its Fallback, which sets it
+// differently or which Morph cannot read: then the scan already warns about the two files, so this
+// gives no second warning.
 func unknownInitSettings(next setup.NextConfigFile, s setup.NextSettings) []string {
 	config := cmp.Or(next.Name, "next.config")
 	own := setup.ReadNextSettings(next.Source)
@@ -600,7 +601,7 @@ func nextConfig(root string, r *setupReport, change func(string, func() error) e
 	switch {
 	// The file can enable goRoutes in code that Morph cannot follow, so a step by hand could ask
 	// to change a correct config.
-	case goRoutes == setup.GoRoutesUnknown && config.Mentions("goRoutes"):
+	case goRoutes == setup.GoRoutesUnknown && config.NamesProperty("goRoutes"):
 		reason := fmt.Sprintf("Morph cannot tell which object %s exports", config.Name)
 		if !setup.Readable(config.Source) {
 			reason = "Morph cannot read " + config.Name

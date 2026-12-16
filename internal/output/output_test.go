@@ -304,3 +304,45 @@ func TestLinkedBaseFolders(t *testing.T) {
 		}
 	}
 }
+
+// In the root layout, a link in place of a parent folder of src/app/api is refused also when
+// src/app/api does not exist: the link can hide it, with or without a target.
+func TestLinkedUnservedParents(t *testing.T) {
+	for _, tc := range []struct{ link, target, folder string }{
+		{"src/app", "missing", ""},
+		{"src", "missing", ""},
+		{"src", "real", "real"},
+		{"src/app", "../real", "real"},
+		{"src", "real", "real/app"},
+	} {
+		root := t.TempDir()
+		for _, dir := range []string{"app/api", "src", tc.folder} {
+			if err := os.MkdirAll(filepath.Join(root, dir), 0755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if tc.link == "src" {
+			if err := os.Remove(filepath.Join(root, "src")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Symlink(tc.target, filepath.Join(root, tc.link)); err != nil {
+			t.Skip(err)
+		}
+		problem := tc.link + " is a symbolic link, and Morph does not read or write the Go routes in src/app/api through a link"
+		if e, ok := CheckLinks(root).(*LinkError); !ok || e.Problem != problem {
+			t.Errorf("%s -> %s: %v", tc.link, tc.folder, e)
+		}
+		if _, err := Plan(root, nil); err == nil {
+			t.Errorf("%s -> %s: Plan accepted the link", tc.link, tc.folder)
+		}
+	}
+	// Without the link, a root app without src passes.
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "app/api"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckLinks(root); err != nil {
+		t.Fatal(err)
+	}
+}

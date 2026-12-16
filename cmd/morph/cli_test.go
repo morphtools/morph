@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -655,6 +657,73 @@ func TestDanglingBaseLinks(t *testing.T) {
 	var r report
 	if err := json.Unmarshal([]byte(stdout), &r); err != nil || code != 1 || len(r.Diagnostics) != 1 || r.Diagnostics[0].Message != "app is a symbolic link, and Morph does not read or write the Go routes in app/api through a link." || exists(root, "src/app/api/x") {
 		t.Fatalf("add: exit %d %q", code, stdout)
+	}
+}
+
+// In a root app, a link in place of src or src/app is refused before init removes generated files,
+// also when src/app/api does not exist behind it: without a target, or with a target folder that
+// has no api folder.
+func TestUnservedParentLinks(t *testing.T) {
+	for _, tc := range []struct{ link, target, folder string }{
+		{"src/app", "missing", ""},
+		{"src", "missing", ""},
+		{"src", "real", "real"},
+		{"src/app", "../real", "real"},
+	} {
+		root := readyApp(t, rootApp(t))
+		write(t, root, "app/api/old/list.go", listPosts)
+		invoke(t, root, "generate")
+		if err := os.Remove(filepath.Join(root, "app/api/old/list.go")); err != nil {
+			t.Fatal(err)
+		}
+		for _, dir := range []string{path.Dir(tc.link), tc.folder} {
+			if err := os.MkdirAll(filepath.Join(root, dir), 0755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Symlink(tc.target, filepath.Join(root, tc.link)); err != nil {
+			t.Fatal(err)
+		}
+		message := tc.link + " is a symbolic link, and Morph does not read or write the Go routes in src/app/api through a link."
+		for _, args := range [][]string{{"init", "--dry-run", "--json", "--no-agent-files"}, {"init", "--json", "--no-agent-files"}} {
+			stdout, _, code := cli(t, root, args...)
+			var r setupReport
+			if err := json.Unmarshal([]byte(stdout), &r); err != nil || code != 1 || len(r.Removed) != 0 || len(r.Diagnostics) != 1 || r.Diagnostics[0].Code != "MORPH500" || r.Diagnostics[0].Message != message {
+				t.Fatalf("%s -> %s %v: exit %d %q", tc.link, tc.target, args, code, stdout)
+			}
+		}
+		for _, cmd := range []string{"check", "generate"} {
+			stdout, _, code := cli(t, root, cmd, "--json")
+			var r report
+			if err := json.Unmarshal([]byte(stdout), &r); err != nil || code != 1 || len(r.Diagnostics) != 1 || r.Diagnostics[0].Message != message {
+				t.Fatalf("%s -> %s %s: exit %d %q", tc.link, tc.target, cmd, code, stdout)
+			}
+		}
+		if !strings.HasPrefix(read(t, root, "app/api/old/route.go"), output.Marker) {
+			t.Fatalf("%s -> %s: removed the generated route", tc.link, tc.target)
+		}
+	}
+}
+
+// A repeat of add for an operation with an integer parameter is the existing operation after the
+// operation that gave it the type changes to morph:"bigint" or to uint64.
+func TestAddRepeatAfterSiblingTypeChange(t *testing.T) {
+	root := rootApp(t)
+	const get = "package route\nimport \"net/http\"\ntype ByIdInput struct{ ID %s }\n// morph:GET\nfunc byId(r *http.Request, in ByIdInput)(bool,error){return true,nil}\n"
+	write(t, root, "app/api/groups/[id]/byId.go", fmt.Sprintf(get, "int64 `path:\"id\"`"))
+	invoke(t, root, "generate")
+	first := invoke(t, root, "add", "DELETE", "/groups/[id]")
+	if r := invoke(t, root, "add", "DELETE", "/groups/[id]"); !r.Add.Existing {
+		t.Fatalf("%+v", r.Add)
+	}
+	for _, field := range []string{"int64 `path:\"id\" morph:\"bigint\"`", "uint64 `path:\"id\"`"} {
+		write(t, root, "app/api/groups/[id]/byId.go", fmt.Sprintf(get, field))
+		invoke(t, root, "generate")
+		r := invoke(t, root, "add", "DELETE", "/groups/[id]")
+		if !r.Add.Existing || r.Add.Source != first.Add.Source || r.Add.Example != "await api.groups.remove({ id: 1 })" {
+			t.Fatalf("%s: %+v", field, r.Add)
+		}
+		invoke(t, root, "check")
 	}
 }
 

@@ -475,7 +475,7 @@ Morph reads `pageExtensions`, `basePath` and `trailingSlash` in the config file 
 
 - The file exports a plain object literal: `export default { ... }`, `module.exports = { ... }`, or a top-level `const` with such an object that the file exports and uses nowhere else.
 - The export is a top-level statement that always runs. It is at the start of the file, after a `;` or a `}`, or on a new line after a complete statement. A condition before it, such as `if (dev)`, `else`, `?` or `&&`, makes the values unknown.
-- The other top-level statements are only imports, `const`, `type` and `interface` declarations, `"use strict"` and empty statements. Any other statement, such as `if`, `return`, a loop, a block, a `function` or `class` declaration, `let`, `var` or a call such as `console.log(config)`, makes the values unknown: it can skip the export, as a `return` inside `if` does in a CommonJS file, or change the object.
+- The other top-level statements are only imports, `const`, `type` and `interface` declarations, `"use strict"` and empty statements. Any other statement, such as `if`, `return`, a loop, a block, a `function` or `class` declaration, `let`, `var` or a call such as `console.log(config)`, makes the values unknown: it can skip the export, as a `return` inside `if` does in a CommonJS file, or change the object. Morph does not depend on where a statement ends for this: a statement keyword such as `if`, `return`, `function`, `class`, `let`, `var`, `await` or `throw` outside brackets, also inside a `const` declaration as in `const f = function () {}`, a `++` or `--` outside brackets, and a `return` outside a function make the values unknown anywhere in the file. A property with the name of a keyword, such as `require("x").default`, is a name.
 - After the object there is only a `;`, the end of the file, or a new statement on the next line. A type after `satisfies` or `as` is allowed only as a name, such as `NextConfig` or `const`, or as `import("next").NextConfig`. Other types, such as `Partial<NextConfig>`, and operators such as `<` or `?` make the values unknown.
 - The value is a literal: a string for `basePath`, `true` or `false` for `trailingSlash`, an array of strings for `pageExtensions`. If the object does not set `trailingSlash`, Morph reads the old name `exportTrailingSlash`, because Next.js still uses it.
 - The object has no spread such as `...base` or `...(isDocs ? { basePath: "/docs" } : {})`, no computed key, no getter and no `__proto__`.
@@ -492,7 +492,9 @@ When Morph can read the whole object and the object does not set a value, Morph 
 Next.js reads `next.config.mts` only when Node.js supports TypeScript. Without this support, it reads the config file of the nearest parent folder. If the two files give different values, Morph cannot tell which values the app has. Then `init`, `generate` and `check` print this warning and Morph does not use the values:
 
 ```text
-warning: Next.js reads next.config.mts only when Node.js supports TypeScript, and ../next.config.mjs otherwise. The two files set pageExtensions, basePath or trailingSlash differently, so Morph cannot tell which values the app has and does not use them. Keep one of the files, or set the same values in both.
+warning: Next.js reads next.config.mts only when Node.js supports TypeScript, and ../next.config.mjs otherwise. The two files set basePath differently, so Morph cannot tell which values the app has and does not use them. Keep one of the files, or set the same values in both.
 ```
+
+If Morph can read a value in `next.config.mts` but not in the parent file, the warning says that Morph cannot read the value in the parent file, as in `Morph cannot read basePath in ../next.config.mjs`. Morph does not use the value then either.
 
 If a command prints an error code that you do not know, look it up in [Diagnostics](/docs/diagnostics).

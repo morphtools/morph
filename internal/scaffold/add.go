@@ -64,11 +64,7 @@ func Plan(root string, args []string, ops []contract.Operation, nextRoutes []str
 		filename = p.symbol + ".operation.go"
 	}
 	p.Source = p.dir + "/" + filename
-	// A repeat of an existing operation keeps its own path types. Only a new operation takes the
-	// integer type of another operation, see reusePathTypes.
-	if !slices.ContainsFunc(ops, p.same) {
-		p.reusePathTypes(ops)
-	}
+	p.reusePathTypes(ops)
 	routes := slices.Clone(nextRoutes)
 	for _, op := range ops {
 		routes = append(routes, op.Path)
@@ -128,7 +124,14 @@ func Plan(root string, args []string, ops []contract.Operation, nextRoutes []str
 // whose URL has the same segments up to that parameter, such as int64 for [id] when posts.byId
 // has ID int `path:"id"`. Without it, the new operation embeds PathParams and gets a string, and
 // the client has two types for one URL. The scanner records int as int64 and uint as uint64.
+//
+// A repeat of an existing operation, with the same method and path, takes the types of that
+// operation only, so that it matches the operation and does not conflict with it, see same. Only a
+// new operation takes the integer type of another operation.
 func (p *plan) reusePathTypes(ops []contract.Operation) {
+	if i := slices.IndexFunc(ops, func(op contract.Operation) bool { return op.Method == p.Method && op.Path == p.Path }); i >= 0 {
+		ops = ops[i : i+1]
+	}
 	own := contract.Segments(p.Path)
 	for i := range p.fields {
 		f := &p.fields[i]

@@ -176,13 +176,25 @@ func (s *scanState) readNextConfig() {
 		s.warnings = append(s.warnings, fmt.Sprintf("Morph cannot read %s: %v. It does not check client calls against the page and route files of the app, and it cannot check basePath and trailingSlash. Next.js can serve some of those calls with one of these routes.", config.Name, err))
 		return
 	}
-	if config.Undecided() {
-		s.warnings = append(s.warnings, fmt.Sprintf("Next.js reads %s only when Node.js supports TypeScript, and %s otherwise. The two files set pageExtensions, basePath or trailingSlash differently, so Morph cannot tell which values the app has and does not use them. Keep one of the files, or set the same values in both.", config.Name, config.Fallback.Name))
+	differ, unread := config.Undecided()
+	if len(differ) > 0 {
+		s.warnings = append(s.warnings, fmt.Sprintf("Next.js reads %s only when Node.js supports TypeScript, and %s otherwise. The two files set %s differently, so Morph cannot tell which values the app has and does not use them. Keep one of the files, or set the same values in both.", config.Name, config.Fallback.Name, andList(differ)))
+	}
+	if len(unread) > 0 {
+		s.warnings = append(s.warnings, fmt.Sprintf("Next.js reads %s only when Node.js supports TypeScript, and %s otherwise. Morph cannot read %s in %s, so it cannot tell which values the app has and does not use them. Keep one of the files, or set the same values in both as literals that Morph can read. %s", config.Name, config.Fallback.Name, andList(unread), config.Fallback.Name, setup.ReadableSettings))
 	}
 	s.pageExtensions = config.Settings().PageExtensions
 	if s.pageExtensions == nil {
 		s.unknownExtensions = config.Name // See maybeServed.
 	}
+}
+
+// andList joins names for a message, as in basePath and trailingSlash.
+func andList(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 // maybeServed warns when Morph cannot read the page extensions and Next.js may serve a page or
