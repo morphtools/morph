@@ -130,6 +130,8 @@ After this step, `go.mod` lists Morph as `// indirect`. This is expected. During
 
 `init` adds `experimental.goRoutes` and keeps your other options. If the config already has `goRoutes` with a value other than `true`, `init` does not change it and asks you to do it.
 
+`init` changes the config file that Next.js reads: the first of `next.config.js`, `next.config.mjs`, `next.config.ts` and `next.config.mts` in the root folder of the app, next to `package.json`. If the root folder has none of them, Next.js reads the config file of the nearest parent folder that has one. Other apps can share that file, so `init` does not change it. If the file does not set `goRoutes: true` yet, `init` shows the step `Add experimental: { goRoutes: true } to the configuration in ../next.config.js.`, with the path of the file, and you do it by hand. If no folder has a config file, `init` creates `next.config.ts`, or `next.config.mjs` in an app without `tsconfig.json`.
+
 ```ts title="next.config.ts"
 import type { NextConfig } from "next";
 
@@ -168,7 +170,7 @@ Go routes need Turbopack. If the `dev` or `build` script has the option `--webpa
 
 `init` creates `morph.config.json`, the [Morph configuration file](/docs/cli#morphconfigjson). It also configures the Go extension of VS Code, because Go tools do not understand folder names such as `[id]` without help.
 
-If `next.config.ts` sets `trailingSlash: true`, `init` also sets `"trailingSlash": true` in `morph.config.json`. If the app still has `morph.json`, `init` preserves the config and asks you to set `trailingSlash` by hand instead. With this setting, the generated client calls each URL with a slash at the end, as Next.js expects. If you add `trailingSlash` to `next.config.ts` later, add it to `morph.config.json` too and run `npx morph generate`. `add`, `generate` and `check` warn you if you forget.
+If `next.config.ts` sets `trailingSlash: true`, `init` also sets `"trailingSlash": true` in `morph.config.json`. If the app still has `morph.json`, `init` preserves the config and asks you to set `trailingSlash` by hand instead. With this setting, the generated client calls each URL with a slash at the end, as Next.js expects. A URL whose last segment looks like a file name, such as `/api/versions/v1.0`, gets no slash at the end, because Next.js redirects it to the URL without the slash. If you add `trailingSlash` to `next.config.ts` later, add it to `morph.config.json` too and run `npx morph generate`. `add`, `generate` and `check` warn you if you forget.
 
 When it creates `morph.config.json`, `init` copies a literal `basePath` string from `next.config.ts`. If the string contains unsupported characters such as `.` or `~`, `init` lists a manual step and exits with code 1. If `basePath` is a variable, `init` cannot read it. It writes an empty `basePath` in the new file. Both `init` and `npx morph check` warn each time they run. Keep the two values equal yourself.
 

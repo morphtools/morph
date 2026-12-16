@@ -213,11 +213,13 @@ Morph finds these routes in the whole app folder:
 
 - Morph routes.
 - `route` and `page` files with an active [page extension](#page-extensions), such as `route.ts` or `page.tsx`.
-- A `route.go` that you wrote yourself. Next.js does not run a `route.go` in a folder whose name starts with a dot.
+- A `route.go` that you wrote yourself.
 
-A route group such as `(shop)` and a parallel route slot such as `@modal` are not URL segments. An intercepting route folder such as `(.)photo` is a static segment with that name. Next.js serves nothing in a private folder such as `_lib`, so Morph skips it.
+Next.js also serves these routes in folders whose name starts with a dot, such as `.well-known`, and in folders named `vendor` or `node_modules`, so Morph counts them too. Only a private folder such as `_lib` holds no routes: Next.js serves nothing in it, so Morph skips it.
 
-The client rejects a call whose URL goes to another route, before it sends a request. The error has kind `input` and an `invalid_path` issue at the field of the first segment where the other route differs, such as `["slug"]` or `["team"]`. The message names that route, with the [base path](/docs/deployment#base-path), for example `Next.js sends this URL to the route /api/guides/[topic]`. The [input schema](/docs/standard-schema) gives the same issue. [`npx morph routes --json`](/docs/cli#json-output) lists these routes for each operation in `competitors`.
+A route group such as `(shop)` and a parallel route slot such as `@modal` are not URL segments. An intercepting route folder with a static name, such as `(.)photo`, is a static segment with that name. An intercepting route folder with a dynamic name, such as `(.)[id]`, matches one URL segment that starts with its marker and has more after it, such as `(.)photo`. Next.js looks for the markers in this order: `(..)(..)`, `(.)`, `(..)`, `(...)`. It orders such a segment like a static segment, but it tries a route with only static segments before it.
+
+The client rejects a call whose URL goes to another route, before it sends a request. The error has kind `input` and an `invalid_path` issue at the field of the first segment where the other route differs, such as `["slug"]` or `["team"]`. If Next.js tries the other route first only because of an intercepting segment, such as `(.)[id]` before `(.)photo`, the issue path is `[]`. The message names that route, with the [base path](/docs/deployment#base-path), for example `Next.js sends this URL to the route /api/guides/[topic]`. The [input schema](/docs/standard-schema) gives the same issue. [`npx morph routes --json`](/docs/cli#json-output) lists these routes for each operation in `competitors`.
 
 #### How a static folder matches
 
@@ -230,13 +232,27 @@ Next.js compares the URL segment, as the client encodes it with `encodeURICompon
 
 #### Page extensions
 
-Next.js serves `page` and `route` files with the extensions in `pageExtensions` of the Next.js config. The default list is `tsx`, `ts`, `jsx` and `js`. Morph reads the list from `next.config.ts`, `next.config.mts`, `next.config.mjs`, `next.config.js` or `next.config.cjs`, the first that exists. Write it as an array of string literals, such as `pageExtensions: ["tsx", "ts", "mdx"]`. If Morph cannot read the value, for example when it is a variable, `generate` prints this warning:
+Next.js serves `page` and `route` files with the extensions in `pageExtensions` of the Next.js config. The default list is `tsx`, `ts`, `jsx` and `js`. Morph reads the same config file as Next.js: the first of `next.config.js`, `next.config.mjs`, `next.config.ts` and `next.config.mts` in the root folder of the app, next to `package.json`. If the root folder has none of these files, Morph and Next.js read the config file of the nearest parent folder that has one. Next.js does not support `next.config.cjs` or `next.config.cts`.
+
+If the folder has more than one config file, `generate` prints this warning:
 
 ```text
-warning: Morph cannot read pageExtensions in next.config.ts, so it does not check client calls against the page and route files of the app. Next.js can serve some of those calls with one of these routes. Set pageExtensions to an array of string literals.
+warning: Next.js reads next.config.js and ignores next.config.ts. Morph reads the same file. Remove the config files that Next.js ignores.
 ```
 
-Then the client checks calls only against Morph routes and your own `route.go` files. [`MORPH103`](/docs/diagnostics#routes) uses the default list.
+Morph reads `pageExtensions` only as a property of the object that the config file exports: the object after `export default` or `module.exports =`, or the object of a `const`, `let` or `var` that these export. Write the value as an array of string literals, such as `pageExtensions: ["tsx", "ts", "mdx"]`, with no spread such as `...other` after it in the same object. If Morph cannot read the value, for example when it is a variable, or when a plugin such as `withMDX(...)` wraps the config, `generate` prints this warning:
+
+```text
+warning: Morph cannot read pageExtensions in next.config.ts, so it does not check client calls against the page and route files of the app. Next.js can serve some of those calls with one of these routes. Set pageExtensions to an array of string literals in the config object that the file exports.
+```
+
+Then the client checks calls only against Morph routes and your own `route.go` files. A file such as `page.tsx` or `route.ts` in the folder of an operation gives a warning, not the error [`MORPH103`](/docs/diagnostics#routes), because Morph cannot tell whether Next.js serves it.
+
+If Morph cannot read the config file at all, for example because of its permissions, `generate` prints this warning, and it also cannot check `basePath` and `trailingSlash`:
+
+```text
+warning: Morph cannot read next.config.ts: permission denied. It does not check client calls against the page and route files of the app, and it cannot check basePath and trailingSlash. Next.js can serve some of those calls with one of these routes.
+```
 
 ## Outputs
 

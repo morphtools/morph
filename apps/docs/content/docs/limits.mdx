@@ -24,9 +24,9 @@ Windows is not supported. The Morph CLI uses features of macOS and Linux and doe
 | A query field can appear only once, so `?tag=a&tag=b` is an error | Use one field with commas, or a JSON body |
 | A query parameter that is not in the input struct gives status 400, also `?utm_source=x` or a cache buster such as `?_=123`. See [What Morph checks for you](/docs/validation-and-errors#what-morph-checks-for-you) | Do not add other parameters to the URL of a route, or add them to the input struct as optional fields |
 | Path values can contain control characters, including NUL (`%00`) | Check for control characters before you use a path value as an ID or a file name |
-| Metadata files such as `icon.png`, `robots.txt` or `sitemap.ts` also serve URLs. Morph does not check client calls against them | Do not put metadata files in the folders of your API routes |
-| A dynamic intercepting route folder, such as `(.)[id]`, is not modeled. Morph reads it as a static folder with that name | Check calls next to such a folder yourself |
-| A folder whose name starts with a dot, such as `.internal`, cannot hold a Morph route: it gives [`MORPH104`](/docs/diagnostics#routes). Next.js does not run a `route.go` in such a folder, but it serves a `route.ts` or `page.tsx` there | Use a folder name without a dot at the start |
+| Metadata files also serve URLs, such as `sitemap.ts` for `/sitemap.xml`, `icon.png` or `robots.txt`. Morph does not count them as [routes that Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first), so it does not check client calls against them | Do not put metadata files in the folders of your API routes |
+| An operation cannot be in an intercepting route folder, such as `(.)photo` or `(.)[id]`: it gives [`MORPH104`](/docs/diagnostics#routes). Morph still counts the `page` and `route` files in such a folder as routes that Next.js tries first | Put the operation in a folder without an interception marker |
+| A folder whose name starts with a dot, such as `.internal`, cannot hold a Morph route: it gives [`MORPH104`](/docs/diagnostics#routes). Next.js serves a `route.go`, `route.ts` or `page.tsx` in such a folder, and Morph counts them as routes that Next.js tries first | Use a folder name without a dot at the start |
 | One route returns one type | Create two routes, or one struct with optional fields |
 
 [Types](/docs/types#not-supported) lists the Go types that are not supported.
