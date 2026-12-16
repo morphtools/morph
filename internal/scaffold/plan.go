@@ -102,7 +102,8 @@ func parse(args []string) (plan, error) {
 				continue
 			}
 			if catchAll != "" {
-				return p, fmt.Errorf("catch-all segment %q must be the last URL segment", catchAll)
+				problem := fmt.Sprintf("catch-all segment %q must be the last URL segment", catchAll)
+				return p, &FixError{problem, contract.CatchAllLastFix(strings.TrimPrefix(p.Path, "/api"), part)}
 			}
 			p.Path += "/" + part
 			if param, ok := contract.ParseSegment(part); ok {

@@ -42,7 +42,7 @@ func derive(rel string) (url, namespace string, params []contract.Param, err err
 			continue
 		}
 		if catchAll != "" {
-			err = fmt.Errorf("catch-all segment %q must be the last URL segment", catchAll)
+			err = segmentError{fmt.Sprintf("catch-all segment %q must be the last URL segment", catchAll), contract.CatchAllLastFix(url, part)}
 			return
 		}
 		url += "/" + part

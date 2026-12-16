@@ -284,8 +284,8 @@ func (s *scanState) fields(st *types.Struct, path string, input bool, stack map[
 		name, opt, err := tags(st.Tag(i), input)
 		if err != nil {
 			fix := "Use one explicit wire name and supported tag options. Use a pointer with omitempty for optional JSON fields."
-			if reserved, ok := err.(reservedNameError); ok {
-				fix = reserved.fix()
+			if e, ok := err.(interface{ fix() string }); ok {
+				fix = e.fix()
 			}
 			s.reportModel(loc, "MORPH203", fieldPath, ": "+err.Error(), fix)
 			continue
