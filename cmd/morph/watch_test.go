@@ -148,6 +148,53 @@ func TestSnapshotTypeScriptConfigFallback(t *testing.T) {
 	}
 }
 
+// Next.js reads a next.config that is a link, so the watcher generates again when the link or its
+// target changes.
+func TestSnapshotLinkedNextConfig(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "app")
+	write(t, root, "package.json", "{}")
+	before, err := snapshot(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := func(what string, change func(), seen bool) {
+		t.Helper()
+		change()
+		after, err := snapshot(root, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sameSources(before, after) == seen {
+			t.Fatalf("%s: seen %v, want %v", what, !seen, seen)
+		}
+		before = after
+	}
+	link := func(target, name string) {
+		t.Helper()
+		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+			t.Skip(err)
+		}
+	}
+	write(t, root, "config.cjs", "module.exports = { pageExtensions: [\"jsx\"] };\n")
+	step("link", func() { link("config.cjs", "next.config.js") }, true)
+	step("target edit", func() { write(t, root, "config.cjs", "module.exports = { pageExtensions: [\"js\"] };\n") }, true)
+	step("target edit back", func() { write(t, root, "config.cjs", "module.exports = { pageExtensions: [\"jsx\"] };\n") }, true)
+	step("ignored file", func() { write(t, root, "next.config.ts", "export default {};\n") }, true)
+	step("ignored file edit", func() { write(t, root, "next.config.ts", "export default { basePath: \"/docs\" };\n") }, false)
+	step("link removal", func() { os.Remove(filepath.Join(root, "next.config.js")) }, true)
+	// The fallback of next.config.mts, as a link in the parent folder.
+	step("mts", func() {
+		os.Remove(filepath.Join(root, "next.config.ts"))
+		write(t, root, "next.config.mts", "export default {};\n")
+		write(t, parent, "shared.mjs", "export default {};\n")
+		if err := os.Symlink("shared.mjs", filepath.Join(parent, "next.config.mjs")); err != nil {
+			t.Skip(err)
+		}
+	}, true)
+	step("fallback target edit", func() { write(t, parent, "shared.mjs", "export default { basePath: \"/docs\" };\n") }, true)
+}
+
 // A Next.js page or route next to an operation can take some of its URLs, so the watcher generates
 // again when one is created, renamed or deleted, or when next.config changes.
 func TestSnapshotNextRoutes(t *testing.T) {

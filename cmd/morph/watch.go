@@ -42,21 +42,21 @@ func snapshot(root string, packages []string) ([]byte, error) {
 	morphDir := filepath.Join(root, filepath.FromSlash(l.Client))
 	app := filepath.Join(root, filepath.FromSlash(l.App))
 	trees := routeTrees(root, l)
-	// Next.js reads the config file of the nearest parent folder when the app has none, and in place
-	// of next.config.mts when Node.js does not support TypeScript.
+	// The Next.js config counts by the content that Next.js reads, also through a link, such as
+	// next.config.js -> config.cjs. Next.js reads the config file of the nearest parent folder when
+	// the app has none, and the fallback of next.config.mts when Node.js does not support
+	// TypeScript. The names of the files that Next.js ignores count too: the scan warns about them.
 	next := setup.FindNextConfig(root)
 	for config := &next; config != nil; config = config.Fallback {
-		if strings.HasPrefix(config.Name, "../") {
-			fmt.Fprintf(sources, "%s\x00%d\x00", config.Name, len(config.Source))
-			sources.Write(config.Source)
-		}
+		fmt.Fprintf(sources, "%s\x00%q\x00%t\x00%d\x00", config.Name, config.Ignored, config.Err != nil, len(config.Source))
+		sources.Write(config.Source)
 	}
 	file := func(path, name string) error {
 		if strings.HasPrefix(path, morphDir+string(filepath.Separator)) && strings.HasSuffix(name, ".ts") {
 			fmt.Fprintf(generated, "%s\x00", path)
 			return nil
 		}
-		config := filepath.Dir(path) == root && (name == "package.json" || name == configFile || name == legacyConfigFile || slices.Contains(setup.NextConfigNames, name))
+		config := filepath.Dir(path) == root && (name == "package.json" || name == configFile || name == legacyConfigFile)
 		if !config && !strings.HasSuffix(name, ".go") && name != "go.mod" && name != "go.sum" {
 			return nil
 		}
