@@ -376,7 +376,7 @@ This is one entry of `operations` from `routes --json`:
 | 1 | There is an error, `check` found files that are out of date, or `init` lists steps to do by hand |
 | 2 | The command does not exist, an option or argument is wrong, or Go cannot find the tool |
 
-`go: no such tool "morph"` means that this module does not have the Go tool. Go to the root of the Next.js app, or run `npx @morphtools/core@latest init` to set up Morph. `npx morph` then also prints this command.
+`go: no such tool "morph"` means that this module does not have the Go tool. Go to the root of the Next.js app, or run `npx @morphtools/core@latest init` to set up Morph. `npx morph` then also prints this command. With `--json`, the error is also on standard output as a JSON object.
 
 `morph: Go is not installed or not on PATH` means that the `morph` command cannot find Go. Install Go 1.27 and open a new terminal. The exit code is 1. With `--json`, the error is also on standard output as a JSON object.
 

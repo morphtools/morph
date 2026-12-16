@@ -154,6 +154,10 @@ if (args[0] === "init" && !declared()) {
 			console.error(
 				"morph: the Morph tool is not declared here. Run morph from the root of the Next.js app. To set up Morph there, run:\n  npx morph init"
 			);
+			printReport(
+				"The Morph tool is not declared here.",
+				"Run morph from the root of the Next.js app. To set up Morph there, run npx morph init."
+			);
 		}
 		exit(result);
 	});

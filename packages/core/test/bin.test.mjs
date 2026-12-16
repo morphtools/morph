@@ -38,9 +38,31 @@ test("keeps the CLI exit code and output of a usage error", () => {
 });
 
 test("explains how to set up Morph outside a module that declares the tool", (t) => {
-	const result = morph(["check"], { cwd: tempDir(t) });
+	const cwd = tempDir(t);
+	const result = morph(["check"], { cwd });
 	assert.equal(result.status, 2);
 	assert.match(result.stderr, /npx morph init/);
+	assert.equal(result.stdout, "");
+
+	// With --json, standard output has the JSON report of the command.
+	const check = morph(["check", "--json"], { cwd });
+	assert.equal(check.status, 2);
+	assert.match(check.stderr, /npx morph init/);
+	assert.deepEqual(JSON.parse(check.stdout), {
+		version: 1,
+		operations: [],
+		diagnostics: [
+			{
+				code: "MORPH500",
+				message: "The Morph tool is not declared here.",
+				fix: "Run morph from the root of the Next.js app. To set up Morph there, run npx morph init.",
+			},
+		],
+	});
+	for (const command of ["add", "generate", "routes"]) {
+		const report = JSON.parse(morph([command, "--json"], { cwd }).stdout);
+		assert.equal(report.diagnostics[0].message, "The Morph tool is not declared here.", command);
+	}
 });
 
 test("runs init from the Morph release when the app does not declare the tool", (t) => {
