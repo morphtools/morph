@@ -382,7 +382,7 @@ func agentFiles(root, workspace string, r *setupReport, change func(string, func
 		switch {
 		case ready:
 		case imports != "":
-			r.Manual = append(r.Manual, fmt.Sprintf(`CLAUDE.md links to %s, outside the app, so morph init does not change it. Claude Code reads an import in that file from the folder of that file, where @AGENTS.md is not the AGENTS.md of this app. Add @%s to the linked file, or set "agentFiles": false in %s.`, target, imports, configFile))
+			r.Manual = append(r.Manual, fmt.Sprintf(`CLAUDE.md links to %s, a file in another folder, so morph init does not change it. Claude Code reads an import in that file from the folder of that file, where @AGENTS.md is not the AGENTS.md of this app. Add @%s to the linked file, or set "agentFiles": false in %s.`, target, imports, configFile))
 		default:
 			r.Manual = append(r.Manual, `Morph cannot change CLAUDE.md through this link or special file. Fix the file or link, add @AGENTS.md to the linked file, or set "agentFiles": false in `+configFile+".")
 		}
@@ -404,7 +404,7 @@ func agentFiles(root, workspace string, r *setupReport, change func(string, func
 	return err
 }
 
-// sharedClaude reads the file that the CLAUDE.md link at path leads to, outside the app. That file
+// sharedClaude reads the file that the CLAUDE.md link at path leads to, in another folder. That file
 // is ready when it has its own Morph section, or when it imports the AGENTS.md of the app. Claude
 // Code reads an import from the folder of the file that has it, so the import is imports, the path
 // of AGENTS.md relative to that folder, such as ../web/AGENTS.md. imports is "" when the link does
