@@ -75,7 +75,9 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	// Up to Morph 0.1.1 the config file was morph.json. A rename keeps its content byte for byte.
 	// A dry run does not rename it, so it reads the old file.
 	source := configFile
+	preserveConfig := false
 	if _, err := os.Stat(filepath.Join(root, legacyConfigFile)); err == nil {
+		preserveConfig = true
 		_, err := os.Stat(filepath.Join(root, configFile))
 		switch {
 		case os.IsNotExist(err):
@@ -222,10 +224,14 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		case !baseSet && cfg.BasePath != "":
 			r.Warnings = append(r.Warnings, missingBasePath(config, cfg.BasePath))
 		}
-		if !trailingSlash {
+		if !trailingSlash || cfg.TrailingSlash {
 			break
 		}
 		fix := fmt.Sprintf(`Set "trailingSlash": true in %s, because next.config sets trailingSlash: true.`, configFile)
+		if preserveConfig {
+			r.Manual = append(r.Manual, fix)
+			break
+		}
 		changes := len(r.Changes)
 		if updated, ok := setup.MorphTrailingSlash(morphJSON); !ok {
 			r.Manual = append(r.Manual, fix)

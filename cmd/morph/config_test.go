@@ -56,19 +56,30 @@ func TestSetupRenamesLegacyConfig(t *testing.T) {
 		t.Fatal("second run", err, r.Changes, r.Manual)
 	}
 	invoke(t, root, "generate")
+}
 
-	// The rename keeps the options: the trailing slash goes into the renamed file.
-	write(t, root, "next.config.mjs", "export default {\n  trailingSlash: true,\n  experimental: { goRoutes: true },\n};\n")
-	write(t, root, "morph.json", `{"adapters":[]}`)
-	if err := os.Remove(filepath.Join(root, "morph.config.json")); err != nil {
-		t.Fatal(err)
-	}
-	r, err = setupApp(root, opts)
-	if err != nil || !slices.Equal(r.Changes, []string{"rename morph.json to morph.config.json", "morph.config.json"}) {
-		t.Fatal(err, r.Changes)
-	}
-	if got := read(t, root, "morph.config.json"); got != `{"trailingSlash": true, "adapters":[]}` {
-		t.Fatalf("%q", got)
+func TestSetupLegacyTrailingSlash(t *testing.T) {
+	for _, both := range []bool{false, true} {
+		root := readyApp(t, app(t))
+		const legacy = "\xEF\xBB\xBF{ \"adapters\": [] }\r\n"
+		write(t, root, "morph.json", legacy)
+		write(t, root, "next.config.mjs", "export default { trailingSlash: true, experimental: { goRoutes: true } };")
+		if both {
+			write(t, root, "morph.config.json", "{}")
+		}
+		for _, dry := range []bool{true, false} {
+			r, err := setupApp(root, setupOptions{workspace: root, noAgentFiles: true, dryRun: dry})
+			if err != nil || slices.Contains(r.Changes, configFile) || !strings.Contains(strings.Join(r.Manual, " "), `"trailingSlash": true`) {
+				t.Fatalf("both=%v dry=%v: %v %+v", both, dry, err, r)
+			}
+			if both || dry {
+				if read(t, root, legacyConfigFile) != legacy || exists(root, configFile) != both || both && read(t, root, configFile) != "{}" {
+					t.Fatal("changed a config during a dry run or conflict")
+				}
+			} else if read(t, root, configFile) != legacy || exists(root, legacyConfigFile) {
+				t.Fatal("rename did not preserve the file")
+			}
+		}
 	}
 }
 
