@@ -540,6 +540,9 @@ func TestStaticRouteNextToCatchAll(t *testing.T) {
 		return contract.Operation{Location: contract.Location{Source: "src/app/api/docs/" + folder + "/" + name + ".go"}, Name: "docs." + name, Method: method, Path: "/api/docs/" + folder}
 	}
 	byPath := contract.Operation{Location: contract.Location{Source: "src/app/api/files/[[...path]]/byPath.go"}, Name: "files.byPath", Method: "GET", Path: "/api/files/[[...path]]"}
+	teams := func(folder, name string) contract.Operation {
+		return contract.Operation{Location: contract.Location{Source: "src/app/api/teams/" + folder + "/" + name + ".go"}, Name: "teams." + name, Method: "GET", Path: "/api/teams/" + folder}
+	}
 	for _, tc := range []struct {
 		command string
 		ops     []contract.Operation
@@ -555,6 +558,11 @@ func TestStaticRouteNextToCatchAll(t *testing.T) {
 		// or a route of another method has the path.
 		{"GET /docs/archive --dry-run", []contract.Operation{docs("[id]", "GET", "byId"), docs("[...slug]", "GET", "bySlug")}, nil, nil},
 		{"POST /docs/archive --dry-run", []contract.Operation{docs("archive", "GET", "list"), docs("[...slug]", "GET", "bySlug")}, nil, nil},
+		// A static route for one team does not hide the URLs that the catch-all serves for the
+		// other teams, and a route for one team takes the name from the catch-all for that team.
+		{"GET /teams/[team]/files/archive --dry-run", []contract.Operation{teams("[team]/files/[...path]", "byPath"), teams("foo/files/archive", "list")}, nil, []string{`/api/teams/[team]/files/archive takes the name "archive" from the catch-all /api/teams/[team]/files/[...path]: Next.js now sends /api/teams/[team]/files/archive to the new route, and the client rejects teams.byPath with path: ["archive"]. If the catch-all needs this name, choose another path.`}},
+		{"GET /teams/foo/files/archive --dry-run", []contract.Operation{teams("[team]/files/[...path]", "byPath")}, nil, []string{`/api/teams/foo/files/archive takes the name "archive" from the catch-all /api/teams/[team]/files/[...path]: Next.js now sends /api/teams/foo/files/archive to the new route, and the client rejects teams.byPath with path: ["archive"]. If the catch-all needs this name, choose another path.`}},
+		{"GET /teams/[team]/files/archive --dry-run", []contract.Operation{teams("[team]/files/[...path]", "byPath"), teams("[team]/files/[name]", "byName")}, nil, nil},
 		// A catch-all page outside the API folder, as in a CMS, does not need the names of API
 		// routes. One in the API folder does.
 		{"GET /items", nil, []string{"/[...slug]"}, nil},

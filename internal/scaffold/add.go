@@ -160,7 +160,9 @@ func (p *plan) reusePathTypes(ops []contract.Operation) {
 // /api/files/archive from /api/files/[[...path]]: Next.js then sends those URLs to the new route,
 // and the client rejects them for the catch-all. It warns only when the catch-all serves those
 // URLs now: not when another route, such as an [id] folder next to the catch-all or a route of
-// another method at the same path, takes them first. A route with a dynamic segment after the
+// another method at the same path, takes them first. It checks the URL of the example call, which
+// no static route such as /api/teams/foo/files/archive takes, so a route that takes the name for
+// one team only does not hide the warning for the others. A route with a dynamic segment after the
 // folder of the catch-all is left out, as the docs describe catch-alls next to [id] folders.
 //
 // Only a catch-all in the API folder counts. A catch-all page outside it, such as /[...slug] of a
@@ -173,24 +175,25 @@ func (p plan) takenFromCatchAlls(ops []contract.Operation, nextRoutes []string) 
 		names[op.Path] = append(names[op.Path], op.Name)
 		routes = append(routes, op.Path)
 	}
-	slices.Sort(routes)
-	routes = slices.Compact(routes)
-	// The route that serves the URLs of the new route now, before it exists.
-	now := ""
-	for _, route := range routes {
-		if contract.Overlap(route, p.Path) && (now == "" || contract.CompareRoutes(contract.Segments(route), contract.Segments(now)) < 0) {
-			now = route
-		}
+	// A URL of the new route that no route tried before it takes, as for the example call.
+	values, _ := contract.PathValues(p.Path, contract.Competitors(p.Path, routes))
+	if values == nil {
+		return nil
 	}
+	// The route that serves this URL now, before the new route exists.
+	slices.SortFunc(routes, func(a, b string) int {
+		return cmp.Or(contract.CompareRoutes(contract.Segments(a), contract.Segments(b)), strings.Compare(a, b))
+	})
+	now := contract.Preferred(contract.CallSegments(p.Path, values), routes)
 	param, ok := contract.ParseSegment(path.Base(now))
-	if !ok || !param.CatchAll || !strings.HasPrefix(now, "/api/") || len(contract.Competitors(now, []string{p.Path})) == 0 {
+	if !ok || !param.CatchAll || !strings.HasPrefix(now, "/api/") {
 		return nil
 	}
-	rest, ok := strings.CutPrefix(p.Path, strings.TrimSuffix(path.Dir(now), "/")+"/")
-	items := strings.Split(rest, "/")
-	if !ok || slices.ContainsFunc(items, func(item string) bool { _, dynamic := contract.ParseSegment(item); return dynamic }) {
+	own, at := contract.Segments(p.Path), len(contract.Segments(now))-1
+	if at >= len(own) || slices.ContainsFunc(own[at:], func(item string) bool { _, dynamic := contract.ParseSegment(item); return dynamic }) {
 		return nil
 	}
+	items := own[at:]
 	name := strings.Join(items, "/")
 	effect := " instead of the catch-all"
 	if owners := names[now]; len(owners) > 0 {
