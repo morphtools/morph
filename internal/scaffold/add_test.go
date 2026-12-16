@@ -454,6 +454,20 @@ func TestOptionalCatchAllParentConflict(t *testing.T) {
 	if _, ds := Plan(t.TempDir(), []string{"POST", "/docs/[...slug]"}, []contract.Operation{op("docs")}, nil); len(ds) != 0 {
 		t.Errorf("%+v", ds)
 	}
+	// The message names the new route, not the existing catch-all, as the route at the URL.
+	for requested, want := range map[string]string{
+		"/docs":             "/api/docs/[[...slug]] in app/api/docs/[[...slug]]/list.go also serves /api/docs, the URL of the new route POST /api/docs.",
+		"/docs/[[...slug]]": "/api/docs/[[...slug]] also serves /api/docs, the URL of the route GET /api/docs in app/api/docs/list.go.",
+	} {
+		existing := op("docs/[[...slug]]")
+		if requested != "/docs" {
+			existing = op("docs")
+		}
+		_, ds := Plan(t.TempDir(), []string{"POST", requested}, []contract.Operation{existing}, nil)
+		if len(ds) != 1 || ds[0].Message != want {
+			t.Errorf("%s: %+v", requested, ds)
+		}
+	}
 }
 
 func TestRepeatWithIntFields(t *testing.T) {
