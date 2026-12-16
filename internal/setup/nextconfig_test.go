@@ -130,6 +130,20 @@ func TestReadNextSettings(t *testing.T) {
 		{"process.exitCode = 0\nmodule.exports = { basePath: \"/docs\" };\n", settings{}},
 		{"const a = 1; for (;;) break; module.exports = { basePath: \"/docs\" };\n", settings{}},
 		{"import(\"./x.mjs\")\nexport default { basePath: \"/docs\" };\n", settings{}},
+		// A statement keyword or ++ outside brackets, or a return outside a function, makes the file
+		// unknown however Morph splits it into statements.
+		{"const plugin = require(\"node:path\").default\nif (process.env.NODE_ENV === \"production\") { return; }\nmodule.exports = { basePath: \"/docs\" };\n", settings{}},
+		{"const a = b.c++\nif (skip) { return }\nmodule.exports = { basePath: \"/docs\" };\n", settings{}},
+		{"const a = of\n{ if (skip) return }\nmodule.exports = { basePath: \"/docs\" };\n", settings{}},
+		{"const a = 1;\n{\n  label: { break label }\n  return\n}\nmodule.exports = { basePath: \"/docs\" };\n", settings{}},
+		{"const x = cond ? 1 : 2\nfor (;;) {}\nmodule.exports = { basePath: \"/docs\" };\n", settings{}},
+		// A property named like a keyword is a name, and the next line starts a statement.
+		{"const sep = require(\"node:path\").default\nmodule.exports = { basePath: \"/docs\" }\n", known(def, "/docs", false)},
+		{"const p = load().catch(() => null).finally(() => {})\nmodule.exports = { basePath: \"/docs\" }\n", known(def, "/docs", false)},
+		// An import split before its module string and an interface body on the next line.
+		{"import type { NextConfig } from\n  \"next\";\nconst config = { basePath: \"/docs\" } satisfies NextConfig;\nexport default config;\n", known(def, "/docs", false)},
+		{"interface Extra\n{\n  a: string\n}\nexport default { basePath: \"/docs\" };\n", known(def, "/docs", false)},
+		{"import data from \"./data.json\" with { type: \"json\" };\nexport default { basePath: \"/docs\" };\n", known(def, "/docs", false)},
 		// Other changes of the object through another name.
 		{"const config = { experimental: {} }; const alias = config; Object.assign(alias, { basePath: \"/site\" }); module.exports = config\n", settings{}},
 		{"const config = { experimental: {} }; function setup(o) { Object.assign(o, { basePath: \"/site\" }) } setup(config); module.exports = config\n", settings{}},
@@ -274,5 +288,66 @@ func TestMentions(t *testing.T) {
 		if got := (NextConfigFile{Name: "next.config.mjs", Source: []byte(tc.src)}).Mentions(tc.setting); got != tc.want {
 			t.Errorf("Mentions(%q) in %q = %v, want %v", tc.setting, tc.src, got, tc.want)
 		}
+	}
+}
+
+// Only a key or a property access names goRoutes for init: a name that a regular expression or an
+// array of strings has is text, also where Morph can read a slash as a division or a bracket as an
+// index.
+func TestNamesProperty(t *testing.T) {
+	for _, tc := range []struct {
+		src  string
+		want bool
+	}{
+		{"export default withX({ experimental: { goRoutes: true } });", true},
+		{"export default withX({ experimental: { \"goRoutes\": true } });", true},
+		{"export default withX({ experimental: { 'goRoutes': true } });", true},
+		{"const goRoutes = true;\nexport default withX({ experimental: { goRoutes } });", true},
+		{"export default isDev ? { a, goRoutes, b } : {};", true},
+		{"config.experimental.goRoutes = true;\nexport default withX(config);", true},
+		{"export default withX({ experimental: base.experimental?.goRoutes ? {} : {} });", true},
+		{"export default withX({ experimental: { goRoutes: true }, \u00e4: 1 });", true},
+		{"\ufeffexport default { goRoutes };", true},
+		// Bare names, strings in brackets, text and comments do not count.
+		{"const goRoutes = true;\nexport default () => ({});\n", false},
+		{"const x = f(a) - goRoutes;\nexport default () => ({});\n", false},
+		{"config.experimental['goRoutes'] = true;\nexport default () => ({});\n", false},
+		{"getConfig()[\"goRoutes\"] = true;\nexport default () => ({});\n", false},
+		{"export default { experimental: { [\"goRoutes\"]: true } };", false},
+		{"const f = (a, goRoutes: boolean) => a;\nexport default () => ({});\n", false},
+		{"const labels = [\"goRoutes\"];\nexport default () => ({});\n", false},
+		{"const re = /goRoutes/;\nexport default () => ({});\n", false},
+		{"const t = `goRoutes`;\nexport default () => ({});\n", false},
+		{"const label = process.env.X ? \"goRoutes\" : \"test\";\nexport default () => ({});\n", false},
+		{"export default f(\"goRoutes\", { a: [1, \"goRoutes\"] });", false},
+		{"export default {}; // goRoutes", false},
+		{"export default {}; /* config.goRoutes */", false},
+		{"const a = \"goRoutesX\"; export default { myGoRoutes: true };", false},
+		// The repros of the review: after an import without a semicolon, break or a closing brace, a
+		// regular expression or an array is not code, whatever Morph reads there.
+		{"import \"node:path\"\n/goRoutes/.test(\"x\");\nexport default () => ({});\n", false},
+		{"import \"node:path\"\n[\"goRoutes\"].forEach(() => {});\nexport default () => ({});\n", false},
+		{"for (;;) { break\n/goRoutes/.test(\"x\") }\nexport default () => ({});\n", false},
+		{"for (;;) { break\n[\"goRoutes\"].forEach(f) }\nexport default () => ({});\n", false},
+		{"if (a) {}\n[\"goRoutes\"].forEach(f);\nexport default () => ({});\n", false},
+		{"if (a) {}\n/goRoutes/.test(\"x\");\nexport default () => ({});\n", false},
+		{"if (process.env.DEBUG) /goRoutes/.test(\"x\");\nexport default () => ({});\n", false},
+		{"function f() {}\n[\"goRoutes\"].forEach(console.log);\nexport default () => ({});\n", false},
+		// A regular expression that Morph reads as a division could hold a key or a property
+		// access, so no name counts in a file with a division.
+		{"import \"node:path\"\n/a.goRoutes/.test(\"x\");\nexport default () => ({});\n", false},
+		{"import \"node:path\"\n/{goRoutes:1}/.test(\"x\");\nexport default () => ({});\n", false},
+		{"export default withX({ experimental: { goRoutes: true }, a: 1 / 2 });", false},
+		{"let a = 1; a /= 2;\nexport default withX({ experimental: { goRoutes: true } });", false},
+		// Source that Morph cannot split into tokens names nothing.
+		{"export default { goRoutes: true, a: \"", false},
+	} {
+		if got := (NextConfigFile{Name: "next.config.mjs", Source: []byte(tc.src)}).NamesProperty("goRoutes"); got != tc.want {
+			t.Errorf("NamesProperty in %q = %v, want %v", tc.src, got, tc.want)
+		}
+	}
+	fallback := NextConfigFile{Name: "next.config.mts", Source: []byte("export default withX({});\n"), Fallback: &NextConfigFile{Name: "../next.config.mjs", Source: []byte("export default withX({ experimental: { goRoutes: true } });\n")}}
+	if !fallback.NamesProperty("goRoutes") {
+		t.Error("fallback")
 	}
 }

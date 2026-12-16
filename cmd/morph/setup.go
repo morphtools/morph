@@ -600,7 +600,7 @@ func nextConfig(root string, r *setupReport, change func(string, func() error) e
 	switch {
 	// The file can enable goRoutes in code that Morph cannot follow, so a step by hand could ask
 	// to change a correct config.
-	case goRoutes == setup.GoRoutesUnknown && config.Mentions("goRoutes"):
+	case goRoutes == setup.GoRoutesUnknown && config.NamesProperty("goRoutes"):
 		reason := fmt.Sprintf("Morph cannot tell which object %s exports", config.Name)
 		if !setup.Readable(config.Source) {
 			reason = "Morph cannot read " + config.Name

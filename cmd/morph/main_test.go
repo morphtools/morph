@@ -812,6 +812,53 @@ func TestNextConfigExportedObject(t *testing.T) {
 	}
 }
 
+// init asks for the goRoutes step by hand and keeps the file when a top-level statement can skip
+// the export, however Morph splits the file into statements, and when only text names goRoutes.
+// It edits an import or an interface that is split over two lines.
+func TestInitConfigStatements(t *testing.T) {
+	for _, tc := range []struct{ name, file, in, want string }{
+		{"property default before an early return", "next.config.js", "const plugin = require(\"node:path\").default\nif (process.env.NODE_ENV === \"production\") { return; }\nmodule.exports = {};\n", ""},
+		{"property default before an early return on three lines", "next.config.js", "const sep = require(\"node:path\").default\nif (process.env.NODE_ENV === \"production\") {\n  return;\n}\nmodule.exports = {};\n", ""},
+		{"postfix increment before an early return", "next.config.js", "const count = { n: 0 }\nconst n = count.n++\nif (process.env.NODE_ENV === \"production\") { return; }\nmodule.exports = {};\n", ""},
+		{"block after a property default", "next.config.js", "const sep = require(\"node:path\").default\n{ if (process.env.NODE_ENV === \"production\") return }\nmodule.exports = {};\n", ""},
+		{"block after a contextual keyword", "next.config.js", "const as = 1\nconst a = as\n{ if (process.env.NODE_ENV === \"production\") return }\nmodule.exports = {};\n", ""},
+		{"regular expression after an import", "next.config.mjs", "import \"node:path\"\n/goRoutes/.test(\"x\");\nexport default () => ({});\n", ""},
+		{"array after an import", "next.config.mjs", "import \"node:path\"\n[\"goRoutes\"].forEach(() => {});\nexport default () => ({});\n", ""},
+		{"regular expression after break", "next.config.mjs", "for (;;) { break\n/goRoutes/.test(\"x\") }\nexport default () => ({});\n", ""},
+		{"key in a regular expression after an import", "next.config.mjs", "import \"node:path\"\n/a.goRoutes/.test(\"x\");\nexport default () => ({});\n", ""},
+		{"split import", "next.config.ts", "import type { NextConfig } from\n  \"next\";\nconst config = {} satisfies NextConfig;\nexport default config;\n", "import type { NextConfig } from\n  \"next\";\nconst config = { experimental: { goRoutes: true } } satisfies NextConfig;\nexport default config;\n"},
+		{"interface body on the next line", "next.config.ts", "import type { NextConfig } from \"next\";\ninterface Extra\n{\n  a: string;\n}\nconst config: NextConfig = {};\nexport default config;\n", "import type { NextConfig } from \"next\";\ninterface Extra\n{\n  a: string;\n}\nconst config: NextConfig = { experimental: { goRoutes: true } };\nexport default config;\n"},
+		{"property default before the export", "next.config.js", "const sep = require(\"node:path\").default\nmodule.exports = {};\n", "const sep = require(\"node:path\").default\nmodule.exports = { experimental: { goRoutes: true } };\n"},
+	} {
+		root := readyApp(t, app(t))
+		if err := os.Remove(filepath.Join(root, "next.config.mjs")); err != nil {
+			t.Fatal(err)
+		}
+		write(t, root, tc.file, tc.in)
+		stdout, _, code := cli(t, root, "init", "--json", "--no-agent-files")
+		var r setupReport
+		if err := json.Unmarshal([]byte(stdout), &r); err != nil {
+			t.Fatalf("%s: %v %q", tc.name, err, stdout)
+		}
+		for _, w := range r.Warnings {
+			if strings.Contains(w, "goRoutes") {
+				t.Errorf("%s: warning %q", tc.name, w)
+			}
+		}
+		got := read(t, root, tc.file)
+		if tc.want == "" {
+			fix := "Add experimental: { goRoutes: true } to the configuration in " + tc.file + "."
+			if code != 1 || len(r.Manual) != 1 || !strings.HasPrefix(r.Manual[0], fix) || got != tc.in {
+				t.Errorf("%s: exit %d %q\n%s", tc.name, code, r.Manual, got)
+			}
+			continue
+		}
+		if code != 0 || len(r.Manual) != 0 || got != tc.want {
+			t.Errorf("%s: exit %d %q\n%s", tc.name, code, r.Manual, got)
+		}
+	}
+}
+
 // Next.js reads no next.config.cjs or next.config.cts, so init warns that their settings do
 // nothing: when it creates a config, and when one exists, also in a parent folder.
 func TestNextConfigIgnoredCJS(t *testing.T) {
