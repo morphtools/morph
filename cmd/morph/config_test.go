@@ -239,3 +239,17 @@ func TestHiddenBasePath(t *testing.T) {
 		}
 	}
 }
+
+func TestJSONPreservesMarkers(t *testing.T) {
+	root := readyApp(t, app(t))
+	const marker = "<!-- BEGIN:morph-agent-rules -->"
+	write(t, root, "AGENTS.md", marker+"\n")
+	stdout, _, code := cli(t, root, "init", "--json")
+	if code != 1 || !json.Valid([]byte(stdout)) || !strings.Contains(stdout, marker) {
+		t.Fatalf("%d %q", code, stdout)
+	}
+	stdout, _, code = cli(t, root, "check", "--json", "<a&b>")
+	if code != 2 || !json.Valid([]byte(stdout)) || !strings.Contains(stdout, "<a&b>") {
+		t.Fatalf("%d %q", code, stdout)
+	}
+}

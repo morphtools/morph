@@ -85,11 +85,17 @@ func wantsJSON(args []string) bool {
 	return slices.Contains(args, "--json") || slices.Contains(args, "-json")
 }
 
+func writeJSON(value any) error {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetEscapeHTML(false)
+	return enc.Encode(value)
+}
+
 // usageError reports wrong arguments and exits with code 2. With --json, the report is the
 // command's normal JSON object, so scripts can always parse standard output.
 func usageError(c command, err error, jsonReport any) {
 	if jsonReport != nil {
-		json.NewEncoder(os.Stdout).Encode(jsonReport)
+		writeJSON(jsonReport)
 	} else {
 		fmt.Fprintf(os.Stderr, "morph %s: %v\n%s\n", c.name, err, c.usage())
 	}
@@ -171,7 +177,7 @@ func main() {
 			if err != nil {
 				r.Error = err.Error()
 			}
-			json.NewEncoder(os.Stdout).Encode(r)
+			writeJSON(r)
 		} else {
 			if err == nil || len(r.Changes) > 0 {
 				printSetup(r, err != nil)
@@ -304,7 +310,7 @@ func execute(root string, args []string, w *watchState) bool {
 		r.Diagnostics = []contract.Diagnostic{}
 	}
 	if wantsJSON(args) {
-		if err := json.NewEncoder(os.Stdout).Encode(r); err != nil {
+		if err := writeJSON(r); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return false
 		}
