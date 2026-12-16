@@ -320,8 +320,22 @@ func TestNextRouteConflicts(t *testing.T) {
 	op(root, "posts/[id]", "GET", "fetchPost")
 	op(root, "posts/[slug]", "GET", "bySlug")
 	check(root, "app/api/posts/[slug]/bySlug.go", "MORPH105", "Segment [slug] conflicts with [id] in app/api/posts/[id].")
-	if _, ds := Scan(root); ds[0].Fix != "Next.js does not allow different names for dynamic segments at the same level. Rename the folder [slug] to [id], or move its routes." {
+	if _, ds := Scan(root); ds[0].Fix != "Next.js does not allow different names for dynamic segments at the same level. Rename the folder [slug] to [id], or move its routes. [id] has 1 operation and [slug] has 1 operation." {
 		t.Fatal(ds[0].Fix)
+	}
+
+	// The diagnostic points at the name with fewer operations, in either scan order.
+	for _, small := range []string{"id", "slug"} {
+		root = fixture(t)
+		for name, method := range map[string]string{"list": "GET", "rename": "PATCH", "remove": "DELETE", "replace": "PUT"} {
+			write(t, root, "app/api/posts/[postId]/"+name+".go", fmt.Sprintf("package route\nimport \"net/http\"\ntype %sInput struct{ PathParams }\n// morph:%s\nfunc %s(*http.Request,%[1]sInput)(bool,error){panic(0)}", name, method, name))
+		}
+		op(root, "posts/[postId]/comments", "GET", "comments")
+		op(root, "posts/["+small+"]", "POST", "other")
+		check(root, "app/api/posts/["+small+"]/other.go", "MORPH105", "Segment ["+small+"] conflicts with [postId] in app/api/posts/[postId].")
+		if _, ds := Scan(root); !strings.HasSuffix(ds[0].Fix, "Rename the folder ["+small+"] to [postId], or move its routes. [postId] has 5 operations and ["+small+"] has 1 operation.") {
+			t.Fatal(ds[0].Fix)
+		}
 	}
 
 	for _, next := range []string{"route.ts", "route.js", "page.tsx"} {

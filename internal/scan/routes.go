@@ -155,7 +155,15 @@ func (s *scanState) routeConflicts(op contract.Operation, key string, urls, segm
 		if !ok {
 			segments[prefix] = op
 		} else if name := strings.Split(other.Path, "/")[i]; name != part {
-			s.report(op.Location, "MORPH105", fmt.Sprintf("Segment %s conflicts with %s in %s.", part, name, path.Dir(other.Source)), fmt.Sprintf("Next.js does not allow different names for dynamic segments at the same level. Rename the folder %s to %s, or move its routes.", part, name))
+			// Point at the name with fewer operations, usually the folder that was just added.
+			at, rename, keep := op, part, name
+			count, first := s.under(op.Path, i+1)
+			keepCount, keepFirst := s.under(other.Path, i+1)
+			if count > keepCount {
+				at, rename, keep = other, name, part
+				count, keepCount, keepFirst = keepCount, count, first
+			}
+			s.report(at.Location, "MORPH105", fmt.Sprintf("Segment %s conflicts with %s in %s.", rename, keep, path.Dir(keepFirst.Source)), fmt.Sprintf("Next.js does not allow different names for dynamic segments at the same level. Rename the folder %s to %s, or move its routes. %s has %s and %s has %s.", rename, keep, keep, operations(keepCount), rename, operations(count)))
 			return
 		}
 	}
@@ -185,6 +193,29 @@ func (s *scanState) routeConflicts(op contract.Operation, key string, urls, segm
 	} else {
 		urls[key] = op
 	}
+}
+
+// under returns the number of operations whose URL path starts with the first n segments of p,
+// and the first of these operations.
+func (s *scanState) under(p string, n int) (int, contract.Operation) {
+	prefix := strings.Split(p, "/")[:n]
+	count, first := 0, contract.Operation{}
+	for _, op := range s.operations {
+		if parts := strings.Split(op.Path, "/"); len(parts) >= n && slices.Equal(parts[:n], prefix) {
+			if count == 0 {
+				first = op
+			}
+			count++
+		}
+	}
+	return count, first
+}
+
+func operations(n int) string {
+	if n == 1 {
+		return "1 operation"
+	}
+	return fmt.Sprintf("%d operations", n)
 }
 
 func exact(t types.Type, path, name string) bool {
