@@ -377,3 +377,15 @@ func TestGoModInitOutput(t *testing.T) {
 		t.Fatalf("%v %q", err, data)
 	}
 }
+
+func TestStaleBindingsHint(t *testing.T) {
+	root := rootApp(t)
+	write(t, root, "src/app/api/posts/list.go", listPosts)
+	for _, args := range [][]string{{"routes"}, {"add", "GET", "/x", "--dry-run"}, {"generate"}, {"check"}} {
+		_, stderr, code := cli(t, root, args...)
+		want := args[0] == "generate" || args[0] == "check"
+		if code != 1 || !strings.Contains(stderr, "MORPH110") || strings.Contains(stderr, "Bindings may be stale") != want {
+			t.Errorf("%v: exit %d, %q", args, code, stderr)
+		}
+	}
+}
