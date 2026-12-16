@@ -91,6 +91,9 @@ type Result struct {
 	// otherwise skips, such as vendor or a dot folder. Packages is nil when the scan stopped before
 	// it loaded the imports, so the import graph is unknown.
 	Packages []string
+	// NextRoutes are the URL path patterns of the Next.js routes and pages that Morph does not
+	// manage, such as /api/docs/search for app/api/docs/search/route.ts.
+	NextRoutes []string
 }
 
 // Analyze is Plan with the import graph of the routes.
@@ -147,7 +150,7 @@ func analyze(root, source string, code []byte, previewMod string) Result {
 		return Result{Diagnostics: s.diagnostics, Warnings: s.warnings, Packages: s.packages}
 	}
 	slices.SortFunc(s.operations, func(a, b contract.Operation) int { return strings.Compare(a.Name, b.Name) })
-	return Result{Operations: s.operations, Edits: s.edits, Warnings: s.warnings, Packages: s.packages}
+	return Result{Operations: s.operations, Edits: s.edits, Warnings: s.warnings, Packages: s.packages, NextRoutes: s.nextRoutes}
 }
 
 // scanRoutes reads the API folder that Next.js serves, with the proposed source of morph add.

@@ -245,6 +245,25 @@ func TestBasePath(t *testing.T) {
 	}
 }
 
+// The example of morph add gives a URL that Next.js serves with the new operation, also next to a
+// Next.js page that Morph does not manage.
+func TestAddExample(t *testing.T) {
+	root := app(t)
+	write(t, root, "src/app/api/docs/[id]/page.tsx", "export default function Page() { return null; }\n")
+	write(t, root, "src/app/(site)/api/docs/example/[[...rest]]/page.tsx", "export default function Page() { return null; }\n")
+	if got := invoke(t, root, "add", "GET", "/docs/[...slug]").Add.Example; got != `await api.docs.bySlug({ slug: ["example2", "path"] })` {
+		t.Fatal(got)
+	}
+	write(t, root, "src/app/api/files/[id]/[[...rest]]/page.tsx", "export default function Page() { return null; }\n")
+	var r report
+	if err := run(root, []string{"add", "GET", "/files/[...path]"}, nil, &r); err != nil || len(r.Diagnostics) != 1 || !strings.Contains(r.Diagnostics[0].Message, "the operation is unreachable") {
+		t.Fatal(err, r.Diagnostics)
+	}
+	if exists(root, "src/app/api/files/[...path]") {
+		t.Fatal("created an unreachable operation")
+	}
+}
+
 func TestAddPreflight(t *testing.T) {
 	root := app(t)
 	write(t, root, "src/morph/index.ts", "// Handwritten file.\n")
