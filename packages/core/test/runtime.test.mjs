@@ -24,7 +24,7 @@ test("server and browser use identical canonical keys and isolated headers", asy
 		field("id", string, "path"),
 		field("z", string, "query"),
 		field("a", { kind: "bool" }, "query"),
-		field("page", { kind: "uint64", codec: "bigint" }, "query"),
+		field("page", { kind: "uint64", codec: "bigint", text: true }, "query"),
 		field("skip", string, "query", true)
 	);
 	const server = operation({ ...base, input }, config);
@@ -58,8 +58,8 @@ test("server and browser use identical canonical keys and isolated headers", asy
 
 test("nested codecs preserve precision, nil slices, optional values and response compatibility", async (t) => {
 	const model = struct(
-		field("id", { kind: "int64" }),
-		field("count", { kind: "uint64", codec: "bigint" }),
+		field("id", { kind: "int64", text: true }),
+		field("count", { kind: "uint64", codec: "bigint", text: true }),
 		field("at", { kind: "time", codec: "date" }),
 		field("text", { kind: "time" }),
 		field("tags", { kind: "slice", elem: string }),
@@ -127,11 +127,31 @@ test("scalar and collection boundaries in both directions", async (t) => {
 	t.mock.method(globalThis, "fetch", async () => Response.json({ value: response }));
 	for (const [type, good, bad] of [
 		[
-			{ kind: "int64" },
+			{ kind: "int64", text: true },
 			["-9223372036854775808", "9223372036854775807", "0"],
 			["-9223372036854775809", "9223372036854775808", "-0", "01", "+1", "1e4", 1],
 		],
-		[{ kind: "uint64" }, ["18446744073709551615", "0"], ["18446744073709551616", "-1"]],
+		[{ kind: "uint64", text: true }, ["18446744073709551615", "0"], ["18446744073709551616", "-1"]],
+		// A JSON number must be a safe integer: JSON.parse rounds 2^53 + 1 to 2^53.
+		[
+			{ kind: "int64" },
+			[-9007199254740991, 9007199254740991, 0],
+			[-9007199254740992, 9007199254740992, 1e21, 1.5, "1", Infinity, NaN, null],
+		],
+		[{ kind: "uint64" }, [0, 9007199254740991], [-1, 9007199254740992, 0.5, "0"]],
+		[
+			{ kind: "slice", elem: { kind: "int64" } },
+			[[-9007199254740991, 9007199254740991], []],
+			[[9007199254740992], ["1"]],
+		],
+		[{ kind: "array", elem: { kind: "uint64" }, length: 2 }, [[0, 1]], [[0, -1]]],
+		// float32 rejects a number that rounds to an infinite float32, as Go does.
+		[
+			{ kind: "float32" },
+			[0, 0.1, 1e-50, 3.4028235e38, -3.4028235e38, 3.4028235677973362e38],
+			[3.4028235677973366e38, 3.4028236e38, -3.4028236e38, 1e39, Infinity, NaN, "1"],
+		],
+		[{ kind: "slice", elem: { kind: "float32" } }, [[1.5]], [[1e39]]],
 		[
 			{ kind: "time" },
 			["2000-02-29T23:59:59Z", "0000-01-01T00:00:00-03:30"],
@@ -289,7 +309,7 @@ test("keys for invalid input are stable and do not throw, and the call reports t
 	const fetch = t.mock.method(globalThis, "fetch", async () => Response.json("ok"));
 	const op = operation({
 		...base,
-		input: struct(field("id", string, "path"), field("n", { kind: "int64", codec: "bigint" }, "query")),
+		input: struct(field("id", string, "path"), field("n", { kind: "int64", codec: "bigint", text: true }, "query")),
 	});
 	const empty = { id: "", n: 1n };
 	const key = op.readKey(empty);

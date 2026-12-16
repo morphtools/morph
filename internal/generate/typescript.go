@@ -96,6 +96,9 @@ func (all models) descriptor(t contract.Type, inline bool) string {
 	if t.Codec != "" {
 		parts = append(parts, `"codec":`+quote(t.Codec))
 	}
+	if t.Text {
+		parts = append(parts, `"text":true`)
+	}
 	if len(t.Fields) > 0 {
 		fields := make([]string, len(t.Fields))
 		for i, f := range t.Fields {

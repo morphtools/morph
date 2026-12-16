@@ -40,5 +40,6 @@ export function checkBindings(error: unknown, input: Read, post: Post) {
 	void api.docs.bySlug({ slug: "guides" });
 	// @ts-expect-error The catch-all of [...slug] is required.
 	void server.docs.bySlug({ lang: "en" });
-	return { saved, read, options, write, docs, guides };
+	const numbers: [number, number, number[] | null] = [post.views, post.score, post.revisions];
+	return { saved, read, options, write, docs, guides, numbers };
 }

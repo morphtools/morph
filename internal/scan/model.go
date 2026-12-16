@@ -48,7 +48,6 @@ func catchAll() contract.Type {
 
 type fieldOptions struct {
 	input, result    bool
-	elem             bool // Slice or array element, which cannot carry its own tag.
 	source, codec    string
 	quoted, optional bool
 }
@@ -110,7 +109,7 @@ func (s *scanState) model(t types.Type, pos token.Pos, path string, opt fieldOpt
 	if exact(t, "time", "Time") {
 		m.Kind = "time"
 	} else if body && exact(t, "encoding/json", "Number") {
-		return fail("json.Number is sent as a JSON number but has no exact TypeScript type.", `Use float64, a fixed-width integer, or int64 with the string option, such as json:"id,string".`)
+		return fail("json.Number is sent as a JSON number but has no exact TypeScript type.", `Use float64, an integer type such as int64, or int64 with the string option for values beyond 2^53-1, such as json:"id,string".`)
 	} else {
 		if customCodec(t) {
 			return fail("custom JSON or text codec.", "Use the default wire encoding.")
@@ -134,12 +133,16 @@ func (s *scanState) model(t types.Type, pos token.Pos, path string, opt fieldOpt
 		switch u := t.Underlying().(type) {
 		case *types.Basic:
 			switch u.Kind() {
-			case types.String, types.Bool, types.Int8, types.Int16, types.Int32, types.Uint8, types.Uint16, types.Uint32, types.Int64, types.Uint64, types.Float64:
+			case types.String, types.Bool, types.Int8, types.Int16, types.Int32, types.Int64, types.Uint8, types.Uint16, types.Uint32, types.Uint64, types.Float32, types.Float64:
 				if m.Kind == "" {
 					m.Kind = types.Typ[u.Kind()].Name()
 				}
+			case types.Int:
+				m.Kind = "int64" // int and uint have the same wire form as their 64-bit types.
+			case types.Uint:
+				m.Kind = "uint64"
 			default:
-				return fail("unsupported scalar "+u.Name()+".", "Use a supported fixed-width scalar.")
+				return fail("unsupported scalar "+u.Name()+".", "Use string, bool, an integer type other than uintptr, float32 or float64.")
 			}
 		case *types.Struct:
 			m.Kind = "struct"
@@ -150,7 +153,7 @@ func (s *scanState) model(t types.Type, pos token.Pos, path string, opt fieldOpt
 			}
 			m.Kind = "slice"
 			m.Nullable = true
-			elem := s.model(u.Elem(), pos, path+"[]", fieldOptions{elem: true}, stack)
+			elem := s.model(u.Elem(), pos, path+"[]", fieldOptions{}, stack)
 			m.Elem = &elem
 		case *types.Array:
 			if u.Len() > 32 {
@@ -158,32 +161,32 @@ func (s *scanState) model(t types.Type, pos token.Pos, path string, opt fieldOpt
 			}
 			m.Kind = "array"
 			m.Length = int(u.Len())
-			elem := s.model(u.Elem(), pos, path+"[]", fieldOptions{elem: true}, stack)
+			elem := s.model(u.Elem(), pos, path+"[]", fieldOptions{}, stack)
 			m.Elem = &elem
 		default:
 			return fail("unsupported type "+t.String()+".", "Use a supported scalar, struct, slice or array.")
 		}
 	}
+	// A 64-bit integer in a JSON number must be a safe integer at run time. With the JSON
+	// string option, and in a path or query, it is decimal text that keeps every value.
 	wide := m.Kind == "int64" || m.Kind == "uint64"
 	if opt.source == "path" || opt.source == "query" {
 		if opt.source == "path" && !wide && m.Kind != "string" && m.Kind != "enum" {
-			return fail("invalid path type.", "Use string, int64 or uint64.")
+			return fail("invalid path type.", "Use string, an enum, int, int64, uint or uint64.")
 		}
 		if m.Kind == "time" || m.Kind == "struct" || m.Kind == "slice" || m.Kind == "array" {
 			return fail("invalid query type.", "Use a supported scalar.")
 		}
-	} else if wide != opt.quoted {
-		// Tags never reach elements, so suggest a shape the user can tag.
-		collection := m.Kind == "slice" || m.Kind == "array"
-		switch {
-		case wide && opt.elem:
-			return fail(m.Kind+" elements have no lossless JSON representation.", "Use string elements with decimal text, or struct elements with a field such as Value "+m.Kind+" `json:\"value,string\"`.")
-		case wide:
-			return fail(m.Kind+" requires a lossless JSON representation.", `Use a JSON field with the string option, such as json:"id,string".`)
-		case collection:
-			return fail("the JSON string option does not apply to elements.", "Remove the option. Use string elements with decimal text, or struct elements with a field such as Value int64 `json:\"value,string\"`.")
+		m.Text = wide
+	} else if opt.quoted {
+		if m.Kind == "slice" || m.Kind == "array" {
+			// Tags never reach elements, so suggest a shape the user can tag.
+			return fail("the JSON string option does not apply to elements.", "Remove the option to send the elements as JSON numbers, or use struct elements with a field such as Value int64 `json:\"value,string\"` for values beyond 2^53-1.")
 		}
-		return fail("unexpected JSON string option.", "Use string only for int64 and uint64.")
+		if !wide {
+			return fail("unexpected JSON string option.", "Use the string option only for int, int64, uint and uint64.")
+		}
+		m.Text = true
 	}
 	if opt.codec != "" && (m.Kind == "slice" || m.Kind == "array") && codecElements(opt.codec, t) {
 		example := "Value int64 `json:\"value,string\" morph:\"bigint\"`"
@@ -192,12 +195,14 @@ func (s *scanState) model(t types.Type, pos token.Pos, path string, opt fieldOpt
 		}
 		return fail("conversion "+opt.codec+" does not apply to elements.", "Remove the tag, or use struct elements with a field such as "+example+".")
 	}
-	if opt.codec != "" && !(opt.codec == "bigint" && wide || opt.codec == "date" && m.Kind == "time" && opt.source == "json") {
-		switch opt.codec {
-		case "date":
+	if opt.codec != "" && !(opt.codec == "bigint" && m.Text || opt.codec == "date" && m.Kind == "time" && opt.source == "json") {
+		switch {
+		case opt.codec == "date":
 			return fail(`morph:"date" applies only to a time.Time JSON field.`, "Remove the tag, or change the field type to time.Time.")
-		case "bigint":
-			return fail(`morph:"bigint" applies only to an int64 or uint64 field.`, `Remove the tag, or change the field type to int64 or uint64 with the JSON string option, such as json:"id,string".`)
+		case opt.codec == "bigint" && wide:
+			return fail(`morph:"bigint" requires the JSON string option.`, `Add the string option, such as json:"id,string" morph:"bigint", or remove the tag to send a JSON number.`)
+		case opt.codec == "bigint":
+			return fail(`morph:"bigint" applies only to an int, int64, uint or uint64 field.`, `Remove the tag, or change the field type to int64 or uint64 with the JSON string option, such as json:"id,string".`)
 		}
 		return fail("unknown conversion "+opt.codec+".", `Use morph:"bigint" or morph:"date".`)
 	}
@@ -222,7 +227,7 @@ func codecElements(codec string, t types.Type) bool {
 		return exact(elem, "time", "Time")
 	}
 	b, ok := elem.Underlying().(*types.Basic)
-	return codec == "bigint" && ok && (b.Kind() == types.Int64 || b.Kind() == types.Uint64)
+	return codec == "bigint" && ok && slices.Contains([]types.BasicKind{types.Int, types.Int64, types.Uint, types.Uint64}, b.Kind())
 }
 
 func (s *scanState) fields(st *types.Struct, path string, input bool, stack map[types.Type]bool) []contract.Field {

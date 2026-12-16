@@ -36,6 +36,9 @@ test("unmanaged hello and grouped Go route", async () => {
 	assert.equal(post.id, id);
 	assert.equal(post.subtitle, null);
 	assert.equal(post.createdAt, "2026-12-14T09:30:00.123456789Z");
+	assert.equal(post.views, Number.MAX_SAFE_INTEGER);
+	assert.equal(post.score, 0.1);
+	assert.deepEqual(post.revisions, [1, 2]);
 	await failure(await request(path), 401, "UNAUTHENTICATED");
 	await failure(await request(path, "unknown"), 401, "UNAUTHENTICATED");
 	await failure(await request(path + "?wait=false&wait=true", "alice"), 400, "INVALID_INPUT");

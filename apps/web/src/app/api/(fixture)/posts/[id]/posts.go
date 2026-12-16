@@ -30,5 +30,7 @@ func post(ctx context.Context, id string, title *string) (posts.Post, error) {
 	return posts.Post{
 		ID: id, Title: titles[id], Viewer: viewer,
 		CreatedAt: time.Date(2026, 12, 14, 9, 30, 0, 123456789, time.UTC),
+		// The largest integer that a JSON number carries exactly to JavaScript.
+		Views: 1<<53 - 1, Score: 0.1, Revisions: []int64{1, 2},
 	}, nil
 }

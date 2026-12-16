@@ -13,7 +13,7 @@ import type { StandardSchemaV1 } from "@standard-schema/spec";
 
 // The generator writes optional input properties as `?: T | undefined`.
 type Input = { id: string; title?: string | undefined };
-type Post = { id: bigint; at: Date };
+type Post = { id: bigint; count: number; ratios: number[]; at: Date };
 const update = operation<Input, Post, "PATCH">({
 	name: "posts.update",
 	method: "PATCH",
@@ -28,7 +28,9 @@ const update = operation<Input, Post, "PATCH">({
 	output: {
 		kind: "struct",
 		fields: [
-			{ name: "id", source: "json", type: { kind: "int64", codec: "bigint" } },
+			{ name: "id", source: "json", type: { kind: "int64", codec: "bigint", text: true } },
+			{ name: "count", source: "json", type: { kind: "uint64" } },
+			{ name: "ratios", source: "json", type: { kind: "slice", elem: { kind: "float32" } } },
 			{ name: "at", source: "json", type: { kind: "time", codec: "date" } },
 		],
 	},

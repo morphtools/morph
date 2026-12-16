@@ -24,6 +24,7 @@ func FuzzDecode(f *testing.F) {
 	f.Add("id", "flag=true&count=1&ratio=1", "", "")
 	f.Add("id", "%zz", "application/json", "\xff")
 	f.Add("id", "flag=true&count=1&ratio=1", "application/json", `{"at":"2026-02-29T00:00:00Z","name":null}`)
+	f.Add("id", "flag=true&count=1&ratio=1", "application/json", `{"size":9007199254740992,"scale":3.4028236e38,"ids":[-1]}`)
 	h := morph.Handler(func(_ *http.Request, in fuzzInput) (bool, error) { return true, nil },
 		morph.Enum("state", "ok"), morph.Enum("items.state", "draft"), morph.Enum("values", "a", "b"))
 	send := func(path, query, contentType, body string) *httptest.ResponseRecorder {
@@ -71,4 +72,7 @@ type fuzzInput struct {
 	From    int64     `json:"from,string"`
 	To      *uint64   `json:"to,string,omitempty" morph:"bigint"`
 	At      time.Time `json:"at" morph:"date"`
+	Size    *int      `json:"size,omitempty"`
+	Scale   *float32  `json:"scale,omitempty"`
+	IDs     []uint64  `json:"ids,omitempty"`
 }
