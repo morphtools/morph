@@ -99,6 +99,11 @@ func parse(args []string) (plan, error) {
 				}
 				if p.Method == "GET" {
 					defaultName = "by" + upper(param.Name)
+					// Avoid a repeat such as posts.byPermalink.byPermalink for
+					// /posts/by-permalink/[...permalink].
+					if len(namespace) > 0 && namespace[len(namespace)-1] == defaultName {
+						defaultName = "get"
+					}
 				}
 				continue
 			}

@@ -64,6 +64,9 @@ func TestPlan(t *testing.T) {
 		"put /posts":                            "posts.replace", "patch /posts": "posts.update", "delete /posts": "posts.remove",
 		"GET /docs/[...slug]": "docs.bySlug", "GET /docs/[[...slug]]": "docs.bySlug", "GET /[[...path]]/(group)": "byPath",
 		"PATCH /docs/[...slug]": "docs.update",
+		// A GET name that repeats its folder becomes get. Other names stay.
+		"GET /posts/by-permalink/[...permalink]": "posts.byPermalink.get", "GET /by-id/[id]": "byId.get",
+		"GET /posts/by-slug/[...permalink]": "posts.bySlug.byPermalink", "POST /by-id/[id]": "byId.create",
 	} {
 		got := add(t, root, "--json "+command+" --dry-run")
 		if !got.DryRun || got.Existing || got.Name != name || !strings.HasPrefix(got.Example, "await api."+name+"(") {
