@@ -195,7 +195,9 @@ export function convert(
 				const rule = `Expected a safe integer between ${min} and ${Number.MAX_SAFE_INTEGER}`;
 				// Only an integer outside the range is a range issue. A fraction or another type is a
 				// wrong type, which a stale client can cause, so it gets no hint about larger values.
-				const range = Number.isInteger(value);
+				// In a response, Go sends only values of the field type, so a safe integer that is out
+				// of range, such as -1 for uint64, also means a stale client.
+				const range = Number.isInteger(value) && (encode || Math.abs(value as number) > Number.MAX_SAFE_INTEGER);
 				// An input form shows the message of a JSON field, so it stays short there. A path or
 				// query value comes from the URL, so the Go change helps more than the range alone.
 				if (encode && place !== "url") return fail(rule + ".", range);

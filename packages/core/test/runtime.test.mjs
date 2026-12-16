@@ -363,6 +363,8 @@ test("a value outside a range that Go cannot send means a stale client", async (
 		[{ kind: "float64" }, "1e400"],
 		[{ kind: "int64", text: true }, '"9223372036854775808"'],
 		[{ kind: "uint64", text: true }, '"-1"'],
+		// Go changed uint64 to int64: a negative value is safe, but uint64 cannot hold it.
+		[{ kind: "uint64" }, "-1"],
 	];
 	for (const [output, body] of cases) {
 		const op = operation({ ...hello, output });
@@ -387,7 +389,8 @@ test("a fraction or malformed decimal text for an integer is a wrong type, not a
 		[{ kind: "int64", text: true }, "1.5", stale],
 		[{ kind: "uint64", text: true, codec: "bigint" }, "-0", stale],
 		// An integer outside the safe range stays a range issue.
-		[{ kind: "uint64" }, -1, range],
+		[{ kind: "uint64" }, 2 ** 53, range],
+		[{ kind: "int64" }, -(2 ** 53), range],
 	];
 	for (const [output, body, message] of cases) {
 		const op = operation({ ...hello, output });
