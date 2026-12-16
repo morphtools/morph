@@ -37,7 +37,7 @@ func TestApply(t *testing.T) {
 	block := Block(src)
 	for _, tc := range []struct{ name, in, want string }{
 		{"empty", "", block + "\n"},
-		{"blank", "\n\n", block + "\n"},
+		{"blank", "\n\n", "\n\n" + block + "\n"},
 		{"append after the Next.js section", nextBlock, nextBlock + "\n" + block + "\n"},
 		{"append without a final line break", "# Notes", "# Notes\n\n" + block + "\n"},
 		{"replace and keep the rest", "# Mine\n\n" + Begin + "\nold\n" + End + "\n\nMore of mine\n", "# Mine\n\n" + block + "\n\nMore of mine\n"},
@@ -71,6 +71,43 @@ func TestApply(t *testing.T) {
 		if HasBlock([]byte(broken)) {
 			t.Errorf("HasBlock(%q)", broken)
 		}
+	}
+}
+
+func TestBlankFiles(t *testing.T) {
+	for _, in := range []string{"\ufeff", "\n\n\n", " \t\n\n", "\ufeff\r\n\r\n", " \t"} {
+		nl := "\n"
+		if strings.Contains(in, "\r\n") {
+			nl = "\r\n"
+		}
+		prefix := in
+		if in == " \t" {
+			prefix += nl
+		}
+		block := Begin + nl + End
+		got, err := Apply([]byte(in), Begin+"\n"+End)
+		if err != nil || string(got) != prefix+block+nl || !HasBlock(got) {
+			t.Errorf("Apply(%q) = %q, %v", in, got, err)
+		}
+		if got := AddImport([]byte(in)); string(got) != prefix+Import+nl || string(AddImport(got)) != string(got) {
+			t.Errorf("AddImport(%q) = %q", in, got)
+		}
+	}
+}
+
+func TestBOMSection(t *testing.T) {
+	dir := t.TempDir()
+	old := "\ufeff" + Begin + "\r\nold\r\n" + End + "\r\n# Mine"
+	if !HasBlock([]byte(old)) {
+		t.Error("BOM hides the first marker")
+	}
+	write(t, dir, "CLAUDE.md", old)
+	if changed, err := Refresh(dir, src); err != nil || !slices.Equal(changed, []string{"CLAUDE.md"}) {
+		t.Fatal(changed, err)
+	}
+	want := "\ufeff" + strings.ReplaceAll(Block(src), "\n", "\r\n") + "\r\n# Mine"
+	if got := read(t, dir, "CLAUDE.md"); got != want {
+		t.Fatalf("refreshed CLAUDE.md = %q", got)
 	}
 }
 

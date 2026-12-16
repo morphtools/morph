@@ -129,11 +129,13 @@ func find(src []byte) (begin, end int, found bool, err error) {
 	if begins == 0 && ends == 0 {
 		return 0, 0, false, nil
 	}
-	b, e := beginLine.FindAllIndex(src, -1), endLine.FindAllIndex(src, -1)
+	text := bytes.TrimPrefix(src, bom)
+	offset := len(src) - len(text)
+	b, e := beginLine.FindAllIndex(text, -1), endLine.FindAllIndex(text, -1)
 	if begins != 1 || ends != 1 || len(b) != 1 || len(e) != 1 || e[0][0] < b[0][0] {
 		return 0, 0, true, ErrBroken
 	}
-	return b[0][0], e[0][0] + len(End), true, nil
+	return offset + b[0][0], offset + e[0][0] + len(End), true, nil
 }
 
 // Apply returns src with block in place of its Morph section, or with block added at the end when
@@ -153,19 +155,23 @@ func Apply(src []byte, block string) ([]byte, error) {
 		out := append(bytes.Clone(src[:begin]), block...)
 		return append(out, src[end:]...), nil
 	}
-	var out []byte
-	if len(bytes.TrimSpace(bytes.TrimPrefix(src, bom))) > 0 {
-		out = append(bytes.Clone(src), separator(src)...)
-	}
+	out := append(bytes.Clone(src), separator(src)...)
 	return append(append(out, block...), newline(src)...), nil
 }
 
 // separator returns the line breaks that end src with a blank line, so that a new paragraph can
 // follow without a change to the text that is already there.
 func separator(src []byte) string {
+	src = bytes.TrimPrefix(src, bom)
+	if len(src) == 0 {
+		return ""
+	}
 	nl := newline(src)
 	body, ended := bytes.CutSuffix(src, []byte("\n"))
 	if !ended {
+		if len(bytes.TrimSpace(src)) == 0 {
+			return nl
+		}
 		return nl + nl
 	}
 	if last := body[bytes.LastIndexByte(body, '\n')+1:]; len(bytes.TrimSpace(last)) == 0 {
@@ -187,9 +193,6 @@ func AddImport(src []byte) []byte {
 		if word == Import || word == "@./AGENTS.md" {
 			return src
 		}
-	}
-	if len(bytes.TrimSpace(bytes.TrimPrefix(src, bom))) == 0 {
-		return []byte(Import + newline(src))
 	}
 	return append(bytes.Clone(src), separator(src)+Import+newline(src)...)
 }
