@@ -52,20 +52,22 @@ function goMissing() {
 
 // A terminal sends Ctrl+C to the whole process group, so the child already receives it. A signal sent
 // only to this process (a process manager, `kill`) must reach the child too, which stops `morph dev`
-// and its `next dev` cleanly. The CLI ignores a repeated signal while it shuts down.
+// and its `next dev` cleanly. The CLI and this launcher ignore a repeated signal while they shut down.
 const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
 
 // dev and watch run until they are stopped. Other commands end by themselves, and must finish even
 // when their parent dies, as in a build script.
 const runsUntilStopped = args[0] === "dev" || args[0] === "watch";
 const shells = new Set(["sh", "bash", "dash", "zsh", "ksh", "ash"]);
+// A ps that does not answer in time counts as no usable ps.
+const psTimeout = 2000;
 
 // watchedParents returns the PID of the parent of this process and, while that process is a shell,
 // the PIDs of the processes above it, up to the first one that is not a shell. A package manager
 // can run `sh -c 'morph watch; echo done'`, and that shell stays alive when the package manager dies.
 function watchedParents() {
 	const parents = [process.ppid];
-	const ps = spawnSync("ps", ["-A", "-o", "pid=,ppid=,comm="], { encoding: "utf8" });
+	const ps = spawnSync("ps", ["-A", "-o", "pid=,ppid=,comm="], { encoding: "utf8", timeout: psTimeout });
 	if (ps.status !== 0) return parents;
 	const table = new Map();
 	for (const line of ps.stdout.split("\n")) {
@@ -93,37 +95,57 @@ function alive(pid) {
 	}
 }
 
+// anyZombie reports whether ps shows one of pids as a zombie: a process that ended, but that its
+// parent has not collected yet. kill(pid, 0) still succeeds for it. Without a usable ps, it
+// reports false.
+function anyZombie(pids) {
+	const ps = spawnSync("ps", ["-o", "stat=", "-p", pids.join(",")], { encoding: "utf8", timeout: psTimeout });
+	return ps.stdout?.split("\n").some((stat) => stat.trim().startsWith("Z")) ?? false;
+}
+
 // start runs a child process with the signals forwarded to it, and calls done once with
 // { code, signal } when it exits or with { error } when it cannot start. "close" comes after
 // "exit", when a piped standard error has no more data.
 //
 // A SIGKILL cannot be forwarded. For dev and watch, when a watched parent of this launcher dies, as
-// after a SIGKILL of npm, the launcher stops the child as on SIGTERM. The child gets the PID of
-// the launcher in MORPH_LAUNCHER_PID, so `morph dev` and `morph watch` stop when the launcher dies:
-// `go tool` runs between them and stays alive. Other commands never get the variable.
+// after a SIGKILL of npm, the launcher stops the child as on SIGTERM. The child also gets a pipe on
+// file descriptor 3, named in MORPH_LAUNCHER_FD, whose other end only this process holds: `morph
+// dev` and `morph watch` stop when it reaches EOF, so when the launcher dies, even as a zombie.
+// `go tool` runs between them, passes the pipe on, and stays alive. Other commands never get it.
 function start(program, command, options, done) {
 	const env = { ...(options.env ?? process.env) };
-	delete env.MORPH_LAUNCHER_PID;
-	if (runsUntilStopped) env.MORPH_LAUNCHER_PID = String(process.pid);
-	const child = spawn(program, command, { stdio: "inherit", ...options, env });
-	const forward = (signal) => child.kill(signal);
+	delete env.MORPH_LAUNCHER_FD;
+	if (runsUntilStopped) env.MORPH_LAUNCHER_FD = "3";
+	const stdio = runsUntilStopped ? ["inherit", "inherit", "inherit", "pipe"] : "inherit";
+	const child = spawn(program, command, { stdio, ...options, env });
+	// A process that the child started and that kept the pipe must not keep this process waiting.
+	child.on("exit", () => child.stdio[3]?.destroy());
+	let finished = false;
+	// The handlers stay until this process exits, so a copy of the signal that comes after the child
+	// ended, as from npm or the terminal, cannot kill this process with the default action.
+	const forward = (signal) => {
+		if (!finished) child.kill(signal);
+	};
 	for (const signal of signals) process.on(signal, forward);
 	let orphaned;
 	if (runsUntilStopped) {
 		const [parent, ...ancestors] = watchedParents();
+		// When the parent of this process ends, this process gets a new parent at once. An ancestor
+		// above a shell can end and stay a zombie, so ps checks its state, once a second because ps
+		// costs more than the other checks.
+		let ticks = 0;
 		orphaned = setInterval(() => {
-			if (process.ppid === parent && ancestors.every(alive)) return;
+			const checkZombies = ancestors.length > 0 && ++ticks % 5 === 0;
+			if (process.ppid === parent && ancestors.every(alive) && !(checkZombies && anyZombie(ancestors))) return;
 			clearInterval(orphaned);
 			child.kill("SIGTERM");
 		}, 200);
 		orphaned.unref();
 	}
-	let finished = false;
 	const finish = (result) => {
 		if (finished) return;
 		finished = true;
 		clearInterval(orphaned);
-		for (const signal of signals) process.off(signal, forward);
 		done(result);
 	};
 	child.on("error", (error) => finish({ error }));
@@ -134,6 +156,7 @@ function start(program, command, options, done) {
 // exit ends the launcher like the child ended. With the same signal, the caller sees how it stopped.
 function exit({ code, signal }) {
 	if (signal) {
+		process.removeAllListeners(signal);
 		process.kill(process.pid, signal);
 		return;
 	}

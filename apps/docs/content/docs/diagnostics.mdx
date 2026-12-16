@@ -16,49 +16,52 @@ The first line has the file, the line and column, the code and the problem. `Pos
 
 If several routes use the same struct, Morph shows its error once.
 
-The last line of the output, `Bindings may be stale`, means that Morph did not update the generated files. After the fix, run `npx morph generate`, or save the file if `dev` or `watch` is running.
+If the last line starts with `Bindings may be stale`, the generated files may no longer match your routes. After the fix, run `npx morph generate`, or save the file if `dev` or `watch` is running.
 
 ## Go code
 
 | Code | Meaning | Fix |
 | --- | --- | --- |
 | `MORPH001` | Morph cannot read a file or load a Go package | Check file permissions, `go.mod` and your dependencies |
-| `MORPH002` | The Go code has a syntax, import or type error. If a package that the route imports has an error, Morph shows that error once, at its own line. Each route folder that imports the package gets `could not import ... (it has errors, see FILE:LINE:COLUMN)` | Fix the Go error in the message. For `could not import`, fix the error at the place that the message shows |
+| `MORPH002` | The Go code has a syntax, import or type error. If a package that the route imports has an error, Morph shows that error once, at its own line. Each route folder that imports the package gets `could not import ... (it has errors, see FILE:LINE:COLUMN)` | Fix the Go error at the location shown. For a missing field of `PathParams`, or of a struct type of the route that embeds it, the hint lists the current field names and their folders. Other missing fields, such as `r.Methdo`, get no hint |
 
 ## Routes
 
 | Code | Meaning | Fix |
 | --- | --- | --- |
-| `MORPH101` | The `// morph:` comment or the function signature is wrong | Use one upper-case method, and `func name(r *http.Request, in Input) (Output, error)`. The input is optional |
+| `MORPH101` | The `// morph:` comment or the function signature is wrong | Use one upper-case method and `func name(r *http.Request, in Input) (Output, error)`. The first parameter can also be `*morph.Context`. The input is optional |
 | `MORPH102` | The path fields do not match the folder, or a `GET` route has a `json` field. A path field for `[...slug]` or `[[...slug]]` must be a `[]string`, and a path field for `[id]` must not be a slice | Embed `PathParams` in the input. For `GET`, use `query` fields |
-| `MORPH103` | The folder has a `route.go` that Morph did not write, a `route.ts`, `route.js` or `page.tsx`, or your code uses a name that Morph or Next.js needs, such as `GET` or `ParamValues`. Next.js generates `ParamValues` in each route folder | Move one of the routes to another folder, or rename your declaration |
-| `MORPH104` | The folder name or file name cannot be used, or a catch-all folder such as `[...slug]` is not the last segment of the URL | Use folders such as `blog-posts`, `(group)`, `[id]`, `[...slug]` or `[[...slug]]`, and file names such as `getPost.go`. Put a catch-all folder last |
-| `MORPH105` | A file has two routes, two routes have the same method and URL or the same TypeScript name, two folders give the same URL, such as `(a)/items` and `(b)/items`, or two folders of the same kind use different names at the same place, such as `[id]` and `[slug]`. Next.js also does not allow `[...slug]` and `[[...slug]]` at the same place, or a route at the URL of an optional catch-all: `docs/[[...slug]]` also serves `/api/docs`, so it conflicts with a route in `docs`. `[id]` and `[...slug]` at the same place are allowed | Put each route in its own file, keep the routes for one URL in one folder, and use one name for each kind of dynamic segment. For an optional catch-all with a route at its parent URL, use `[...slug]` |
+| `MORPH103` | The folder has a `route.go` that Morph did not write, a page or route file with an active [page extension](/docs/writing-routes#page-extensions), such as `route.ts` or `page.tsx`, or your code uses a name that Morph or Next.js needs, such as `GET` or `ParamValues`. Next.js generates `ParamValues` in each route folder. When Morph cannot read `pageExtensions`, a file such as `page.tsx` or `route.ts` in the folder gives a warning in place of this error | Move one of the routes to another folder, or rename your declaration |
+| `MORPH104` | The folder name or file name cannot be used, or a catch-all folder such as `[...slug]` is not the last segment of the URL. A parameter name must be an ASCII identifier, unique in the path. The message names the cause, such as a [reserved name](/docs/writing-routes#parameter-and-field-names). Go keywords are valid parameter names | Use folders such as `blog-posts`, `(group)`, `[id]`, `[...slug]` or `[[...slug]]`, and file names such as `getPost.go`. Choose another parameter name, such as `slug` or `postId`. Put a catch-all folder last |
+| `MORPH105` | A file has two routes, two routes have the same method and URL or the same TypeScript name, or two folders give the same URL, such as `(a)/items` and `(b)/items`, or `items` and `@modal/items`. Two dynamic folders of the same kind at the same place use different names, such as `[id]` and `[slug]`, also with different subfolders, such as `[id]/edit` and `[slug]/view`. Next.js also does not allow `[...slug]` and `[[...slug]]` at the same place, also in different route groups, or a route at the URL of an optional catch-all: `docs/[[...slug]]` also serves `/api/docs`, so it conflicts with a route in `docs`. These rules also apply between a route of Morph and a `route.ts`, a page or a handwritten `route.go` that Morph does not manage. `next build` accepts two names or both kinds of catch-all when the URLs of the routes differ, but `next dev` and `next start` then stop at once with an error such as `You cannot use different slug names for the same dynamic path ('id' !== 'slug')`. `morph add` refuses such a path with [`MORPH401`](#commands). `[id]` and `[...slug]` at the same place are allowed. Then the catch-all route gets only lists with two or more items, see [Catch-all next to other folders](/docs/writing-routes#catch-all-next-to-other-folders) | Put each route in its own file, keep the routes for one URL in one folder, and use one name for each kind of dynamic segment at a place. Use one kind of catch-all at a place. For an optional catch-all with a route at its parent URL, use `[...slug]` |
 | `MORPH106` | `Middleware` has the wrong signature | Use `func Middleware(next http.Handler) http.Handler` |
-| `MORPH107` | `Validate` has the wrong signature, or `morph.Invalid` uses a field that does not exist | Use `func (in Input) Validate() error`, and the JSON name of an input field |
+| `MORPH107` | `Validate` has the wrong signature, or `morph.Invalid` uses a field that does not exist | Use `func (in Input) Validate() error`. Pass the name from the `path`, `query` or `json` tag of a top-level input field |
 | `MORPH108` | Morph cannot rename a function after you renamed its file | Choose another file name, or rename the declaration that has the same name |
 | `MORPH109` | Morph cannot rename a function after you renamed its file, because the old name is in a file that Morph does not change. This is a file for another platform, such as `helper_linux.go`, a test in a `_test` package, or a package that imports the folder | Change the old name in that file yourself, then run `npx morph generate`. Or give the file its old name again |
 | `MORPH110` | A route is in `src/app/api`, but the app has a root `app` or `pages` folder. Next.js does not serve the route: it ignores `src/app` next to a root `app` folder, and stops with an error when `pages` and `app` are in different folders | Move the route folder to `app/api`, at the same path |
+
+When dynamic folders of the same kind use different names at the same place, Morph keeps the name with the most operations, or the first one in scan order on a tie. Each other name gets one `MORPH105`, which asks you to rename it to the kept name. The fix includes the counts for both names, including routes in subfolders. For example, `[postId] has 5 operations and [slug] has 1 operation.` When the other folder has a page or route that Morph does not manage, the fix asks you to rename the folder of the operation to the name of that folder, or to move one of the routes.
 
 ## Types
 
 | Code | Meaning | Fix |
 | --- | --- | --- |
 | `MORPH201` | A Go type is not supported, or a tag does not fit the type | See [Types](/docs/types#not-supported) for what to use, and the messages below |
-| `MORPH202` | `// morph:enum` is in the wrong place, or the type has no constants | Put it above a single `type Name string`, and add typed constants in the same package |
-| `MORPH203` | A field has a missing, wrong or repeated tag, or a struct is embedded | Give each exported field one tag, such as `json:"title"`. Only `PathParams` can be embedded |
+| `MORPH202` | `// morph:enum` is in the wrong place, is on a type that is not a string type, such as `type Level int`, or the type has no constants | Put it above a single `type Name string`, and add typed constants in the same package |
+| `MORPH203` | A tag is missing, invalid or repeated, a field uses a [reserved name](/docs/writing-routes#parameter-and-field-names), or a struct is embedded | Give each exported field one tag, such as `json:"title"`. Only an untagged `PathParams` value can be embedded in an input. For a reserved name, rename the field, for example `query:"constructorValue"` |
 | `MORPH312` | Two types get the same name in TypeScript. Morph adds folder names to tell `a/models.User` and `b/models.User` apart. The error shows when that is not enough | [Share one struct](/docs/writing-routes#share-types-between-folders), or rename the Go type that the error shows. If the error names types that Morph generates for two routes, such as `AdminUsersByIdInput` for `admin/users/[id]` and `admin-users/[id]`, give one of the routes another function name, for example with `npx morph add --name`, or rename one of the folders |
 
 ### Messages for numbers and catch-all folders
 
-The first part of a `MORPH201` message is the struct and the field, such as `Post.ID`. The names in this table are examples.
+For a struct field, a `MORPH201` message starts with a name such as `Post.ID`. The names in this table are examples.
 
 | Code | Message | Fix |
 | --- | --- | --- |
 | `MORPH102` | `Path field "slug" of bySlug does not match the segment [...slug].` | `Use a []string field with path:"slug", or embed PathParams.` For a `[id]` folder: `Use a string, enum, int, int64, uint or uint64 field.` |
 | `MORPH103` | `ParamValues conflicts with the helper that Next.js generates in each route package.` | `Rename the declaration. Call ParamValues to read route parameters.` |
+| `MORPH104` | `Invalid parameter [[...toString]]: toString is a reserved JavaScript name.` | `Rename the folder to [[...slug]] or another ASCII identifier that is not a reserved JavaScript name.` |
 | `MORPH104` | `catch-all segment "[...slug]" must be the last URL segment` | `Use static kebab-case segments, groups, [param], and [...param] or [[...param]] as the last segment.` |
-| `MORPH105` | `Segment [[...slug]] conflicts with [...slug] in src/app/api/docs/[...slug].` | `Next.js does not allow a catch-all and an optional catch-all at the same level. Keep one of the two folders.` |
+| `MORPH105` | `Segment [[...slug]] conflicts with [...slug] in src/app/api/docs/[...slug].` | `Next.js does not allow a catch-all and an optional catch-all at the same level: next dev and next start stop with an error, also when next build passes. Keep one of the two folders.` |
 | `MORPH105` | `Directory src/app/api/docs/[[...slug]] also serves /api/docs, the URL of src/app/api/docs.` | `Next.js does not allow a route at the URL of an optional catch-all. Use [...name] for the catch-all, or move one of the routes.` |
 | `MORPH201` | `BySlugInput.Slug: invalid catch-all path type.` | `Use []string.` |
 | `MORPH201` | `ByIdInput.ID: invalid path type.` | `Use string, an enum, int, int64, uint or uint64.` |
@@ -67,13 +70,16 @@ The first part of a `MORPH201` message is the struct and the field, such as `Pos
 | `MORPH201` | `Post.ID: morph:"bigint" applies only to an int, int64, uint or uint64 field.` | `Remove the tag, or change the field type to int64 or uint64 with the JSON string option, such as json:"id,string".` |
 | `MORPH201` | `Post.Score: unexpected JSON string option.` | `Use the string option only for int, int64, uint and uint64.` |
 | `MORPH201` | `Post.IDs: the JSON string option does not apply to elements.` | ``Remove the option to send the elements as JSON numbers, or use struct elements with a field such as Value int64 `json:"value,string"` for values beyond 2^53-1.`` |
-| `MORPH201` | `Post.Total: json.Number is sent as a JSON number but has no exact TypeScript type.` | `Use float64, an integer type such as int64, or int64 with the string option for values beyond 2^53-1, such as json:"id,string".` |
+| `MORPH201` | `Post.Total: json.Number has no exact TypeScript type.` | `Use float64, an integer type such as int64, or int64 with the string option for values beyond 2^53-1, such as json:"id,string".` |
+| `MORPH201` | `ByIdInput.Page: json.Number has no exact TypeScript type.` | For a path or query field, `Use string for text, int64 for safe integers, or int64 with morph:"bigint" for the full range.` |
+
+For `morph:"bigint"` on the wrong type in a path or query, the fix is `Remove the tag, or change the field type to int64 or uint64.`
 
 ## Generated files
 
 | Code | Meaning | Fix |
 | --- | --- | --- |
-| `MORPH301` | A generated file is out of date | Run `npx morph generate` and commit the result |
+| `MORPH301` | A generated file is out of date, for example after you changed a route, or after an upgrade of Morph. A missing or incompatible `contractVersion` also stops the client when it creates the operations. See [Upgrade Morph](/docs/installation#upgrade-morph) | Run `npx morph generate` and commit the result |
 | `MORPH302` | The function name does not match the file name | Run `npx morph generate` to rename the function, or rename the file |
 | `MORPH311` | Morph cannot write valid Go for the route | Check the package name and function names |
 | `MORPH313` | Morph cannot write a type in TypeScript | Use a [supported type](/docs/types#supported-types) |
@@ -82,10 +88,16 @@ The first part of a `MORPH201` message is the struct and the field, such as `Pos
 
 | Code | Meaning | Fix |
 | --- | --- | --- |
-| `MORPH401` | `add` cannot create the route because an argument is wrong or the route already exists | Read the message. Run `npx morph routes` to see the existing routes. Wrong arguments exit with code 2. With `--json`, the report has this diagnostic |
+| `MORPH401` | `add` cannot create the route because an argument is wrong, the route conflicts with an existing route, or Next.js sends every URL of the route to [other routes](/docs/writing-routes#routes-that-nextjs-tries-first), so the route is unreachable. An identical repeat succeeds. When no URL reaches the existing route, every command prints a warning, also this repeat. For a wrong parameter name, the message names the cause, as for `MORPH104` | Follow the fix. Run `npx morph routes` to see the existing routes. Wrong arguments exit with code 2. With `--json`, the report has this diagnostic |
 | `MORPH500` | Another problem, such as a wrong `morph.config.json`, a missing `go.mod` or a generated file that was edited | Follow the message |
-| `MORPH501` | `morph.json` is the old name of the Morph config file. Morph reads only `morph.config.json`. The error shows when the app has a `morph.json` and no `morph.config.json`. In an app with an `app` or `pages` folder in the root, it also shows when both files exist: Morph reads `morph.config.json` and ignores `morph.json`, and Next.js resolves the import `@/morph` to `morph.json` instead of the generated client in `morph`, so `api` is undefined at runtime | With only `morph.json`, run `npx morph init` to rename `morph.json` to `morph.config.json`. With both files, move the options that you need from `morph.json` to `morph.config.json`, then delete `morph.json` |
-| `MORPH502` | An installed Morph npm package has a different version from the Go tool in `go.mod` | Install the app dependencies, then run `npx --no morph init` to match core and listed adapters to the Go tool. If the npm package is newer, you can instead run the suggested `go get -tool` command to update the Morph Go tool. See [Match package versions](/docs/installation#match-package-versions) |
+| `MORPH502` | An installed Morph npm package has a different version from the Go tool in `go.mod` | Install the app dependencies, then run `init` to match core and listed adapters to the Go tool. The message gives the command for the package manager of the app, for example `npx --no morph init`, `pnpm exec morph init`, `yarn morph init` or `bun run morph init`. If the npm package is newer, you can instead run the suggested `go get -tool` command to update the Morph Go tool. See [Match package versions](/docs/installation#match-package-versions) |
+
+For example, `npx morph add GET '/docs/[...toString]' --json` gives `MORPH401` with this message and fix. An argument error without a specific fix has the fix `Run morph add --help.`
+
+```text
+invalid parameter [...toString]: toString is a reserved JavaScript name
+Use an ASCII identifier that is not a reserved JavaScript name, such as [...slug].
+```
 
 The most common `MORPH500` is this one:
 

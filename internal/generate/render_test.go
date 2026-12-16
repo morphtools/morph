@@ -97,7 +97,8 @@ func TestBindings(t *testing.T) {
 		`export type Status = "draft" | "published";`,
 		`export type Post = { "state": Status; "title": string; };`,
 		`"items": Array<[Post, Post]> | null;`,
-		`hello: operation<void, string, "GET">({"name":"hello","method":"GET","path":"/api","output":{"kind":"string"}}, config)`,
+		`const contractVersion = 1;`,
+		`hello: operation<void, string, "GET">({contractVersion,"name":"hello","method":"GET","path":"/api","output":{"kind":"string"}}, config)`,
 		`byId: operation<ReadInput, Post, "GET">`, `update: operation<UpdateInput, Post, "PATCH">`,
 		`"source":"path"`, `"values":["draft","published"]`,
 	)
@@ -216,6 +217,18 @@ func TestOptionalInputsAcceptUndefined(t *testing.T) {
 	)
 }
 
+func TestURLIntegerTypes(t *testing.T) {
+	ops := fixture()[2:3]
+	ops[0].Input.Fields = []contract.Field{
+		{Name: "id", Source: "path", Type: contract.Type{Kind: "uint64", Name: "ID", Identity: "pkg.ID"}},
+		{Name: "limit", Source: "query", Optional: true, Type: contract.Type{Kind: "int64"}},
+		{Name: "exact", Source: "query", Type: contract.Type{Kind: "uint64", Text: true, Codec: "bigint"}},
+	}
+	contains(t, render(t, ops)["src/morph/operations.ts"],
+		`export type ReadInput = { "id": number; "limit"?: number | undefined; "exact": bigint; };`,
+		`{"name":"id","source":"path","type":{"kind":"uint64"}},{"name":"limit","source":"query","optional":true,"type":{"kind":"int64"}},{"name":"exact","source":"query","type":{"kind":"uint64","codec":"bigint","text":true}}`)
+}
+
 func TestWireTypes(t *testing.T) {
 	fields := []contract.Field{
 		{Name: "active", Type: contract.Type{Kind: "bool"}},
@@ -312,4 +325,67 @@ func TestCatchAll(t *testing.T) {
 	if bytes.Contains(render(t, fixture())["src/app/api/(blog)/posts/[id]/route.go"], []byte("ParamValues")) {
 		t.Fatal("ParamValues in a route without a catch-all")
 	}
+
+	// Next.js sends a URL with one item to a [name] route next to the catch-all, so the list has
+	// two or more items. The spec of the operation has the routes that Next.js prefers, which the
+	// client checks.
+	page.Fields[0].MinItems = 2
+	list.Fields[0].MinItems = 2
+	ops[0].Competitors = []string{"/api/docs/search", "/api/docs/[id]"}
+	files = render(t, ops)
+	contains(t, files["src/morph/operations.ts"],
+		`export type DocsPageInput = { "slug": [string, string, ...string[]]; "tags"?: string | undefined; };`,
+		`export type FilesListInput = { "path"?: [] | [string, string, ...string[]] | undefined; };`,
+		`"path":"/api/docs/[...slug]","competitors":["/api/docs/search","/api/docs/[id]"],"input":DocsPageInputDescriptor,`,
+		`"path":"/api/files/[[...path]]","input":FilesListInputDescriptor,`,
+	)
+}
+
+// Operations at different routes can share an input model. The path fields follow the route of
+// each operation, but the named type has the path fields of the Go type, whichever operations
+// exist and whichever comes first. An operation whose path fields differ gets an inline type.
+func TestSharedCatchAllInput(t *testing.T) {
+	segments := contract.Type{Kind: "slice", Elem: &contract.Type{Kind: "string"}}
+	input := func(optional bool, minItems int) *contract.Type {
+		return &contract.Type{Kind: "struct", Name: "In", Identity: "example.com/shared.In", Fields: []contract.Field{
+			{Name: "slug", Source: "path", Optional: optional, MinItems: minItems, Type: segments},
+		}}
+	}
+	op := func(name, path string, in *contract.Type) contract.Operation {
+		return contract.Operation{
+			Location: contract.Location{Source: "src/app/api/" + name + "/" + path + "/get.go"},
+			Name:     name + ".get", Symbol: "get", Package: "route", Method: "GET", Path: "/api/" + name + "/" + path, Input: in, Output: segments,
+		}
+	}
+	// Only /api/pair has an [id] route next to the catch-all. list and plain have no other route,
+	// and plain sorts before all others, as a new unrelated route can.
+	pair := op("pair", "[...slug]", input(false, 2))
+	pair.Competitors = []string{"/api/pair/[id]"}
+	list, optional, first := op("list", "[...slug]", input(false, 0)), op("optional", "[[...slug]]", input(true, 0)), op("a", "[...slug]", input(false, 0))
+	const model = `export type In = { "slug": Array<string>; };`
+	const descriptor = `const InDescriptor = {"kind":"struct","fields":[{"name":"slug","source":"path","type":{"kind":"slice","elem":{"kind":"string"}}}]} as const;`
+	for _, ops := range [][]contract.Operation{{pair}, {optional}, {pair, optional}, {optional, pair}, {pair, list, optional}, {first, pair, list, optional}, {optional, list, pair, first}} {
+		files := render(t, ops)
+		contains(t, files["src/morph/operations.ts"], model, descriptor)
+		for _, o := range ops {
+			var want string
+			switch o.Name {
+			case "pair.get":
+				want = `get: operation<{ "slug": [string, string, ...string[]]; }, Array<string> | null, "GET">({contractVersion,"name":"pair.get","method":"GET","path":"/api/pair/[...slug]","competitors":["/api/pair/[id]"],"input":{"kind":"struct","fields":[{"name":"slug","source":"path","type":`
+			case "optional.get":
+				want = `get: operation<{ "slug"?: Array<string> | undefined; }, Array<string> | null, "GET">({contractVersion,"name":"optional.get","method":"GET","path":"/api/optional/[[...slug]]","input":{"kind":"struct","fields":[{"name":"slug","source":"path","optional":true,`
+			default:
+				want = `get: operation<In, Array<string> | null, "GET">({contractVersion,"name":"` + o.Name + `","method":"GET","path":"` + o.Path + `","input":InDescriptor,`
+			}
+			contains(t, files["src/morph/operations.ts"], want)
+		}
+	}
+	// An operation-local model has one operation, so its named type has the path fields of its route.
+	local := input(false, 2)
+	local.Name, local.Identity, local.OperationLocal = "PairGetInput", "example.com/app/api/pair/_morph_slug.PairGetInput", true
+	pair.Input = local
+	contains(t, render(t, []contract.Operation{pair})["src/morph/operations.ts"],
+		`export type PairGetInput = { "slug": [string, string, ...string[]]; };`,
+		`get: operation<PairGetInput, Array<string> | null, "GET">(`,
+	)
 }

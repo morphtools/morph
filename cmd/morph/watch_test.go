@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -23,17 +24,23 @@ func TestSnapshotSkips(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, seen := range map[string]bool{
-		"app/api/dist/list.go":                      true,
-		"app/api/vendor/list.go":                    true,
-		"app/api/.hidden/list.go":                   true,
-		"src/app/api/.hidden/list.go":               true,
-		"dist/main.go":                              true,
-		"internal/dist/info.go":                     true,
-		"lib/_shared/info.go":                       true,
-		"vendor/example.com/x/x.go":                 false,
-		"internal/vendor/x/info.go":                 false,
-		"lib/.shared/info.go":                       false,
-		"app/.gopath/pkg/mod/example.com/x/x.go":    false,
+		"app/api/dist/list.go":                   true,
+		"app/api/vendor/list.go":                 true,
+		"app/api/.hidden/list.go":                true,
+		"src/app/api/.hidden/list.go":            true,
+		"dist/main.go":                           true,
+		"internal/dist/info.go":                  true,
+		"lib/_shared/info.go":                    true,
+		"vendor/example.com/x/x.go":              false,
+		"internal/vendor/x/info.go":              false,
+		"lib/.shared/info.go":                    false,
+		"app/.gopath/pkg/mod/example.com/x/x.go": false,
+		"app/vendor/x/info.go":                   false,
+		// Next.js serves the pages and routes in these folders of the app folder.
+		"app/(g)/api/b/vendor/page.tsx":             true,
+		"app/(g)/api/false/.well-known/route.js":    true,
+		"app/node_modules/x/route.go":               true,
+		"app/_lib/page.tsx":                         false,
 		".claude/worktrees/x/app/api/posts/list.go": false,
 		"node_modules/pkg/main.go":                  false,
 		"lib/node_modules/x/main.go":                false,
@@ -86,6 +93,174 @@ func TestSnapshotSkips(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+// A link counts as a page or route file while its target is a regular file, as in the scan, so the
+// watcher generates again when the link or its target appears or disappears.
+func TestSnapshotSymlinkedNextRoutes(t *testing.T) {
+	root := rootApp(t)
+	before, err := snapshot(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := func(what string, change func(), seen bool) {
+		t.Helper()
+		change()
+		after, err := snapshot(root, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sameSources(before, after) == seen {
+			t.Fatalf("%s: seen %v, want %v", what, !seen, seen)
+		}
+		before = after
+	}
+	link := filepath.Join(root, "app/api/docs/search/route.ts")
+	target := filepath.Join(root, "shared/route.ts")
+	step("dangling link", func() {
+		os.MkdirAll(filepath.Dir(link), 0755)
+		if err := os.Symlink("../../../../shared/route.ts", link); err != nil {
+			t.Skip(err)
+		}
+	}, false)
+	step("target", func() { write(t, root, "shared/route.ts", "export {}\n") }, true)
+	step("target edit", func() { write(t, root, "shared/route.ts", "export const GET = () => null;\n") }, false)
+	step("target removal", func() { os.Remove(target) }, true)
+	step("target again", func() { write(t, root, "shared/route.ts", "export {}\n") }, true)
+	step("link removal", func() { os.Remove(link) }, true)
+}
+
+// Next.js reads the config file of a parent folder in place of next.config.mts when Node.js does
+// not support TypeScript, so the watcher generates again when that file changes.
+func TestSnapshotTypeScriptConfigFallback(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "app")
+	write(t, root, "package.json", "{}")
+	write(t, root, "next.config.mts", "export default {};\n")
+	write(t, parent, "next.config.mjs", "export default {};\n")
+	before, err := snapshot(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, parent, "next.config.mjs", "export default { basePath: \"/docs\" };\n")
+	if after, err := snapshot(root, nil); err != nil || sameSources(before, after) {
+		t.Fatal("watcher missed a change of the parent config", err)
+	}
+}
+
+// Next.js reads a next.config that is a link, so the watcher generates again when the link or its
+// target changes.
+func TestSnapshotLinkedNextConfig(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "app")
+	write(t, root, "package.json", "{}")
+	before, err := snapshot(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := func(what string, change func(), seen bool) {
+		t.Helper()
+		change()
+		after, err := snapshot(root, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sameSources(before, after) == seen {
+			t.Fatalf("%s: seen %v, want %v", what, !seen, seen)
+		}
+		before = after
+	}
+	link := func(target, name string) {
+		t.Helper()
+		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+			t.Skip(err)
+		}
+	}
+	write(t, root, "config.cjs", "module.exports = { pageExtensions: [\"jsx\"] };\n")
+	step("link", func() { link("config.cjs", "next.config.js") }, true)
+	step("target edit", func() { write(t, root, "config.cjs", "module.exports = { pageExtensions: [\"js\"] };\n") }, true)
+	step("target edit back", func() { write(t, root, "config.cjs", "module.exports = { pageExtensions: [\"jsx\"] };\n") }, true)
+	step("ignored file", func() { write(t, root, "next.config.ts", "export default {};\n") }, true)
+	step("ignored file edit", func() { write(t, root, "next.config.ts", "export default { basePath: \"/docs\" };\n") }, false)
+	step("link removal", func() { os.Remove(filepath.Join(root, "next.config.js")) }, true)
+	// The fallback of next.config.mts, as a link in the parent folder.
+	step("mts", func() {
+		os.Remove(filepath.Join(root, "next.config.ts"))
+		write(t, root, "next.config.mts", "export default {};\n")
+		write(t, parent, "shared.mjs", "export default {};\n")
+		if err := os.Symlink("shared.mjs", filepath.Join(parent, "next.config.mjs")); err != nil {
+			t.Skip(err)
+		}
+	}, true)
+	step("fallback target edit", func() { write(t, parent, "shared.mjs", "export default { basePath: \"/docs\" };\n") }, true)
+}
+
+// A Next.js page or route next to an operation can take some of its URLs, so the watcher generates
+// again when one is created, renamed or deleted, or when next.config changes.
+func TestSnapshotNextRoutes(t *testing.T) {
+	root := rootApp(t)
+	write(t, root, "app/api/docs/[...slug]/list.go", "package route\nimport \"net/http\"\ntype In struct{ PathParams }\n// morph:GET\nfunc list(*http.Request,In)(bool,error){panic(0)}\n")
+	before, err := snapshot(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := func(what string, change func(), seen bool) {
+		t.Helper()
+		change()
+		after, err := snapshot(root, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sameSources(before, after) == seen {
+			t.Fatalf("%s: seen %v, want %v", what, !seen, seen)
+		}
+		before = after
+	}
+	move := func(from, to string) {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, to)), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(filepath.Join(root, from), filepath.Join(root, to)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	step("create", func() { write(t, root, "app/api/docs/search/route.ts", "export {}\n") }, true)
+	step("edit", func() { write(t, root, "app/api/docs/search/route.ts", "export const GET = () => null;\n") }, false)
+	step("rename", func() { move("app/api/docs/search/route.ts", "app/api/docs/search/page.tsx") }, true)
+	step("move", func() { move("app/api/docs/search", "app/(shop)/api/docs/find") }, true)
+	step("delete", func() { os.RemoveAll(filepath.Join(root, "app/(shop)")) }, true)
+	step("other file", func() { write(t, root, "app/api/docs/notes.md", "notes\n") }, false)
+	step("vendor", func() { write(t, root, "app/(g)/api/docs/vendor/page.tsx", "export {}\n") }, true)
+	step("delete vendor", func() { os.RemoveAll(filepath.Join(root, "app/(g)")) }, true)
+	step("config", func() { write(t, root, "next.config.ts", "export default { pageExtensions: [\"tsx\", \"mdx\"] };\n") }, true)
+	step("config edit", func() { write(t, root, "next.config.ts", "export default { pageExtensions: [\"tsx\"] };\n") }, true)
+
+	// The watcher writes the competing route into the client, and removes it again.
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- watch(ctx, root, []string{"watch"}) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	waitFor := func(text string, want bool) {
+		t.Helper()
+		for until := time.Now().Add(20 * time.Second); time.Now().Before(until); time.Sleep(100 * time.Millisecond) {
+			if b, err := os.ReadFile(filepath.Join(root, "morph/operations.ts")); err == nil && strings.Contains(string(b), text) == want {
+				return
+			}
+		}
+		t.Fatalf("morph/operations.ts: contains %q is not %v", text, want)
+	}
+	waitFor(`"name":"docs.list"`, true)
+	write(t, root, "app/(shop)/api/docs/search/page.tsx", "export default function Page() { return null; }\n")
+	waitFor(`"competitors":["/api/docs/search"]`, true)
+	if err := os.RemoveAll(filepath.Join(root, "app/(shop)")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(`"competitors"`, false)
 }
 
 // sharedModule makes the app import example.com/shared, a module in the dot folder .shared, which
@@ -243,7 +418,7 @@ func TestWatchReportsRecovery(t *testing.T) {
 	}
 	// The watcher prints a warning once, and it never asks to run morph generate.
 	b, _ := os.ReadFile(filepath.Join(logs, "stderr"))
-	if log := string(b); strings.Count(log, "not a plain string") != 1 || strings.Count(log, "Middleware runs for no route") != 1 || strings.Contains(log, "morph generate") || strings.Count(log, "Bindings may be stale. Fix the errors and save to update them.") != 1 {
+	if log := string(b); strings.Count(log, "Morph cannot read basePath") != 1 || strings.Count(log, "Middleware runs for no route") != 1 || strings.Contains(log, "morph generate") || strings.Count(log, "Bindings may be stale. Fix the errors and save to update them.") != 1 {
 		t.Fatal(log)
 	}
 }
@@ -342,56 +517,84 @@ func TestDevStopsWhenParentDies(t *testing.T) {
 }
 
 // The npm launcher runs go tool, which runs morph dev. When the launcher dies, go tool stays
-// alive, so morph dev also stops when the process in MORPH_LAUNCHER_PID dies.
+// alive, so morph dev also stops when the pipe in MORPH_LAUNCHER_FD reaches EOF.
 func TestDevStopsWhenLauncherDies(t *testing.T) {
-	root := app(t)
-	bin := t.TempDir()
-	// next records whether it got the variable: next dev and the processes it starts must not.
-	write(t, bin, "next", "#!/bin/sh\necho \"${"+launcherEnv+"-unset}\" > env\nsleep 60 &\necho $! > route\necho $$ > pid\nwait\n")
-	if err := os.Chmod(filepath.Join(bin, "next"), 0755); err != nil {
-		t.Fatal(err)
+	// npm collects the launcher at once. A parent that does not collect it leaves a zombie, which
+	// has closed its files.
+	for _, reaped := range []bool{true, false} {
+		t.Run(fmt.Sprintf("reaped=%v", reaped), func(t *testing.T) {
+			root := app(t)
+			bin := t.TempDir()
+			// next records whether it got the variable: next dev and the processes it starts must not.
+			write(t, bin, "next", "#!/bin/sh\necho \"${"+launcherEnv+"-unset}\" > env\nsleep 60 &\necho $! > route\necho $$ > pid\nwait\n")
+			if err := os.Chmod(filepath.Join(bin, "next"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			// Only the launcher holds the write end of the pipe.
+			pipe, held, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pipe.Close()
+			launcher := exec.Command("sleep", "60")
+			launcher.ExtraFiles = []*os.File{held}
+			err = launcher.Start()
+			held.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				launcher.Process.Kill()
+				launcher.Wait()
+			})
+			cmd := exec.Command(os.Args[0], "dev")
+			cmd.Dir = root
+			cmd.Env = append(os.Environ(), "MORPH_TEST_MAIN=1", "PATH="+bin+":"+os.Getenv("PATH"), launcherEnv+"=3")
+			cmd.ExtraFiles = []*os.File{pipe}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			pipe.Close()
+			exited := make(chan error, 1)
+			go func() { exited <- cmd.Wait() }()
+			t.Cleanup(func() {
+				cmd.Process.Kill()
+				<-exited
+			})
+			pids := waitPIDs(t, root, "pid", "route")
+			if got := read(t, root, "env"); got != "unset\n" {
+				t.Fatalf("next dev got %s=%s", launcherEnv, got)
+			}
+			launcher.Process.Kill()
+			if reaped {
+				launcher.Wait()
+			}
+			select {
+			case err := <-exited:
+				exited <- err
+				if err != nil {
+					t.Fatalf("morph dev: %v", err)
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("morph dev is still running")
+			}
+			waitStopped(t, pids...)
+			if !reaped && !zombie(launcher.Process.Pid) {
+				t.Fatal("the launcher is not a zombie")
+			}
+		})
 	}
-	launcher := exec.Command("sleep", "60")
-	if err := launcher.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		launcher.Process.Kill()
-		launcher.Wait()
-	})
-	cmd := exec.Command(os.Args[0], "dev")
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "MORPH_TEST_MAIN=1", "PATH="+bin+":"+os.Getenv("PATH"), fmt.Sprintf("%s=%d", launcherEnv, launcher.Process.Pid))
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
-	t.Cleanup(func() {
-		cmd.Process.Kill()
-		<-exited
-	})
-	pids := waitPIDs(t, root, "pid", "route")
-	if got := read(t, root, "env"); got != "unset\n" {
-		t.Fatalf("next dev got %s=%s", launcherEnv, got)
-	}
-	// The launcher is reaped at once, as npm reaps it.
-	launcher.Process.Kill()
-	launcher.Wait()
-	select {
-	case err := <-exited:
-		exited <- err
-		if err != nil {
-			t.Fatalf("morph dev: %v", err)
-		}
-	case <-time.After(15 * time.Second):
-		t.Fatal("morph dev is still running")
-	}
-	waitStopped(t, pids...)
+}
+
+// zombie reports whether ps shows the process as a zombie: a process that ended, but that its
+// parent has not collected yet.
+func zombie(pid int) bool {
+	out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+	return err == nil && strings.HasPrefix(strings.TrimSpace(string(out)), "Z")
 }
 
 // The launcher can die while go tool still builds the CLI. morph dev and morph watch then start
-// with the PID of a dead launcher, and they stop at once: next dev does not start.
+// with a pipe at EOF, and they stop at once: next dev does not start.
 func TestStopsWhenLauncherDiedBeforeStart(t *testing.T) {
 	root := app(t)
 	bin := t.TempDir()
@@ -399,20 +602,62 @@ func TestStopsWhenLauncherDiedBeforeStart(t *testing.T) {
 	if err := os.Chmod(filepath.Join(bin, "next"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	launcher := exec.Command("true")
-	if err := launcher.Run(); err != nil {
-		t.Fatal(err)
-	}
 	for _, command := range []string{"dev", "watch"} {
+		pipe, held, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		held.Close()
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		cmd := exec.CommandContext(ctx, os.Args[0], command)
 		cmd.Dir = root
-		cmd.Env = append(os.Environ(), "MORPH_TEST_MAIN=1", "PATH="+bin+":"+os.Getenv("PATH"), fmt.Sprintf("%s=%d", launcherEnv, launcher.Process.Pid))
+		cmd.Env = append(os.Environ(), "MORPH_TEST_MAIN=1", "PATH="+bin+":"+os.Getenv("PATH"), launcherEnv+"=3")
+		cmd.ExtraFiles = []*os.File{pipe}
 		out, err := cmd.CombinedOutput()
 		cancel()
+		pipe.Close()
 		if err != nil || exists(root, "next-started") {
 			t.Fatalf("%s: %v, next started %v: %s", command, err, exists(root, "next-started"), out)
 		}
+	}
+}
+
+// takeLauncher takes only a pipe or a socket, and it always removes the variable.
+func TestTakeLauncher(t *testing.T) {
+	t.Cleanup(func() { launcherGone = nil })
+	file, err := os.Create(filepath.Join(t.TempDir(), "file"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	for _, value := range []string{"", "x", "1", "-3", "100000", strconv.Itoa(int(file.Fd()))} {
+		t.Setenv(launcherEnv, value)
+		takeLauncher()
+		if _, ok := os.LookupEnv(launcherEnv); ok || launcherGone != nil {
+			t.Fatalf("%q: variable kept %v, launcher taken %v", value, ok, launcherGone != nil)
+		}
+	}
+	// takeLauncher owns the read end, so the pipe has no *os.File here that could close it twice.
+	var fds [2]int
+	if err := syscall.Pipe(fds[:]); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(launcherEnv, strconv.Itoa(fds[0]))
+	takeLauncher()
+	if _, ok := os.LookupEnv(launcherEnv); ok || launcherGone == nil {
+		t.Fatalf("variable kept %v, launcher taken %v", ok, launcherGone != nil)
+	}
+	if orphaned(os.Getppid()) {
+		t.Fatal("orphaned while the launcher runs")
+	}
+	syscall.Close(fds[1])
+	select {
+	case <-launcherGone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the pipe did not reach EOF")
+	}
+	if !orphaned(os.Getppid()) {
+		t.Fatal("not orphaned after the launcher died")
 	}
 }
 
@@ -491,5 +736,62 @@ func TestNextPath(t *testing.T) {
 	t.Chdir(t.TempDir())
 	if got := nextPath(); got != "next" {
 		t.Fatal(got)
+	}
+}
+
+// A terminal sends Ctrl-C to the whole process group, and go tool and the npm launcher forward
+// their copy too, so morph watch and morph dev get the signal several times, also while they exit.
+// No copy may kill the process: go tool would print "signal: interrupt" and exit with 1.
+func TestStopsCleanlyOnRepeatedSignals(t *testing.T) {
+	bin := t.TempDir()
+	write(t, bin, "next", "#!/bin/sh\nexec sleep 60\n")
+	if err := os.Chmod(filepath.Join(bin, "next"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"watch", "dev"} {
+		for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
+			t.Run(command+"/"+sig.String(), func(t *testing.T) {
+				root := app(t)
+				invoke(t, root, "add", "GET", "/books/[id]")
+				if err := os.RemoveAll(filepath.Join(root, "src/morph")); err != nil {
+					t.Fatal(err)
+				}
+				cmd := exec.Command(os.Args[0], command)
+				cmd.Dir = root
+				cmd.Env = append(os.Environ(), "MORPH_TEST_MAIN=1", "PATH="+bin+":"+os.Getenv("PATH"))
+				if err := cmd.Start(); err != nil {
+					t.Fatal(err)
+				}
+				done := make(chan error, 1)
+				go func() { done <- cmd.Wait() }()
+				t.Cleanup(func() {
+					cmd.Process.Kill()
+					<-done
+				})
+				// The first run of the watcher writes the client again.
+				for until := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+					if _, err := os.Stat(filepath.Join(root, "src/morph/operations.ts")); err == nil {
+						break
+					}
+					if time.Now().After(until) {
+						t.Fatal("the watcher did not start")
+					}
+				}
+				var err error
+			signals:
+				for {
+					select {
+					case err = <-done:
+						done <- err
+						break signals
+					default:
+						cmd.Process.Signal(sig)
+					}
+				}
+				if err != nil {
+					t.Fatalf("morph %s ended with %v", command, err)
+				}
+			})
+		}
 	}
 }

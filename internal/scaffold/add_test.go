@@ -11,7 +11,7 @@ import (
 
 func add(t *testing.T, root, command string, ops ...contract.Operation) Result {
 	t.Helper()
-	r, ds := Plan(root, strings.Fields(command), ops)
+	r, ds := Plan(root, strings.Fields(command), ops, nil)
 	if len(ds) > 0 {
 		t.Fatalf("%s: %+v", command, ds)
 	}
@@ -23,8 +23,8 @@ func add(t *testing.T, root, command string, ops ...contract.Operation) Result {
 
 func reject(t *testing.T, root, command string, ops ...contract.Operation) {
 	t.Helper()
-	_, ds := Plan(root, strings.Fields(command), ops)
-	if len(ds) == 0 || ds[0].Source == "" || ds[0].Code == "" || ds[0].Message == "" || ds[0].Fix == "" {
+	_, ds := Plan(root, strings.Fields(command), ops, nil)
+	if len(ds) == 0 || ds[0].Code == "" || ds[0].Message == "" || ds[0].Fix == "" {
 		t.Fatalf("%s: expected actionable diagnostic, got %+v", command, ds)
 	}
 }
@@ -64,6 +64,9 @@ func TestPlan(t *testing.T) {
 		"put /posts":                            "posts.replace", "patch /posts": "posts.update", "delete /posts": "posts.remove",
 		"GET /docs/[...slug]": "docs.bySlug", "GET /docs/[[...slug]]": "docs.bySlug", "GET /[[...path]]/(group)": "byPath",
 		"PATCH /docs/[...slug]": "docs.update",
+		// A GET name that repeats its folder becomes get. Other names stay.
+		"GET /posts/by-permalink/[...permalink]": "posts.byPermalink.get", "GET /by-id/[id]": "byId.get",
+		"GET /posts/by-slug/[...permalink]": "posts.bySlug.byPermalink", "POST /by-id/[id]": "byId.create",
 	} {
 		got := add(t, root, "--json "+command+" --dry-run")
 		if !got.DryRun || got.Existing || got.Name != name || !strings.HasPrefix(got.Example, "await api."+name+"(") {
@@ -121,14 +124,14 @@ func TestPostsAndRepeat(t *testing.T) {
 func TestScalarInputs(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "app/api/teams/[team]/posts/[id]/helper.go", "package posts\n")
-	got := add(t, root, "POST /teams/[team]/posts/[id] --context --query limit?:int32 --query active:bool --query page:uint --body=amount:uint64 --body count:int --body ratio:float32 --body stamp:time.Time")
+	got := add(t, root, "POST /teams/[team]/posts/[id] --context --query limit?:int --query active:bool --query page:uint --body=amount:uint64 --body count:int --body ratio:float32 --body stamp:time.Time")
 	code := read(t, root, got.Source)
-	for _, part := range []string{"package posts", "ctx *morph.Context", "PathParams", "*int32", "`query:\"limit\"`", "`query:\"active\"`", "`json:\"amount\"`", "`json:\"count\"`", "float32", "`query:\"page\"`", "time.Time"} {
+	for _, part := range []string{"package posts", "ctx *morph.Context", "PathParams", "Limit  *int", "`query:\"limit\"`", "`query:\"active\"`", "`json:\"amount\"`", "`json:\"count\"`", "float32", "`query:\"page\"`", "time.Time"} {
 		if !strings.Contains(code, part) {
 			t.Fatalf("missing %q in %s", part, code)
 		}
 	}
-	if !strings.Contains(got.Example, `page: "1", amount: 1, count: 1, ratio: 1`) {
+	if !strings.Contains(got.Example, `limit: 1, active: true, page: 1, amount: 1, count: 1, ratio: 1`) {
 		t.Fatal(got.Example)
 	}
 	r := add(t, root, "GET / --name hello --context")
@@ -149,6 +152,129 @@ func TestInvalidPlans(t *testing.T) {
 	empty(t, root)
 }
 
+func TestNameErrors(t *testing.T) {
+	for command, want := range map[string]string{
+		"GET /ctor/[...constructor]":         "invalid parameter [...constructor]: constructor is a reserved JavaScript name. Use an ASCII identifier that is not a reserved JavaScript name, such as [...slug]",
+		"GET /proto/[...__proto__]":          "__proto__ is a reserved JavaScript name",
+		"GET /special/[[...toString]]":       "invalid parameter [[...toString]]: toString is a reserved JavaScript name. Use an ASCII identifier that is not a reserved JavaScript name, such as [[...slug]]",
+		"GET /intl/[...café]":                `invalid parameter [...café]: "café" has the non-ASCII character 'é'.`,
+		"GET /x/[_x]":                        `invalid parameter [_x]: "_x" starts with _. Use an ASCII identifier that is not a reserved JavaScript name, such as [id]`,
+		"GET /[id]/x/[id]":                   "duplicate parameter [id]: it gives the Go field ID, like the earlier parameter id",
+		"GET /[id]/x/[...iD]":                "duplicate parameter [...iD]: it gives the Go field ID, like the earlier parameter id",
+		"GET /x --query valueOf:string":      `invalid field name "valueOf": valueOf is a reserved JavaScript name`,
+		"POST /x --body hasOwnProperty:int":  `invalid field name "hasOwnProperty": hasOwnProperty is a reserved JavaScript name`,
+		"POST /x --query a:int --body A:int": `duplicate field "A": it has the Go field name A, like "a"`,
+		"GET /x --name range":                `invalid operation name "range": range is a Go keyword. Choose another --name`,
+		"GET /x --name len":                  "len is a predeclared Go identifier",
+		"GET /x --name GET":                  "GET is reserved for the generated route.go",
+	} {
+		err := Check(strings.Fields(command))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", command, err)
+		}
+	}
+	// A Go keyword is a valid parameter: its Go field starts with an upper case letter.
+	if err := Check([]string{"GET", "/kw/[...type]"}); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestCatchAllExample(t *testing.T) {
+	op := func(path string) contract.Operation {
+		return contract.Operation{Location: contract.Location{Source: "app/api" + path + "/get.go"}, Name: "other." + path, Method: "GET", Path: "/api" + path}
+	}
+	for paths, want := range map[string]string{
+		"":                           `{ slug: ["example"] }`,
+		"/docs/[id]":                 `{ slug: ["example", "path"] }`,
+		"/docs/example":              `{ slug: ["example2"] }`,
+		"/docs/search /docs/example": `{ slug: ["example2"] }`,
+		"/docs/[id] /docs/[id]/path": `{ slug: ["example", "path2"] }`,
+		"/other/[id]":                `{ slug: ["example"] }`,
+	} {
+		var ops []contract.Operation
+		for _, path := range strings.Fields(paths) {
+			ops = append(ops, op(path))
+		}
+		for _, segment := range []string{"[...slug]", "[[...slug]]"} {
+			r, ds := Plan(t.TempDir(), []string{"GET", "/docs/" + segment, "--dry-run"}, ops, nil)
+			if len(ds) != 0 || r.Example != "await api.docs.bySlug("+want+")" {
+				t.Errorf("%s %s: %+v %+v", paths, segment, r, ds)
+			}
+		}
+	}
+
+	// The Next.js routes that Morph does not manage count too, such as a page at /docs/[id], and
+	// a path value avoids their static segments.
+	for routes, want := range map[string]string{
+		"/api/docs/[id]":                                        `docs.bySlug({ slug: ["example", "path"] })`,
+		"/api/docs/example/[[...rest]]":                         `docs.bySlug({ slug: ["example2"] })`,
+		"/api/docs/[id] /api/docs/example/[[...rest]]":          `docs.bySlug({ slug: ["example2", "path"] })`,
+		"/api/[org]/docs /api/example/[...rest] /api/docs/[id]": `bySlug({ org: "example2", slug: ["example"] })`,
+	} {
+		path := "/docs/[...slug]"
+		if strings.Contains(routes, "[org]") {
+			path = "/[org]/[...slug]"
+		}
+		r, ds := Plan(t.TempDir(), []string{"GET", path, "--dry-run"}, nil, strings.Fields(routes))
+		if len(ds) != 0 || r.Example != "await api."+want {
+			t.Errorf("%s: %s %+v", routes, r.Example, ds)
+		}
+	}
+
+	// An optional catch-all without items is the only URL that reaches the route.
+	r, ds := Plan(t.TempDir(), []string{"GET", "/docs/[[...slug]]", "--dry-run"}, nil, []string{"/api/docs/[id]/[[...rest]]"})
+	if len(ds) != 0 || r.Example != "await api.docs.bySlug({ slug: [] })" {
+		t.Errorf("%+v %+v", r, ds)
+	}
+	// Next.js serves every URL of the route with another route. The diagnostic points to no file:
+	// add does not create the file of the operation.
+	_, ds = Plan(t.TempDir(), []string{"GET", "/docs/[...slug]", "--dry-run"}, nil, []string{"/api/docs/[id]", "/api/docs/[id]/[[...rest]]"})
+	if len(ds) != 1 || ds[0].Location != (contract.Location{}) || ds[0].Message != "Next.js serves every URL of /api/docs/[...slug] with another route, such as /api/docs/[id]/[[...rest]], so the operation is unreachable." || ds[0].Fix != "Choose another path, or move or remove the route /api/docs/[id]/[[...rest]]." {
+		t.Errorf("%+v", ds)
+	}
+	// A repeat for an existing operation that no URL reaches succeeds without an example. The scan
+	// warns about it.
+	slug := contract.Field{Name: "slug", Source: "path", Type: contract.Type{Kind: "slice", Elem: &contract.Type{Kind: "string"}}}
+	existing := contract.Operation{Location: contract.Location{Source: "app/api/docs/[...slug]/bySlug.go", Line: 5, Column: 6}, Name: "docs.bySlug", Method: "GET", Path: "/api/docs/[...slug]", Input: &contract.Type{Kind: "struct", Fields: []contract.Field{slug}}}
+	r, ds = Plan(t.TempDir(), []string{"GET", "/docs/[...slug]"}, []contract.Operation{existing}, []string{"/api/docs/[id]", "/api/docs/[id]/[[...rest]]"})
+	if len(ds) != 0 || !r.Existing || r.Example != "" {
+		t.Errorf("%+v %+v", r, ds)
+	}
+}
+
+// A diagnostic gives the fix of a known problem in the arguments, such as a reserved name.
+func TestArgumentFix(t *testing.T) {
+	for command, fix := range map[string]string{
+		"GET /rs/[then]":                "Use an ASCII identifier that is not a reserved JavaScript name, such as [id].",
+		"GET /x --query valueOf:string": "Use an ASCII identifier that is not a reserved JavaScript name, such as limit.",
+		"GET /constructor":              "Choose another path segment.",
+		"POST /x --body opt?:string":    "Use --body opt:string, then make the field a pointer with omitempty in the Go file.",
+	} {
+		problem, got := Explain(Check(strings.Fields(command)))
+		if got != fix || strings.Contains(problem, fix) {
+			t.Errorf("%s: %q %q", command, problem, got)
+		}
+	}
+	if problem, fix := Explain(Check([]string{"GET"})); problem != "expected METHOD PATH" || fix != "" {
+		t.Errorf("%q %q", problem, fix)
+	}
+	_, ds := Plan(t.TempDir(), strings.Fields("GET /rs/[then] --dry-run"), nil, nil)
+	if len(ds) != 1 || ds[0].Message != "invalid parameter [then]: then is a reserved JavaScript name" || ds[0].Fix != "Use an ASCII identifier that is not a reserved JavaScript name, such as [id]." {
+		t.Errorf("%+v", ds)
+	}
+	// Next.js does not build a route with the URL of another one, such as one in a route group.
+	for path, message := range map[string]string{
+		"/docs/[...slug]":   "/api/docs/[...slug] conflicts with /api/docs/[...path], a Next.js route that Morph does not manage.",
+		"/blog":             "/api/blog/[[...rest]] also serves /api/blog, the URL of a Next.js route that Morph does not manage.",
+		"/news/[[...slug]]": "/api/news/[[...slug]] also serves /api/news, the URL of a Next.js route that Morph does not manage.",
+	} {
+		_, ds = Plan(t.TempDir(), []string{"GET", path, "--dry-run"}, nil, []string{"/api/docs/[...path]", "/api/blog/[[...rest]]", "/api/news"})
+		if len(ds) != 1 || ds[0].Message != message || ds[0].Source != "" {
+			t.Errorf("%s: %+v", path, ds)
+		}
+	}
+}
+
 func TestOptionalBodyFieldError(t *testing.T) {
 	err := Check(strings.Fields("POST /types --body opt?:string"))
 	if err == nil || !strings.Contains(err.Error(), "--query") || !strings.Contains(err.Error(), "omitempty") {
@@ -157,7 +283,7 @@ func TestOptionalBodyFieldError(t *testing.T) {
 }
 
 func TestExistingFiles(t *testing.T) {
-	for name, data := range map[string]string{"route.go": "package route", "route.ts": "export {}", "list.go": "package route", "helpers.go": "package route\ntype ListResult struct{}", "other.go": "package route\nfunc list(){}"} {
+	for name, data := range map[string]string{"route.go": "package route", "list.go": "package route", "helpers.go": "package route\ntype ListResult struct{}", "other.go": "package route\nfunc list(){}"} {
 		root := t.TempDir()
 		file := "src/app/api/posts/" + name
 		write(t, root, file, data)
@@ -166,6 +292,19 @@ func TestExistingFiles(t *testing.T) {
 		if read(t, root, file) != data {
 			t.Fatal("modified " + name)
 		}
+	}
+}
+
+// Next.js serves a route.ts only with a page extension of its config, which the scan knows: Plan
+// rejects it as one of the Next.js routes of the scan, not by its name.
+func TestNextRouteInFolder(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "src/app/api/posts/route.ts", "export {}")
+	if _, ds := Plan(root, strings.Fields("GET /posts --dry-run"), nil, nil); len(ds) > 0 {
+		t.Fatal(ds)
+	}
+	if _, ds := Plan(root, strings.Fields("GET /posts --dry-run"), nil, []string{"/api/posts"}); len(ds) == 0 || !strings.Contains(ds[0].Message, "a Next.js route that Morph does not manage") {
+		t.Fatal(ds)
 	}
 }
 
@@ -259,15 +398,30 @@ func TestCatchAllConflict(t *testing.T) {
 		{"[...slug]", "[...path]"}, {"[[...slug]]", "[[...path]]"}, {"[...slug]", "[[...slug]]"}, {"[[...slug]]", "[...path]"},
 	} {
 		existing, requested := pair[0], pair[1]
-		_, ds := Plan(t.TempDir(), []string{"POST", "/posts/" + requested}, []contract.Operation{op(existing)})
+		_, ds := Plan(t.TempDir(), []string{"POST", "/posts/" + requested}, []contract.Operation{op(existing)}, nil)
 		if len(ds) != 1 || ds[0].Source != op(existing).Source || !strings.Contains(ds[0].Message, requested+" conflicts with "+existing) || ds[0].Fix != "Use "+existing+" instead of "+requested+"." {
 			t.Errorf("%s %s: %+v", existing, requested, ds)
 		}
 	}
 	// Next.js allows a [name] and a catch-all at the same level.
 	for existing, requested := range map[string]string{"[...slug]": "[id]", "[id]": "[[...slug]]"} {
-		if _, ds := Plan(t.TempDir(), []string{"POST", "/posts/" + requested}, []contract.Operation{op(existing)}); len(ds) != 0 {
+		if _, ds := Plan(t.TempDir(), []string{"POST", "/posts/" + requested}, []contract.Operation{op(existing)}, nil); len(ds) != 0 {
 			t.Errorf("%s %s: %+v", existing, requested, ds)
+		}
+		if _, ds := Plan(t.TempDir(), []string{"POST", "/posts/" + requested}, nil, []string{"/api/posts/" + existing}); len(ds) != 0 {
+			t.Errorf("%s %s: %+v", existing, requested, ds)
+		}
+	}
+	// The same rules hold for the Next.js routes that Morph does not manage, also deeper: next dev
+	// and next start stop on them, although next build passes.
+	routes := []string{"/api/posts/[id]/edit", "/api/files/[...path]"}
+	for requested, want := range map[string][2]string{
+		"/posts/[slug]/view": {"[slug] conflicts with [id] in /api/posts/[id]/edit, a Next.js route that Morph does not manage. Next.js requires the same name for a dynamic segment at this level: next dev and next start stop with an error, also when next build passes.", "Use [id] instead of [slug]."},
+		"/files/[[...rest]]": {"[[...rest]] conflicts with [...path] in /api/files/[...path], a Next.js route that Morph does not manage. Next.js does not allow a catch-all and an optional catch-all at the same level: next dev and next start stop with an error, also when next build passes.", "Use [...path] instead of [[...rest]]."},
+	} {
+		_, ds := Plan(t.TempDir(), []string{"GET", requested, "--dry-run"}, nil, routes)
+		if len(ds) != 1 || ds[0].Source != "" || ds[0].Message != want[0] || ds[0].Fix != want[1] {
+			t.Errorf("%s: %+v", requested, ds)
 		}
 	}
 }
@@ -280,14 +434,14 @@ func TestOptionalCatchAllParentConflict(t *testing.T) {
 		root := t.TempDir()
 		existing := op(existing)
 		existing.Path = strings.Replace(existing.Path, "/(group)", "", 1)
-		_, ds := Plan(root, []string{"POST", requested}, []contract.Operation{existing})
+		_, ds := Plan(root, []string{"POST", requested}, []contract.Operation{existing}, nil)
 		if len(ds) != 1 || ds[0].Code != "MORPH401" || !strings.Contains(ds[0].Message, "also serves") || !strings.Contains(ds[0].Fix, "optional catch-all") {
 			t.Errorf("%s %s: %+v", existing.Path, requested, ds)
 		}
 		empty(t, root)
 	}
 	// A required catch-all does not match the URL without its segment.
-	if _, ds := Plan(t.TempDir(), []string{"POST", "/docs/[...slug]"}, []contract.Operation{op("docs")}); len(ds) != 0 {
+	if _, ds := Plan(t.TempDir(), []string{"POST", "/docs/[...slug]"}, []contract.Operation{op("docs")}, nil); len(ds) != 0 {
 		t.Errorf("%+v", ds)
 	}
 }
@@ -298,8 +452,8 @@ func TestRepeatWithIntFields(t *testing.T) {
 	got := add(t, root, command)
 	// The scanner records int as int64 and uint as uint64.
 	op := contract.Operation{Location: contract.Location{Source: got.Source}, Name: got.Name, Method: "GET", Path: got.Path, Input: &contract.Type{Kind: "struct", Fields: []contract.Field{
-		{Name: "n", Source: "query", Type: contract.Type{Kind: "int64", Text: true}},
-		{Name: "m", Source: "query", Optional: true, Type: contract.Type{Kind: "uint64", Text: true}},
+		{Name: "n", Source: "query", Type: contract.Type{Kind: "int64"}},
+		{Name: "m", Source: "query", Optional: true, Type: contract.Type{Kind: "uint64"}},
 	}}}
 	if again := add(t, root, command, op); !again.Existing {
 		t.Fatalf("%+v", again)
@@ -311,7 +465,7 @@ func TestDynamicSegmentConflict(t *testing.T) {
 		Location: contract.Location{Source: "app/api/posts/[id]/getPost.go"},
 		Path:     "/api/posts/[id]", Method: "GET", Name: "posts.getPost",
 	}
-	_, ds := Plan(t.TempDir(), []string{"GET", "/posts/[postId]/comments"}, []contract.Operation{op})
+	_, ds := Plan(t.TempDir(), []string{"GET", "/posts/[postId]/comments"}, []contract.Operation{op}, nil)
 	if len(ds) != 1 || ds[0].Code != "MORPH401" || ds[0].Source != op.Source || !strings.Contains(ds[0].Message, "[postId]") || !strings.Contains(ds[0].Message, "dynamic segment") || !strings.Contains(ds[0].Fix, "Use [id]") {
 		t.Fatalf("%+v", ds)
 	}

@@ -1,6 +1,7 @@
 package scaffold
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -18,13 +19,31 @@ type plan struct {
 }
 
 var (
-	word    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 	static  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*(-[A-Za-z0-9]+)*$`)
 	methods = map[string]string{"GET": "list", "POST": "create", "PUT": "replace", "PATCH": "update", "DELETE": "remove"}
 )
 
-func safe(name string) bool {
-	return word.MatchString(name) && name != "constructor" && name != "prototype" && name != "then"
+// nameProblem explains why name cannot name a route parameter or an input field, or returns "".
+// The Go field of the name must be exported, so it cannot start with _.
+func nameProblem(name string) string {
+	if problem := contract.NameProblem(name); problem != "" || !strings.HasPrefix(name, "_") {
+		return problem
+	}
+	return fmt.Sprintf("%q starts with _", name)
+}
+
+// FixError is an error in the arguments of add, with the change that fixes it.
+type FixError struct{ Problem, Fix string }
+
+func (e *FixError) Error() string { return e.Problem + ". " + strings.TrimSuffix(e.Fix, ".") }
+
+// Explain splits an error of add into the problem and its fix. fix is "" when the error has none.
+func Explain(err error) (problem, fix string) {
+	var e *FixError
+	if errors.As(err, &e) {
+		return e.Problem, e.Fix
+	}
+	return err.Error(), ""
 }
 
 func upper(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
@@ -95,6 +114,11 @@ func parse(args []string) (plan, error) {
 				}
 				if p.Method == "GET" {
 					defaultName = "by" + upper(param.Name)
+					// Avoid a repeat such as posts.byPermalink.byPermalink for
+					// /posts/by-permalink/[...permalink].
+					if len(namespace) > 0 && namespace[len(namespace)-1] == defaultName {
+						defaultName = "get"
+					}
 				}
 				continue
 			}
@@ -106,8 +130,8 @@ func parse(args []string) (plan, error) {
 			for _, w := range words[1:] {
 				name += upper(w)
 			}
-			if !safe(name) {
-				return p, fmt.Errorf("unsafe namespace %q", name)
+			if name == "constructor" || name == "prototype" || name == "then" {
+				return p, &FixError{fmt.Sprintf("unsafe namespace %q: %s is a reserved JavaScript name", name, name), "Choose another path segment."}
 			}
 			namespace = append(namespace, name)
 			if p.Method == "GET" {
@@ -121,8 +145,8 @@ func parse(args []string) (plan, error) {
 	if p.symbol == "" {
 		p.symbol = defaultName
 	}
-	if !contract.ValidOperationName(p.symbol) {
-		return p, fmt.Errorf("invalid or reserved operation name %q", p.symbol)
+	if problem := contract.OperationNameProblem(p.symbol); problem != "" {
+		return p, &FixError{fmt.Sprintf("invalid operation name %q: %s", p.symbol, problem), "Choose another --name, such as getProduct."}
 	}
 	p.Name = strings.Join(append(namespace, p.symbol), ".")
 	for _, group := range []struct {
@@ -138,7 +162,7 @@ func parse(args []string) (plan, error) {
 			if optional {
 				key = strings.TrimSuffix(key, "?")
 				if group.source == "json" {
-					return p, fmt.Errorf("optional body field %q: add supports ? only for --query fields. Use --body %s:%s, then make the field a pointer with omitempty in the Go file", key+"?", key, kind)
+					return p, &FixError{fmt.Sprintf("optional body field %q: add supports ? only for --query fields", key+"?"), fmt.Sprintf("Use --body %s:%s, then make the field a pointer with omitempty in the Go file.", key, kind)}
 				}
 			}
 			if err := p.addField(key, group.source, kind, optional); err != nil {
@@ -152,6 +176,12 @@ func parse(args []string) (plan, error) {
 // addParam adds the path field of a dynamic segment. A catch-all is a list of strings. The
 // optional form [[...name]] makes it optional.
 func (p *plan) addParam(param contract.Param) error {
+	if problem := nameProblem(param.Name); problem != "" {
+		return &FixError{fmt.Sprintf("invalid parameter %s: %s", param.Segment(), problem), fmt.Sprintf("Use an ASCII identifier that is not a reserved JavaScript name, such as %s.", param.Suggestion())}
+	}
+	if f := p.field(param.Name); f != nil {
+		return &FixError{fmt.Sprintf("duplicate parameter %s: it gives the Go field %s, like the earlier parameter %s", param.Segment(), contract.FieldName(param.Name), f.Name), "Give each dynamic segment its own name, such as [postId] and [commentId]."}
+	}
 	if err := p.addField(param.Name, "path", "string", param.Optional); err != nil {
 		return err
 	}
@@ -161,14 +191,22 @@ func (p *plan) addParam(param contract.Param) error {
 	return nil
 }
 
-func (p *plan) addField(key, source, kind string, optional bool) error {
-	if !safe(key) {
-		return fmt.Errorf("invalid field name %q", key)
-	}
-	for _, f := range p.fields {
+// field returns the field with the Go field name of key, or nil.
+func (p *plan) field(key string) *contract.Field {
+	for i, f := range p.fields {
 		if contract.FieldName(f.Name) == contract.FieldName(key) {
-			return fmt.Errorf("duplicate field %q", key)
+			return &p.fields[i]
 		}
+	}
+	return nil
+}
+
+func (p *plan) addField(key, source, kind string, optional bool) error {
+	if problem := nameProblem(key); problem != "" {
+		return &FixError{fmt.Sprintf("invalid field name %q: %s", key, problem), "Use an ASCII identifier that is not a reserved JavaScript name, such as limit."}
+	}
+	if f := p.field(key); f != nil {
+		return fmt.Errorf("duplicate field %q: it has the Go field name %s, like %q", key, contract.FieldName(key), f.Name)
 	}
 	switch kind {
 	case "string", "bool", "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64", "float32", "float64":

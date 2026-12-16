@@ -27,8 +27,7 @@ type Change struct {
 	Data []byte // nil means remove
 }
 
-// Plan checks the entire set before allowing a single replacement. In the root layout it also
-// removes the client that Morph 0.1.0 wrote to src/morph, but only the files that Morph owns.
+// Plan checks the entire set before allowing a single replacement.
 func Plan(root string, files map[string][]byte) ([]Change, error) {
 	l := layout.Detect(root)
 	candidates := map[string]bool{}
@@ -38,12 +37,8 @@ func Plan(root string, files map[string][]byte) ([]Change, error) {
 		}
 		candidates[name] = true
 	}
-	legacy := map[string]bool{}
-	for _, base := range []string{"app/api", "src/app/api", l.Client, l.Legacy} {
-		if base == "" {
-			continue
-		}
-		client := base == l.Client || base == l.Legacy
+	for _, base := range []string{"app/api", "src/app/api", l.Client} {
+		client := base == l.Client
 		dir := filepath.Join(root, base)
 		if _, err := os.Lstat(dir); os.IsNotExist(err) {
 			continue
@@ -53,6 +48,11 @@ func Plan(root string, files map[string][]byte) ([]Change, error) {
 				return err
 			}
 			if d.Type()&os.ModeSymlink != 0 {
+				// A link to a page or route file that Morph does not manage, such as a shared
+				// route.ts, is not output: Morph never writes or removes it. The scan checks it.
+				if !client && unmanagedRoute(d.Name()) {
+					return nil
+				}
 				return fmt.Errorf("refusing symlink %s", path)
 			}
 			if !d.IsDir() && (d.Name() == "route.go" || d.Name() == "params.go" || client && strings.HasSuffix(path, ".ts")) {
@@ -61,7 +61,6 @@ func Plan(root string, files map[string][]byte) ([]Change, error) {
 					return err
 				}
 				candidates[filepath.ToSlash(rel)] = true
-				legacy[filepath.ToSlash(rel)] = base == l.Legacy
 			}
 			return nil
 		})
@@ -97,9 +96,6 @@ func Plan(root string, files map[string][]byte) ([]Change, error) {
 			}
 			parts := bytes.SplitN(old, []byte("\n"), 3)
 			if len(parts) != 3 || !bytes.Equal(old, wrap(parts[2])) {
-				if legacy[name] {
-					continue // Not Morph's file anymore, and the app does not use it.
-				}
 				return nil, fmt.Errorf("%s: unowned or modified file, move it aside before generation", name)
 			}
 		}
@@ -116,6 +112,12 @@ func Plan(root string, files map[string][]byte) ([]Change, error) {
 	return changes, nil
 }
 
+// unmanagedRoute reports whether a file with this name in the API folder is a page or route file
+// that Morph does not write, such as route.ts or page.mdx.
+func unmanagedRoute(name string) bool {
+	return (strings.HasPrefix(name, "page.") || strings.HasPrefix(name, "route.")) && name != "route.go"
+}
+
 func Apply(root string, changes []Change) error {
 	for _, c := range changes {
 		path := filepath.Join(root, c.Path)
@@ -125,6 +127,9 @@ func Apply(root string, changes []Change) error {
 			}
 			if strings.HasSuffix(c.Path, ".ts") {
 				prune(root, c.Path)
+			} else if name := filepath.Base(path); name == "route.go" || name == "params.go" {
+				// Only the route folder itself. Remove leaves a nonempty folder intact.
+				os.Remove(filepath.Dir(path))
 			}
 			continue
 		}
@@ -135,8 +140,7 @@ func Apply(root string, changes []Change) error {
 	return nil
 }
 
-// prune removes the folders that the removal of a client file left empty, such as src/morph and
-// src after an app moved from the 0.1.0 client folder to the root layout.
+// prune removes the folders that the removal of a client file left empty, such as morph/tanstack.
 func prune(root, name string) {
 	for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
 		if os.Remove(filepath.Join(root, dir)) != nil {

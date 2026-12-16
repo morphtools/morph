@@ -109,6 +109,9 @@ func TestScaffoldAndCheck(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, dir+"params.go")); !os.IsNotExist(err) {
 		t.Fatal("stale path parameters")
 	}
+	if exists(root, dir) || !exists(root, "src/app/api/posts") {
+		t.Fatal("generate should remove only the empty route folder")
+	}
 	if read(t, root, "src/app/api/hello/route.go") != "package route\n" {
 		t.Fatal("unmanaged file changed")
 	}
@@ -225,9 +228,89 @@ func TestBasePath(t *testing.T) {
 	if got := invoke(t, root, "routes").Operations[0].Path; got != "/docs/api/books" {
 		t.Fatal(got)
 	}
+	// The client compares the URL that it builds, with the base path, with the competing routes.
+	invoke(t, root, "add", "GET", "/books/[...slug]")
+	invoke(t, root, "add", "GET", "/books/new")
+	for _, op := range invoke(t, root, "routes").Operations {
+		if op.Path == "/docs/api/books/[...slug]" && !slices.Equal(op.Competitors, []string{"/docs/api/books/new"}) {
+			t.Fatal(op.Competitors)
+		}
+	}
+	if !strings.Contains(read(t, root, "src/morph/operations.ts"), `"competitors":["/docs/api/books/new"]`) {
+		t.Fatal("missing base path in competitors")
+	}
 	write(t, root, "morph.config.json", `{"basePath":"//external"}`)
 	if _, err := loadConfig(root); err == nil {
 		t.Fatal("invalid base path accepted")
+	}
+}
+
+// The example of morph add gives a URL that Next.js serves with the new operation, also next to a
+// Next.js page that Morph does not manage.
+func TestAddExample(t *testing.T) {
+	root := app(t)
+	write(t, root, "src/app/api/docs/[id]/page.tsx", "export default function Page() { return null; }\n")
+	write(t, root, "src/app/(site)/api/docs/example/[[...rest]]/page.tsx", "export default function Page() { return null; }\n")
+	if got := invoke(t, root, "add", "GET", "/docs/[...slug]").Add.Example; got != `await api.docs.bySlug({ slug: ["example2", "path"] })` {
+		t.Fatal(got)
+	}
+	write(t, root, "src/app/api/files/[id]/[[...rest]]/page.tsx", "export default function Page() { return null; }\n")
+	var r report
+	if err := run(root, []string{"add", "GET", "/files/[...path]"}, nil, &r); err != nil || len(r.Diagnostics) != 1 || !strings.Contains(r.Diagnostics[0].Message, "the operation is unreachable") {
+		t.Fatal(err, r.Diagnostics)
+	}
+	if exists(root, "src/app/api/files/[...path]") {
+		t.Fatal("created an unreachable operation")
+	}
+	// The diagnostic names the route, not the file that add did not create.
+	_, stderr, code := cli(t, root, "add", "GET", "/files/[...path]")
+	if code != 1 || !strings.HasPrefix(stderr, "MORPH401 Next.js serves every URL of /api/files/[...path] with another route, such as /api/files/[id]/[[...rest]], so the operation is unreachable.\n") {
+		t.Fatal(code, stderr)
+	}
+	// A repeat for an existing operation that a new route makes unreachable warns.
+	invoke(t, root, "add", "GET", "/notes/[...path]")
+	write(t, root, "src/app/api/notes/[id]/[[...rest]]/page.tsx", "export default function Page() { return null; }\n")
+	stdout, stderr, code := cli(t, root, "add", "GET", "/notes/[...path]")
+	if code != 0 || !strings.HasPrefix(stdout, "GET /api/notes/[...path] api.notes.byPath  src/app/api/notes/[...path]/byPath.go\nOperation already exists.\n") || stderr != "warning: "+unreachableNotes+"\n" {
+		t.Fatalf("%d\n%s\n%s", code, stdout, stderr)
+	}
+}
+
+const unreachableNotes = "src/app/api/notes/[...path]/byPath.go:16:6 Next.js serves every URL of /api/notes/[...path] with another route, such as /api/notes/[id]/[[...rest]], so the operation notes.byPath is unreachable. Move the operation to another path, or move or remove the route /api/notes/[id]/[[...rest]]."
+
+// Every command warns about an operation that a later route makes unreachable, but only when
+// Morph is sure that Next.js serves that route.
+func TestUnreachableWarning(t *testing.T) {
+	root := app(t)
+	invoke(t, root, "add", "GET", "/notes/[...path]")
+	invoke(t, root, "add", "GET", "/books/[...path]")
+	for _, args := range [][]string{{"generate"}, {"check"}, {"routes"}} {
+		if r := invoke(t, root, args...); len(r.Warnings) != 0 {
+			t.Fatalf("%v: %q", args, r.Warnings)
+		}
+	}
+	page := "src/app/api/notes/[id]/[[...rest]]/page.tsx"
+	write(t, root, page, "export default function Page() { return null; }\n")
+	for _, args := range [][]string{{"generate"}, {"check"}, {"routes"}} {
+		if r := invoke(t, root, args...); !slices.Equal(r.Warnings, []string{unreachableNotes}) {
+			t.Errorf("%v: %q", args, r.Warnings)
+		}
+	}
+	for _, args := range [][]string{{"generate"}, {"check"}} {
+		if _, stderr, code := cli(t, root, args...); code != 0 || stderr != "warning: "+unreachableNotes+"\n" {
+			t.Errorf("%v: exit %d: %s", args, code, stderr)
+		}
+	}
+	// A Morph operation can take the URLs too. The warning names the operation whose URLs it takes.
+	invoke(t, root, "add", "POST", "/books/[id]/[[...rest]]")
+	if r := invoke(t, root, "check"); len(r.Warnings) != 2 || !strings.Contains(r.Warnings[0], "/api/books/[...path] with another route, such as /api/books/[id]/[[...rest]], so the operation books.byPath is unreachable.") {
+		t.Errorf("%q", r.Warnings)
+	}
+	// Morph does not know whether Next.js serves the page when it cannot read pageExtensions. The
+	// warning about pageExtensions covers it.
+	write(t, root, "next.config.ts", "export default { pageExtensions: process.env.MDX ? [\"tsx\", \"mdx\"] : [\"tsx\"] };\n")
+	if r := invoke(t, root, "generate"); !slices.ContainsFunc(r.Warnings, func(w string) bool { return strings.Contains(w, "Morph cannot read pageExtensions") }) || slices.ContainsFunc(r.Warnings, func(w string) bool { return strings.Contains(w, "notes.byPath is unreachable") }) {
+		t.Errorf("%q", r.Warnings)
 	}
 }
 
@@ -406,11 +489,6 @@ func TestAppConfig(t *testing.T) {
 			t.Errorf("expected morph.config.json diagnostic for %s, got %v", data, err)
 		}
 	}
-	write(t, root, "morph.config.json", "{}")
-	write(t, root, "package.json", `{"morph":{"basePath":"/docs"}}`)
-	if _, err := loadConfig(root); err == nil || !strings.Contains(err.Error(), "move") {
-		t.Fatal("missing migration diagnostic", err)
-	}
 }
 
 func TestAdapterSelection(t *testing.T) {
@@ -536,6 +614,9 @@ func TestSetup(t *testing.T) {
 	if err != nil || !slices.Equal(r.Changes, want) || len(r.Manual) > 0 || len(commands) > 0 {
 		t.Fatalf("dry run: %v %q %q %q", err, r.Changes, r.Manual, commands)
 	}
+	if len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "lockfiles and Go module files") {
+		t.Fatal(r.Warnings)
+	}
 	if _, err := os.Stat(filepath.Join(root, "go.mod")); !os.IsNotExist(err) || strings.Contains(read(t, root, "next.config.ts"), "goRoutes") {
 		t.Fatal("the dry run changed the app")
 	}
@@ -545,7 +626,7 @@ func TestSetup(t *testing.T) {
 	files := append(slices.Clone(want), "package-lock.json", "go.mod", "go.sum")
 	slices.Sort(files)
 	got := slices.Sorted(slices.Values(r.Changes))
-	if err != nil || !slices.Equal(got, files) || len(r.Manual) > 0 || !slices.Equal(commands, want[:3]) {
+	if err != nil || !slices.Equal(got, files) || len(r.Warnings) > 0 || len(r.Manual) > 0 || !slices.Equal(commands, want[:3]) {
 		t.Fatalf("setup: %v %q %q %q", err, r.Changes, r.Manual, commands)
 	}
 	pkg := read(t, root, "package.json")
@@ -627,6 +708,54 @@ func TestOlderThanMinNext(t *testing.T) {
 	}
 }
 
+// Next.js reads the config file of a parent folder when the app has none. init asks to change it
+// by hand: other apps can share it, and a new file in the app would hide it.
+func TestNextConfigInParent(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "app")
+	write(t, root, "package.json", "{}")
+	write(t, parent, "next.config.js", "module.exports = {};\n")
+	var changed []string
+	change := func(name string, apply func() error) error {
+		changed = append(changed, name)
+		return apply()
+	}
+	var r setupReport
+	if err := nextConfig(root, &r, change); err != nil || changed != nil || !slices.Equal(r.Manual, []string{"Add experimental: { goRoutes: true } to the configuration in ../next.config.js."}) {
+		t.Fatal(err, changed, r.Manual)
+	}
+	write(t, parent, "next.config.js", "module.exports = { experimental: { goRoutes: true } };\n")
+	r = setupReport{}
+	if err := nextConfig(root, &r, change); err != nil || changed != nil || r.Manual != nil {
+		t.Fatal(err, changed, r.Manual)
+	}
+}
+
+// init does not change a config that it cannot read. If the file names goRoutes, it may enable it,
+// so init warns. Otherwise init asks to add it.
+func TestNextConfigUnreadable(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "package.json", "{}")
+	const enabled = "module.exports = {\u00a0experimental: { goRoutes: true } };\n"
+	write(t, root, "next.config.js", enabled)
+	change := func(name string, apply func() error) error {
+		t.Fatal("changed", name)
+		return nil
+	}
+	var r setupReport
+	if err := nextConfig(root, &r, change); err != nil || r.Manual != nil || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "Morph cannot read next.config.js") {
+		t.Fatal(err, r.Manual, r.Warnings)
+	}
+	write(t, root, "next.config.js", "module.exports = {\u00a0reactStrictMode: true };\n")
+	r = setupReport{}
+	if err := nextConfig(root, &r, change); err != nil || r.Warnings != nil || !slices.Equal(r.Manual, []string{"Add experimental: { goRoutes: true } to the configuration in next.config.js."}) {
+		t.Fatal(err, r.Manual, r.Warnings)
+	}
+	if read(t, root, "next.config.js") != "module.exports = {\u00a0reactStrictMode: true };\n" {
+		t.Fatal("changed next.config.js")
+	}
+}
+
 func TestSetupOldNext(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "package.json", `{"scripts":{"dev":"next dev"},"dependencies":{"next":"^16.5.1"}}`)
@@ -654,7 +783,8 @@ func TestSetupOldNext(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, root, "package.json", `{"devDependencies":{"next":"^16.4.0"}}`)
-	if _, err := setupApp(root, opts); err == nil || !strings.Contains(err.Error(), `package.json allows next "^16.4.0"`) {
+	write(t, root, "pnpm-lock.yaml", "")
+	if _, err := setupApp(root, opts); err == nil || !strings.Contains(err.Error(), `package.json allows next "^16.4.0"`) || !strings.Contains(err.Error(), "^16.5.0") || !strings.Contains(err.Error(), "pnpm install") {
 		t.Fatal(err)
 	}
 	write(t, root, "package.json", `{"dependencies":{"next":"^16.5.1"}}`)
@@ -746,38 +876,30 @@ func TestSetupSubfolder(t *testing.T) {
 	}
 }
 
-// TestSetupStaleClient checks that init asks to run morph generate when it sets options that change
-// the URLs of an existing generated client, because morph check then fails with MORPH301.
 func TestSetupStaleClient(t *testing.T) {
-	root := app(t)
-	write(t, root, "go.mod", read(t, root, "go.mod")+"\ntool github.com/morphtools/morph/cmd/morph\n")
-	write(t, root, "package.json", `{"scripts":{"dev":"morph dev","build":"morph check && next build"},"dependencies":{"next":"16.5.1","@morphtools/core":"0.1.0"}}`)
-	write(t, root, "next.config.mjs", "export default {\n  basePath: \"/docs\",\n  trailingSlash: true,\n  experimental: { goRoutes: true },\n};\n")
-	write(t, root, "src/morph/operations.ts", "// Code generated by Morph. DO NOT EDIT.\n")
-	r, err := setupApp(root, setupOptions{workspace: root})
-	want := `morph init sets "basePath": "/docs" and "trailingSlash": true in morph.config.json, so the generated client in src/morph calls the old URLs. Run npx morph generate to update it. Until then, morph check fails with MORPH301.`
-	if err != nil || len(r.Manual) > 0 || !slices.Equal(r.Warnings, []string{want}) {
-		t.Fatal(err, r.Manual, r.Warnings)
-	}
-	// The next run changes nothing, so it does not warn.
-	if r, err = setupApp(root, setupOptions{workspace: root}); err != nil || len(r.Warnings) > 0 {
-		t.Fatal(err, r.Warnings)
-	}
-	// An existing config that gets the trailing slash changes the URLs too.
-	write(t, root, "morph.config.json", `{"basePath":"/docs"}`)
-	r, err = setupApp(root, setupOptions{workspace: root})
-	want = `morph init sets "trailingSlash": true in morph.config.json, so the generated client in src/morph calls the old URLs. Run npx morph generate to update it. Until then, morph check fails with MORPH301.`
-	if err != nil || !slices.Equal(r.Warnings, []string{want}) {
-		t.Fatal(err, r.Warnings)
-	}
-	// Without a generated client, there is nothing to update.
-	for _, name := range []string{"morph.config.json", "src/morph"} {
-		if err := os.RemoveAll(filepath.Join(root, name)); err != nil {
-			t.Fatal(err)
+	for _, existingConfig := range []bool{false, true} {
+		root := readyApp(t, app(t))
+		write(t, root, "src/app/api/posts/list.go", listPosts)
+		if existingConfig {
+			write(t, root, configFile, `{"basePath":"/docs"}`)
 		}
-	}
-	if r, err = setupApp(root, setupOptions{workspace: root}); err != nil || len(r.Warnings) > 0 {
-		t.Fatal(err, r.Warnings)
+		invoke(t, root, "generate")
+		const client = "src/morph/operations.ts"
+		before := read(t, root, client)
+		write(t, root, "next.config.mjs", `export default { basePath: "/docs", trailingSlash: true, experimental: { goRoutes: true } };`)
+		for _, dryRun := range []bool{true, false} {
+			r, err := setupApp(root, setupOptions{workspace: root, dryRun: dryRun})
+			if err != nil || len(r.Manual)+len(r.Warnings)+len(r.Diagnostics) > 0 || !slices.Contains(r.Changes, client) {
+				t.Fatal(err, r)
+			}
+			if dryRun && read(t, root, client) != before {
+				t.Fatal("dry run changed the client")
+			}
+		}
+		if !strings.Contains(read(t, root, client), `"path":"/docs/api/posts/"`) {
+			t.Fatal("init did not use the updated config")
+		}
+		invoke(t, root, "check")
 	}
 }
 
@@ -812,7 +934,7 @@ func TestSetupBasePath(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, root, "next.config.mjs", "export default {\n  basePath: process.env.BASE_PATH,\n  experimental: { goRoutes: true },\n};\n")
-	const unreadable = `next.config.mjs sets basePath to a value that is not a plain string, so Morph cannot compare it with "basePath" in morph.config.json. Keep both equal: if they differ, the generated client calls the wrong URLs and they fail with 404.`
+	const unreadable = `Morph cannot read basePath in next.config.mjs, so init does not copy it to morph.config.json. If Next.js uses a basePath, set the same "basePath" in morph.config.json by hand and run morph generate. Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call, condition, template substitution or other change of the object. Code outside strings and comments must be ASCII, with no backslash.`
 	for range 2 {
 		r, err = setupApp(root, setupOptions{workspace: root})
 		if err != nil || len(r.Manual) != 0 || !slices.Equal(r.Warnings, []string{unreadable}) {
@@ -823,18 +945,35 @@ func TestSetupBasePath(t *testing.T) {
 		}
 	}
 
-	// A base path in morph.config.json only is a warning on every run: next.config can get its
-	// basePath from a shared config or a plugin, where init cannot see it.
-	const missing = `morph.config.json sets "basePath": "/docs", but Morph found no basePath in next.config.mjs. If next.config.mjs gets basePath from elsewhere, such as a shared config or a plugin, keep both equal. If it sets no basePath, the generated client calls the wrong URLs and they fail with 404: remove "basePath" from morph.config.json and run morph generate.`
-	for _, next := range []string{"export default {\n  experimental: { goRoutes: true },\n};\n", "import base from \"./base.mjs\";\nexport default {\n  ...base,\n  experimental: { goRoutes: true },\n};\n"} {
-		write(t, root, "next.config.mjs", next)
-		write(t, root, "morph.config.json", `{"basePath":"/docs"}`)
-		for range 2 {
-			r, err = setupApp(root, setupOptions{workspace: root})
-			if err != nil || len(r.Manual) != 0 || !slices.Equal(r.Warnings, []string{missing}) {
-				t.Fatal(err, r.Manual, r.Warnings)
-			}
+	// A base path in morph.config.json only is a step by hand when next.config is a plain object
+	// without basePath, and a warning on every run when next.config can get its basePath from a
+	// shared config or a plugin, where init cannot see it.
+	write(t, root, "next.config.mjs", "export default {\n  experimental: { goRoutes: true },\n};\n")
+	write(t, root, "morph.config.json", `{"basePath":"/docs"}`)
+	r, err = setupApp(root, setupOptions{workspace: root})
+	if err != nil || !slices.Equal(r.Manual, []string{`Remove "basePath" from morph.config.json, because next.config.mjs sets no basePath.`}) || len(r.Warnings) != 0 {
+		t.Fatal(err, r.Manual, r.Warnings)
+	}
+	const hidden = `Morph cannot read basePath and trailingSlash in next.config.mjs, so init does not copy them to morph.config.json. If Next.js uses a basePath or trailingSlash: true, set the same "basePath" and "trailingSlash" in morph.config.json by hand and run morph generate. Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call, condition, template substitution or other change of the object. Code outside strings and comments must be ASCII, with no backslash.`
+	write(t, root, "next.config.mjs", "import base from \"./base.mjs\";\nexport default {\n  ...base,\n  experimental: { goRoutes: true },\n};\n")
+	for range 2 {
+		r, err = setupApp(root, setupOptions{workspace: root})
+		if err != nil || len(r.Manual) != 0 || !slices.Equal(r.Warnings, []string{hidden}) {
+			t.Fatal(err, r.Manual, r.Warnings)
 		}
+	}
+	// A conditional spread does not give its values to a new morph.config.json: Next.js uses them only
+	// when the condition holds.
+	if err := os.Remove(filepath.Join(root, "morph.config.json")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "next.config.mjs", "export default {\n  ...(process.env.USE_DOCS === \"true\" ? { basePath: \"/docs\", trailingSlash: true } : {}),\n  experimental: { goRoutes: true },\n};\n")
+	r, err = setupApp(root, setupOptions{workspace: root})
+	if err != nil || len(r.Manual) != 0 || !slices.Equal(r.Warnings, []string{hidden}) {
+		t.Fatal(err, r.Manual, r.Warnings)
+	}
+	if got := read(t, root, "morph.config.json"); !strings.Contains(got, `"basePath": ""`) || strings.Contains(got, "trailingSlash") {
+		t.Fatal(got)
 	}
 
 	// A base path that Next.js accepts but morph.config.json does not is not copied, and init does not

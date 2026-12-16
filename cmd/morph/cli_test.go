@@ -92,6 +92,11 @@ func TestUsage(t *testing.T) {
 			t.Errorf("%v: exit %d, %v: %s", args, code, err, stdout)
 		}
 	}
+	// The fix of a known problem is the advice of the message.
+	stdout, _, _ := cli(t, root, "add", "GET", "/rs/[then]", "--json")
+	if !strings.Contains(stdout, `"message":"invalid parameter [then]: then is a reserved JavaScript name","fix":"Use an ASCII identifier that is not a reserved JavaScript name, such as [id]."`) {
+		t.Errorf("%s", stdout)
+	}
 }
 
 func TestDevExitCode(t *testing.T) {
@@ -168,6 +173,20 @@ func TestTrailingSlash(t *testing.T) {
 	if r := invoke(t, root, "check"); len(r.Warnings) != 0 {
 		t.Fatal(r.Warnings)
 	}
+	// Next.js serves a route whose last segment looks like a file name without the slash, so the
+	// client names it that way when it rejects a call.
+	write(t, root, "src/app/api/books/v1.0/route.ts", "export function GET() {}\n")
+	write(t, root, "src/app/api/books/new/route.ts", "export function GET() {}\n")
+	if !strings.Contains(read(t, root, "src/morph/operations.ts"), `"path":"/docs/api/books/[id]/"`) {
+		t.Fatal("missing trailing slash")
+	}
+	invoke(t, root, "generate")
+	if ops := invoke(t, root, "routes").Operations; len(ops) != 1 || !slices.Equal(ops[0].Competitors, []string{"/docs/api/books/new/", "/docs/api/books/v1.0"}) {
+		t.Fatal(ops)
+	}
+	if !strings.Contains(read(t, root, "src/morph/operations.ts"), `"competitors":["/docs/api/books/new/","/docs/api/books/v1.0"]`) {
+		t.Fatal("wrong competitors")
+	}
 	for _, data := range []string{`{"trailingSlash":null}`, `{"trailingSlash":"yes"}`} {
 		write(t, root, "morph.config.json", data)
 		if _, err := loadConfig(root); err == nil || !strings.Contains(err.Error(), "trailingSlash") {
@@ -184,6 +203,24 @@ func TestRouteConfigWarnings(t *testing.T) {
 		if len(r.Warnings) != 2 || !strings.Contains(r.Warnings[0], "trailingSlash") || !strings.Contains(r.Warnings[1], "basePath") {
 			t.Errorf("%v: %q", args, r.Warnings)
 		}
+	}
+}
+
+// Morph reads the config file that Next.js reads: next.config.js before next.config.ts.
+func TestNextConfigChoice(t *testing.T) {
+	root := app(t)
+	write(t, root, "next.config.ts", "export default { trailingSlash: true }")
+	write(t, root, "next.config.js", "module.exports = {}")
+	write(t, root, "next.config.cjs", "module.exports = { basePath: '/docs' }")
+	r := invoke(t, root, "check")
+	if len(r.Warnings) != 1 || r.Warnings[0] != "Next.js reads next.config.js and ignores next.config.ts. Morph reads the same file. Remove the config files that Next.js ignores." {
+		t.Fatal(r.Warnings)
+	}
+	if err := os.Remove(filepath.Join(root, "next.config.js")); err != nil {
+		t.Fatal(err)
+	}
+	if r := invoke(t, root, "check"); len(r.Warnings) != 1 || !strings.HasPrefix(r.Warnings[0], "next.config.ts sets trailingSlash: true") {
+		t.Fatal(r.Warnings)
 	}
 }
 
@@ -206,17 +243,30 @@ func TestCheckBasePath(t *testing.T) {
 	// A value that check cannot read cannot be compared.
 	write(t, root, "next.config.ts", "export default { basePath: process.env.BASE_PATH };\n")
 	write(t, root, "morph.config.json", `{}`)
-	if r := invoke(t, root, "check"); len(r.Warnings) != 1 || r.Warnings[0] != `next.config.ts sets basePath to a value that is not a plain string, so Morph cannot compare it with "basePath" in morph.config.json. Keep both equal: if they differ, the generated client calls the wrong URLs and they fail with 404.` {
+	if r := invoke(t, root, "check"); len(r.Warnings) != 1 || r.Warnings[0] != `Morph cannot read basePath in next.config.ts, so it cannot compare it with "basePath" in morph.config.json. Keep both equal: if they differ, the generated client calls the wrong URLs and they fail with 404. Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call, condition, template substitution or other change of the object. Code outside strings and comments must be ASCII, with no backslash.` {
 		t.Fatal(r.Warnings)
 	}
 	// A base path in morph.config.json only.
 	write(t, root, "next.config.ts", "export default {};\n")
 	write(t, root, "morph.config.json", `{"basePath":"/docs"}`)
-	if r := invoke(t, root, "check"); len(r.Warnings) != 1 || r.Warnings[0] != `morph.config.json sets "basePath": "/docs", but Morph found no basePath in next.config.ts. If next.config.ts gets basePath from elsewhere, such as a shared config or a plugin, keep both equal. If it sets no basePath, the generated client calls the wrong URLs and they fail with 404: remove "basePath" from morph.config.json and run morph generate.` {
+	if r := invoke(t, root, "check"); len(r.Warnings) != 1 || r.Warnings[0] != `morph.config.json sets "basePath": "/docs", but next.config.ts sets no basePath. The generated client calls the wrong URLs and they fail with 404. Remove "basePath" from morph.config.json and run morph generate.` {
 		t.Fatal(r.Warnings)
 	}
-	if r := invoke(t, root, "generate"); len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "found no basePath") {
+	if r := invoke(t, root, "generate"); len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "sets no basePath") {
 		t.Fatal(r.Warnings)
+	}
+	// A config that can get basePath from elsewhere cannot be compared, in a spread or a plugin.
+	for _, next := range []string{"export default { ...shared };\n", "export default withPlugin({});\n"} {
+		write(t, root, "next.config.ts", next)
+		if r := invoke(t, root, "check"); len(r.Warnings) != 1 || !strings.HasPrefix(r.Warnings[0], `Morph cannot read basePath in next.config.ts`) {
+			t.Fatal(next, r.Warnings)
+		}
+	}
+	// A conditional spread, which the value can come from, is only a warning, for both settings.
+	write(t, root, "next.config.ts", "export default {\n  ...(process.env.USE_DOCS === \"true\" ? { basePath: \"/docs\", trailingSlash: true } : {}),\n};\n")
+	write(t, root, "morph.config.json", `{}`)
+	if r := invoke(t, root, "check"); len(r.Diagnostics) != 0 || len(r.Warnings) != 2 || !strings.HasPrefix(r.Warnings[0], `Morph cannot read trailingSlash in next.config.ts`) || !strings.HasPrefix(r.Warnings[1], `Morph cannot read basePath in next.config.ts`) {
+		t.Fatal(r.Diagnostics, r.Warnings)
 	}
 }
 
@@ -348,9 +398,9 @@ func TestFirstRunFailureWording(t *testing.T) {
 // A config error at the start stops morph watch too, as the docs say.
 func TestWatchStopsOnConfigError(t *testing.T) {
 	root := app(t)
-	write(t, root, legacyConfigFile, "{}\n")
+	write(t, root, configFile, "{\n")
 	_, stderr, code := cli(t, root, "watch")
-	if code != 1 || !strings.Contains(stderr, "MORPH501") {
+	if code != 1 || !strings.Contains(stderr, "MORPH500 morph.config.json: ") {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
 }
@@ -375,5 +425,89 @@ func TestGoModInitOutput(t *testing.T) {
 	data, err := os.ReadFile(log.Name())
 	if err != nil || !bytes.Contains(data, []byte("creating new go.mod")) || !bytes.Contains(data, []byte("already exists")) || bytes.Contains(data, []byte("to add module")) || bytes.Contains(data, []byte("go mod tidy")) {
 		t.Fatalf("%v %q", err, data)
+	}
+}
+
+func TestStaleBindingsHint(t *testing.T) {
+	root := rootApp(t)
+	write(t, root, "src/app/api/posts/list.go", listPosts)
+	for _, args := range [][]string{{"routes"}, {"add", "GET", "/x", "--dry-run"}, {"generate"}, {"check"}} {
+		_, stderr, code := cli(t, root, args...)
+		want := args[0] == "generate" || args[0] == "check"
+		if code != 1 || !strings.Contains(stderr, "MORPH110") || strings.Contains(stderr, "Bindings may be stale") != want {
+			t.Errorf("%v: exit %d, %q", args, code, stderr)
+		}
+	}
+}
+
+func TestGenerateReportsRemovals(t *testing.T) {
+	const removed = "app/api/posts/route.go"
+	for _, jsonOut := range []bool{true, false} {
+		root := rootApp(t)
+		write(t, root, "app/api/posts/list.go", listPosts)
+		invoke(t, root, "generate")
+		if err := os.Remove(filepath.Join(root, "app/api/posts/list.go")); err != nil {
+			t.Fatal(err)
+		}
+		write(t, root, "app/api/items/list.go", listPosts)
+		args := []string{"generate"}
+		if jsonOut {
+			args = append(args, "--json")
+		}
+		out, stderr, code := cli(t, root, args...)
+		if code != 0 || stderr != "" || exists(root, removed) {
+			t.Fatalf("%v: exit %d %q %q", args, code, out, stderr)
+		}
+		if jsonOut {
+			var r report
+			if json.Unmarshal([]byte(out), &r) != nil || !slices.Equal(r.Removed, []string{removed}) || slices.Contains(r.Changes, removed) || !slices.Contains(r.Changes, "morph/operations.ts") {
+				t.Fatal(out)
+			}
+		} else if !strings.Contains(out, "Removed "+removed+"\n") || !strings.Contains(out, "morph/operations.ts\n") || strings.Count(out, removed) != 1 {
+			t.Fatal(out)
+		}
+	}
+}
+
+func TestInitPackageUpdateMessage(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "go.mod", "module example.test/app\ngo 1.27\nrequire "+modulePath+" v0.1.2\ntool "+toolPath+"\n")
+	write(t, root, "package.json", `{"dependencies":{"next":"16.5.1","@morphtools/core":"0.1.1"}}`)
+	write(t, root, "package-lock.json", "{}")
+	if r, err := setupApp(root, setupOptions{workspace: root}); err != nil || len(r.Manual) != 0 {
+		t.Fatal(err, r)
+	}
+	write(t, root, "node_modules/"+corePkg+"/package.json", `{"version":"0.1.1"}`)
+	write(t, root, "npm", "#!/bin/sh\nexit 0\n")
+	if err := os.Chmod(filepath.Join(root, "npm"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, stderr, code := cli(t, root, "init", "--workspace", ".")
+	if code != 0 || stderr != "" || !strings.HasPrefix(out, "Updated Morph in ") || !strings.Contains(out, "npm install @morphtools/core@0.1.2") {
+		t.Fatalf("exit %d %q %q", code, out, stderr)
+	}
+}
+
+func TestWebpackWarnings(t *testing.T) {
+	root := readyApp(t, rootApp(t))
+	write(t, root, "package.json", `{"scripts":{"dev":"next dev --port 3001 --webpack","build":"next build --webpack --debug"},"dependencies":{"next":"16.5.1","@morphtools/core":"0.1.0"}}`)
+	want := []string{
+		`Go routes require Turbopack. Remove --webpack from the "dev" script in package.json.`,
+		`Go routes require Turbopack. Remove --webpack from the "build" script in package.json.`,
+	}
+	for _, args := range [][]string{{"init", "--dry-run"}, {"init"}, {"init"}, {"check"}} {
+		out, stderr, code := cli(t, root, append(args, "--json")...)
+		var r report
+		if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &r) != nil || !slices.Equal(r.Warnings, want) {
+			t.Fatalf("%v: exit %d %q %q", args, code, out, stderr)
+		}
+	}
+	if pkg := read(t, root, "package.json"); !strings.Contains(pkg, "morph dev --port 3001 --webpack") || !strings.Contains(pkg, "morph check && next build --webpack --debug") {
+		t.Fatal(pkg)
+	}
+	write(t, root, "package.json", `{"scripts":{"dev":"morph dev --webpack-test","build":"next build && other --webpack","test":"next dev --webpack"}}`)
+	if r := invoke(t, root, "check"); len(r.Warnings) != 0 {
+		t.Fatal(r.Warnings)
 	}
 }

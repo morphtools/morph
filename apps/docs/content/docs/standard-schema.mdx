@@ -40,30 +40,33 @@ Libraries use the Standard Schema method `schema["~standard"].validate(value)`. 
 
 ## What the schemas check
 
-The schemas use the same rules as the Go side, on TypeScript values:
+The schemas check these rules on TypeScript values.
 
 - Each required field is present. A field set to `undefined` is missing.
 - There are no unknown fields.
 - `null` is only in fields that allow it.
 - Numbers are in the range of their Go type. For example, an `int32` field rejects `1.5` and `3000000000`.
 - An enum field has one of the enum values.
-- An `int`, `int64`, `uint` or `uint64` JSON field is a whole number from -9,007,199,254,740,991 to 9,007,199,254,740,991, and not negative for `uint` and `uint64`. With `,string`, and in a path or query field, it is a base-10 integer string in range, or a `bigint` with `morph:"bigint"`.
-- A `float32` field is a finite number that does not become infinite as a `float32`, so `1e39` fails.
+- An `int`, `int64`, `uint` or `uint64` field, in JSON or in a path or query field, is a whole number from -9,007,199,254,740,991 to 9,007,199,254,740,991, and not negative for `uint` and `uint64`. The issue message names this range. With `,string` in JSON, it is a base-10 integer string in the range of the Go type. With `morph:"bigint"`, it is a `bigint` in that range.
+- A `float32` field accepts zero and numbers that round to a finite, nonzero `float32`. Both `1e39` and `1e-46` fail.
 - A `time.Time` field is an RFC 3339 string, such as `"2026-12-14T09:30:00Z"`, or a valid `Date` with `morph:"date"`.
 - A fixed array, such as `[3]T`, has the correct length.
 - A path field is not empty, `.` or `..`. For a `[...slug]` field, the list has at least one item, and each item follows the same rule. For a `[[...slug]]` field, the list can be empty.
+- The path values do not give a URL that Next.js sends to another route, such as `{ id: "search" }` next to a `search` folder, or a list with one item for a catch-all next to `[id]`. Morph checks this only when the input has no other issue. See [Routes that Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first).
 - Text has no lone UTF-16 surrogate, such as `"\ud800"`. The Go route rejects them in a request.
 
 The schemas do not run your Go `Validate` method or other Go code. A schema cannot know that a title must not be empty, or that a post exists. Always handle the 422 error from the server too. See [Validation and errors](/docs/validation-and-errors#handle-errors-in-react).
 
-Each issue has a `path`, a `code` and a `message`. The path has field names and array positions, for example `["tags", 0]`.
+Each issue has a `path`, a `code` and a `message`. The path has field names and array positions, for example `["tags", 0]`, or `["slug", 1]` for the second item of a catch-all field.
 
 | Code | Cause |
 | --- | --- |
 | `required` | A required field is missing |
 | `unknown_field` | The object has a field that is not in the Go struct |
 | `invalid_type` | The value has the wrong type, is out of range, is not an enum value or has a lone surrogate |
-| `invalid_path` | A path field is empty, `.` or `..` |
+| `invalid_path` | A segment is empty, `.` or `..`. A catch-all list is `null` or is empty when required. Or Next.js sends the URL to another route: the message is `Next.js sends this URL to the route ...`, at the field of the first segment where that route differs. The path is `[]` when the other route comes first only because of an intercepting segment, such as `(.)[id]` before `(.)photo` |
+
+For a required `[...slug]`, `{ slug: [] }` gives `Expected at least one path segment` at `["slug"]`. Omitting `slug` gives `required`. A non-string item gives `invalid_type` at its index.
 
 ## Use it in forms
 
@@ -157,7 +160,7 @@ An HTML input always gives a string. The schema does not change strings to numbe
 | Go field | Convert the input value |
 | --- | --- |
 | `int`, `int32`, `float64` and other numbers | `event.target.valueAsNumber`, or `register("count", { valueAsNumber: true })` in React Hook Form |
-| `int64` with `,string`, path and query fields of type `int64` | The string as it is |
+| `int64` with `,string` | The string as it is |
 | `int64` with `morph:"bigint"` | `BigInt(value)` |
 | `time.Time` with `morph:"date"` | `new Date(value)` |
 | Optional field, such as `*string` with `omitempty` | `undefined` when the input is empty. An empty string is a value |

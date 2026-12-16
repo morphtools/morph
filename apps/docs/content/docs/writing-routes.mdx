@@ -48,6 +48,7 @@ If you do not choose a name, `morph add` uses these:
 
 | Route | Name |
 | --- | --- |
+| `GET /` | `index` |
 | `GET /posts` | `list` |
 | `GET /posts/[id]` | `byId` |
 | `GET /posts/[slug]` | `bySlug` |
@@ -57,6 +58,8 @@ If you do not choose a name, `morph add` uses these:
 | `PATCH` | `update` |
 | `DELETE` | `remove` |
 
+If the default name repeats the last part of the namespace, `morph add` uses `get` for a dynamic `GET` route. For example, `GET /posts/by-permalink/[...permalink]` gives `api.posts.byPermalink.get`.
+
 ## Inputs
 
 The input is a struct. The tag on each field tells Morph where the value comes from.
@@ -64,10 +67,26 @@ The input is a struct. The tag on each field tells Morph where the value comes f
 | Source | In Go | Notes |
 | --- | --- | --- |
 | Path | `PathParams` | Morph writes this struct. `[id]` becomes `in.ID`, `[slug]` becomes `in.Slug`, `[postId]` becomes `in.PostID`. `[...slug]` becomes `in.Slug` of type `[]string`. See [Catch-all folders](#catch-all-folders) |
-| Query string | `` Limit int32 `query:"limit"` `` | All methods |
+| Query string | `` Limit int `query:"limit"` `` | All methods |
 | JSON body | `` Title string `json:"title"` `` | All methods except `GET` |
 
 In TypeScript, all the fields are in one object: `{ id: "p1", title: "Second" }`.
+
+The generated `PathParams` uses strings for single segments. For example, `[postId]` gives `PostID string`. To take a number in `posts/[id]`, replace the embedded `PathParams` in `byId.go` with an explicit field.
+
+```go
+type ByIdInput struct {
+	ID int64 `path:"id"`
+}
+```
+
+```ts
+await api.posts.byId({ id: 42 }); // GET /api/posts/42
+```
+
+An `int`, `int64`, `uint` or `uint64` path or query field is a TypeScript `number` by default. For IDs above 2^53-1, use `string` or add `morph:"bigint"`. See [Integers](/docs/types#integers).
+
+If you use path values as IDs or file names, check them for control characters such as NUL (`%00`), which can reach Go.
 
 A route without input leaves out the second parameter:
 
@@ -80,18 +99,29 @@ func list(r *http.Request) ([]posts.Post, error) {
 
 `posts` is a Go package that you write for code that more than one folder uses. See [Share types between folders](#share-types-between-folders).
 
+### Parameter and field names
+
+Use a different name for each parameter in a path. Start with an ASCII letter and use only ASCII letters, digits and `_`. A Go keyword such as `type` works in `[type]` because the Go field is `Type`.
+
+Morph reserves these 14 names for route parameters and for the names in `path`, `query` and `json` tags.
+
+- The members of `Object.prototype` are `__defineGetter__`, `__defineSetter__`, `__lookupGetter__`, `__lookupSetter__`, `__proto__`, `constructor`, `hasOwnProperty`, `isPrototypeOf`, `propertyIsEnumerable`, `toLocaleString`, `toString` and `valueOf`.
+- Morph also reserves `prototype` and `then`.
+
+A reserved name gives [`MORPH104`](/docs/diagnostics#routes) in a dynamic folder, [`MORPH203`](/docs/diagnostics#types) in a tag or [`MORPH401`](/docs/diagnostics#commands) in `morph add`.
+
 ### Optional fields
 
 Use a pointer for an optional query field. It is `nil` when the caller does not send it.
 
 ```go title="src/app/api/posts/list.go"
 type ListInput struct {
-	Limit *int32 `query:"limit"`
+	Limit *int `query:"limit"`
 }
 
 // morph:GET
 func list(r *http.Request, in ListInput) ([]posts.Post, error) {
-	limit := int32(20)
+	limit := 20
 	if in.Limit != nil {
 		limit = *in.Limit
 	}
@@ -146,9 +176,85 @@ await api.docs.bySlug({ slug: ["guides", "setup"] });
 | `[[...slug]]` | `slug?: Array<string> \| undefined` | The URL without the segment, such as `/api/docs`. `in.Slug` is `nil` |
 
 - The client encodes each item. A `/` in an item stays in that item: `["a/b", "c"]` sends `/api/docs/a%2Fb/c`, and `in.Slug` is `[]string{"a/b", "c"}`.
-- An item cannot be empty, `.` or `..`. The client rejects it, and Go rejects it with status 400.
-- The catch-all folder must be the last folder of the URL. A `[id]` folder and a `[...slug]` folder can be in the same folder. A `[...slug]` folder and a `[[...slug]]` folder cannot. A `[[...slug]]` folder also serves the URL of its parent folder, so the parent folder cannot have routes. See [`MORPH105`](/docs/diagnostics#routes).
+- An item cannot be empty, `.` or `..`. The client rejects it with an `input` error. The path of the issue has the index of the item, such as `["slug", 1]`.
+- Next.js changes such a URL before your Go route runs. It redirects some URLs with status 308, such as `/api/docs/a//b`, and resolves others: `/api/docs/a/./b` gives `["a", "b"]`, and `/api/docs/a/%2E%2E/b` gives `["b"]`. So a route always gets the resolved path. The Go route also rejects an empty, `.` or `..` item with status 400, but only a request that does not go through Next.js can reach this check.
+- The catch-all folder must be the last folder of the URL. A `[id]` folder and a `[...slug]` folder can be in the same folder, see [Catch-all next to other folders](#catch-all-next-to-other-folders). A `[...slug]` folder and a `[[...slug]]` folder cannot, also in different route groups: `next build` passes, but `next dev` and `next start` stop with an error. A `[[...slug]]` folder also serves the URL of its parent folder, so the parent folder cannot have routes. See [`MORPH105`](/docs/diagnostics#routes).
 - The generated `route.go` calls `ParamValues`, a function that Next.js generates in the folder. Do not declare your own `ParamValues`.
+
+### Catch-all next to other folders
+
+Next.js tries other matching routes before the catch-all, see [Routes that Next.js tries first](#routes-that-nextjs-tries-first). For example, next to `docs/[...slug]`, the route `docs/search` gets `/api/docs/search` and `docs/deep/[q]` gets `/api/docs/deep/go`. A route in `docs/[id]` takes any other URL with one item.
+
+A `[name]` route at the same level as the catch-all, with the same parent folder, takes every list with one item. So TypeScript rules out lists with one item:
+
+| Folder next to `[id]` | TypeScript |
+| --- | --- |
+| `[...slug]` | `"slug": [string, string, ...string[]]` |
+| `[[...slug]]` | `"slug"?: [] \| [string, string, ...string[]] \| undefined` |
+
+```ts
+await api.docs.byId({ id: "intro" }); // GET /api/docs/intro
+await api.docs.bySlug({ slug: ["guides", "setup"] }); // GET /api/docs/guides/setup
+```
+
+Only a `[name]` route in the same folder as the catch-all changes the type. With other routes, such as `docs/search` or `docs/[id]/edit`, the field stays `Array<string>`, and the client checks the list when you call the route. For example, with only `[id]` next to the catch-all, `{ slug: ["intro"] }` gives the message `Next.js sends this URL to the route /api/docs/[id]`.
+
+### Routes that Next.js tries first
+
+Next.js serves a URL with the first route that matches it. The first segment where two route paths differ decides the order: a static folder such as `search` comes first, then `[id]`, then `[...slug]`, then `[[...slug]]`. So some URLs of a Morph route can go to another route. This applies to every route, not only to a catch-all:
+
+- Next to `docs/[...slug]`, the route `docs/search` gets `/api/docs/search`.
+- Next to `docs/[id]`, the route `docs/search` also gets `/api/docs/search`. So `api.docs.byId({ id: "search" })` does not reach `docs/[id]`.
+- Next to `teams/[team]/[...slug]`, the route `teams/root/stats` gets `/api/teams/root/stats`. A static route under another dynamic parent folder also counts.
+
+The HTTP method does not matter: Next.js chooses the route by the URL only. For example, if `docs/search` has only a `POST` route, a `GET` request to `/api/docs/search` gets status 405 from Next.js. It does not reach `docs/[...slug]`.
+
+Morph finds these routes in the whole app folder:
+
+- Morph routes.
+- `route` and `page` files with an active [page extension](#page-extensions), such as `route.ts` or `page.tsx`.
+- A `route.go` that you wrote yourself.
+
+Next.js also serves these routes in folders whose name starts with a dot, such as `.well-known`, and in folders named `vendor` or `node_modules`, so Morph counts them too. Do not put routes in a `node_modules` folder: Morph counts them only because Next.js serves them. Turbopack serves a `route.js` there, but a `route.ts` makes it fail with a panic, and that URL gets status 500. Only a private folder such as `_lib` holds no routes: Next.js serves nothing in it, so Morph skips it.
+
+A route group such as `(shop)` and a parallel route slot such as `@modal` are not URL segments. An intercepting route folder with a static name, such as `(.)photo`, is a static segment with that name. An intercepting route folder with a dynamic name, such as `(.)[id]`, matches one URL segment that starts with its marker and has more after it, such as `(.)photo`. Next.js looks for the markers in this order: `(..)(..)`, `(.)`, `(..)`, `(...)`. It first tries the routes with only static segments, such as `/api/check/(.)z/inspect`. It then tries the other routes segment by segment, and it orders an intercepting segment by its text, like a static segment: `(.)Foo` comes before `(.)[id]`, and `(.)[id]` before `(.)foo`.
+
+If other routes take every URL of an operation, `generate`, `check`, `dev` and the other commands print a warning that names the operation and one of these routes. See [add](/docs/cli#add).
+
+The client rejects a call whose URL goes to another route, before it sends a request. The error has kind `input` and an `invalid_path` issue at the field of the first segment where the other route differs, such as `["slug"]` or `["team"]`. If Next.js tries the other route first only because of an intercepting segment, such as `(.)[id]` before `(.)photo`, the issue path is `[]`. The message names that route, with the [base path](/docs/deployment#base-path), for example `Next.js sends this URL to the route /api/guides/[topic]`. The [input schema](/docs/standard-schema) gives the same issue. [`npx morph routes --json`](/docs/cli#json-output) lists these routes for each operation in `competitors`.
+
+#### How a static folder matches
+
+Next.js compares the URL segment, as the client encodes it with `encodeURIComponent`, with the folder name:
+
+- Upper and lower case differ: the item `"Search"` does not match `search`.
+- `%5F` in a folder name reads as `_`, so the folder `%5Fsecret` gets `/api/docs/_secret`. Only an upper-case `F` works. A folder such as `%5fsecret` never matches a URL from the client.
+- A folder name with a space, a non-ASCII letter such as `ü`, or `+` never matches a URL from the client, because the client encodes these characters. For example, the client sends `"a b"` as `a%20b`.
+- A folder whose name starts with `_`, such as `_lib`, is private. Next.js serves nothing in it.
+
+#### Page extensions
+
+Next.js serves `page` and `route` files with the extensions in `pageExtensions` of the Next.js config. The default list is `tsx`, `ts`, `jsx` and `js`. Morph reads the same config file as Next.js: the first of `next.config.js`, `next.config.mjs`, `next.config.ts` and `next.config.mts` in the root folder of the app, next to `package.json`. If the root folder has none of these files, Morph and Next.js read the config file of the nearest parent folder that has one. Next.js does not support `next.config.cjs` or `next.config.cts`.
+
+If the folder has more than one config file, `generate` prints this warning:
+
+```text
+warning: Next.js reads next.config.js and ignores next.config.ts. Morph reads the same file. Remove the config files that Next.js ignores.
+```
+
+Morph reads `pageExtensions` only when the text of the config file proves the value, as an array of string literals such as `pageExtensions: ["tsx", "ts", "mdx"]` in a plain object that the file exports. See [Values from next.config](/docs/cli#values-from-nextconfig). If Morph cannot read the value, for example when it is a variable, or when a plugin such as `withMDX(...)` wraps the config, Morph does not count the page and route files of the app, except your own `route.go` files. The client then checks calls only against Morph routes and your own `route.go` files, and it does not reject a call that Next.js can serve with a page or route file. If such a file can take URLs of an operation, `generate` prints this warning once:
+
+```text
+warning: Morph cannot read pageExtensions in next.config.ts, so it cannot tell whether Next.js serves app/api/posts/[slug]/page.mdx, which can take URLs of posts.read. The client does not reject calls because of such files. Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call, condition, template substitution or other change of the object. Code outside strings and comments must be ASCII, with no backslash.
+```
+
+A file such as `page.tsx` or `route.ts` in the folder of an operation gives a warning, not the error [`MORPH103`](/docs/diagnostics#routes), because Morph cannot tell whether Next.js serves it.
+
+If Morph cannot read the config file at all, for example because of its permissions, `generate` prints this warning, and it also cannot check `basePath` and `trailingSlash`:
+
+```text
+warning: Morph cannot read next.config.ts: permission denied. It does not check client calls against the page and route files of the app, and it cannot check basePath and trailingSlash. Next.js can serve some of those calls with one of these routes.
+```
 
 ## Outputs
 
@@ -237,7 +343,7 @@ Go cannot test a folder such as `[id]`. See [Limits](/docs/limits#go-tools).
 
 ## Share types between folders
 
-Go cannot import a package from a folder such as `[id]`. Put types and code that more than one folder needs in a normal package:
+Go cannot import a package from a folder such as `[id]`. Put shared types and code in a normal package. Routes in different folders can share one input type. Its exported TypeScript type has the path fields of the Go type: required, and `Array<string>` for a catch-all. If a path field needs another TypeScript type in one of the routes, such as an optional catch-all or a catch-all next to `[id]`, the client writes the input type of that route in full. So the exported type does not change when you add or remove other routes.
 
 ```go title="internal/posts/posts.go"
 package posts

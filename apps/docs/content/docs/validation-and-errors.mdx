@@ -17,9 +17,10 @@ Before your function runs, Morph checks the request against your input struct. I
 - `null`, unless the field allows it
 - a query field that appears twice
 - a number that JSON does not allow, such as `.5`, `+1` or `01`, or a number that is too large or too small for a `float64`, such as `1e400` or `1e-400`
-- a JSON number above 9,007,199,254,740,991 or below -9,007,199,254,740,991 for an `int`, `int64`, `uint` or `uint64` field without `,string`. See [Integers](/docs/types#integers)
-- a number that is too large for a `float32` field, such as `1e39`
-- an empty, `.` or `..` path segment, also as an item of a `[...slug]` folder
+- a number with a fraction, an exponent or a minus sign on zero in an integer field, such as `1.0`, `1e3` or `-0`, although JSON allows these forms
+- a number above 9,007,199,254,740,991 or below -9,007,199,254,740,991 for an `int`, `int64`, `uint` or `uint64` field: in JSON without `,string`, and in a path or query field without `morph:"bigint"`. See [Integers](/docs/types#integers)
+- a number that a `float32` field would store as infinity or as 0, such as `1e39` or `1e-46`. See [Floats](/docs/types#floats)
+- an empty, `.` or `..` path segment, also as an item of a `[...slug]` folder. Next.js redirects or resolves most of these URLs before the Go route runs. See [Catch-all folders](/docs/writing-routes#catch-all-folders)
 
 The response has status 400:
 
@@ -107,7 +108,7 @@ Every error from Morph has the same JSON shape. `field` is only present for vali
 | 400 to 599 | Your code | `morph.Fail` |
 | 500 | `INTERNAL_ERROR` | Any other Go error, or a panic |
 
-A request with a method that the route folder does not have, for example `PUT` when the folder has only `GET` and `PATCH`, gets status 405. This response comes from Next.js, not from Morph. It has no body, so it does not have the JSON shape above. Next.js answers `HEAD` with your `GET` route, and `OPTIONS` with status 204 and an `Allow` header that lists the methods of the folder. The TypeScript client always uses the correct method.
+A request with a method that the route folder does not have, for example `PUT` when the folder has only `GET` and `PATCH`, gets status 405. This response comes from Next.js, not from Morph. It has no body and no `Allow` header, so it does not have the JSON shape above. Next.js answers `HEAD` with your `GET` route, and `OPTIONS` with status 204 and an `Allow` header that lists the methods of the folder. The TypeScript client always uses the correct method.
 
 ## Handle errors in React
 

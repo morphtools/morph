@@ -52,24 +52,35 @@ func (p plan) render(pkg string) ([]byte, error) {
 	return format.Source([]byte(b.String()))
 }
 
-func (p plan) example() string {
+// example returns a call of the operation. competitors are the routes that Next.js tries before
+// the route of the operation, see contract.Competitors. When Next.js serves every URL of the route
+// with a competitor, example returns "" and the competitor that serves the longest URL it tried.
+func (p plan) example(competitors []string) (call, winner string) {
+	values, winner := contract.PathValues(p.Path, competitors)
+	if winner != "" {
+		return "", winner
+	}
 	var fields []string
 	for _, f := range p.fields {
 		value := "1"
 		switch f.Type.Kind {
 		case "time":
 			value = `"2026-01-01T00:00:00Z"`
-		case "int", "int64", "uint", "uint64":
-			// A JSON number, but decimal text in a query.
-			if f.Source == "query" {
-				value = `"1"`
-			}
 		case "bool":
 			value = "true"
 		case "string":
 			value = `"example"`
+			if f.Source == "path" {
+				value = `"` + values[f.Name][0] + `"`
+			}
 		case "slice":
 			value = `["example"]`
+			if f.Source == "path" {
+				value = "[]"
+				if items := values[f.Name]; len(items) > 0 {
+					value = `["` + strings.Join(items, `", "`) + `"]`
+				}
+			}
 		}
 		fields = append(fields, f.Name+": "+value)
 	}
@@ -77,5 +88,5 @@ func (p plan) example() string {
 	if len(fields) > 0 {
 		arg = "{ " + strings.Join(fields, ", ") + " }"
 	}
-	return "await api." + p.Name + "(" + arg + ")"
+	return "await api." + p.Name + "(" + arg + ")", ""
 }

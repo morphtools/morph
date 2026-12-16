@@ -30,6 +30,9 @@ export function createServerApi(config: ServerConfig) {
 func operations(ops []contract.Operation, all models) []byte {
 	var b bytes.Buffer
 	b.WriteString("import { operation, type ServerConfig } from \"@morphtools/core\";\n\n")
+	// Bump with contractVersion in packages/core/src/index.ts when the descriptor format changes
+	// incompatibly. Version 1 is the first published format: 0.1.4 and earlier have none.
+	b.WriteString("const contractVersion = 1;\n\n")
 	ids := slices.Sorted(maps.Keys(all))
 	for _, id := range ids {
 		m := all[id]
@@ -66,15 +69,36 @@ func operations(ops []contract.Operation, all models) []byte {
 	b.WriteString("export function createOperations(config?: ServerConfig) {\n\treturn {\n")
 	writeTree(&b, ops, "\t\t", func(op contract.Operation) string {
 		input, spec := "void", ""
-		if op.Input != nil {
-			input = all.ref(*op.Input, true)
-			spec = `,"input":` + all.descriptor(*op.Input, false)
+		if len(op.Competitors) > 0 {
+			competitors := make([]string, len(op.Competitors))
+			for i, route := range op.Competitors {
+				competitors[i] = quote(route)
+			}
+			spec = `,"competitors":[` + strings.Join(competitors, ",") + "]"
 		}
-		spec = fmt.Sprintf(`{"name":%s,"method":%s,"path":%s%s,"output":%s}`, quote(op.Name), quote(op.Method), quote(op.Path), spec, all.descriptor(op.Output, false))
+		if op.Input != nil {
+			// The path fields depend on the route, and operations at other routes can share the
+			// input model. An input that differs from the model is written inline.
+			own := !samePathFields(*op.Input, all[op.Input.Identity].typ)
+			input = all.ref(*op.Input, true)
+			if own {
+				input = all.definition(*op.Input, true)
+			}
+			spec += `,"input":` + all.descriptor(*op.Input, own)
+		}
+		spec = fmt.Sprintf(`{contractVersion,"name":%s,"method":%s,"path":%s%s,"output":%s}`, quote(op.Name), quote(op.Method), quote(op.Path), spec, all.descriptor(op.Output, false))
 		return fmt.Sprintf("operation<%s, %s, %s>(%s, config)", input, all.ref(op.Output, false), quote(op.Method), spec)
 	})
 	b.WriteString("\t};\n}\n")
 	return b.Bytes()
+}
+
+// samePathFields reports whether two types of one model have the same path fields: the scanner
+// sets Optional and MinItems of a path field from the route of the operation.
+func samePathFields(a, b contract.Type) bool {
+	return slices.EqualFunc(a.Fields, b.Fields, func(x, y contract.Field) bool {
+		return x.Source != "path" || x.Optional == y.Optional && x.MinItems == y.MinItems
+	})
 }
 
 // Model names are exported, so a suffix cannot collide with other values here.

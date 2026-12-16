@@ -1,8 +1,12 @@
 package contract
 
 import (
+	"encoding/json"
 	"go/parser"
 	"go/token"
+	"os"
+	"path"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -115,6 +119,151 @@ func TestFieldName(t *testing.T) {
 	for name, want := range tests {
 		if got := FieldName(name); got != want {
 			t.Errorf("FieldName(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestNameProblem(t *testing.T) {
+	for _, name := range []string{"id", "slug", "postId", "_x", "type", "func", "range", "a1"} {
+		if problem := NameProblem(name); problem != "" {
+			t.Errorf("%s: %s", name, problem)
+		}
+	}
+	for name, want := range map[string]string{
+		"":                 "the name is empty",
+		"café":             `"café" has the non-ASCII character 'é'`,
+		"post-id":          `"post-id" has the character '-'`,
+		"2x":               `"2x" starts with a digit`,
+		"constructor":      "constructor is a reserved JavaScript name",
+		"__proto__":        "__proto__ is a reserved JavaScript name",
+		"toString":         "toString is a reserved JavaScript name",
+		"valueOf":          "valueOf is a reserved JavaScript name",
+		"hasOwnProperty":   "hasOwnProperty is a reserved JavaScript name",
+		"__lookupSetter__": "__lookupSetter__ is a reserved JavaScript name",
+		"then":             "then is a reserved JavaScript name",
+	} {
+		if got := NameProblem(name); got != want {
+			t.Errorf("NameProblem(%q) = %q, want %q", name, got, want)
+		}
+	}
+	if got := OperationNameProblem("range"); got != "range is a Go keyword" {
+		t.Error(got)
+	}
+	if got := OperationNameProblem("_x"); got != `"_x" starts with _` {
+		t.Error(got)
+	}
+	if got := (Param{Name: "x", CatchAll: true, Optional: true}).Suggestion(); got != "[[...slug]]" {
+		t.Error(got)
+	}
+}
+
+// The shared cases in testdata/routes.json also run in packages/core/test/runtime.test.mjs.
+func TestRoutes(t *testing.T) {
+	data, err := os.ReadFile("testdata/routes.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Cases []struct {
+			Path        string
+			Routes      []string
+			Competitors []string
+			MinItems    int
+			Calls       []struct {
+				Input map[string]any
+				Route string
+			}
+		}
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range file.Cases {
+		if got := Competitors(c.Path, c.Routes); !slices.Equal(got, c.Competitors) && len(got)+len(c.Competitors) > 0 {
+			t.Errorf("Competitors(%s) = %q, want %q", c.Path, got, c.Competitors)
+		}
+		if p, ok := ParseSegment(path.Base(c.Path)); ok && p.CatchAll && OneItemTaken(c.Path, c.Competitors) != (c.MinItems == 2) {
+			t.Errorf("OneItemTaken(%s) = %v", c.Path, c.MinItems != 2)
+		}
+		for _, call := range c.Calls {
+			values := map[string][]string{}
+			for name, value := range call.Input {
+				if items, ok := value.([]any); ok {
+					for _, item := range items {
+						values[name] = append(values[name], item.(string))
+					}
+				} else {
+					values[name] = []string{value.(string)}
+				}
+			}
+			if got := Preferred(CallSegments(c.Path, values), c.Competitors); got != call.Route {
+				t.Errorf("%s %v: Preferred = %q, want %q", c.Path, call.Input, got, call.Route)
+			}
+		}
+	}
+}
+
+// CompareRoutes must be transitive, as slices.SortFunc requires. The routes of the shared cases
+// include intercepting segments next to static segments with a marker, such as (.)[id] and (.)z.
+func TestCompareRoutesTransitive(t *testing.T) {
+	data, err := os.ReadFile("testdata/routes.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct{ Cases []struct{ Routes []string } }
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatal(err)
+	}
+	var routes [][]string
+	for _, c := range file.Cases {
+		for _, route := range c.Routes {
+			routes = append(routes, Segments(route))
+		}
+	}
+	for _, a := range routes {
+		for _, b := range routes {
+			if CompareRoutes(a, b) != -CompareRoutes(b, a) {
+				t.Fatalf("CompareRoutes(%q, %q) is not antisymmetric", a, b)
+			}
+			for _, c := range routes {
+				if CompareRoutes(a, b) <= 0 && CompareRoutes(b, c) <= 0 && CompareRoutes(a, c) > 0 {
+					t.Fatalf("CompareRoutes is not transitive for %q, %q and %q", a, b, c)
+				}
+			}
+		}
+	}
+}
+
+func TestEncodeSegment(t *testing.T) {
+	for item, want := range map[string]string{"a b": "a%20b", "a/b": "a%2Fb", "(.)x": "(.)x", "-_.!~*'()": "-_.!~*'()", "eé": "e%C3%A9", "%2F": "%252F", "a+b&c=d?#": "a%2Bb%26c%3Dd%3F%23"} {
+		if got := EncodeSegment(item); got != want {
+			t.Errorf("EncodeSegment(%q) = %q, want %q", item, got, want)
+		}
+	}
+}
+
+// The cases match next dev and next start of Next.js 16.5.2. next build passes for most of them.
+func TestDynamicConflict(t *testing.T) {
+	for _, c := range []struct{ a, b, sa, sb string }{
+		{"/api/x/[id]", "/api/x/[slug]", "[id]", "[slug]"},
+		{"/api/x/[id]/a", "/api/x/[slug]/b", "[id]", "[slug]"},
+		{"/api/x/[id]", "/api/x/[slug]/b", "[id]", "[slug]"},
+		{"/api/x/[id]/[...rest]", "/api/x/[slug]/[[...more]]", "[id]", "[slug]"},
+		{"/api/x/[id]/[a]", "/api/x/[id]/[b]", "[a]", "[b]"},
+		{"/api/x/[...slug]", "/api/x/[[...rest]]", "[...slug]", "[[...rest]]"},
+		{"/api/x/[...slug]", "/api/x/[...path]", "[...slug]", "[...path]"},
+		{"/api/x/[[...a]]", "/api/x/[[...b]]", "[[...a]]", "[[...b]]"},
+		// Next.js serves these routes together.
+		{"/api/x/[id]", "/api/x/[...slug]", "", ""},
+		{"/api/x/[id]", "/api/x/[[...slug]]", "", ""},
+		{"/api/x/[id]", "/api/x/[id]/a", "", ""},
+		{"/api/x/a/[id]", "/api/x/b/[slug]", "", ""},
+		{"/api/x/[id]", "/api/y/[slug]", "", ""},
+		{"/api/x/(.)[id]", "/api/x/[slug]", "", ""},
+		{"/api/x/[id]", "/api/x/[id]", "", ""},
+	} {
+		if sa, sb := DynamicConflict(c.a, c.b); sa != c.sa || sb != c.sb {
+			t.Errorf("DynamicConflict(%q, %q) = %q, %q, want %q, %q", c.a, c.b, sa, sb, c.sa, c.sb)
 		}
 	}
 }

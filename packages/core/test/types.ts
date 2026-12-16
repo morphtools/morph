@@ -15,6 +15,7 @@ import type { StandardSchemaV1 } from "@standard-schema/spec";
 type Input = { id: string; title?: string | undefined };
 type Post = { id: bigint; count: number; ratios: number[]; at: Date };
 const update = operation<Input, Post, "PATCH">({
+	contractVersion: 1,
 	name: "posts.update",
 	method: "PATCH",
 	path: "/api/posts/[id]",
@@ -36,6 +37,7 @@ const update = operation<Input, Post, "PATCH">({
 	},
 });
 const hello = operation<void, string, "GET">({
+	contractVersion: 1,
 	name: "hello",
 	method: "GET",
 	path: "/api/hello",
@@ -46,6 +48,7 @@ type Page = { slug: Array<string>; lang?: string | undefined };
 type Files = { path?: Array<string> | undefined };
 const segments: Descriptor = { kind: "slice", elem: { kind: "string" } };
 const page = operation<Page, string, "GET">({
+	contractVersion: 1,
 	name: "docs.page",
 	method: "GET",
 	path: "/api/docs/[...slug]",
@@ -59,9 +62,32 @@ const page = operation<Page, string, "GET">({
 	output: { kind: "string" },
 });
 const files = operation<Files, string, "GET">({
+	contractVersion: 1,
 	name: "files.list",
 	method: "GET",
 	path: "/api/files/[[...path]]",
+	input: { kind: "struct", fields: [{ name: "path", source: "path", optional: true, type: segments }] },
+	output: { kind: "string" },
+});
+// Next.js sends a URL with one item to a [name] route next to the catch-all, so the generator
+// writes a list of two or more items, or none for [[...slug]].
+type Mixed = { slug: [string, string, ...string[]] };
+type MixedFiles = { path?: [] | [string, string, ...string[]] | undefined };
+const mixed = operation<Mixed, string, "GET">({
+	contractVersion: 1,
+	name: "mixed.bySlug",
+	method: "GET",
+	path: "/api/mixed/[...slug]",
+	competitors: ["/api/mixed/[id]"],
+	input: { kind: "struct", fields: [{ name: "slug", source: "path", type: segments }] },
+	output: { kind: "string" },
+});
+const mixedFiles = operation<MixedFiles, string, "GET">({
+	contractVersion: 1,
+	name: "mixed.files",
+	method: "GET",
+	path: "/api/mixed/[[...path]]",
+	competitors: ["/api/mixed/[id]"],
 	input: { kind: "struct", fields: [{ name: "path", source: "path", optional: true, type: segments }] },
 	output: { kind: "string" },
 });
@@ -92,6 +118,8 @@ const descriptor: Descriptor = { kind: "slice", elem: { kind: "string" } };
 void descriptor;
 
 export function check(value: unknown, signal: AbortSignal) {
+	// @ts-expect-error generated clients must declare the descriptor version
+	operation({ name: "old", method: "GET", path: "/api/old", output: { kind: "string" } });
 	hello();
 	hello.readKey();
 	hello(undefined, { signal });
@@ -132,6 +160,17 @@ export function check(value: unknown, signal: AbortSignal) {
 	page({ lang: "en" });
 	// @ts-expect-error not nullable
 	page({ slug: null });
+	mixed({ slug: ["a", "b"] });
+	mixed({ slug: ["a", "b", "c"] });
+	// @ts-expect-error one item goes to the route [id]
+	mixed({ slug: ["a"] });
+	// @ts-expect-error the catch-all of [...slug] is required
+	mixed({ slug: [] });
+	mixedFiles({});
+	mixedFiles({ path: [] });
+	mixedFiles({ path: ["a", "b"] });
+	// @ts-expect-error one item goes to the route [id]
+	mixedFiles({ path: ["a"] });
 	files({});
 	files({ path: undefined });
 	files({ path: [] });

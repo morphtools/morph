@@ -24,10 +24,10 @@ var (
 )
 
 type field struct {
-	index    []int
-	source   string
-	optional bool
-	quoted   bool // The JSON string option: a 64-bit integer sent as decimal text.
+	index     []int
+	source    string
+	optional  bool
+	fullRange bool // JSON string option or morph:"bigint" in a URL.
 }
 
 type object struct {
@@ -80,8 +80,9 @@ func (s input) describe(t reflect.Type) object {
 				continue
 			}
 			optional := strings.Contains(","+options+",", ",omitempty,")
-			quoted := source == "json" && strings.Contains(","+options+",", ",string,")
-			o.fields[name] = field{f.Index, source, optional, quoted}
+			fullRange := source == "json" && strings.Contains(","+options+",", ",string,") ||
+				source != "json" && f.Tag.Get("morph") == "bigint"
+			o.fields[name] = field{f.Index, source, optional, fullRange}
 			if source == "json" {
 				o.body = true
 				if !optional {
@@ -173,7 +174,7 @@ func (s input) decode(r *http.Request, dst reflect.Value) error {
 		default:
 			continue
 		}
-		if !utf8.ValidString(value) || !scalar(indirect(v), value, s.enums[name]) {
+		if !utf8.ValidString(value) || !scalar(indirect(v), value, s.enums[name], f.fullRange) {
 			return invalidInput
 		}
 	}
@@ -245,7 +246,7 @@ func (s input) readObject(d *jsontext.Decoder, v reflect.Value, o object, prefix
 		if !f.optional {
 			remaining--
 		}
-		if !s.readValue(d, v.FieldByIndex(f.index), prefix+name, f.quoted) {
+		if !s.readValue(d, v.FieldByIndex(f.index), prefix+name, f.fullRange) {
 			return false
 		}
 	}
@@ -305,17 +306,7 @@ func (s input) readValue(d *jsontext.Decoder, v reflect.Value, path string, quot
 			return false
 		}
 	}
-	if !scalar(v, token.String(), s.enums[path]) {
-		return false
-	}
-	// A JSON number holds an integer exactly in JavaScript only up to 2^53-1.
-	switch v.Kind() {
-	case reflect.Int, reflect.Int64:
-		return quoted || v.Int() >= -maxSafe && v.Int() <= maxSafe
-	case reflect.Uint, reflect.Uint64:
-		return quoted || v.Uint() <= maxSafe
-	}
-	return true
+	return scalar(v, token.String(), s.enums[path], quoted)
 }
 
 var (
@@ -324,7 +315,7 @@ var (
 	timestamp = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$`)
 )
 
-func scalar(v reflect.Value, text string, allowed map[string]bool) bool {
+func scalar(v reflect.Value, text string, allowed map[string]bool, fullRange bool) bool {
 	switch v.Kind() {
 	case reflect.String:
 		if allowed != nil && !allowed[text] {
@@ -338,13 +329,13 @@ func scalar(v reflect.Value, text string, allowed map[string]bool) bool {
 		v.SetBool(text == "true")
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		n, err := strconv.ParseInt(text, 10, v.Type().Bits())
-		if err != nil || strconv.FormatInt(n, 10) != text {
+		if err != nil || strconv.FormatInt(n, 10) != text || !fullRange && (n < -maxSafe || n > maxSafe) {
 			return false
 		}
 		v.SetInt(n)
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		n, err := strconv.ParseUint(text, 10, v.Type().Bits())
-		if err != nil || strconv.FormatUint(n, 10) != text {
+		if err != nil || strconv.FormatUint(n, 10) != text || !fullRange && n > maxSafe {
 			return false
 		}
 		v.SetUint(n)
@@ -352,16 +343,17 @@ func scalar(v reflect.Value, text string, allowed map[string]bool) bool {
 		if !number.MatchString(text) {
 			return false
 		}
-		// ParseFloat reports overflow as an error but rounds underflow to 0.
-		// JavaScript numbers are float64, so only a float64 underflow is an error.
-		n, err := strconv.ParseFloat(text, 64)
-		mantissa, _, _ := strings.Cut(strings.ToLower(text), "e")
-		if err != nil || n == 0 && strings.ContainsAny(mantissa, "123456789") {
+		// Round once at the destination precision. ParseFloat reports overflow
+		// but silently rounds underflow to zero, so check the significand.
+		n, err := strconv.ParseFloat(text, v.Type().Bits())
+		if err != nil {
 			return false
 		}
-		if v.Kind() == reflect.Float32 {
-			// Round the text once, to the nearest float32, and reject an overflow to infinity.
-			if n, err = strconv.ParseFloat(text, 32); err != nil {
+		if n == 0 {
+			if i := strings.IndexAny(text, "eE"); i >= 0 {
+				text = text[:i]
+			}
+			if strings.ContainsAny(text, "123456789") {
 				return false
 			}
 		}

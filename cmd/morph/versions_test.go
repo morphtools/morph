@@ -47,6 +47,27 @@ func TestVersionFix(t *testing.T) {
 	}
 }
 
+func TestGenerateStopsOnVersionMismatch(t *testing.T) {
+	root := readyApp(t, rootApp(t))
+	write(t, root, "go.mod", "module web\ngo 1.27\nrequire "+modulePath+" v0.1.2\ntool "+toolPath+"\n")
+	write(t, root, "app/api/posts/list.go", listPosts)
+	for _, version := range []string{"0.1.1", "0.1.3"} {
+		write(t, root, "node_modules/"+corePkg+"/package.json", `{"version":"`+version+`"}`)
+		stdout, stderr, code := cli(t, root, "generate", "--json")
+		var r report
+		if code != 1 || stderr != "" || json.Unmarshal([]byte(stdout), &r) != nil || len(r.Diagnostics) != 1 {
+			t.Fatalf("exit %d %q %q", code, stdout, stderr)
+		}
+		d := r.Diagnostics[0]
+		if d.Code != "MORPH502" || !strings.Contains(d.Message, version) || !strings.Contains(d.Fix, "morph init") {
+			t.Fatal(d)
+		}
+		if len(r.Changes) > 0 || exists(root, "morph") || exists(root, "app/api/posts/route.go") {
+			t.Fatal("generated with mismatched versions")
+		}
+	}
+}
+
 func TestMorphPackageVersions(t *testing.T) {
 	workspace := t.TempDir()
 	root := filepath.Join(workspace, "apps/web")
@@ -91,5 +112,28 @@ func TestMorphPackageVersions(t *testing.T) {
 	invoke(t, root, "check")
 	if r, err := setupApp(root, opts); err != nil || len(r.Changes) != 0 {
 		t.Fatal(err, r)
+	}
+}
+
+func TestInitFixUsesAppPackageManager(t *testing.T) {
+	for lock, command := range map[string]string{
+		"package-lock.json": "npx --no morph init",
+		"pnpm-lock.yaml":    "pnpm exec morph init",
+		"yarn.lock":         "yarn morph init",
+		"bun.lock":          "bun run morph init",
+	} {
+		t.Run(lock, func(t *testing.T) {
+			workspace := t.TempDir()
+			root := filepath.Join(workspace, "apps/web")
+			write(t, workspace, lock, "")
+			write(t, root, "node_modules/"+corePkg+"/package.json", `{"version":"0.1.1"}`)
+			ds := (packageJSON{}).versionDiagnostics(root, "v0.1.2")
+			if len(ds) != 1 || ds[0].Code != "MORPH502" || ds[0].Fix != "Run "+command+" to install @morphtools/core@0.1.2." {
+				t.Fatal(ds)
+			}
+			if got, want := morphCommand(root, "generate"), strings.TrimSuffix(command, "init")+"generate"; got != want {
+				t.Fatalf("generate command: got %q, want %q", got, want)
+			}
+		})
 	}
 }

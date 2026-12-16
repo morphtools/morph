@@ -27,7 +27,11 @@ func write(t *testing.T, root, path, src string) {
 
 func fixture(t *testing.T) string {
 	t.Helper()
-	root := t.TempDir()
+	return fixtureAt(t, t.TempDir())
+}
+
+func fixtureAt(t *testing.T, root string) string {
+	t.Helper()
 	write(t, root, "go.mod", `module example.test/app
 go 1.27
 require github.com/morphtools/morph v0.0.0
@@ -320,8 +324,43 @@ func TestNextRouteConflicts(t *testing.T) {
 	op(root, "posts/[id]", "GET", "fetchPost")
 	op(root, "posts/[slug]", "GET", "bySlug")
 	check(root, "app/api/posts/[slug]/bySlug.go", "MORPH105", "Segment [slug] conflicts with [id] in app/api/posts/[id].")
-	if _, ds := Scan(root); ds[0].Fix != "Next.js does not allow different names for dynamic segments at the same level. Rename the folder [slug] to [id], or move its routes." {
+	if _, ds := Scan(root); ds[0].Fix != "Next.js does not allow different names for dynamic segments at the same level: next dev and next start stop with an error, also when next build passes. Rename the folder [slug] to [id], or move its routes. [id] has 1 operation and [slug] has 1 operation." {
 		t.Fatal(ds[0].Fix)
+	}
+
+	// The diagnostic points at the name with fewer operations, in either scan order.
+	for _, small := range []string{"id", "slug"} {
+		root = fixture(t)
+		for name, method := range map[string]string{"list": "GET", "rename": "PATCH", "remove": "DELETE", "replace": "PUT"} {
+			write(t, root, "app/api/posts/[postId]/"+name+".go", fmt.Sprintf("package route\nimport \"net/http\"\ntype %sInput struct{ PathParams }\n// morph:%s\nfunc %s(*http.Request,%[1]sInput)(bool,error){panic(0)}", name, method, name))
+		}
+		op(root, "posts/[postId]/comments", "GET", "comments")
+		op(root, "posts/["+small+"]", "POST", "other")
+		check(root, "app/api/posts/["+small+"]/other.go", "MORPH105", "Segment ["+small+"] conflicts with [postId] in app/api/posts/[postId].")
+		if _, ds := Scan(root); !strings.HasSuffix(ds[0].Fix, "Rename the folder ["+small+"] to [postId], or move its routes. [postId] has 5 operations and ["+small+"] has 1 operation.") {
+			t.Fatal(ds[0].Fix)
+		}
+	}
+
+	// Each other name gets one diagnostic that asks for the name with the most operations, the
+	// first in scan order on a tie.
+	root = fixture(t)
+	op(root, "teams/[a]", "GET", "one")
+	op(root, "teams/[b]", "GET", "two")
+	op(root, "teams/[b]/members", "GET", "members")
+	op(root, "teams/[c]", "GET", "three")
+	op(root, "teams/[c]/projects", "GET", "projects")
+	_, ds := Scan(root)
+	got := map[string]string{}
+	for _, d := range ds {
+		got[d.Source] = d.Message + " " + d.Fix
+	}
+	const fix = "Next.js does not allow different names for dynamic segments at the same level: next dev and next start stop with an error, also when next build passes. Rename the folder "
+	if want := map[string]string{
+		"app/api/teams/[a]/one.go":   "Segment [a] conflicts with [b] in app/api/teams/[b]. " + fix + "[a] to [b], or move its routes. [b] has 2 operations and [a] has 1 operation.",
+		"app/api/teams/[c]/three.go": "Segment [c] conflicts with [b] in app/api/teams/[b]. " + fix + "[c] to [b], or move its routes. [b] has 2 operations and [c] has 2 operations.",
+	}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("%q", got)
 	}
 
 	for _, next := range []string{"route.ts", "route.js", "page.tsx"} {
@@ -330,12 +369,24 @@ func TestNextRouteConflicts(t *testing.T) {
 		write(t, root, "app/api/x/[id]/"+next, "export {}\n")
 		check(root, "app/api/x/[id]/read.go", "MORPH103", next+" in the same directory")
 	}
-	// Files with other extensions are not Next routes or pages.
+	// Files with other extensions are not Next routes or pages: by default, Next.js serves page and
+	// route files with the extensions tsx, ts, jsx and js.
 	root = fixture(t)
 	op(root, "x/[id]", "GET", "read")
-	write(t, root, "app/api/x/[id]/route.md", "notes\n")
+	for _, file := range []string{"route.md", "route.mjs", "page.mdx"} {
+		write(t, root, "app/api/x/[id]/"+file, "notes\n")
+	}
 	if _, _, ds, _ := Plan(root, "", nil); len(ds) != 0 {
 		t.Fatal(ds)
+	}
+	write(t, root, "next.config.mjs", "export default { pageExtensions: [\"mdx\"] };\n")
+	check(root, "app/api/x/[id]/read.go", "MORPH103", "page.mdx in the same directory")
+	// When Morph cannot read the page extensions, it cannot prove the conflict: it warns, and
+	// generates the operation.
+	write(t, root, "next.config.mjs", "export default { ...(process.env.MDX ? { pageExtensions: [\"mdx\"] } : {}) };\n")
+	ops, _, ds, warnings := Plan(root, "", nil)
+	if len(ds) != 0 || len(ops) != 1 || len(warnings) != 2 || !strings.HasPrefix(warnings[0], "app/api/x/[id]/read.go:5:6 route.mjs in the same directory conflicts with the generated route.go if Next.js serves it.") || !strings.HasPrefix(warnings[1], "Morph cannot read pageExtensions in next.config.mjs, so it cannot tell whether Next.js serves app/api/x/[id]/page.mdx, which can take URLs of x.read.") {
+		t.Fatal(ds, ops, warnings)
 	}
 
 	root = fixture(t)
@@ -361,6 +412,60 @@ func TestNextRouteConflicts(t *testing.T) {
 		if len(ds) != 1 || ds[0].Code != "MORPH105" || !strings.Contains(ds[0].Message, "Directory app/api/"+dir+" also serves /api/docs, the URL of app/api/docs.") {
 			t.Fatalf("%s: %+v", dir, ds)
 		}
+	}
+
+	// Next.js stops the build on a route that Morph does not manage with the URL of an operation
+	// folder, in another route group or a parallel route slot, or at the URL of an optional
+	// catch-all.
+	list := "package route\nimport \"net/http\"\n// morph:GET\nfunc list(*http.Request)(bool,error){panic(0)}"
+	for _, tc := range []struct{ dir, file, message string }{
+		{"go/[...slug]", "app/(archive)/api/go/[...slug]/route.js", "Directory app/api/go/[...slug] resolves to /api/go/[...slug] like app/(archive)/api/go/[...slug]/route.js."},
+		{"go/[...slug]", "app/(archive)/api/go/[...path]/route.go", "Directory app/api/go/[...slug] resolves to /api/go/[...slug] like app/(archive)/api/go/[...path]/route.go."},
+		{"go/[id]", "app/api/@modal/go/[slug]/page.tsx", "Directory app/api/go/[id] resolves to /api/go/[id] like app/api/@modal/go/[slug]/page.tsx."},
+		{"go/[[...slug]]", "app/(a)/api/go/route.ts", "Directory app/api/go/[[...slug]] also serves /api/go, the URL of app/(a)/api/go/route.ts."},
+		{"go", "app/(a)/api/go/[[...rest]]/route.ts", "app/(a)/api/go/[[...rest]]/route.ts also serves /api/go, the URL of app/api/go."},
+	} {
+		root = fixture(t)
+		if tc.dir == "go" {
+			write(t, root, "app/api/go/list.go", list)
+		} else {
+			op(root, tc.dir, "GET", "list")
+		}
+		write(t, root, tc.file, "export {}\n")
+		check(root, "app/api/"+tc.dir+"/list.go", "MORPH105", tc.message)
+	}
+	// next build passes, but next dev and next start stop on another name for a dynamic segment at
+	// the same level, or a catch-all next to an optional catch-all, also in another route group.
+	for _, tc := range []struct{ dir, file, message string }{
+		{"go/[id]/edit", "app/api/go/[slug]/view/route.ts", "Segment [id] conflicts with [slug] in app/api/go/[slug]/view/route.ts."},
+		{"go/[id]", "app/(a)/api/go/[slug]/view/page.tsx", "Segment [id] conflicts with [slug] in app/(a)/api/go/[slug]/view/page.tsx."},
+		{"go/[[...slug]]", "app/(a)/api/go/[...rest]/route.ts", "Segment [[...slug]] conflicts with [...rest] in app/(a)/api/go/[...rest]/route.ts."},
+		{"go/[...slug]", "app/api/go/[[...slug]]/route.go", "Segment [...slug] conflicts with [[...slug]] in app/api/go/[[...slug]]/route.go."},
+	} {
+		root = fixture(t)
+		op(root, tc.dir, "GET", "list")
+		write(t, root, tc.file, map[bool]string{true: "package route\n", false: "export {}\n"}[strings.HasSuffix(tc.file, ".go")])
+		check(root, "app/api/"+tc.dir+"/list.go", "MORPH105", tc.message)
+	}
+	// A page with another extension is no route. With unknown page extensions, Morph reports no
+	// conflict with a page or route file that it cannot prove.
+	root = fixture(t)
+	op(root, "go/[[...slug]]", "GET", "list")
+	write(t, root, "app/(a)/api/go/[...rest]/route.ts", "export {}\n")
+	write(t, root, "app/(b)/api/go/[[...slug]]/page.mdx", "notes\n")
+	write(t, root, "next.config.mjs", "export default withMDX({ pageExtensions: [\"tsx\", \"ts\", \"mdx\"] });\n")
+	if ops, _, ds, _ := Plan(root, "", nil); len(ds) != 0 || len(ops) != 1 || ops[0].Competitors != nil {
+		t.Fatal(ds, ops)
+	}
+	// Next.js serves [name] and a catch-all at one level, and two names at one level in folders
+	// with different parents.
+	root = fixture(t)
+	op(root, "go/[id]", "GET", "list")
+	write(t, root, "app/api/go/[...rest]/route.ts", "export {}\n")
+	write(t, root, "app/api/other/[slug]/route.ts", "export {}\n")
+	write(t, root, "app/api/go/x/[slug]/route.ts", "export {}\n")
+	if ops := valid(t, root); len(ops) != 1 || ops[0].Competitors != nil {
+		t.Fatal(ops)
 	}
 
 	// Next.js allows [name] and a catch-all at one level, and a route at the URL of a catch-all.
@@ -412,6 +517,233 @@ func list(r *http.Request, in ListInput) ([]string, error) { return in.Path, nil
 	}
 }
 
+func TestCompetitors(t *testing.T) {
+	root := fixture(t)
+	op := func(dir, name string) {
+		write(t, root, "app/api/"+dir+"/"+name+".go", fmt.Sprintf("package route\nimport \"net/http\"\ntype In struct{ PathParams }\n// morph:GET\nfunc %s(*http.Request,In)(bool,error){panic(0)}", name))
+	}
+	op("docs/[...slug]", "bySlug")
+	op("docs/[id]", "byId")
+	op("docs/[id]/edit", "edit")
+	write(t, root, "app/api/docs/search/search.go", "package route\nimport \"net/http\"\n// morph:POST\nfunc search(*http.Request)(bool,error){panic(0)}")
+	op("guides/[[...slug]]", "list")
+	op("parent/[org]/[...slug]", "pages")
+	// Next.js also serves routes and pages that Morph does not manage.
+	write(t, root, "app/api/docs/(group)/handwritten/route.go", "package route\n")
+	write(t, root, "app/api/docs/write/route.ts", "export {}\n")
+	write(t, root, "app/api/guides/[topic]/page.tsx", "export {}\n")
+	write(t, root, "app/api/parent/root/stats/route.ts", "export {}\n")
+	// Next.js serves no URL for a private folder or a folder without a route.
+	write(t, root, "app/api/docs/_private/route.ts", "export {}\n")
+	write(t, root, "app/api/docs/notes/readme.md", "notes\n")
+	got := map[string][]string{}
+	twoItems := map[string]bool{}
+	for _, op := range valid(t, root) {
+		got[op.Name] = op.Competitors
+		if op.Input == nil {
+			continue
+		}
+		for _, f := range op.Input.Fields {
+			if f.MinItems == 2 {
+				twoItems[op.Name] = true
+			}
+		}
+	}
+	want := map[string][]string{
+		"docs.bySlug":        {"/api/docs/handwritten", "/api/docs/search", "/api/docs/write", "/api/docs/[id]", "/api/docs/[id]/edit"},
+		"docs.byId":          {"/api/docs/handwritten", "/api/docs/search", "/api/docs/write"},
+		"docs.edit.edit":     nil,
+		"docs.search.search": nil,
+		"guides.list":        {"/api/guides/[topic]"},
+		"parent.pages":       {"/api/parent/root/stats"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%q", got)
+	}
+	if !reflect.DeepEqual(twoItems, map[string]bool{"docs.bySlug": true, "guides.list": true}) {
+		t.Fatal(twoItems)
+	}
+}
+
+func TestNextRoutes(t *testing.T) {
+	setup := func(config string) string {
+		root := fixture(t)
+		if config != "" {
+			write(t, root, "next.config.ts", config)
+		}
+		write(t, root, "app/api/items/[...rest]/list.go", "package route\nimport \"net/http\"\ntype In struct{ PathParams }\n// morph:GET\nfunc list(*http.Request,In)(bool,error){panic(0)}")
+		// Next.js serves these folder names, also when Morph cannot name an operation folder so.
+		for _, file := range []string{"2026/route.ts", "v1.0/route.ts", "foo_bar/route.js", "then/page.jsx", "%5Fsecret/route.ts", "[post-id]/edit/route.ts", ".dot/route.ts", "@slot/preview/page.jsx", "(.)photo/page.tsx", "note/page.mdx", "old/route.mjs"} {
+			write(t, root, "app/api/items/"+file, "export {}\n")
+		}
+		write(t, root, "app/(shop)/api/items/search/page.jsx", "export {}\n")
+		write(t, root, "app/api/items/go/route.go", "package route\n")
+		// Next.js serves the routes in dot folders, vendor and node_modules, also outside the
+		// API folder.
+		write(t, root, "app/api/items/.hidden/route.go", "package route\n")
+		write(t, root, "app/(shop)/api/items/.well-known/route.js", "export {}\n")
+		write(t, root, "app/(shop)/api/items/vendor/page.tsx", "export {}\n")
+		write(t, root, "app/(shop)/api/items/node_modules/x/route.go", "package route\n")
+		// Next.js serves nothing in a private folder.
+		write(t, root, "app/api/items/_private/route.ts", "export {}\n")
+		write(t, root, "app/api/items/_lib/deep/route.go", "package route\n")
+		write(t, root, "app/(shop)/_lib/api/items/x/route.ts", "export {}\n")
+		return root
+	}
+	competitors := func(root string) []string {
+		t.Helper()
+		ops, _, ds, warnings := Plan(root, "", nil)
+		if len(ds) > 0 || len(ops) != 1 {
+			t.Fatal(ds, ops)
+		}
+		if len(warnings) > 0 {
+			return append([]string{"warning"}, ops[0].Competitors...)
+		}
+		return ops[0].Competitors
+	}
+	served := []string{"/api/items/(.)photo", "/api/items/.dot", "/api/items/.hidden", "/api/items/.well-known", "/api/items/2026", "/api/items/_secret", "/api/items/foo_bar", "/api/items/go", "/api/items/node_modules/x", "/api/items/preview", "/api/items/search", "/api/items/then", "/api/items/v1.0", "/api/items/vendor", "/api/items/[post-id]/edit"}
+	if got := competitors(setup("")); !slices.Equal(got, served) {
+		t.Fatalf("%q", got)
+	}
+	// Next.js serves only the page and route files with a page extension of the config.
+	got := competitors(setup("export default { pageExtensions: [\"tsx\", \"ts\", \"jsx\", \"js\", \"mdx\", \"mjs\"] };\n"))
+	if want := []string{"/api/items/(.)photo", "/api/items/.dot", "/api/items/.hidden", "/api/items/.well-known", "/api/items/2026", "/api/items/_secret", "/api/items/foo_bar", "/api/items/go", "/api/items/node_modules/x", "/api/items/note", "/api/items/old", "/api/items/preview", "/api/items/search", "/api/items/then", "/api/items/v1.0", "/api/items/vendor", "/api/items/[post-id]/edit"}; !slices.Equal(got, want) {
+		t.Fatalf("%q", got)
+	}
+	if got := competitors(setup("export default { pageExtensions: [\"page.tsx\"] };\n")); !slices.Equal(got, []string{"/api/items/.hidden", "/api/items/go", "/api/items/node_modules/x"}) {
+		t.Fatalf("%q", got)
+	}
+	// When Morph cannot read the page extensions, it warns and does not check calls against the
+	// page and route files.
+	if got := competitors(setup("export default { pageExtensions: extensions };\n")); !slices.Equal(got, []string{"warning", "/api/items/.hidden", "/api/items/go", "/api/items/node_modules/x"}) {
+		t.Fatalf("%q", got)
+	}
+	// A config that Morph cannot read changes nothing when no page or route file can take URLs of an
+	// operation, as in most apps whose config a plugin wraps.
+	root := fixture(t)
+	write(t, root, "next.config.ts", "export default withPlugin({});\n")
+	write(t, root, "app/api/items/list.go", "package route\nimport \"net/http\"\n// morph:GET\nfunc list(*http.Request)(bool,error){panic(0)}")
+	write(t, root, "app/page.tsx", "export {}\n")
+	write(t, root, "app/api/other/route.ts", "export {}\n")
+	if ops, _, ds, warnings := Plan(root, "", nil); len(ds) > 0 || len(ops) != 1 || len(warnings) != 0 {
+		t.Fatal(ds, ops, warnings)
+	}
+	// The same for a config file that Morph cannot read.
+	root = setup("export default {};\n")
+	if err := os.Chmod(filepath.Join(root, "next.config.ts"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := competitors(root); os.Getuid() != 0 && !slices.Equal(got, []string{"warning", "/api/items/.hidden", "/api/items/go", "/api/items/node_modules/x"}) {
+		t.Fatalf("%q", got)
+	}
+}
+
+// Next.js reads next.config.mts only when Node.js supports TypeScript, and the config of a parent
+// directory otherwise, so Morph uses the settings only when both files give the same values.
+func TestTypeScriptConfigFallback(t *testing.T) {
+	outer := t.TempDir()
+	root := fixtureAt(t, filepath.Join(outer, "web"))
+	write(t, root, "app/api/[id]/list.go", "package route\nimport \"net/http\"\ntype In struct{ PathParams }\n// morph:GET\nfunc list(*http.Request,In)(bool,error){panic(0)}")
+	write(t, root, "app/api/items/route.jsx", "export {}\n")
+	write(t, outer, "next.config.mjs", "export default { pageExtensions: [\"jsx\"] };\n")
+	write(t, root, "next.config.mts", "export default { pageExtensions: [\"tsx\"] };\n")
+	ops, _, ds, warnings := Plan(root, "", nil)
+	if len(ds) > 0 || len(ops) != 1 || len(warnings) != 2 || !strings.HasPrefix(warnings[0], "Next.js reads next.config.mts only when Node.js supports TypeScript, and ../next.config.mjs otherwise.") || !strings.HasPrefix(warnings[1], "Morph cannot read pageExtensions in next.config.mts, so it cannot tell whether Next.js serves app/api/items/route.jsx") {
+		t.Fatal(ds, ops, warnings)
+	}
+	write(t, root, "next.config.mts", "export default { pageExtensions: [\"jsx\"] };\n")
+	if ops, _, ds, warnings := Plan(root, "", nil); len(ds) > 0 || len(ops) != 1 || len(warnings) != 0 || !slices.Equal(ops[0].Competitors, []string{"/api/items"}) {
+		t.Fatal(ds, ops, warnings)
+	}
+}
+
+func TestNameDiagnostics(t *testing.T) {
+	root := fixture(t)
+	tests := []struct{ dir, file, code, message, fix string }{
+		{"intl/[...café]", "get", "104", `Invalid parameter [...café]: "café" has the non-ASCII character 'é'.`, "Rename the folder to [...slug] or another ASCII identifier"},
+		{"special/[[...toString]]", "get", "104", "Invalid parameter [[...toString]]: toString is a reserved JavaScript name.", "Rename the folder to [[...slug]]"},
+		{"ctor/[...constructor]", "get", "104", "constructor is a reserved JavaScript name.", "[...slug]"},
+		{"proto/[__proto__]", "get", "104", "__proto__ is a reserved JavaScript name.", "Rename the folder to [id]"},
+		{"value/[valueOf]", "get", "104", "valueOf is a reserved JavaScript name.", "[id]"},
+		{"dash/[post-id]", "get", "104", `"post-id" has the character '-'.`, "[id]"},
+		{"dup/[id]/x/[id]", "get", "104", "Duplicate parameter [id]: an earlier folder of this route has the name id.", "its own name"},
+		{"query", "get", "203", `field name "toString" is a reserved JavaScript name`, `Rename the query parameter, for example query:"toStringValue".`},
+		{"body", "get", "203", `field name "hasOwnProperty" is a reserved JavaScript name`, `Rename the JSON field, for example json:"hasOwnPropertyValue".`},
+		{"pathtag/[id]", "get", "203", `field name "constructor" is a reserved JavaScript name`, `Rename the dynamic folder and the path parameter, for example [constructorValue] and path:"constructorValue".`},
+	}
+	for _, tc := range tests {
+		input := "PathParams"
+		switch tc.dir {
+		case "query":
+			input = "A *string §query:\"toString\"§"
+		case "body":
+			input = "A *string §json:\"hasOwnProperty,omitempty\"§"
+		case "pathtag/[id]":
+			input = "A string §path:\"constructor\"§"
+		}
+		write(t, root, "app/api/"+tc.dir+"/"+tc.file+".go", "package route\nimport \"net/http\"\ntype In struct{ "+input+" }\n// morph:PUT\nfunc get(*http.Request, In)(bool,error){panic(0)}\n")
+	}
+	// A Go keyword is a valid parameter: its Go field starts with an upper case letter.
+	write(t, root, "app/api/kw/[...type]/get.go", "package route\nimport \"net/http\"\ntype In struct{ PathParams }\n// morph:GET\nfunc get(*http.Request, In)([]string,error){return nil,nil}\n")
+	_, ds := Scan(root)
+	for _, tc := range tests {
+		if !slices.ContainsFunc(ds, func(d contract.Diagnostic) bool {
+			return d.Code == "MORPH"+tc.code && d.Source == "app/api/"+tc.dir+"/"+tc.file+".go" && strings.Contains(d.Message, tc.message) && strings.Contains(d.Fix, tc.fix)
+		}) {
+			t.Errorf("missing diagnostic for %s", tc.dir)
+		}
+	}
+	if slices.ContainsFunc(ds, func(d contract.Diagnostic) bool { return strings.HasPrefix(d.Source, "app/api/kw/") }) {
+		t.Error("rejected [...type]")
+	}
+	if t.Failed() {
+		t.Logf("%+v", ds)
+	}
+}
+
+func TestRenamedFolderHint(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "app/api/docs/[...path]/bySlug.go", `package route
+import ("net/http"; "strings")
+type In struct{ PathParams }
+// morph:GET
+func bySlug(r *http.Request, in In) (string, error) { return strings.Join(in.Slug, "/") + in.Lang, nil }
+`)
+	_, ds := Scan(root)
+	if len(ds) != 2 {
+		t.Fatalf("%+v", ds)
+	}
+	for _, d := range ds {
+		if d.Code != "MORPH002" || d.Fix != "The dynamic folder names set the fields of PathParams: Path from [...path]. Use these field names, or rename the folder." {
+			t.Fatalf("%+v", d)
+		}
+	}
+
+	// The hint is only for PathParams and the types that embed it, not for a typo in a selector
+	// of another type.
+	root = fixture(t)
+	write(t, root, "app/api/docs/[...path]/bySlug.go", `package route
+import "net/http"
+type In struct{ PathParams }
+type Other struct{ Name string }
+// morph:GET
+func bySlug(r *http.Request, in In) (string, error) { return r.Methdo + Other{}.Title + in.PathParams.Slug[0], nil }
+`)
+	_, ds = Scan(root)
+	hints := map[string]bool{}
+	for _, d := range ds {
+		hints[d.Message] = strings.HasPrefix(d.Fix, "The dynamic folder names")
+	}
+	want := map[string]bool{
+		"r.Methdo undefined (type *http.Request has no field or method Methdo)":      false,
+		"Other{}.Title undefined (type Other has no field or method Title)":          false,
+		"in.PathParams.Slug undefined (type PathParams has no field or method Slug)": true,
+	}
+	if !reflect.DeepEqual(hints, want) {
+		t.Fatalf("%v", hints)
+	}
+}
+
 func TestCatchAllDiagnostics(t *testing.T) {
 	root := fixture(t)
 	tests := []struct{ dir, code, message, input string }{
@@ -459,6 +791,42 @@ func hello(*http.Request)(bool,error){return true,nil}
 	if err := os.Symlink("missing.go", filepath.Join(root, "app/api/route.go")); err != nil {
 		t.Skip(err)
 	}
+	if _, ds := Scan(root); len(ds) != 1 || ds[0].Code != "MORPH103" {
+		t.Fatal(ds)
+	}
+}
+
+// Next.js serves a page or route file that is a link to a regular file, and leaves a link without a
+// target out of next build, see layout.RouteFile.
+func TestSymlinkedNextRoutes(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "app/api/items/[id]/read.go", "package route\nimport \"net/http\"\ntype In struct{ PathParams }\n// morph:GET\nfunc read(*http.Request,In)(bool,error){panic(0)}")
+	write(t, root, "shared/route.ts", "export {}\n")
+	link := func(target, name string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+			t.Skip(err)
+		}
+	}
+	link("../../../../shared/route.ts", "app/api/items/search/route.ts")
+	link("missing.ts", "app/api/items/dangling/route.ts")
+	// next build serves the routes in a linked folder, but next dev stops answering, so Morph does
+	// not follow it.
+	link("../../../shared", "app/api/items/folder")
+	ops, _, ds, warnings := Plan(root, "", nil)
+	if len(ds) > 0 || len(warnings) > 0 || len(ops) != 1 || !slices.Equal(ops[0].Competitors, []string{"/api/items/search"}) {
+		t.Fatal(ds, warnings, ops)
+	}
+	// Next to an operation, a link to a regular file conflicts with the generated route.go, and a
+	// link without a target does not.
+	link("missing.ts", "app/api/items/[id]/route.ts")
+	if _, ds := Scan(root); len(ds) != 0 {
+		t.Fatal(ds)
+	}
+	write(t, root, "app/api/items/[id]/missing.ts", "export {}\n")
 	if _, ds := Scan(root); len(ds) != 1 || ds[0].Code != "MORPH103" {
 		t.Fatal(ds)
 	}
@@ -554,14 +922,29 @@ func save(r *http.Request,in SaveInput)(Saved,error){return Saved{},nil}
 }
 
 func TestOperationFilenameDiagnostics(t *testing.T) {
-	for _, name := range []string{"bad-name", "func", "constructor", "params", "morphGET"} {
+	for name, message := range map[string]string{
+		"bad-name":    `Invalid operation filename "bad-name.go": "bad-name" has the character '-'.`,
+		"func":        `Invalid operation filename "func.go": func is a Go keyword.`,
+		"range":       `Invalid operation filename "range.go": range is a Go keyword.`,
+		"string":      `Invalid operation filename "string.go": string is a predeclared Go identifier.`,
+		"constructor": `Invalid operation filename "constructor.go": constructor is a reserved JavaScript name.`,
+		"then":        `Invalid operation filename "then.go": then is a reserved JavaScript name.`,
+		"params":      `Invalid operation filename "params.go": Morph generates params.go for PathParams.`,
+		"morphGET":    `Invalid operation filename "morphGET.go": morphGET is reserved for the generated route.go.`,
+		"café":        `Invalid operation filename "café.go": "café" has the non-ASCII character 'é'.`,
+	} {
 		root := fixture(t)
-		write(t, root, "app/api/"+name+"/"+name+".go", "package route\nimport \"net/http\"\n// morph:GET\nfunc hello(*http.Request)(bool,error){return true,nil}")
-		if _, edits, ds, _ := Plan(root, "", nil); len(ds) == 0 || ds[0].Code != "MORPH104" || len(edits) != 0 {
+		write(t, root, "app/api/items/"+name+".go", "package route\nimport \"net/http\"\n// morph:GET\nfunc hello(*http.Request)(bool,error){return true,nil}")
+		if _, edits, ds, _ := Plan(root, "", nil); len(ds) == 0 || ds[0].Code != "MORPH104" || !strings.Contains(ds[0].Message, message) || len(edits) != 0 {
 			t.Fatal(name, edits, ds)
 		}
 	}
 	root := fixture(t)
+	write(t, root, "app/api/constructor/hello.go", "package route\nimport \"net/http\"\n// morph:GET\nfunc hello(*http.Request)(bool,error){return true,nil}")
+	if _, _, ds, _ := Plan(root, "", nil); len(ds) != 1 || ds[0].Message != `Unsafe namespace "constructor": constructor is a reserved JavaScript name.` {
+		t.Fatal(ds)
+	}
+	root = fixture(t)
 	write(t, root, "app/api/combined.go", `package route
 import "net/http"
 // morph:GET
@@ -591,7 +974,7 @@ func TestGoWorkspace(t *testing.T) {
 
 func TestElementAndNumberDiagnostics(t *testing.T) {
 	cases := []struct{ field, message, fix string }{
-		{"A json.Number §json:\"a\"§", "json.Number is sent as a JSON number", "float64"},
+		{"A json.Number §json:\"a\"§", "json.Number has no exact TypeScript type.", "float64"},
 		{"A uintptr §json:\"a\"§", "Input.A: unsupported scalar uintptr.", "float32 or float64"},
 		{"A []int64 §json:\"a,string\"§", "string option does not apply to elements", "struct elements with a field such as Value int64 §json:\"value,string\"§"},
 		{"A [2]uint §json:\"a,string\"§", "string option does not apply to elements", "Remove the option to send the elements as JSON numbers"},
@@ -625,15 +1008,57 @@ func put(*http.Request,Input)(string,error){panic(0)}
 			}
 		})
 	}
-	// Query values are text, so json.Number stays a string there.
-	root := fixture(t)
-	write(t, root, "app/api/op.go", `package route
+}
+
+func TestURLNumberDiagnostics(t *testing.T) {
+	for _, source := range []string{"path", "query"} {
+		for _, tc := range []struct{ typ, tag, message, fix string }{
+			{"json.Number", "", "json.Number has no exact TypeScript type.", "Use string for text"},
+			{"uintptr", "", "unsupported scalar uintptr.", "Use string"},
+			{"complex64", "", "unsupported scalar complex64.", "Use string"},
+			{"complex128", "", "unsupported scalar complex128.", "Use string"},
+			{"string", ` morph:"bigint"`, `morph:"bigint" applies only`, "change the field type to int64 or uint64."},
+		} {
+			t.Run(source+"/"+tc.typ, func(t *testing.T) {
+				root := fixture(t)
+				dir := "app/api/"
+				typ := tc.typ
+				if source == "path" {
+					dir += "[a]/"
+				} else {
+					typ = "*" + typ
+				}
+				write(t, root, dir+"op.go", `package route
 import ("encoding/json"; "net/http")
-type Input struct{ A json.Number §query:"a"§ }
+var _ json.Number
+type Input struct{ A `+typ+` §`+source+`:"a"`+tc.tag+`§ }
 // morph:GET
 func get(*http.Request,Input)(string,error){panic(0)}
 `)
-	valid(t, root)
+				_, ds := Scan(root)
+				if !slices.ContainsFunc(ds, func(d contract.Diagnostic) bool {
+					return d.Code == "MORPH201" && strings.Contains(d.Message, tc.message) && strings.Contains(d.Fix, tc.fix) && !strings.Contains(d.Fix, ",string")
+				}) {
+					t.Fatalf("%+v", ds)
+				}
+			})
+		}
+	}
+}
+
+func TestIntegerEnumDiagnostic(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "app/api/op.go", `package route
+import "net/http"
+// morph:enum
+type Level int
+// morph:GET
+func get(*http.Request)(Level,error){panic(0)}
+`)
+	_, ds := Scan(root)
+	if len(ds) != 1 || ds[0].Code != "MORPH202" || !strings.Contains(ds[0].Message, "string type") || !strings.Contains(ds[0].Message, "Level") {
+		t.Fatalf("%+v", ds)
+	}
 }
 
 func TestSharedModelDiagnosticOnce(t *testing.T) {
@@ -899,7 +1324,9 @@ import "net/http"
 type Count int
 type Item struct{ N uint §json:"n,string"§ }
 type Input struct{
- ID int §path:"id"§
+ ID Count §path:"id"§
+ Limit *Count §query:"limit"§
+ Offset uint64 §query:"offset"§
  Page uint §query:"page" morph:"bigint"§
  Ratio *float32 §query:"ratio"§
  Big int64 §query:"big"§
@@ -933,22 +1360,45 @@ func put(*http.Request,Input)([]int,error){panic(0)}
 		got[f.Name] = fmt.Sprintf("%s text=%t codec=%s", typ.Kind, typ.Text, typ.Codec)
 	}
 	want := map[string]string{
-		"id":    "int64 text=true codec=",
-		"page":  "uint64 text=true codec=bigint",
-		"ratio": "float32 text=false codec=",
-		"big":   "int64 text=true codec=",
-		"a":     "int64 text=false codec=",
-		"b":     "uint64 text=false codec=",
-		"c":     "int64 text=false codec=",
-		"d":     "float32 text=false codec=",
-		"e":     "int64 text=true codec=",
-		"f":     "int64 text=true codec=bigint",
-		"g":     "int64 text=false codec=",
-		"h":     "uint64 text=false codec=",
-		"i":     "float32 text=false codec=",
-		"j":     "uint64 text=true codec=",
+		"id":     "int64 text=false codec=",
+		"limit":  "int64 text=false codec=",
+		"offset": "uint64 text=false codec=",
+		"page":   "uint64 text=true codec=bigint",
+		"ratio":  "float32 text=false codec=",
+		"big":    "int64 text=false codec=",
+		"a":      "int64 text=false codec=",
+		"b":      "uint64 text=false codec=",
+		"c":      "int64 text=false codec=",
+		"d":      "float32 text=false codec=",
+		"e":      "int64 text=true codec=",
+		"f":      "int64 text=true codec=bigint",
+		"g":      "int64 text=false codec=",
+		"h":      "uint64 text=false codec=",
+		"i":      "float32 text=false codec=",
+		"j":      "uint64 text=true codec=",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)
+	}
+}
+
+func TestPreviewModule(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "app/api/posts/list.go", `package route
+import ("net/http"; "example.test/app/internal/posts")
+// morph:GET
+func list(*http.Request) (posts.Post, error) { panic(0) }
+`)
+	write(t, root, "internal/posts/post.go", `package posts
+type Post struct { Name string §json:"name"§ }
+`)
+	r := PreviewModule(root, "module example.test/app\ngo 1.27\n")
+	if len(r.Diagnostics) != 0 || len(r.Operations) != 1 || r.Operations[0].Name != "posts.list" {
+		t.Fatal(r)
+	}
+	for _, name := range []string{"go.mod", "go.sum"} {
+		if _, err := os.Stat(filepath.Join(root, name)); !os.IsNotExist(err) {
+			t.Fatal(name, err)
+		}
 	}
 }

@@ -21,29 +21,42 @@ import (
 	"github.com/morphtools/morph/internal/agents"
 	"github.com/morphtools/morph/internal/layout"
 	"github.com/morphtools/morph/internal/output"
+	"github.com/morphtools/morph/internal/setup"
 )
 
 // snapshot polls module sources so newly created routes and imported models need no registration.
 // The first half hashes the sources. The second half hashes only the paths of generated files, so
 // a deleted route.go or client folder is generated again, but the watcher's own writes do not
-// count as a source change.
+// count as a source change. The sources include the Next.js config and the paths of the page and
+// route files in the app folder, such as page.tsx: these routes can take URLs of an operation.
 //
 // The walk skips node_modules, vendor and dot folders, such as .git or a copy of the app in
 // .claude/worktrees, except in the route trees and the client folder: they can be large, and a
-// change there is rarely a change of the routes. packages adds the folders of imported packages
-// that the walk skips, from skippedDirs, without their subfolders.
+// change there is rarely a change of the routes. In the app folder it enters them only for the page
+// and route files, because Next.js serves these, see nextRoute. packages adds the folders of
+// imported packages that the walk skips, from skippedDirs, without their subfolders.
 func snapshot(root string, packages []string) ([]byte, error) {
 	sources, generated := sha256.New(), sha256.New()
 	l := layout.Detect(root)
 	fmt.Fprintf(sources, "%s\x00", l.Client)
 	morphDir := filepath.Join(root, filepath.FromSlash(l.Client))
+	app := filepath.Join(root, filepath.FromSlash(l.App))
 	trees := routeTrees(root, l)
+	// The Next.js config counts by the content that Next.js reads, also through a link, such as
+	// next.config.js -> config.cjs. Next.js reads the config file of the nearest parent folder when
+	// the app has none, and the fallback of next.config.mts when Node.js does not support
+	// TypeScript. The names of the files that Next.js ignores count too: the scan warns about them.
+	next := setup.FindNextConfig(root)
+	for config := &next; config != nil; config = config.Fallback {
+		fmt.Fprintf(sources, "%s\x00%q\x00%t\x00%d\x00", config.Name, config.Ignored, config.Err != nil, len(config.Source))
+		sources.Write(config.Source)
+	}
 	file := func(path, name string) error {
 		if strings.HasPrefix(path, morphDir+string(filepath.Separator)) && strings.HasSuffix(name, ".ts") {
 			fmt.Fprintf(generated, "%s\x00", path)
 			return nil
 		}
-		config := filepath.Dir(path) == root && (name == "package.json" || name == configFile || name == legacyConfigFile)
+		config := filepath.Dir(path) == root && (name == "package.json" || name == configFile)
 		if !config && !strings.HasSuffix(name, ".go") && name != "go.mod" && name != "go.sum" {
 			return nil
 		}
@@ -77,12 +90,20 @@ func snapshot(root string, packages []string) ([]byte, error) {
 			return err
 		}
 		if d.IsDir() {
-			if path != root && skipName(d.Name()) && !inTree(trees, path) {
+			if path != root && skipName(d.Name()) && !inTree(trees, path) && !inTree([]string{app}, path) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() {
+		if !strings.HasSuffix(d.Name(), ".go") && nextRoute(app, path, d.Name()) {
+			// The path of a page or route file is a source while it counts as one, also as a
+			// link, see layout.RouteFile.
+			if layout.RouteFile(path, d) {
+				fmt.Fprintf(sources, "%s\x00", path)
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() || routesOnly(root, path, trees) && !nextRoute(app, path, d.Name()) {
 			return nil
 		}
 		return file(path, d.Name())
@@ -110,6 +131,27 @@ func snapshot(root string, packages []string) ([]byte, error) {
 // skipName reports whether the snapshot walk skips a folder with this name.
 func skipName(name string) bool {
 	return strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor"
+}
+
+// nextRoute reports whether Next.js can serve the file at path as a page or a route, such as
+// page.tsx or route.go, by its name and its folder: a folder of the app folder that is not private,
+// see layout.Private. The scan finds the routes with the same rule.
+func nextRoute(app, path, name string) bool {
+	if !strings.HasPrefix(name, "page.") && !strings.HasPrefix(name, "route.") || !inTree([]string{app}, path) {
+		return false
+	}
+	rel, _ := filepath.Rel(app, filepath.Dir(path))
+	return !slices.ContainsFunc(strings.Split(rel, string(filepath.Separator)), layout.Private)
+}
+
+// routesOnly reports whether the walk enters the folder of the file at path only for the page and
+// route files: a folder that skipName skips outside the app folder, or one of its subfolders.
+func routesOnly(root, path string, trees []string) bool {
+	if inTree(trees, path) {
+		return false
+	}
+	rel, _ := filepath.Rel(root, filepath.Dir(path))
+	return rel != "." && slices.ContainsFunc(strings.Split(rel, string(filepath.Separator)), skipName)
 }
 
 // routeTrees returns the folders where the walk skips nothing: generate reads every folder of the
@@ -183,47 +225,60 @@ func settle(root string, now []byte, old, packages []string) ([]byte, bool) {
 	return after, true
 }
 
-// launcherEnv names the variable in which the npm launcher passes its PID to morph dev and morph
-// watch. go tool runs between the launcher and this process, and it stays alive when the launcher
-// gets SIGKILL.
-const launcherEnv = "MORPH_LAUNCHER_PID"
+// launcherEnv names the variable in which the npm launcher passes to morph dev and morph watch the
+// number of a file descriptor: one end of a pipe whose other end only the launcher holds. go tool
+// runs between the launcher and this process, and it stays alive when the launcher gets SIGKILL.
+// The pipe reaches EOF when the launcher ends, also when it stays a zombie: a zombie has closed its
+// files. A user who runs morph watch in a terminal has no launcher.
+const launcherEnv = "MORPH_LAUNCHER_FD"
 
-// launcherPID is the PID from launcherEnv, or 0. takeLauncher sets it.
-var launcherPID int
+// launcherGone is closed when the pipe of the launcher reaches EOF. Without a launcher it is nil,
+// and a receive from it blocks forever. takeLauncher sets it.
+var launcherGone chan struct{}
 
 // takeLauncher reads launcherEnv and removes it from the environment before this process starts
-// others, so that next dev, the processes of the routes and a morph command that they run do not
-// stop when this launcher dies.
+// others. The pipe is closed on exec, so that next dev, the processes of the routes and a morph
+// command that they run neither get it nor keep it open. A value that does not name a pipe or a
+// socket is ignored.
 func takeLauncher() {
-	if pid, err := strconv.Atoi(os.Getenv(launcherEnv)); err == nil && pid > 1 {
-		launcherPID = pid
-	}
+	value, ok := os.LookupEnv(launcherEnv)
 	os.Unsetenv(launcherEnv)
+	fd, err := strconv.Atoi(value)
+	if !ok || err != nil || fd < 3 {
+		return
+	}
+	var stat syscall.Stat_t
+	if err := syscall.Fstat(fd, &stat); err != nil {
+		return
+	}
+	if kind := stat.Mode & syscall.S_IFMT; kind != syscall.S_IFIFO && kind != syscall.S_IFSOCK {
+		return
+	}
+	syscall.CloseOnExec(fd)
+	gone := make(chan struct{})
+	launcherGone = gone
+	go func() {
+		_, _ = io.Copy(io.Discard, os.NewFile(uintptr(fd), "launcher"))
+		close(gone)
+	}()
 }
 
-// parents records the processes that started this one, so that the watcher can stop as on
-// SIGTERM when they die without stopping it, as on SIGKILL. The launcher can be dead already: it
-// can die while go tool builds this program.
-type parents struct{ ppid, launcher int }
-
-func currentParents() parents {
-	return parents{ppid: os.Getppid(), launcher: launcherPID}
-}
-
-// gone reports whether the parent died, so that this process now has another parent, or the
-// launcher died.
-func (p parents) gone() bool {
-	return os.Getppid() != p.ppid || p.launcher != 0 && !alive(p.launcher)
-}
-
-func alive(pid int) bool {
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
+// orphaned reports whether the watcher must stop as on SIGTERM because the processes that started
+// it died without stopping it, as on SIGKILL: its parent died, so that it now has a parent other
+// than ppid, or the launcher died. The launcher can be dead already: it can die while go tool
+// builds this program.
+func orphaned(ppid int) bool {
+	select {
+	case <-launcherGone:
+		return true
+	default:
+		return os.Getppid() != ppid
+	}
 }
 
 func watch(ctx context.Context, root string, args []string) error {
-	started := currentParents()
-	if started.gone() {
+	ppid := os.Getppid()
+	if orphaned(ppid) {
 		return nil
 	}
 	// Before the first run, the imports of the routes are unknown, so the snapshot only walks.
@@ -241,7 +296,7 @@ func watch(ctx context.Context, root string, args []string) error {
 	}
 	state.final = false
 	// The first run can take a while, and next dev must not start without the launcher.
-	if started.gone() {
+	if orphaned(ppid) {
 		return nil
 	}
 	var failed bool
@@ -305,11 +360,13 @@ func watch(ctx context.Context, root string, args []string) error {
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-launcherGone:
+			return nil
 		case err := <-done:
 			close(done)
 			return err
 		case <-tick.C:
-			if started.gone() {
+			if os.Getppid() != ppid {
 				return nil
 			}
 			now, err := snapshot(root, state.packages)

@@ -114,6 +114,31 @@ const post = useQuery(api.posts.byId.queryOptions({ id: id ?? "" }, { enabled: !
 
 `queryOptions` and `queryKey` never throw. If the input is not valid, for example an empty `id`, the query fails with an `input` error when it runs. No request goes to the server.
 
+## Errors that a retry does not fix
+
+By default, TanStack Query tries a failed query three more times, with a growing pause, so the error shows after about 7 seconds. A Morph error of kind `input` or `decode`, and a response with a 4xx status, are the same on each new try. Turn off the retry for these errors in the `QueryClient`:
+
+```tsx title="src/app/providers.tsx"
+"use client";
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useState } from "react";
+import { isMorphError } from "@/morph";
+
+function retry(failureCount: number, error: Error) {
+  if (isMorphError(error)) {
+    if (error.kind === "input" || error.kind === "decode") return false;
+    if (error.kind === "http" && error.status < 500) return false;
+  }
+  return failureCount < 3;
+}
+
+export function Providers({ children }: { children: React.ReactNode }) {
+  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry } } }));
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
+```
+
 ## On the server
 
 `createServerApi` from `@/morph/tanstack/server` has the same options. Use it to load data in a Server Component and pass it to the browser with `dehydrate` and `HydrationBoundary`. It takes the same `origin` and `headers` as in [Calling routes](/docs/calling-routes#from-the-server).

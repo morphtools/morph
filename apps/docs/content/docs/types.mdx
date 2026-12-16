@@ -61,7 +61,7 @@ Each exported struct field needs a `json` tag. Use `json:"-"` to leave a field o
 
 A path field is a `string`, an enum, `int`, `int64`, `uint` or `uint64`. A `[...slug]` or `[[...slug]]` folder gives a `[]string` path field. See [Catch-all folders](/docs/writing-routes#catch-all-folders). A query field can be any single value except `time.Time`.
 
-In the URL, a number is text. So an `int`, `int64`, `uint` or `uint64` path or query field is a `string` in TypeScript, or a `bigint` with `morph:"bigint"`. It does not need `,string`, and it keeps every value. Smaller integers and floats in a query field are a `number`.
+A number in a path or query field follows the same rules as in JSON. An `int`, `int64`, `uint` or `uint64` path or query field is a TypeScript `number`, limited to 2^53-1. See [Integers](#integers). In the URL, the client writes the number as decimal text. For a value that can be above 2^53-1, use a Go `string` field, which accepts any text, or add `morph:"bigint"` to get a `bigint` with the full range of the Go type. A path or query field does not take `,string`.
 
 ## Optional and nullable fields
 
@@ -83,33 +83,38 @@ A Go slice can be `nil`, and Go writes that as `null`. This is why TypeScript sh
 
 ## Numbers
 
-Morph has one rule for numbers: the value is exact, or the call fails at run time. A number never changes without an error.
+Morph has one rule for integers: the value is exact, or the call fails at run time. An integer never changes without an error. A float is different: it rounds to the nearest value that its Go type can store. See [Floats](#floats).
 
 ### Integers
 
 `int` and `uint` are the same as `int64` and `uint64`. Morph treats them the same everywhere.
 
-In JSON, a 64-bit integer is a TypeScript `number`. A JavaScript number is exact only up to 9,007,199,254,740,991, which is 2^53-1. So Morph accepts only values from -9,007,199,254,740,991 to 9,007,199,254,740,991, and no negative values for `uint` and `uint64`:
+In JSON, and in a path or query field, a 64-bit integer is a TypeScript `number`. The largest safe integer in JavaScript is 9,007,199,254,740,991, which is 2^53-1. So Morph accepts only values from -9,007,199,254,740,991 to 9,007,199,254,740,991, and no negative values for `uint` and `uint64`:
 
 - In a request, the TypeScript client rejects a larger value before it sends the request. The Go route also rejects it, with status 400.
 - In a response, Go sends the value. The TypeScript client rejects it: the call fails with a `MorphError` of kind `decode`.
 
-A plain `int` is correct for counts, sizes and other values that stay small. An ID from a database or a Snowflake ID can be larger than 2^53. For these IDs, add `,string` to the `json` tag, or use a Go `string`. Then the value is text, and each value is exact:
+The issue message names the allowed range. The value 2^53, 9,007,199,254,740,992, already fails.
+
+An integer field accepts only plain integer notation, without a fraction, an exponent or `-0`. JSON allows `1.0`, `1e3` and `-0`, but the Go route rejects them in an integer field with status 400. The TypeScript client never sends these forms. Other clients can: in Python, `json.dumps(1000.0)` gives `1000.0`. In these clients, send an integer value, such as `1000`.
+
+A plain `int` is correct for counts, sizes and other values that stay small. An ID from a database or a Snowflake ID can be above 2^53-1. For these IDs in JSON, add `,string` to the `json` tag, or use a Go `string`. Then the value is text, and each value is exact:
 
 ```go
 Count int   `json:"count"`     // TypeScript: number
 ID    int64 `json:"id,string"` // TypeScript: string
 ```
 
-To get a `bigint` instead of the text, also add a `morph` tag. `morph:"bigint"` needs `,string`:
+To get a `bigint` instead of the text, also add a `morph` tag. In a JSON field, `morph:"bigint"` needs `,string`. In a path or query field, it works alone:
 
 ```go
 Views uint64 `json:"views,string" morph:"bigint"` // TypeScript: bigint
+After int64  `query:"after" morph:"bigint"`       // TypeScript: bigint
 ```
 
 `create-next-app` sets the TypeScript `target` to `ES2017`. With this target, a `bigint` literal such as `123n` fails `tsc`. Write `BigInt("123")`, or set `target` to `ES2020` or later in `tsconfig.json`.
 
-`[]int64` is `Array<number> | null`, and `[2]int64` is `[number, number]`. Each item has the same limit. A `json` tag cannot change the items of a slice, so `,string` and `morph:"bigint"` do not work on a slice. For items that can be larger than 2^53, use `[]string` with decimal text, or a slice of structs with a tagged field:
+`[]int64` is `Array<number> | null`, and `[2]int64` is `[number, number]`. Each item has the same limit. A `json` tag cannot change the items of a slice, so `,string` and `morph:"bigint"` do not work on a slice. For items that can be above 2^53-1, use `[]string` with decimal text, or a slice of structs with a tagged field:
 
 ```go
 type ID struct {
@@ -119,9 +124,17 @@ type ID struct {
 
 ### Floats
 
-`float64` and `float32` are a `number`. Go stores a `float32` with about 7 digits, so `0.123456789` comes back as `0.12345679`. Use `float64` if you need more digits.
+`float64` and `float32` are a `number`. A float rounds to the nearest value that its Go type can store, without an error. Go stores a `float32` with about 7 digits, so `0.123456789` comes back as `0.12345679`. Use `float64` if you need more digits.
 
-A value that is too large for a `float32`, above about 3.4e38, is an error. The TypeScript client rejects it, and the Go route rejects it with status 400. Very near this limit, the client rejects a few values that Go accepts.
+A nonzero value that rounds to infinity or zero as a `float32` is an error. For example, `1e39` and `1e-46` both fail. In a request, the TypeScript client rejects it with an `input` error, and the Go route rejects it with status 400. In a response, the client rejects it with a `decode` error. Very near the upper limit, the client rejects a few values that Go accepts. For a `float64`, the Go route rejects a value that is too large or too small, such as `1e400` or `1e-400`.
+
+The TypeScript client sends a float `-0` as `0`, because `JSON.stringify(-0)` is `"0"`. A response keeps the sign.
+
+JSON has no `NaN` or infinity. If a route returns `NaN` or an infinite value in a float field, Go cannot encode the result. The response is status 500 with code `INTERNAL_ERROR`, and Morph writes the cause to the server log:
+
+```text
+morph: GET /api/stats: cannot encode the result as JSON, sent 500: json: unsupported value: NaN
+```
 
 ## Dates
 
@@ -150,11 +163,11 @@ Without the comment, a string type becomes `string`.
 
 ## Not supported
 
-Morph reports an error when you use one of these types. It never changes a type to `any`.
+Morph reports an error when you use one of these types, in a JSON, path or query field. It never changes a type to `any`.
 
 | Go type | Use instead |
 | --- | --- |
-| `json.Number` | `float64`, an integer type such as `int64`, or `int64` with `,string` |
+| `json.Number` | `float64`, an integer type such as `int64`, or `int64` with `,string`. In a path or query field, use `string`, `int64` or `int64` with `morph:"bigint"` |
 | `uintptr`, `complex64`, `complex128` | An integer type or `float64` |
 | `map[string]T` | A slice of structs with a key and a value |
 | `any` and other interfaces | A concrete struct |

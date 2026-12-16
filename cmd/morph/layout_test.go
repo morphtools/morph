@@ -47,6 +47,26 @@ func TestRootLayout(t *testing.T) {
 	invoke(t, root, "check")
 }
 
+// A link to a route file that Morph does not manage, with or without a target, does not stop
+// generate or check.
+func TestLinkedRouteFile(t *testing.T) {
+	root := rootApp(t)
+	write(t, root, "app/api/posts/list.go", listPosts)
+	write(t, root, "shared/route.js", "export const GET = () => Response.json(1);\n")
+	for name, target := range map[string]string{"app/api/search/route.js": "../../../shared/route.js", "app/api/dangling/route.js": "missing.js"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+			t.Skip(err)
+		}
+	}
+	if r := invoke(t, root, "generate"); !exists(root, "app/api/posts/route.go") || len(r.Warnings) > 0 {
+		t.Fatalf("%q", r.Warnings)
+	}
+	invoke(t, root, "check")
+}
+
 // add reports the warnings of the app with the new route, not of the app before it.
 func TestAddWarnings(t *testing.T) {
 	root := rootApp(t)
@@ -59,44 +79,30 @@ func TestAddWarnings(t *testing.T) {
 	}
 }
 
-// Morph 0.1.0 wrote the client to src/morph in every app.
-func TestRootLayoutMigration(t *testing.T) {
+// morph add rejects a page or route file in the folder of the new operation only when Next.js
+// serves it, with the page extensions of next.config, and warns when Morph cannot read them.
+func TestAddNextRouteInFolder(t *testing.T) {
 	root := rootApp(t)
-	write(t, root, "app/api/posts/list.go", listPosts)
-	owned := func(body string) string {
-		return fmt.Sprintf("%s\n// SHA256: %x\n%s", output.Marker, sha256.Sum256([]byte(body)), body)
-	}
-	write(t, root, "src/morph/index.ts", owned("export {};\n"))
-	write(t, root, "src/morph/tanstack/server.ts", owned("export {};\n"))
-	write(t, root, "eslint.config.mjs", "export default [globalIgnores([\"src/morph/**\"])];\n")
+	write(t, root, "app/api/posts/route.js", "export {}\n")
 	var r report
-	if err := run(root, []string{"check"}, nil, &r); err != nil || !slices.Contains(r.Changes, "src/morph/tanstack/server.ts") {
-		t.Fatal("check does not see the old client", err, r.Changes)
+	if err := run(root, []string{"add", "GET", "/posts"}, nil, &r); err != nil || len(r.Diagnostics) != 1 || r.Diagnostics[0].Code != "MORPH401" || !strings.Contains(r.Diagnostics[0].Message, "a Next.js route that Morph does not manage") || exists(root, "app/api/posts/list.go") {
+		t.Fatal(err, r.Diagnostics)
 	}
-	r = invoke(t, root, "generate")
-	if exists(root, "src") || !exists(root, "morph/index.ts") {
-		t.Fatal("generate kept the old client")
-	}
-	const hint = "Morph moved the generated client from src/morph to morph. Run npx morph init to update the linter and formatter ignores."
-	if !slices.Equal(r.Warnings, []string{hint}) {
+	// Next.js does not serve route.js with these page extensions.
+	write(t, root, "next.config.mjs", "export default { pageExtensions: [\"tsx\", \"jsx\"] };\n")
+	if r := invoke(t, root, "add", "GET", "/posts", "--dry-run"); len(r.Warnings) != 0 {
 		t.Fatalf("%q", r.Warnings)
 	}
-	if r := invoke(t, root, "generate"); len(r.Warnings) > 0 {
-		t.Fatalf("a run without a move: %q", r.Warnings)
+	// Next.js can serve it with page extensions that Morph cannot read.
+	write(t, root, "next.config.mjs", "export default withPlugin({ pageExtensions: [\"tsx\", \"jsx\"] });\n")
+	r = invoke(t, root, "add", "GET", "/posts")
+	if len(r.Warnings) != 2 || !strings.Contains(r.Warnings[0], "route.js in the same directory conflicts with the generated route.go if Next.js serves it.") || !strings.HasPrefix(r.Warnings[1], "Morph cannot read pageExtensions in next.config.mjs") || !exists(root, "app/api/posts/list.go") {
+		t.Fatalf("%q", r.Warnings)
 	}
-	// Files that Morph does not own stay.
-	write(t, root, "src/morph/mine.ts", "export {};\n")
-	write(t, root, "src/morph/index.ts", owned("export {};\n"))
-	invoke(t, root, "generate")
-	if !exists(root, "src/morph/mine.ts") || exists(root, "src/morph/index.ts") {
-		t.Fatal("generate removed a file that Morph does not own")
-	}
-	// No hint when the ignores already have the new folder.
-	write(t, root, "eslint.config.mjs", "export default [globalIgnores([\"morph/**\"])];\n")
-	write(t, root, "src/morph/index.ts", owned("export {};\n"))
-	if r := invoke(t, root, "generate"); exists(root, "src/morph/index.ts") || len(r.Warnings) > 0 {
-		t.Fatalf("ignores up to date: %q", r.Warnings)
-	}
+}
+
+func ownedFile(body string) string {
+	return fmt.Sprintf("%s\n// SHA256: %x\n%s", output.Marker, sha256.Sum256([]byte(body)), body)
 }
 
 func TestRootLayoutIgnores(t *testing.T) {

@@ -78,19 +78,20 @@ func Block(l layout.Layout) string {
 		"List all routes: `npx --no morph routes --json`. Each entry has the TypeScript name, the Go file and the line.",
 		"Create a route: `npx --no morph add METHOD '/path/[id]' --name NAME --body key:type --query 'key?:type' --json`. Then edit the Go file that it creates.",
 		"After each change to a Go route, run `npx --no morph generate --json`. If `diagnostics` is not empty, apply `fix` and run it again. Then run `npx --no -- tsc --noEmit`.",
-		fmt.Sprintf("Never edit `route.go`, `params.go` or the files in `%s`. Never format that folder. If a command reports \"unowned or modified file\", delete that file and run `npx --no morph generate`.", l.Client),
+		fmt.Sprintf("Never edit `route.go`, `params.go` or the files in `%s`. Never format that folder. If a command reports \"unowned or modified file\", move the file aside, check it for your own code, then run `npx --no morph generate`.", l.Client),
 		"One route function per file. The file name is the function name. Rename a route by renaming its file.",
-		"Do not use `map` or `any` in route types, or a pointer as a return value. Use structs and slices. `int` is fine for counts and sizes. For an ID that can pass 2^53, such as a database or Snowflake ID, use `json:\"id,string\"` or a `string`: a larger plain integer is a run-time error.",
-		"A catch-all folder `[...slug]` or `[[...slug]]` must be the last segment. `PathParams` gets `Slug []string`, and TypeScript passes `slug: [\"a\", \"b\"]`. Do not declare `ParamValues`: Next.js generates it in each route folder.",
+		"Do not use `map` or `any` in route types, or a pointer as a return value. Use structs and slices. `int` is fine for counts, sizes and limits, including in path and query fields. `int`, `int64`, `uint` and `uint64` map to TypeScript `number` (safe integers only, otherwise an error). For an ID that can reach 2^53, use `json:\"id,string\"` (TypeScript `string`) or `json:\"id,string\" morph:\"bigint\"` (TypeScript `bigint`) in JSON. For such an ID in a path or query field, use `morph:\"bigint\"` (TypeScript `bigint`) or a Go `string`.",
+		"A catch-all folder `[...slug]` or `[[...slug]]` must be the last segment. `PathParams` gets `Slug []string`, and TypeScript passes `slug: [\"a\", \"b\"]`. Do not declare `ParamValues` yourself.",
+		"Next.js sends a URL to a static folder first, then to `[id]`, then to a catch-all, whatever the method. So `{ id: \"search\" }` next to a `search` folder, or one catch-all item next to `[id]`, reaches the other route, and the client rejects the call with an `invalid_path` error that names it. Use another value or call that route.",
 		"Return errors with `morph.Fail(status, \"CODE\", \"message\")`. Return field errors with `morph.Invalid(\"field\", \"message\")`.",
 		"Check the user in Go, in `Middleware` or in the route. Every route is a public URL.",
 		"A `GET` route must not change data. Morph rejects `POST`, `PUT`, `PATCH` and `DELETE` from other origins with 403 `CROSS_ORIGIN_REQUEST`. To allow an origin, return `morph.TrustOrigins(next, \"https://app.example.com\")` from `Middleware`.",
 		"`func Middleware(next http.Handler) http.Handler` in a route folder runs before every route in that folder only, not in subfolders. For an auth check, add a `middleware.go` to each folder that needs it. To stop a request, call `morph.WriteError(w, morph.Fail(...))` and do not call `next`.",
 		"To check form or other client data, use `api.NAME.inputSchema` or `api.NAME.outputSchema`. They are Standard Schemas with `safeParse`. Do not write a Zod copy of a Go type. The schemas do not run the Go `Validate` method, so also handle the 422 error.",
 		"Put structs and code that more than one route folder uses in `internal/`. Do not define the same struct in two folders.",
-		"Do not share data between route folders in Go variables, such as a cache. In `next dev` each route folder runs in its own Go process. Use a database.",
+		"Keep shared data in a database. In `next dev`, each route folder has its own copy of in-memory Go data. In production (`next start`), the folders share it.",
 		"In client components import `api` from `@/morph`, or from `@/morph/tanstack` or `@/morph/swr` with those adapters. In server code use `createServerApi` from `@/morph/server`.",
-		"`go test ./...`, `go build ./...` and `go mod tidy` fail in the app, because Go does not accept folder names such as `[id]`. Keep the logic of a route in `internal/`, test it with `go test ./internal/...`, and add dependencies with `go get`.",
+		"`go test ./...`, `go build ./...` and `go mod tidy` fail in the app, because Go does not accept folder names such as `[id]`. `go test` also fails inside a catch-all folder because only Next.js builds provide `ParamValues`. Keep route logic in `internal/`, test it with `go test ./internal/...`, and add dependencies with `go get`.",
 	} {
 		line("- %s", rule)
 	}
@@ -206,17 +207,6 @@ func HasBlock(src []byte) bool {
 	return found && err == nil
 }
 
-// HasLegacySection recognizes the heading and opening paragraph that the
-// 0.1.0 guide asked users to copy. The heading alone could be the user's own.
-func HasLegacySection(src []byte) bool {
-	const old = "## API routes with Morph\n\n" +
-		"The API routes in `src/app/api` are Go functions. Morph generates the Next.js\n" +
-		"route files and the typed TypeScript client in `src/morph`.\n" +
-		"Docs: https://morphtools.dev/llms.txt"
-	text := strings.ReplaceAll(string(bytes.TrimPrefix(src, bom)), "\r\n", "\n")
-	return strings.Contains("\n"+text+"\n", "\n"+old+"\n")
-}
-
 var bom = []byte("\xEF\xBB\xBF")
 
 func newline(src []byte) string {
@@ -270,28 +260,33 @@ func Target(root, name string) (string, error) {
 	return filepath.Join(root, filepath.Base(target)), nil
 }
 
-// LinksTo reports whether root/name is a symbolic link to the file other in the same folder, even
-// when other does not exist yet.
+// LinksTo follows a chain of links to other in the same folder, even when a
+// dry run has not created other yet and EvalSymlinks cannot resolve it.
 func LinksTo(root, name, other string) bool {
-	target, err := os.Readlink(filepath.Join(root, name))
-	if err != nil {
-		return false
-	}
-	dir, base := filepath.Split(target)
-	if base != other {
-		return false
-	}
-	// Compare the parents because a dry run has not created the target.
-	// Keep any ".." components so the filesystem resolves them through links.
-	if !filepath.IsAbs(target) {
-		dir = root + string(filepath.Separator) + dir
-	}
-	parent, err := os.Stat(dir)
-	if err != nil {
-		return false
-	}
 	app, err := os.Stat(root)
-	return err == nil && os.SameFile(parent, app)
+	if err != nil {
+		return false
+	}
+	path := filepath.Join(root, name)
+	for range 255 { // Bound cycles as in filepath.EvalSymlinks.
+		target, err := os.Readlink(path)
+		if err != nil {
+			return false
+		}
+		if !filepath.IsAbs(target) {
+			// Keep ".." components so the filesystem resolves them through links.
+			dir, _ := filepath.Split(path)
+			target = dir + target
+		}
+		dir, base := filepath.Split(target)
+		if base == other {
+			if parent, err := os.Stat(dir); err == nil && os.SameFile(parent, app) {
+				return true
+			}
+		}
+		path = target
+	}
+	return false
 }
 
 // Writable checks that Morph can replace the existing file at path without a side effect.

@@ -269,18 +269,60 @@ func TestInitAndGopls(t *testing.T) {
 	}
 }
 
-// Without a user cache folder, as in a systemd unit without HOME, the driver adds no stub and
-// reports no error, so gopls still gets every package.
+// Without a writable user cache folder, as in a systemd unit without HOME or with a read-only
+// cache, the driver adds no stub and reports no error, so gopls still gets every package.
 func TestStubWithoutUserCache(t *testing.T) {
-	t.Setenv("HOME", "")
-	t.Setenv("XDG_CACHE_HOME", "")
-	if _, err := os.UserCacheDir(); err == nil {
-		t.Skip("the user cache folder is still available")
-	}
 	app := t.TempDir()
 	route := write(t, app, "src/app/api/docs/[...slug]/route.go", "package docs\n")
-	o := &overlay{Replace: map[string]string{}, dirs: map[string]string{}, stubs: map[string]string{}}
-	if err := o.addStub(app, route); err != nil || len(o.stubs) != 0 {
-		t.Fatal(o.stubs, err)
+	addStub := func() map[string]string {
+		t.Helper()
+		o := &overlay{Replace: map[string]string{}, dirs: map[string]string{}, stubs: map[string]string{}}
+		o.addStub(app, route)
+		return o.stubs
 	}
+	t.Run("no cache folder", func(t *testing.T) {
+		t.Setenv("HOME", "")
+		t.Setenv("XDG_CACHE_HOME", "")
+		if _, err := os.UserCacheDir(); err == nil {
+			t.Skip("the user cache folder is still available")
+		}
+		if stubs := addStub(); len(stubs) != 0 {
+			t.Fatal(stubs)
+		}
+	})
+	t.Run("read-only cache folder", func(t *testing.T) {
+		cache := isolateCache(t)
+		if err := os.MkdirAll(cache, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(cache, 0500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(cache, 0700) })
+		if os.WriteFile(filepath.Join(cache, "probe"), nil, 0600) == nil {
+			t.Skip("the cache folder is still writable, for example as root")
+		}
+		if stubs := addStub(); len(stubs) != 0 {
+			t.Fatal(stubs)
+		}
+		// The whole query still succeeds and lists the route package without the stub.
+		write(t, app, "go.mod", "module example.com/web\n\ngo 1.27\n")
+		var out bytes.Buffer
+		if err := Packages(app, app, app, []string{"file=" + route}, strings.NewReader("{}"), &out); err != nil {
+			t.Fatal(err)
+		}
+		var result response
+		if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, p := range result.Packages {
+			if slices.Contains(p.CompiledGoFiles, route) {
+				found = len(p.CompiledGoFiles) == 1
+			}
+		}
+		if !found {
+			t.Fatalf("%+v", result)
+		}
+	})
 }

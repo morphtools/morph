@@ -34,6 +34,20 @@ The request goes to the same site, so the browser sends its cookies. To load dat
 
 Every call returns a promise. If the route returns an error or the input is wrong, the promise rejects. See [Validation and errors](/docs/validation-and-errors).
 
+### Path fields and catch-all folders
+
+Path, query and body fields are all in the one input object. The field of a [catch-all folder](/docs/writing-routes#catch-all-folders) is a list, and the client sends each item as one segment of the URL:
+
+```ts
+// src/app/api/docs/[...slug]: GET /api/docs/guides/setup
+await api.docs.bySlug({ slug: ["guides", "setup"] });
+
+// src/app/api/guides/[[...slug]]: GET /api/guides
+await api.guides.bySlug({});
+```
+
+A `[[...slug]]` route also accepts `{ slug: [] }` and `{ slug: undefined }` for the URL without segments. Pass the object also when it is empty, as in `api.guides.bySlug({})`. A `[...slug]` route needs at least one item: an empty list or a missing `slug` is an `input` error, and no request is sent. The client also rejects a call that Next.js sends to another route, for any route. For example, a route in `[id]` next to the catch-all takes URLs with one item. See [Routes that Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first).
+
 ## From the server
 
 Server code has no current page, so it needs the address of the app. Use `createServerApi` from `@/morph/server` and pass the address as `origin`. The server does not send the cookies of the visitor unless you add them.
@@ -48,19 +62,15 @@ import { createServerApi } from "@/morph/server";
 export async function serverApi() {
   const session = (await cookies()).get("session")?.value;
   return createServerApi({
-    origin: process.env.APP_ORIGIN!,
+    origin: process.env.APP_ORIGIN ?? `http://localhost:${process.env.PORT ?? 3000}`,
     headers: session ? { cookie: `session=${session}` } : undefined,
   });
 }
 ```
 
-```bash title=".env.local"
-APP_ORIGIN=http://localhost:3000
-```
-
 `APP_ORIGIN` and the `session` cookie are examples, so use your own names. The origin has no path, for example `https://example.com`. Set it in your configuration. Do not take it from a request header, because the visitor controls that value.
 
-The origin must have the port on which this app runs. `http://localhost:3000` is right only for `next dev` and `next start` on the default port. If you start the app with `--port 3001`, set `APP_ORIGIN=http://localhost:3001`. Otherwise the server code calls the app that runs on port 3000, or nothing.
+The origin must have the host and the port on which this app runs. `next dev` and `next start` set `process.env.PORT` to the port of the server, also with `--port 3001`, so the default above follows the port on your computer. It works only when the app is reachable at `localhost`. If the app runs behind a proxy, in a container, or on another host, for example with `next start --hostname 192.168.1.10`, set `APP_ORIGIN` in your configuration, for example `APP_ORIGIN=http://127.0.0.1:3000`. Without a correct origin, the server code calls another app, or nothing.
 
 ### Server Component
 
