@@ -272,7 +272,10 @@ export function operation<I, O, M extends string>(spec: Spec<M>, config?: Server
 		for (const { name, source } of fields) {
 			if (!Object.hasOwn(data, name)) continue;
 			const value = data[name];
-			if (source === "query") query.set(name, String(value));
+			// A query list repeats its key once per item. An empty list sends no key.
+			if (source === "query") {
+				for (const item of Array.isArray(value) ? value : [value]) query.append(name, String(item));
+			}
 			if (source === "json") body[name] = value;
 		}
 		query.sort();
