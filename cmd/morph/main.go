@@ -425,7 +425,8 @@ func run(root string, args []string, w *watchState, r *report) error {
 	if args[0] == "check" {
 		r.Warnings = append(r.Warnings, cfg.pkg.webpackWarnings()...)
 	}
-	if args[0] == "check" || args[0] == "generate" && w == nil {
+	// The first run of morph watch and morph dev stops on a version mismatch, as generate does.
+	if args[0] == "check" || args[0] == "generate" && (w == nil || w.final) {
 		mod, err := readModule(root)
 		if err != nil {
 			return err
@@ -453,11 +454,9 @@ func (r *report) runRoutes(root string, cfg appConfig, args []string, w *watchSt
 		r.Diagnostics = append(r.Diagnostics, ds...)
 		return nil
 	}
+	// init without operations still plans the output, so that it removes the output of deleted
+	// routes, as generate does.
 	switch args[0] {
-	case "init":
-		if len(ops) == 0 {
-			return nil
-		}
 	case "add":
 		result, ds := scaffold.Plan(root, args[1:], ops, scanned.NextRoutes)
 		if len(ds) > 0 {

@@ -21,11 +21,21 @@ func ApplyClaude(src []byte) ([]byte, error) {
 	if err != nil || found {
 		return src, err
 	}
-	imported, err := claudeImport(string(bytes.TrimPrefix(src, bom)))
+	imported, err := claudeImport(string(bytes.TrimPrefix(src, bom)), "AGENTS.md")
 	if err != nil || imported {
 		return src, err
 	}
 	return append(bytes.Clone(src), separator(src)+Import+newline(src)...), nil
+}
+
+// Imports reports whether the CLAUDE.md text src imports the file at path, relative to the folder
+// of src, as @path or @./path, outside Markdown examples. It also reports ErrEncoding and
+// ErrUnclosed, as ApplyClaude does.
+func Imports(src []byte, path string) (bool, error) {
+	if !utf8.Valid(src) || bytes.IndexByte(src, 0) >= 0 {
+		return false, ErrEncoding
+	}
+	return claudeImport(string(bytes.TrimPrefix(src, bom)), path)
 }
 
 const (
@@ -66,7 +76,9 @@ func rawHTMLEnd(line string) string {
 	return ""
 }
 
-// rawContent strips only the containers that opened the raw block. A new list
+// rawContent strips only the containers that opened a raw block or a fence, and
+// reports whether line still belongs to them. prefix holds quote markers, list
+// markers and the indent of a list item that a later line continues. A new list
 // item ends the previous one. Its indented content can span blank lines.
 func rawContent(line, prefix string) (string, bool) {
 	for prefix != "" {
@@ -79,10 +91,13 @@ func rawContent(line, prefix string) (string, bool) {
 			continue
 		}
 		width := len(listPrefix.FindString(prefix))
+		if width == 0 {
+			width = len(prefix) - len(strings.TrimLeft(prefix, " "))
+		}
 		if strings.TrimSpace(line) == "" {
 			return "", true
 		}
-		if len(line)-len(strings.TrimLeft(line, " \t")) < width {
+		if width == 0 || len(line)-len(strings.TrimLeft(line, " \t")) < width {
 			return "", false
 		}
 		line, prefix = line[width:], prefix[width:]
@@ -90,10 +105,50 @@ func rawContent(line, prefix string) (string, bool) {
 	return line, true
 }
 
-// claudeImport checks whole words outside Markdown examples.
-func claudeImport(text string) (bool, error) {
+// containerPrefix returns the start of line that belongs to its containers: the
+// quote and list markers on the line, or the indent of the list item that the
+// line continues, as in "  <pre>" after "- item". items holds the content
+// columns of the open top-level list items, innermost last. A line with less
+// indent ends the items that it does not continue.
+func containerPrefix(line string, items *[]int) string {
+	prefix := blockPrefix.FindString(line)
+	if strings.Contains(prefix, ">") {
+		*items = nil
+		return prefix
+	}
+	if prefix != "" {
+		lead := len(prefix) - len(strings.TrimLeft(prefix, " "))
+		for len(*items) > 0 && (*items)[len(*items)-1] > lead {
+			*items = (*items)[:len(*items)-1]
+		}
+		// The content starts after the spaces that follow the marker, unless
+		// four or more of them start indented code.
+		width := len(prefix)
+		rest := line[len(prefix):]
+		if extra := len(rest) - len(strings.TrimLeft(rest, " ")); extra < 4 && strings.TrimSpace(rest) != "" {
+			width += extra
+		}
+		*items = append(*items, width)
+		return prefix
+	}
+	if strings.TrimSpace(line) == "" {
+		return ""
+	}
+	indent := len(line) - len(strings.TrimLeft(line, " "))
+	for len(*items) > 0 && indent < (*items)[len(*items)-1] {
+		*items = (*items)[:len(*items)-1]
+	}
+	if len(*items) == 0 {
+		return ""
+	}
+	return line[:(*items)[len(*items)-1]]
+}
+
+// claudeImport checks whole words outside Markdown examples for an import of path.
+func claudeImport(text, path string) (bool, error) {
 	var fence, span, fencePrefix, rawEnd, rawPrefix string
 	var comment, html, paragraph bool
+	var items []int
 	for line := range strings.SplitSeq(text, "\n") {
 		continuation := paragraph
 		paragraph = false
@@ -106,22 +161,22 @@ func claudeImport(text string) (bool, error) {
 			}
 			rawEnd = ""
 		}
-		// Quotes and list items can contain fenced examples and HTML blocks.
-		prefix := blockPrefix.FindString(line)
-		line = line[len(prefix):]
 		if fence != "" {
-			// A list marker or a different quote depth inside an example cannot
-			// close it. The closing line can indent to the list item's content.
-			if strings.Trim(prefix, " \t>") != "" || strings.Count(prefix, ">") != strings.Count(fencePrefix, ">") {
+			// The example ends with its closing fence, or with the quote or
+			// list item that contains it.
+			if content, inside := rawContent(line, fencePrefix); inside {
+				end := strings.TrimSpace(content)
+				indent := len(content) - len(strings.TrimLeft(content, " \t"))
+				if indent <= 3 && strings.HasPrefix(end, fence) && strings.Trim(end, fence[:1]) == "" {
+					fence = ""
+				}
 				continue
 			}
-			end := strings.TrimSpace(line)
-			indent := len(line) - len(strings.TrimLeft(line, " \t"))
-			if indent+len(prefix) <= len(fencePrefix)+3 && strings.HasPrefix(end, fence) && strings.Trim(end, fence[:1]) == "" {
-				fence = ""
-			}
-			continue
+			fence = ""
 		}
+		// Quotes and list items can contain fenced examples and HTML blocks.
+		prefix := containerPrefix(line, &items)
+		line = line[len(prefix):]
 		if html {
 			html = strings.TrimSpace(line) != ""
 			continue
@@ -165,7 +220,7 @@ func claudeImport(text string) (bool, error) {
 				case '.', ',', ';', '!':
 					word = word[:len(word)-1]
 				}
-				if word == Import || word == "@./AGENTS.md" {
+				if word == "@"+path || word == "@./"+path {
 					return true, nil
 				}
 			}
@@ -186,7 +241,7 @@ func claudeImport(text string) (bool, error) {
 		}
 	}
 	// A top-level import appended after a blank line ends any list or quote.
-	if fence != "" || comment || rawEnd != "" && rawPrefix == "" {
+	if fence != "" && fencePrefix == "" || comment || rawEnd != "" && rawPrefix == "" {
 		return false, ErrUnclosed
 	}
 	return false, nil

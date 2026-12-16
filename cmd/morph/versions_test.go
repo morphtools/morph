@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -64,6 +65,30 @@ func TestGenerateStopsOnVersionMismatch(t *testing.T) {
 		}
 		if len(r.Changes) > 0 || exists(root, "morph") || exists(root, "app/api/posts/route.go") {
 			t.Fatal("generated with mismatched versions")
+		}
+	}
+}
+
+// The first run of morph watch and morph dev checks the versions as generate does, so they do not
+// write a client that the installed npm package cannot use.
+func TestWatchStopsOnVersionMismatch(t *testing.T) {
+	root := readyApp(t, rootApp(t))
+	write(t, root, "go.mod", "module web\ngo 1.27\nrequire "+modulePath+" v0.1.2\ntool "+toolPath+"\n")
+	write(t, root, "app/api/posts/list.go", listPosts)
+	write(t, root, "node_modules/"+corePkg+"/package.json", `{"version":"0.1.1"}`)
+	bin := t.TempDir()
+	write(t, bin, "next", "#!/bin/sh\necho started > next-started\n")
+	if err := os.Chmod(filepath.Join(bin, "next"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	for _, command := range []string{"watch", "dev"} {
+		_, stderr, code := cli(t, root, command)
+		if code != 1 || !strings.Contains(stderr, "MORPH502 "+corePkg+" 0.1.1 is installed, but go.mod requires Morph v0.1.2.") || !strings.Contains(stderr, "Fix them and start it again.") || strings.Contains(stderr, "Bindings may be stale") {
+			t.Fatalf("%s: exit %d: %s", command, code, stderr)
+		}
+		if exists(root, "next-started") || exists(root, "morph") || exists(root, "app/api/posts/route.go") {
+			t.Fatalf("%s: generated or started next dev with mismatched versions", command)
 		}
 	}
 }

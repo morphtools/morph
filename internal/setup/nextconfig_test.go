@@ -216,6 +216,16 @@ func TestMentions(t *testing.T) {
 		// Next.js 16 reads exportTrailingSlash, the old name of trailingSlash.
 		{"export default withPlugin({ exportTrailingSlash: slash });\n", "trailingSlash", true},
 		{"export default withPlugin({ exportTrailingSlash: slash });\n", "basePath", false},
+		// Only code counts: a string counts only as a property key or an index.
+		{"export default withX({ experimental: { goRoutes: true } });", "goRoutes", true},
+		{"export default withX({ experimental: { \"goRoutes\": true } });", "goRoutes", true},
+		{"config.experimental['goRoutes'] = true;", "goRoutes", true},
+		{"export default isDev ? { goRoutes } : {};", "goRoutes", true},
+		{"const città = \"goRoutes: true\";\nexport default {};", "goRoutes", false},
+		{"const cönfig = { env: { X: \"goRoutes\" } };", "goRoutes", false},
+		{"export default {}; /* goRoutes */", "goRoutes", false},
+		{"const a = \"goRoutesX\"; export default { myGoRoutes: true };", "goRoutes", false},
+		{"export default withPlugin({ env: { A: \"basePath\" } });", "basePath", false},
 	} {
 		if got := (NextConfigFile{Name: "next.config.mjs", Source: []byte(tc.src)}).Mentions(tc.setting); got != tc.want {
 			t.Errorf("Mentions(%q) in %q = %v, want %v", tc.setting, tc.src, got, tc.want)
