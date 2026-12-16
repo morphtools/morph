@@ -57,6 +57,10 @@ func TestNextConfig(t *testing.T) {
 		{"nested plugins", "const nextConfig = {};\nmodule.exports = withA(withB(nextConfig));\n", "const nextConfig = { experimental: { goRoutes: true } };\nmodule.exports = withA(withB(nextConfig));\n"},
 		{"plugin factory with options", "const nextConfig = {};\nexport default withBundleAnalyzer({ enabled: process.env.ANALYZE === \"true\" })(nextConfig);\n", "const nextConfig = { experimental: { goRoutes: true } };\nexport default withBundleAnalyzer({ enabled: process.env.ANALYZE === \"true\" })(nextConfig);\n"},
 		{"plugin member", "const nextConfig = {};\nexport default plugins.withX(nextConfig);\n", "const nextConfig = { experimental: { goRoutes: true } };\nexport default plugins.withX(nextConfig);\n"},
+		{"plugin with a trailing comma", "const withPlugin = config => config;\nconst nextConfig = {};\nexport default withPlugin(\n  nextConfig,\n);\n", "const withPlugin = config => config;\nconst nextConfig = { experimental: { goRoutes: true } };\nexport default withPlugin(\n  nextConfig,\n);\n"},
+		{"nested plugins with trailing commas", "const nextConfig = {};\nmodule.exports = withA(\n  withB(nextConfig,),\n);\n", "const nextConfig = { experimental: { goRoutes: true } };\nmodule.exports = withA(\n  withB(nextConfig,),\n);\n"},
+		{"use strict and declarations", "\"use strict\";\nconst path = require(\"node:path\");\ntype Env = { a: string };\ninterface Extra { b: number }\nmodule.exports = {};\n", "\"use strict\";\nconst path = require(\"node:path\");\ntype Env = { a: string };\ninterface Extra { b: number }\nmodule.exports = { experimental: { goRoutes: true } };\n"},
+		{"create-next-app mjs", "/** @type {import('next').NextConfig} */\nconst nextConfig = {\n  /* config options here */\n  reactCompiler: true,\n};\n\nexport default nextConfig;\n", "/** @type {import('next').NextConfig} */\nconst nextConfig = {\n  experimental: { goRoutes: true },\n  /* config options here */\n  reactCompiler: true,\n};\n\nexport default nextConfig;\n"},
 		{"template without substitution", "module.exports = { env: { A: `goRoutes: true` } };", "module.exports = { experimental: { goRoutes: true }, env: { A: `goRoutes: true` } };"},
 	} {
 		got, state := NextConfig([]byte(tc.in))
@@ -125,6 +129,13 @@ func TestNextConfig(t *testing.T) {
 		{"if (dev) { module.exports = {} }\n", GoRoutesUnknown},
 		{"module.exports = {};\nmodule.exports = {};\n", GoRoutesUnknown},
 		{"if (x) return;\nmodule.exports = {};\n", GoRoutesUnknown},
+		// Only imports, const, type and interface declarations and the export can be top-level
+		// statements: an early return in a block ends a CommonJS file before the export.
+		{"if (process.env.NODE_ENV === \"production\") {\n  return;\n}\nmodule.exports = {};\n", GoRoutesUnknown},
+		{"function withPlugin(config) { return config }\nconst nextConfig = {};\nexport default withPlugin(nextConfig);\n", GoRoutesUnknown},
+		{"const nextConfig = {};\nconsole.log(nextConfig);\nexport default nextConfig;\n", GoRoutesUnknown},
+		{"var x = 1;\nmodule.exports = {};\n", GoRoutesUnknown},
+		{"const nextConfig = {};\nexport default withA(nextConfig, ,);\n", GoRoutesUnknown},
 		// No export, or a file that the tokens can get wrong.
 		{"module.exports = {\u00a0reactStrictMode: true };\n", GoRoutesUnknown},
 		{"module.exports = { experim\\u0065ntal: { ppr: true } };\n", GoRoutesUnknown},

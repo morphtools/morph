@@ -2,6 +2,7 @@ package setup
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 )
 
@@ -42,7 +43,8 @@ var beforeExpression = map[string]bool{"return": true, "typeof": true, "instance
 //     // comment, or in a regular expression literal;
 //   - a backslash outside string, template and regular expression literals, as in the escaped
 //     identifier c\u006fnfig;
-//   - <!-- or -->, which start a comment in a CommonJS file.
+//   - <!-- or -->, which start a comment in a CommonJS file;
+//   - a slash after a closing brace, which can be a division or start a regular expression.
 //
 // A byte order mark at the start is skipped. The offsets of the tokens are offsets in src.
 func tokenize(src []byte) (tokens []token, ok bool) {
@@ -148,6 +150,11 @@ func scanToken(src []byte, i int, prev []token) (int, byte) {
 			j++
 		}
 		return j, numberToken
+	case c == '/' && len(prev) > 0 && prev[len(prev)-1].is("}"):
+		// After a closing brace, a slash is a division when the brace ends an object literal, and
+		// starts a regular expression when it ends a block or a function declaration. A plain
+		// config has neither, so Morph does not tell them apart and reads no such source.
+		return -1, 0
 	case c == '/' && regexAllowed(prev):
 		class := false
 		for j := i + 1; j < len(src); j++ {
@@ -199,7 +206,39 @@ func regexAllowed(prev []token) bool {
 		// A keyword, but not a property with the name of one, as in a.in / b.
 		return beforeExpression[t.text] && !member(prev, len(prev)-1)
 	case punctToken:
-		return t.text != ")" && t.text != "]" && t.text != "}" && t.text != "++" && t.text != "--"
+		switch t.text {
+		case ")":
+			return condition(prev)
+		case "]", "}", "++", "--":
+			return false
+		}
+		return true
+	}
+	return false
+}
+
+// conditions are the keywords whose statement has a condition in parentheses and then a statement.
+var conditions = map[string]bool{"if": true, "while": true, "for": true, "with": true}
+
+// condition reports whether the parenthesis at the end of prev closes the condition of an if,
+// while, for or with statement, as in if (debug) /x/.test(s). A statement starts after it, so a
+// slash there starts a regular expression and a bracket starts an array, not an index.
+func condition(prev []token) bool {
+	depth := 0
+	for i := len(prev) - 1; i >= 0; i-- {
+		switch {
+		case prev[i].is(")"):
+			depth++
+		case prev[i].is("("):
+			if depth--; depth > 0 {
+				continue
+			}
+			k := i - 1
+			if k > 0 && prev[k].kind == identToken && prev[k].text == "await" && prev[k-1].text == "for" {
+				k-- // for await (...)
+			}
+			return k >= 0 && prev[k].kind == identToken && conditions[prev[k].text] && !member(prev, k)
+		}
 	}
 	return false
 }
@@ -290,17 +329,94 @@ func readConfig(src []byte) (props map[string]literal, ok bool) {
 // plain reports whether the tokens have none of the code that Morph does not follow: a template
 // literal with a substitution, whose code can change the object, as in
 // `${Object.assign(config, { basePath: "/docs" })}`, a call of eval, whose string can do the same,
-// or a top-level return, which can end a CommonJS file before it sets module.exports.
+// or a top-level statement that topLevel does not allow.
 func plain(tokens []token) bool {
 	for i, t := range tokens {
 		switch {
 		case t.kind == templateToken && strings.Contains(t.text, "${"),
-			t.kind == identToken && t.text == "return" && t.depth == 0,
 			t.kind == identToken && t.text == "eval" && !member(tokens, i) && !key(tokens, i):
 			return false
 		}
 	}
+	return topLevel(tokens)
+}
+
+// topLevel reports whether every top-level statement of the file is one that Morph allows next to
+// the export: an import, a const, type or interface declaration, the export default or
+// module.exports = statement, a "use strict" directive or an empty statement. Any other statement,
+// such as if, return, a loop, a block, a function or class declaration, let, var or a bare call,
+// can skip the export, as an early return does in a CommonJS file, or change the object out of
+// sight. A wrong split only makes the file unknown: newStatement starts a statement where in doubt.
+func topLevel(tokens []token) bool {
+	start := 0
+	for i := 1; i <= len(tokens); i++ {
+		if i < len(tokens) && (tokens[i].depth != 0 || !newStatement(tokens, i)) {
+			continue
+		}
+		if !allowed(tokens[start:i]) {
+			return false
+		}
+		start = i
+	}
 	return true
+}
+
+// continuing are the identifiers that go on with the statement before them, as in
+// } satisfies NextConfig or } from "next".
+var continuing = map[string]bool{"as": true, "satisfies": true, "in": true, "instanceof": true, "from": true}
+
+// newStatement reports whether the top-level token at tokens[i] starts a statement. A statement
+// starts after a semicolon. On the same line, it also starts after a closing brace, as in
+// interface A {} if (x) {}, unless the token goes on with the statement. After a line break, it
+// starts after a value when the token cannot go on with the expression, see automatic semicolon
+// insertion in JavaScript.
+func newStatement(tokens []token, i int) bool {
+	prev, t := tokens[i-1], tokens[i]
+	switch {
+	case prev.is(";"):
+		return true
+	case !t.nl && !prev.is("}"):
+		return false
+	case t.nl && (prev.kind == punctToken && !prev.is(")") && !prev.is("]") && !prev.is("}") || prev.kind == identToken && openers[prev.text]):
+		// An operator or a keyword such as typeof before the line break: the expression goes on.
+		return false
+	case t.kind == identToken:
+		return !continuing[t.text]
+	case t.kind == punctToken:
+		return t.is("{") || t.is("!") || t.is("~") || t.is("++") || t.is("--") || t.is("@")
+	}
+	return true
+}
+
+// allowed reports whether a top-level statement is one that topLevel allows.
+func allowed(s []token) bool {
+	at := func(i int) token {
+		if i < len(s) {
+			return s[i]
+		}
+		return token{}
+	}
+	ident := func(i int, names ...string) bool {
+		return at(i).kind == identToken && (len(names) == 0 || slices.Contains(names, at(i).text))
+	}
+	switch first := s[0]; {
+	case first.is(";"):
+		return len(s) == 1
+	case first.kind == stringToken:
+		value, _ := stringValue(first)
+		return value == "use strict" && (len(s) == 1 || len(s) == 2 && s[1].is(";"))
+	case ident(0, "import"):
+		return !at(1).is("(") && !at(1).is(".") // Not import("x") or import.meta.
+	case ident(0, "const"):
+		return true
+	case ident(0, "type", "interface"):
+		return ident(1)
+	case ident(0, "export"):
+		return ident(1, "default", "const") || ident(1, "type", "interface") && ident(2)
+	case ident(0, "module"):
+		return at(1).is(".") && ident(2, "exports") && at(3).is("=")
+	}
+	return false
 }
 
 // member reports whether the token at i is the name of a property, as in config.module.

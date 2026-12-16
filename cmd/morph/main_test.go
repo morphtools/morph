@@ -787,6 +787,15 @@ func TestNextConfigExportedObject(t *testing.T) {
 		{"conditional string", "const label = process.env.X ? \"goRoutes\" : \"test\";\nexport default () => ({});\n", "", fix + " " + unknownGoRoutes, ""},
 		{"template with spread", "import shared from \"./shared.mjs\"; const note = `goRoutes`; export default { ...shared };\n", "", fix + " " + unknownGoRoutes, ""},
 		{"function with code", "export default () => ({ experimental: { goRoutes: true } });\n", "", "", "Morph cannot tell which object next.config.mjs exports, so init cannot tell whether it sets experimental: { goRoutes: true }, and does not change it. If it does not, add it by hand."},
+		// An early return in a block ends a CommonJS file before the export.
+		{"early return", "if (process.env.NODE_ENV === \"production\") {\n  return;\n}\nmodule.exports = {};\n", "", fix + " " + unknownGoRoutes, ""},
+		// A statement follows the condition of if and a function declaration: the name in a regular
+		// expression or an array there is text.
+		{"regular expression after if", "if (process.env.DEBUG) /goRoutes/.test(\"x\");\nexport default () => ({});\n", "", fix + " " + unknownGoRoutes, ""},
+		{"array after if", "if (process.env.DEBUG) [\"goRoutes\"].forEach(console.log);\nexport default () => ({});\n", "", fix + " " + unknownGoRoutes, ""},
+		{"array after a function declaration", "function f() {}\n[\"goRoutes\"].forEach(console.log);\nexport default () => ({});\n", "", fix + " " + unknownGoRoutes, ""},
+		{"regular expression after a function declaration", "function f() {}\n/goRoutes/.test(\"x\");\nexport default () => ({});\n", "", fix, ""},
+		{"plugin call with a trailing comma", "const withPlugin = config => config;\nconst nextConfig = {};\nexport default withPlugin(\n  nextConfig,\n);\n", "const withPlugin = config => config;\nconst nextConfig = { experimental: { goRoutes: true } };\nexport default withPlugin(\n  nextConfig,\n);\n", "", ""},
 	} {
 		root := t.TempDir()
 		write(t, root, "next.config.mjs", tc.in)
@@ -1061,7 +1070,7 @@ func TestSetupBasePath(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, root, "next.config.mjs", "export default {\n  basePath: process.env.BASE_PATH,\n  experimental: { goRoutes: true },\n};\n")
-	const unreadable = `Morph cannot read basePath in next.config.mjs, so init does not copy it to morph.config.json. If Next.js uses a basePath, set the same "basePath" in morph.config.json by hand and run morph generate. Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call, condition, template substitution or other change of the object. Code outside strings, template literals, regular expressions and comments must be ASCII, with no backslash, and U+2028 and U+2029 can appear only in strings and template literals.`
+	const unreadable = `Morph cannot read basePath in next.config.mjs, so init does not copy it to morph.config.json. If Next.js uses a basePath, set the same "basePath" in morph.config.json by hand and run morph generate. Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call, condition, template substitution or other change of the object. The only other top-level statements can be imports and const, type and interface declarations. Code outside strings, template literals, regular expressions and comments must be ASCII, with no backslash, and U+2028 and U+2029 can appear only in strings and template literals.`
 	for range 2 {
 		r, err = setupApp(root, setupOptions{workspace: root})
 		if err != nil || len(r.Manual) != 0 || !slices.Equal(r.Warnings, []string{unreadable}) {
@@ -1081,7 +1090,7 @@ func TestSetupBasePath(t *testing.T) {
 	if err != nil || !slices.Equal(r.Manual, []string{`Remove "basePath" from morph.config.json, because next.config.mjs sets no basePath.`}) || len(r.Warnings) != 0 {
 		t.Fatal(err, r.Manual, r.Warnings)
 	}
-	const hidden = `Morph cannot read basePath and trailingSlash in next.config.mjs, so init does not copy them to morph.config.json. If Next.js uses a basePath or trailingSlash: true, set the same "basePath" and "trailingSlash" in morph.config.json by hand and run morph generate. Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call, condition, template substitution or other change of the object. Code outside strings, template literals, regular expressions and comments must be ASCII, with no backslash, and U+2028 and U+2029 can appear only in strings and template literals.`
+	const hidden = `Morph cannot read basePath and trailingSlash in next.config.mjs, so init does not copy them to morph.config.json. If Next.js uses a basePath or trailingSlash: true, set the same "basePath" and "trailingSlash" in morph.config.json by hand and run morph generate. Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call, condition, template substitution or other change of the object. The only other top-level statements can be imports and const, type and interface declarations. Code outside strings, template literals, regular expressions and comments must be ASCII, with no backslash, and U+2028 and U+2029 can appear only in strings and template literals.`
 	write(t, root, "next.config.mjs", "import base from \"./base.mjs\";\nexport default {\n  ...base,\n  experimental: { goRoutes: true },\n};\n")
 	for range 2 {
 		r, err = setupApp(root, setupOptions{workspace: root})
