@@ -55,26 +55,35 @@ function goMissing() {
 // and its `next dev` cleanly. The CLI ignores a repeated signal while it shuts down.
 const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
 
+// dev and watch run until they are stopped. Other commands end by themselves, and must finish even
+// when their parent dies, as in a build script.
+const runsUntilStopped = args[0] === "dev" || args[0] === "watch";
+
 // start runs a child process with the signals forwarded to it, and calls done once with
 // { code, signal } when it exits or with { error } when it cannot start. "close" comes after
 // "exit", when a piped standard error has no more data.
 //
-// A SIGKILL cannot be forwarded. When the parent of this launcher dies, as after a SIGKILL of npm,
-// the launcher has a new parent, and it stops the child as on SIGTERM. The child gets the PID of
-// the launcher in MORPH_LAUNCHER_PID, so `morph dev` and `morph watch` stop when the launcher dies:
-// `go tool` runs between them and stays alive.
+// A SIGKILL cannot be forwarded. For dev and watch, when the parent of this launcher dies, as
+// after a SIGKILL of npm, the launcher has a new parent, and it stops the child as on SIGTERM. The
+// child gets the PID of the launcher in MORPH_LAUNCHER_PID, so `morph dev` and `morph watch` stop when the launcher dies:
+// `go tool` runs between them and stays alive. Other commands never get the variable.
 function start(program, command, options, done) {
-	const env = { ...(options.env ?? process.env), MORPH_LAUNCHER_PID: String(process.pid) };
+	const env = { ...(options.env ?? process.env) };
+	delete env.MORPH_LAUNCHER_PID;
+	if (runsUntilStopped) env.MORPH_LAUNCHER_PID = String(process.pid);
 	const child = spawn(program, command, { stdio: "inherit", ...options, env });
 	const forward = (signal) => child.kill(signal);
 	for (const signal of signals) process.on(signal, forward);
-	const parent = process.ppid;
-	const orphaned = setInterval(() => {
-		if (process.ppid === parent) return;
-		clearInterval(orphaned);
-		child.kill("SIGTERM");
-	}, 200);
-	orphaned.unref();
+	let orphaned;
+	if (runsUntilStopped) {
+		const parent = process.ppid;
+		orphaned = setInterval(() => {
+			if (process.ppid === parent) return;
+			clearInterval(orphaned);
+			child.kill("SIGTERM");
+		}, 200);
+		orphaned.unref();
+	}
 	let finished = false;
 	const finish = (result) => {
 		if (finished) return;

@@ -289,6 +289,32 @@ function fakeTool(t, code) {
 	return { path, env: { ...process.env, PATH: `${path}:/bin:/usr/bin` } };
 }
 
+test("passes its PID only to dev and watch", (t) => {
+	const { env } = fakeTool(t, 'echo "${MORPH_LAUNCHER_PID-unset}"');
+	// A variable from elsewhere, such as an older launcher, does not reach the CLI either.
+	const inherited = { ...env, MORPH_LAUNCHER_PID: "123" };
+	for (const command of ["dev", "watch"]) {
+		const result = morph([command], { cwd: tempDir(t), env: inherited });
+		assert.equal(result.stdout, `${result.pid}\n`, command);
+	}
+	for (const command of ["check", "generate", "init", "routes", "add"]) {
+		const result = morph([command], { cwd: tempDir(t), env: inherited });
+		assert.equal(result.stdout, "unset\n", command);
+	}
+});
+
+test("lets a short command finish when the parent of the launcher dies", async (t) => {
+	const dir = tempDir(t);
+	const { env } = fakeTool(t, `echo $$ > "${dir}/pid"; sleep 1; echo finished > "${dir}/finished"`);
+	const parent = spawn("sh", ["-c", `"${process.execPath}" "${bin}" check & wait`], { cwd: dir, env, stdio: "ignore" });
+	const exited = new Promise((resolve) => parent.on("exit", resolve));
+	t.after(() => parent.kill("SIGKILL"));
+	await waitFor(() => existsSync(join(dir, "pid")), "the CLI did not start");
+	parent.kill("SIGKILL");
+	await exited;
+	await waitFor(() => existsSync(join(dir, "finished")), "the CLI did not finish", 10_000);
+});
+
 test("stops the CLI when the CLI has not started yet and the launcher dies", async (t) => {
 	// go tool can take a while to build the CLI: the launcher dies before the CLI starts.
 	const go = spawnSync("sh", ["-c", "command -v go"], { encoding: "utf8" }).stdout.trim();
