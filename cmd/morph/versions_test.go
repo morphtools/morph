@@ -26,6 +26,27 @@ func TestSetupUnknownInstalledVersions(t *testing.T) {
 	invoke(t, root, "check")
 }
 
+func TestVersionFix(t *testing.T) {
+	root := t.TempDir()
+	for _, tc := range []struct {
+		got, want string
+		upgrade   bool
+	}{
+		{"0.1.10", "v0.1.2", true},
+		{"0.1.2", "v0.1.10", false},
+		{"0.1.2", "v0.1.2-rc.1", true},
+		{"0.1.2-rc.1", "v0.1.2", false},
+		{"0.1.2-rc.10", "v0.1.2-rc.2", true},
+		{"workspace:*", "v0.1.2", false},
+	} {
+		write(t, root, "node_modules/"+corePkg+"/package.json", `{"version":"`+tc.got+`"}`)
+		ds := (packageJSON{}).versionDiagnostics(root, tc.want)
+		if len(ds) != 1 || !strings.Contains(ds[0].Fix, "morph init") || strings.Contains(ds[0].Fix, "go get -tool "+toolPath+"@v"+tc.got) != tc.upgrade {
+			t.Errorf("%+v: %+v", tc, ds)
+		}
+	}
+}
+
 func TestMorphPackageVersions(t *testing.T) {
 	workspace := t.TempDir()
 	root := filepath.Join(workspace, "apps/web")

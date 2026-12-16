@@ -529,10 +529,14 @@ func (pkg packageJSON) versionDiagnostics(root, version string) []contract.Diagn
 	var ds []contract.Diagnostic
 	for _, name := range pkg.morphPackages() {
 		if got := installedVersion(root, name); got != "" && got != want {
+			fix := fmt.Sprintf("Run npx --no morph init to install %s@%s.", name, want)
+			if newerRelease(got, want) {
+				fix += fmt.Sprintf(" Or run go get -tool %s@v%s to update the Go tool.", toolPath, got)
+			}
 			ds = append(ds, contract.Diagnostic{
 				Code:    "MORPH502",
 				Message: fmt.Sprintf("%s %s is installed, but go.mod requires Morph %s.", name, got, version),
-				Fix:     fmt.Sprintf("Run npx morph init to install %s@%s.", name, want),
+				Fix:     fix,
 			})
 		}
 	}

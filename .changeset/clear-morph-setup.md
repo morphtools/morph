@@ -2,7 +2,7 @@
 "@morphtools/core": patch
 ---
 
-- `morph init` aligns the installed Morph packages with the Go tool and keeps development dependencies in `devDependencies`. It skips listed packages whose installed version it cannot read, as with Yarn Plug'n'Play. `morph check` reports version differences with `MORPH502`.
+- `morph init` aligns the installed Morph packages with the Go tool and keeps development dependencies in `devDependencies`. It skips listed packages whose installed version it cannot read, as with Yarn Plug'n'Play. `morph check` reports version differences with `MORPH502` and suggests how to update the Go tool when a package is newer.
 - `morph init` validates `morph.json` before renaming it and preserves its content, lists files changed by Go and the package manager, and omits the `go mod tidy` suggestion. Both `init` and `check` warn when a plugin or shared config can hide a base path.
 - `morph add` shows the configured URL, keeps config warnings and identifies conflicting dynamic segment names.
 - The CLI keeps related Go errors together, gives the correct migration instructions for `MORPH501` and shows readable markers in JSON reports.

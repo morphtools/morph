@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -738,6 +739,37 @@ var (
 
 func isRelease(v string) bool {
 	return release.MatchString(v) && !pseudo.MatchString(v)
+}
+
+// newerRelease compares published npm versions before suggesting a Go tool upgrade.
+func newerRelease(got, want string) bool {
+	if !isRelease("v"+got) || !isRelease("v"+want) {
+		return false
+	}
+	a, preA, _ := lowestVersion(got)
+	b, preB, _ := lowestVersion(want)
+	if c := slices.Compare(a, b); c != 0 {
+		return c > 0
+	}
+	if !preA || !preB {
+		return preB
+	}
+	// In prereleases, numeric identifiers sort before text and compare as numbers.
+	_, left, _ := strings.Cut(got, "-")
+	_, right, _ := strings.Cut(want, "-")
+	return slices.CompareFunc(strings.Split(left, "."), strings.Split(right, "."), func(x, y string) int {
+		numericX := strings.Trim(x, "0123456789") == ""
+		numericY := strings.Trim(y, "0123456789") == ""
+		switch {
+		case numericX && numericY && len(x) != len(y):
+			return cmp.Compare(len(x), len(y))
+		case numericX && !numericY:
+			return -1
+		case numericY && !numericX:
+			return 1
+		}
+		return strings.Compare(x, y)
+	}) > 0
 }
 
 // buildVersion is the Morph release of this binary: set by go run or go install with a version, and
