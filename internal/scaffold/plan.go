@@ -1,6 +1,7 @@
 package scaffold
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -29,6 +30,20 @@ func nameProblem(name string) string {
 		return problem
 	}
 	return fmt.Sprintf("%q starts with _", name)
+}
+
+// FixError is an error in the arguments of add, with the change that fixes it.
+type FixError struct{ Problem, Fix string }
+
+func (e *FixError) Error() string { return e.Problem + ". " + strings.TrimSuffix(e.Fix, ".") }
+
+// Explain splits an error of add into the problem and its fix. fix is "" when the error has none.
+func Explain(err error) (problem, fix string) {
+	var e *FixError
+	if errors.As(err, &e) {
+		return e.Problem, e.Fix
+	}
+	return err.Error(), ""
 }
 
 func upper(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
@@ -116,7 +131,7 @@ func parse(args []string) (plan, error) {
 				name += upper(w)
 			}
 			if name == "constructor" || name == "prototype" || name == "then" {
-				return p, fmt.Errorf("unsafe namespace %q: %s is a reserved JavaScript name", name, name)
+				return p, &FixError{fmt.Sprintf("unsafe namespace %q: %s is a reserved JavaScript name", name, name), "Choose another path segment."}
 			}
 			namespace = append(namespace, name)
 			if p.Method == "GET" {
@@ -131,7 +146,7 @@ func parse(args []string) (plan, error) {
 		p.symbol = defaultName
 	}
 	if problem := contract.OperationNameProblem(p.symbol); problem != "" {
-		return p, fmt.Errorf("invalid operation name %q: %s. Choose another --name, such as getProduct", p.symbol, problem)
+		return p, &FixError{fmt.Sprintf("invalid operation name %q: %s", p.symbol, problem), "Choose another --name, such as getProduct."}
 	}
 	p.Name = strings.Join(append(namespace, p.symbol), ".")
 	for _, group := range []struct {
@@ -147,7 +162,7 @@ func parse(args []string) (plan, error) {
 			if optional {
 				key = strings.TrimSuffix(key, "?")
 				if group.source == "json" {
-					return p, fmt.Errorf("optional body field %q: add supports ? only for --query fields. Use --body %s:%s, then make the field a pointer with omitempty in the Go file", key+"?", key, kind)
+					return p, &FixError{fmt.Sprintf("optional body field %q: add supports ? only for --query fields", key+"?"), fmt.Sprintf("Use --body %s:%s, then make the field a pointer with omitempty in the Go file.", key, kind)}
 				}
 			}
 			if err := p.addField(key, group.source, kind, optional); err != nil {
@@ -162,10 +177,10 @@ func parse(args []string) (plan, error) {
 // optional form [[...name]] makes it optional.
 func (p *plan) addParam(param contract.Param) error {
 	if problem := nameProblem(param.Name); problem != "" {
-		return fmt.Errorf("invalid parameter %s: %s. Use an ASCII identifier that is not a reserved JavaScript name, such as %s", param.Segment(), problem, param.Suggestion())
+		return &FixError{fmt.Sprintf("invalid parameter %s: %s", param.Segment(), problem), fmt.Sprintf("Use an ASCII identifier that is not a reserved JavaScript name, such as %s.", param.Suggestion())}
 	}
 	if f := p.field(param.Name); f != nil {
-		return fmt.Errorf("duplicate parameter %s: it gives the Go field %s, like the earlier parameter %s. Give each dynamic segment its own name, such as [postId] and [commentId]", param.Segment(), contract.FieldName(param.Name), f.Name)
+		return &FixError{fmt.Sprintf("duplicate parameter %s: it gives the Go field %s, like the earlier parameter %s", param.Segment(), contract.FieldName(param.Name), f.Name), "Give each dynamic segment its own name, such as [postId] and [commentId]."}
 	}
 	if err := p.addField(param.Name, "path", "string", param.Optional); err != nil {
 		return err
@@ -188,7 +203,7 @@ func (p *plan) field(key string) *contract.Field {
 
 func (p *plan) addField(key, source, kind string, optional bool) error {
 	if problem := nameProblem(key); problem != "" {
-		return fmt.Errorf("invalid field name %q: %s. Use an ASCII identifier that is not a reserved JavaScript name, such as limit", key, problem)
+		return &FixError{fmt.Sprintf("invalid field name %q: %s", key, problem), "Use an ASCII identifier that is not a reserved JavaScript name, such as limit."}
 	}
 	if f := p.field(key); f != nil {
 		return fmt.Errorf("duplicate field %q: it has the Go field name %s, like %q", key, contract.FieldName(key), f.Name)

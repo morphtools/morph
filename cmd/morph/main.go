@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -231,7 +232,9 @@ func main() {
 		if err := scaffold.Check(args[1:]); err != nil {
 			var r any
 			if wantsJSON(args[1:]) {
-				r = commandReport("MORPH401", err, "Run morph add --help.")
+				// The report gives the fix of a known problem, such as a reserved parameter name.
+				problem, fix := scaffold.Explain(err)
+				r = commandReport("MORPH401", errors.New(problem), cmp.Or(fix, "Run morph add --help."))
 			}
 			usageError(c, err, r)
 		}

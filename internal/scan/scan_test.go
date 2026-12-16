@@ -560,8 +560,9 @@ func TestNameDiagnostics(t *testing.T) {
 		{"value/[valueOf]", "get", "104", "valueOf is a reserved JavaScript name.", "[id]"},
 		{"dash/[post-id]", "get", "104", `"post-id" has the character '-'.`, "[id]"},
 		{"dup/[id]/x/[id]", "get", "104", "Duplicate parameter [id]: an earlier folder of this route has the name id.", "its own name"},
-		{"query", "get", "203", `field name "toString" is a reserved JavaScript name`, "wire name"},
-		{"body", "get", "203", `field name "hasOwnProperty" is a reserved JavaScript name`, "wire name"},
+		{"query", "get", "203", `field name "toString" is a reserved JavaScript name`, `Rename the query parameter, for example query:"toStringValue".`},
+		{"body", "get", "203", `field name "hasOwnProperty" is a reserved JavaScript name`, `Rename the JSON field, for example json:"hasOwnPropertyValue".`},
+		{"pathtag/[id]", "get", "203", `field name "constructor" is a reserved JavaScript name`, `Rename the dynamic folder and the path parameter, for example [constructorValue] and path:"constructorValue".`},
 	}
 	for _, tc := range tests {
 		input := "PathParams"
@@ -570,6 +571,8 @@ func TestNameDiagnostics(t *testing.T) {
 			input = "A *string §query:\"toString\"§"
 		case "body":
 			input = "A *string §json:\"hasOwnProperty,omitempty\"§"
+		case "pathtag/[id]":
+			input = "A string §path:\"constructor\"§"
 		}
 		write(t, root, "app/api/"+tc.dir+"/"+tc.file+".go", "package route\nimport \"net/http\"\ntype In struct{ "+input+" }\n// morph:PUT\nfunc get(*http.Request, In)(bool,error){panic(0)}\n")
 	}

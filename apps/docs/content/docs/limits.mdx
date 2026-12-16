@@ -24,7 +24,9 @@ Windows is not supported. The Morph CLI uses features of macOS and Linux and doe
 | A query field can appear only once, so `?tag=a&tag=b` is an error | Use one field with commas, or a JSON body |
 | A query parameter that is not in the input struct gives status 400, also `?utm_source=x` or a cache buster such as `?_=123`. See [What Morph checks for you](/docs/validation-and-errors#what-morph-checks-for-you) | Do not add other parameters to the URL of a route, or add them to the input struct as optional fields |
 | Path values can contain control characters, including NUL (`%00`) | Check for control characters before you use a path value as an ID or a file name |
-| Two catch-all routes that share a Go input type also share one set of sibling routes in the client | Use a separate input type for each route if their [siblings](/docs/writing-routes#catch-all-next-to-other-folders) differ |
+| Metadata files such as `icon.png`, `robots.txt` or `sitemap.ts` also serve URLs. Morph does not check client calls against them | Do not put metadata files in the folders of your API routes |
+| A dynamic intercepting route folder, such as `(.)[id]`, is not modeled. Morph reads it as a static folder with that name | Check calls next to such a folder yourself |
+| A folder whose name starts with a dot, such as `.internal`, cannot hold a Morph route: it gives [`MORPH104`](/docs/diagnostics#routes). Next.js does not run a `route.go` in such a folder, but it serves a `route.ts` or `page.tsx` there | Use a folder name without a dot at the start |
 | One route returns one type | Create two routes, or one struct with optional fields |
 
 [Types](/docs/types#not-supported) lists the Go types that are not supported.
@@ -54,7 +56,8 @@ In VS Code, `npx morph init` sets up the Go packages driver. If the driver canno
 - A `HEAD` request runs your `GET` route, without the response body. An `OPTIONS` request gets status 204 and an `Allow` header from Next.js. A request with another method that the route folder does not have gets status 405 from Next.js, with no body and no `Allow` header. Only the `OPTIONS` response lists the methods. See [All error responses](/docs/validation-and-errors#all-error-responses).
 - In a production build with Next.js 16.5.1 and 16.5.2, a Go route URL with a wrong percent-encoding in the path, such as `/api/posts/%ZZ`, got status 500 with the `text/plain` body `Internal Server Error`. Next.js sent this response before the Go route ran. In `next dev`, the same URL got status 400.
 - `next dev` and `next build` alone do not update the TypeScript types. Use the scripts from [Installation](/docs/installation).
-- The watcher only sees Go files inside the app folder. If you change a Go package in another folder, run `npx morph generate`.
+- The watcher sees Go files inside the app folder, not in other folders. If you change a Go package in another folder, run `npx morph generate`.
+- If the package manager that runs `morph dev` stops in the first tens of milliseconds, before the launcher records it, `next dev` can keep running. Stop it yourself. See [dev](/docs/cli#dev).
 - The client for your routes contains all routes, also the ones that a page does not use. Do not put secrets in route names or enum values.
 - After a deploy, an open browser tab still runs the old client. A new field in a result is safe. If you remove or rename a field, or add an enum value, calls from the old client can fail until the user reloads the page.
 - In a load test with 1,000 clients on macOS, the system ran out of network ports and requests failed. The same test passed on Linux. Test your expected load on the machine that you will use.
