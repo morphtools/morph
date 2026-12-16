@@ -555,14 +555,14 @@ test("a call rejects the URLs that Next.js serves with a competing route", async
 	const fetch = t.mock.method(globalThis, "fetch", async () => Response.json("ok"));
 	for (const routingCase of routing.cases) {
 		const op = routed(routingCase);
-		for (const { input, route, field } of routingCase.calls) {
+		for (const { input, route, field: name } of routingCase.calls) {
 			const label = `${routingCase.path} ${JSON.stringify(input)}`;
 			if (!route) {
 				assert.equal(op.inputSchema.safeParse(input).success, true, label);
 				assert.equal(op.readKey(input)[3].startsWith("/"), true, label);
 				continue;
 			}
-			const issues = [{ path: [field], code: "invalid_path", message: `Next.js sends this URL to the route ${route}` }];
+			const issues = [{ path: [name], code: "invalid_path", message: `Next.js sends this URL to the route ${route}` }];
 			assert.deepEqual(op.inputSchema.safeParse(input).issues, issues, label);
 			assert.equal(op.readKey(input)[3].startsWith("invalid:"), true, label);
 			await assert.rejects(
