@@ -414,7 +414,8 @@ func run(root string, args []string, w *watchState, r *report) error {
 	if args[0] == "check" {
 		r.Warnings = append(r.Warnings, cfg.pkg.webpackWarnings()...)
 	}
-	if args[0] == "check" || args[0] == "generate" && w == nil {
+	// The first run of morph watch and morph dev stops on a version mismatch, as generate does.
+	if args[0] == "check" || args[0] == "generate" && (w == nil || w.final) {
 		mod, err := readModule(root)
 		if err != nil {
 			return err
