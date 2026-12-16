@@ -210,6 +210,34 @@ func TestCheckBasePath(t *testing.T) {
 	}
 }
 
+func TestInitFailedInstall(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "go.mod", "module example.test/app\ngo 1.27\nrequire "+modulePath+" v0.1.2\ntool "+toolPath+"\n")
+	write(t, root, "package.json", `{"dependencies":{"next":"16.5.1"}}`)
+	write(t, root, "pnpm-lock.yaml", "")
+	write(t, root, "pnpm", "#!/bin/sh\nexit 1\n")
+	if err := os.Chmod(filepath.Join(root, "pnpm"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	const command = "pnpm add @morphtools/core@0.1.2"
+	if out, stderr, code := cli(t, root, "init"); code != 1 || out != "" || !strings.Contains(stderr, command) {
+		t.Errorf("text: %d %q %q", code, out, stderr)
+	}
+	for _, partial := range []bool{false, true} {
+		var want []string
+		if partial {
+			write(t, root, "pnpm", "#!/bin/sh\necho changed > pnpm-lock.yaml\nexit 1\n")
+			want = []string{"pnpm-lock.yaml"}
+		}
+		out, stderr, code := cli(t, root, "init", "--json")
+		var r setupReport
+		if code != 1 || stderr != "" || json.Unmarshal([]byte(out), &r) != nil || !strings.Contains(r.Error, command) || !slices.Equal(r.Changes, want) {
+			t.Errorf("partial %v: %d %q %q", partial, code, out, stderr)
+		}
+	}
+}
+
 // An init error goes to standard error, or with --json only to the JSON report.
 func TestInitError(t *testing.T) {
 	dir := t.TempDir()

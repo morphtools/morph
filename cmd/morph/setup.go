@@ -66,14 +66,19 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	if err := checkNext(root, pkg); err != nil {
 		return r, err
 	}
-	change := func(text string, apply func() error) error {
+	record := func(text string) {
 		if !slices.Contains(r.Changes, text) {
 			r.Changes = append(r.Changes, text)
 		}
-		if opts.dryRun {
-			return nil
+	}
+	change := func(text string, apply func() error) error {
+		if !opts.dryRun {
+			if err := apply(); err != nil {
+				return err
+			}
 		}
-		return apply()
+		record(text)
+		return nil
 	}
 	// Up to Morph 0.1.1 the config file was morph.json. A rename keeps its content byte for byte.
 	// A dry run does not rename it, so it reads the old file.
@@ -109,19 +114,23 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		}
 	}
 	command := func(files []string, name string, args ...string) error {
-		return change(strings.Join(append([]string{name}, args...), " "), func() error {
-			before := make(map[string][sha256.Size]byte)
+		var before map[string][sha256.Size]byte
+		err := change(strings.Join(append([]string{name}, args...), " "), func() error {
+			before = make(map[string][sha256.Size]byte)
 			for _, file := range files {
 				before[file] = fileDigest(filepath.Join(root, file))
 			}
-			err := opts.run(root, name, args...)
+			return opts.run(root, name, args...)
+		})
+		// Even a failed command can leave a changed manifest or lockfile.
+		if !opts.dryRun {
 			for _, file := range files {
-				if !slices.Contains(r.Changes, file) && before[file] != fileDigest(filepath.Join(root, file)) {
-					r.Changes = append(r.Changes, file)
+				if before[file] != fileDigest(filepath.Join(root, file)) {
+					record(file)
 				}
 			}
-			return err
-		})
+		}
+		return err
 	}
 
 	// The Morph version comes from go.mod when it declares the tool, else from this binary.
