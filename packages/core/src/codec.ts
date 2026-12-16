@@ -23,6 +23,26 @@ export interface Issue {
 	message: string;
 }
 
+// Issues for a value of the right kind outside the range of its Go type. A stale client rarely
+// causes them, so a decode error with only these does not suggest to generate again.
+const rangeIssues = new WeakSet<Issue>();
+
+export function outOfRange(issue: Issue): boolean {
+	return rangeIssues.has(issue);
+}
+
+// Where a value is: a JSON field, a path or query field, a slice or array item or the whole result.
+type Place = "json" | "url" | "item" | "result";
+
+// The Go change that allows a 64-bit integer above 2^53-1 at each place. See the Integers section
+// of the type docs.
+const largeIntegers: Record<Place, string> = {
+	json: 'For larger values, use a Go struct field tagged json:"id,string". For TypeScript bigint, also add morph:"bigint".',
+	url: 'For larger values, add morph:"bigint" to the Go field for TypeScript bigint, or use a Go string field.',
+	item: 'For larger items, use []string with decimal text, or a slice of structs with a field tagged json:"value,string".',
+	result: 'For larger values, return a struct with a field tagged json:"id,string", or a Go string.',
+};
+
 const ranges = {
 	int8: [-128, 127],
 	uint8: [0, 255],
@@ -91,11 +111,14 @@ export function convert(
 	value: unknown,
 	direction: "encode" | "decode",
 	issues: Issue[],
-	path: Issue["path"] = []
+	path: Issue["path"] = [],
+	place: Place = "result"
 ): unknown {
 	const encode = direction === "encode";
-	const fail = (message: string) => {
-		issues.push({ path, code: "invalid_type", message });
+	const fail = (message: string, range = false) => {
+		const issue = { path, code: "invalid_type", message };
+		if (range) rangeIssues.add(issue);
+		issues.push(issue);
 	};
 	if (value === null && (type.nullable || type.kind === "slice")) return null;
 	if (typeof value === "string" && loneSurrogate.test(value)) return fail("Invalid Unicode text");
@@ -120,7 +143,8 @@ export function convert(
 					if (!field.optional) issues.push({ path: child, code: "required", message: "Required field" });
 					continue;
 				}
-				const converted = convert(field.type, item, direction, issues, child);
+				const at = field.source === "json" ? "json" : "url";
+				const converted = convert(field.type, item, direction, issues, child, at);
 				if (field.source === "path" && converted !== undefined) checkPath(field, converted, child, issues);
 				result[key] = converted;
 			}
@@ -132,7 +156,7 @@ export function convert(
 			if (type.kind === "array" && value.length !== (type.length ?? 0)) return fail("Incorrect array length");
 			const items: unknown[] = [];
 			for (let index = 0; index < value.length; index++) {
-				items.push(convert(type.elem, value[index], direction, issues, [...path, index]));
+				items.push(convert(type.elem, value[index], direction, issues, [...path, index], "item"));
 			}
 			return items;
 		}
@@ -147,13 +171,16 @@ export function convert(
 			break;
 		case "float64":
 			if (Number.isFinite(value)) return value;
-			return fail("Expected a finite number (float64).");
+			return fail("Expected a finite number (float64).", typeof value === "number");
 		case "float32":
 			if (typeof value === "number") {
 				const rounded = Math.fround(value);
 				if (Number.isFinite(rounded) && (value === 0 || rounded !== 0)) return value;
 			}
-			return fail("Expected zero or a number that rounds to a finite, nonzero float32.");
+			return fail(
+				"Expected 0 or a number with a magnitude from about 1.4e-45 to 3.4028235e38 (float32).",
+				typeof value === "number"
+			);
 		case "int64":
 		case "uint64": {
 			const signed = type.kind === "int64";
@@ -161,11 +188,13 @@ export function convert(
 				const min = signed ? Number.MIN_SAFE_INTEGER : 0;
 				if (typeof value === "number" && Number.isSafeInteger(value) && value >= min) return value;
 				const rule = `Expected a safe integer between ${min} and ${Number.MAX_SAFE_INTEGER}`;
-				return fail(
-					encode
-						? rule + "."
-						: `${rule} (${type.kind}). For larger values, use a Go struct field tagged json:"id,string". For TypeScript bigint, also add morph:"bigint".`
-				);
+				// Only an integer outside the range is a range issue. A fraction or another type is a
+				// wrong type, which a stale client can cause, so it gets no hint about larger values.
+				const range = Number.isInteger(value);
+				// An input form shows the message of a JSON field, so it stays short there. A path or
+				// query value comes from the URL, so the Go change helps more than the range alone.
+				if (encode && place !== "url") return fail(rule + ".", range);
+				return fail(range ? `${rule} (${type.kind}). ${largeIntegers[place]}` : `${rule} (${type.kind}).`, range);
 			}
 			const bigint = type.codec === "bigint";
 			if (encode && bigint && typeof value !== "bigint") return fail("Expected a bigint");
@@ -173,7 +202,9 @@ export function convert(
 			if (decimal(text, signed)) return !encode && bigint ? BigInt(text) : text;
 			const expected = encode && bigint ? "a bigint" : "a decimal string";
 			return fail(
-				`Expected ${expected} between ${signed ? minInt64 : 0} and ${signed ? maxInt64 : maxUint64} (${type.kind}).`
+				`Expected ${expected} between ${signed ? minInt64 : 0} and ${signed ? maxInt64 : maxUint64} (${type.kind}).`,
+				// Canonical decimal text outside the range. Other text, such as 01 or 1.5, is a wrong type.
+				typeof text === "string" && /^(?:0|-?[1-9]\d*)$/.test(text)
 			);
 		}
 		case "time": {
@@ -188,7 +219,7 @@ export function convert(
 			if (Object.hasOwn(ranges, type.kind)) {
 				const [min, max] = ranges[type.kind as keyof typeof ranges];
 				if (typeof value === "number" && Number.isInteger(value) && value >= min && value <= max) return value;
-				return fail(`Expected an integer between ${min} and ${max} (${type.kind}).`);
+				return fail(`Expected an integer between ${min} and ${max} (${type.kind}).`, Number.isInteger(value));
 			}
 	}
 	return fail(`Invalid ${type.kind} value`);

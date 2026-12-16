@@ -247,6 +247,40 @@ func TestLinksToMissingFile(t *testing.T) {
 	}
 }
 
+// On a volume that ignores letter case, a link to agents.md reaches AGENTS.md once the real run
+// creates it, so the dry run must accept it too.
+func TestLinksToOtherCase(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Symlink("agents.md", filepath.Join(dir, "CLAUDE.md")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := os.Lstat(filepath.Join(dir, "claude.md"))
+	fold := err == nil
+	if got := LinksTo(dir, "CLAUDE.md", "AGENTS.md"); got != fold {
+		t.Errorf("dry run: got %v, want %v", got, fold)
+	}
+	write(t, dir, "AGENTS.md", Block(root)+"\n")
+	if _, err := Target(dir, "CLAUDE.md"); (err == nil) != fold {
+		t.Errorf("real run: %v", err)
+	}
+}
+
+func TestImports(t *testing.T) {
+	for _, tc := range []struct {
+		src, path string
+		want      bool
+	}{
+		{"@../web/AGENTS.md\n", "../web/AGENTS.md", true},
+		{"See @./../web/AGENTS.md.\n", "../web/AGENTS.md", true},
+		{"@AGENTS.md\n", "../web/AGENTS.md", false},
+		{"```\n@../web/AGENTS.md\n```\n", "../web/AGENTS.md", false},
+	} {
+		if got, err := Imports([]byte(tc.src), tc.path); err != nil || got != tc.want {
+			t.Errorf("Imports(%q, %q) = %v, %v", tc.src, tc.path, got, err)
+		}
+	}
+}
+
 func TestClaudeLinkChain(t *testing.T) {
 	dir := t.TempDir()
 	link := func(name, target string) {
@@ -306,6 +340,7 @@ func TestRefresh(t *testing.T) {
 		"counts, sizes and limits, including in path and query fields", "safe integers only",
 		"`json:\"id,string\" morph:\"bigint\"`", "For such an ID in a path or query field, use `morph:\"bigint\"` (TypeScript `bigint`) or a Go `string`",
 		"each route folder has its own copy of in-memory Go data",
+		"If the items of a catch-all are user data, such as file names, put other routes in a different folder",
 	} {
 		if !strings.Contains(got, rule) {
 			t.Errorf("refreshed section is missing %q", rule)
@@ -495,6 +530,29 @@ func TestClaudeRawHTMLInContainers(t *testing.T) {
 		"- <style>\n\n  @AGENTS.md",
 		"> 1. <pre>\n>    @AGENTS.md",
 		"- > <!DOCTYPE foo\n  > hidden\n  > @AGENTS.md",
+		// A block that starts on a later line of a list item belongs to the item.
+		"Rules\n\n- item\n    <pre>\n\n  @AGENTS.md\n\n    </pre>\n",
+		"Rules\n\n- item\n    ~~~\n  @AGENTS.md\n    ~~~\n",
+		"- item\n\n  - nested\n      ~~~\n    @AGENTS.md\n      ~~~\n",
+		// A list item in a quote continues on the quoted lines, and a tab counts as
+		// four columns.
+		"GCONTROL471\n\n> - item\n>     ~~~\n>   @AGENTS.md\n>     ~~~\n",
+		"> - item\n>     <pre>\n>\n>   @AGENTS.md\n>\n>     </pre>\n",
+		"> 1. item\n>     ~~~\n>    @AGENTS.md\n>     ~~~\n",
+		"- item\n\t~~~\n  @AGENTS.md\n\t~~~\n",
+		"-\titem\n\t  ~~~\n\t@AGENTS.md\n\t  ~~~\n",
+		">\t- item\n>\t    ~~~\n>\t  @AGENTS.md\n>\t    ~~~\n",
+		// An HTML block ends at a blank line or with its container. Until then a
+		// quote or list marker is part of the block.
+		"  </pre>\n+ item\n\n    @AGENTS.md\n",
+		"1) item\n    </pre>\n<style>\n\n  @AGENTS.md\n</style>\n",
+		"</style>\n>\n> @AGENTS.md\n",
+		"</div>\n- item\n  @AGENTS.md\n",
+		// It ends with the item, so the appended import is active.
+		"Rules\n\n- item\n  <pre>\n  sample\n",
+		"Rules\n\n1. item\n   <style>\n   sample\n",
+		"Rules\n\n- item\n  ~~~\n  sample\n",
+		"> ~~~\n> sample\n",
 	} {
 		got, err := ApplyClaude([]byte(in))
 		if err != nil || string(got) != strings.TrimSuffix(in, "\n")+"\n\n"+Import+"\n" {
@@ -509,6 +567,19 @@ func TestClaudeRawHTMLInContainers(t *testing.T) {
 		"> <pre>\n@AGENTS.md",
 		"> 1. <pre>\n> 2. @AGENTS.md",
 		"- > <textarea>\n  @AGENTS.md",
+		// A fence or raw block ends with the quote or list item that contains it.
+		"Rules\n\n> ~~~\n> sample\n\n@AGENTS.md\n",
+		"Rules\n\n- ~~~\n  sample\n\n@AGENTS.md\n",
+		"Rules\n\n- item\n  <pre>\n  sample\n\n@AGENTS.md\n",
+		"Rules\n\n- item\n    ~~~\n  sample\n\n@AGENTS.md\n",
+		"- ~~~\n- @AGENTS.md",
+		"> - item\n>   @AGENTS.md",
+		"> - item\n>\n>   @AGENTS.md",
+		"- item\n\t@AGENTS.md",
+		"- <div>\n- @AGENTS.md",
+		"> <div>\nSee @AGENTS.md",
+		"- <div>\n  text\n\n  @AGENTS.md",
+		"> <div>\n>\n> @AGENTS.md",
 	} {
 		if got, err := ApplyClaude([]byte(in)); err != nil || string(got) != in {
 			t.Errorf("redundant import after %q: %q, %v", in, got, err)

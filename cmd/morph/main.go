@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -176,6 +177,11 @@ func main() {
 		if err == nil {
 			r, err = setupApp(root, opts)
 		}
+		// A refused link is a MORPH500 diagnostic with its own fix, as in the other commands.
+		if link, ok := errors.AsType[*output.LinkError](err); ok {
+			r.Diagnostics = append(r.Diagnostics, contract.Diagnostic{Code: "MORPH500", Message: err.Error(), Fix: link.Fix + " Then run morph init again."})
+			err = nil
+		}
 		if *jsonOut {
 			if err != nil {
 				r.Error = err.Error()
@@ -282,6 +288,7 @@ type report struct {
 	Add         *scaffold.Result      `json:"add,omitempty"`
 	Warnings    []string              `json:"warnings,omitempty"`
 	packages    []string              // See scan.Result.Packages.
+	outputs     []string              // The generated files that the run left on disk, after Apply.
 }
 
 // watchState is what the watcher keeps between generation runs. The watcher generates again
@@ -290,6 +297,9 @@ type watchState struct {
 	before      []byte                // The snapshot before this run, or nil for the first run.
 	warnings    []string              // The warnings of the last run.
 	diagnostics []contract.Diagnostic // The errors of the last run.
+	// outputs are the generated files that the last run left on disk, relative to the root, or
+	// nil when it did not write. settle checks that they still exist.
+	outputs []string
 	// packages are the folders of the packages that the routes imported in the last run that
 	// loaded them, which the snapshot walk skips. The snapshots watch them too.
 	packages []string
@@ -310,6 +320,13 @@ func execute(root string, args []string, w *watchState) bool {
 		fix := "Correct the issue and run morph generate."
 		if w.retries() {
 			fix = "Correct the issue. The watcher generates again after the next change."
+		}
+		// A refused link has its own fix, such as replacing the link with a regular folder.
+		if link, ok := errors.AsType[*output.LinkError](err); ok {
+			fix = link.Fix + " Then run morph generate."
+			if w.retries() {
+				fix = link.Fix + " The watcher generates again after the next change."
+			}
 		}
 		r.Diagnostics = append(r.Diagnostics, contract.Diagnostic{Code: "MORPH500", Message: err.Error(), Fix: fix})
 	}
@@ -337,8 +354,12 @@ func execute(root string, args []string, w *watchState) bool {
 		for _, op := range r.Operations {
 			fmt.Printf("%-6s %s  api.%s  %s:%d\n", op.Method, op.Path, op.Name, op.Source, op.Line)
 		}
-		for _, path := range r.Changes {
-			fmt.Println(path)
+		// check lists each stale file in its MORPH301 or MORPH302 diagnostic, so it prints no
+		// unlabeled path. The other commands print the files that they write.
+		if args[0] != "check" {
+			for _, path := range r.Changes {
+				fmt.Println(path)
+			}
 		}
 		for _, path := range r.Removed {
 			fmt.Println("Removed", path)
@@ -368,6 +389,7 @@ func execute(root string, args []string, w *watchState) bool {
 	if w != nil {
 		w.warnings = r.Warnings
 		w.diagnostics = r.Diagnostics
+		w.outputs = r.outputs
 		if r.packages != nil {
 			w.packages = skippedDirs(root, r.packages)
 		}
@@ -414,7 +436,8 @@ func run(root string, args []string, w *watchState, r *report) error {
 	if args[0] == "check" {
 		r.Warnings = append(r.Warnings, cfg.pkg.webpackWarnings()...)
 	}
-	if args[0] == "check" || args[0] == "generate" && w == nil {
+	// The first run of morph watch and morph dev stops on a version mismatch, as generate does.
+	if args[0] == "check" || args[0] == "generate" && (w == nil || w.final) {
 		mod, err := readModule(root)
 		if err != nil {
 			return err
@@ -434,6 +457,11 @@ func run(root string, args []string, w *watchState, r *report) error {
 
 // runRoutes uses the effective config and scan, including those planned by init --dry-run.
 func (r *report) runRoutes(root string, cfg appConfig, args []string, w *watchState, scanned scan.Result) error {
+	// A refused link comes first: the scan does not read linked Go files, and a planned removal of
+	// the output of their operations must not run.
+	if err := output.CheckLinks(root); err != nil {
+		return err
+	}
 	ops, edits, ds := scanned.Operations, scanned.Edits, scanned.Diagnostics
 	configWarnings := r.Warnings
 	r.Warnings = append(configWarnings, scanned.Warnings...)
@@ -442,11 +470,9 @@ func (r *report) runRoutes(root string, cfg appConfig, args []string, w *watchSt
 		r.Diagnostics = append(r.Diagnostics, ds...)
 		return nil
 	}
+	// init without operations still plans the output, so that it removes the output of deleted
+	// routes, as generate does.
 	switch args[0] {
-	case "init":
-		if len(ops) == 0 {
-			return nil
-		}
 	case "add":
 		result, ds := scaffold.Plan(root, args[1:], ops, scanned.NextRoutes)
 		if len(ds) > 0 {
@@ -461,7 +487,7 @@ func (r *report) runRoutes(root string, cfg appConfig, args []string, w *watchSt
 		// The new route can change the warnings, for example a Middleware that now has a route.
 		scanned = scan.Analyze(root, result.Source, result.Code)
 		ops, edits, ds = scanned.Operations, scanned.Edits, scanned.Diagnostics
-		r.Warnings = append(configWarnings, scanned.Warnings...)
+		r.Warnings = append(append(configWarnings, scanned.Warnings...), result.Warnings...)
 		r.packages = scanned.Packages
 		if len(ds) > 0 {
 			r.Diagnostics = append(r.Diagnostics, ds...)
@@ -552,6 +578,7 @@ func (r *report) runRoutes(root string, cfg appConfig, args []string, w *watchSt
 	if err := output.Apply(root, changes); err != nil {
 		return regenerate(err)
 	}
+	r.outputs = slices.Sorted(maps.Keys(files))
 	return nil
 }
 
@@ -589,11 +616,15 @@ func urlSettingWarnings(root string, cfg appConfig) []string {
 	}
 	name := cmp.Or(config.Name, "next.config")
 	next := config.Settings()
+	// When the file sets a literal that only its fallback can change, the scan already gives the
+	// real reason: Next.js reads next.config.mts only when Node.js supports TypeScript.
+	own := setup.ReadNextSettings(config.Source)
+	fallback := config.Fallback != nil
 	var warnings []string
 	switch {
 	case next.TrailingSlashKnown && next.TrailingSlash && !cfg.TrailingSlash:
 		warnings = append(warnings, name+" sets trailingSlash: true, but "+configFile+" does not. Next.js redirects client requests without a trailing slash and the calls fail. Set \"trailingSlash\": true in "+configFile+" and run morph generate.")
-	case !next.TrailingSlashKnown && config.Mentions("trailingSlash"):
+	case !next.TrailingSlashKnown && !(fallback && own.TrailingSlashKnown) && config.Mentions("trailingSlash"):
 		warnings = append(warnings, unknownURLSetting(name, "trailingSlash"))
 	}
 	switch base := next.BasePath; {
@@ -603,7 +634,7 @@ func urlSettingWarnings(root string, cfg appConfig) []string {
 		warnings = append(warnings, noBasePath(name, cfg.BasePath))
 	case next.BasePathKnown && base != cfg.BasePath:
 		warnings = append(warnings, fmt.Sprintf("%s sets basePath: %q, but %s sets \"basePath\": %q. The generated client calls the wrong URLs and they fail with 404. Set \"basePath\": %q in %s and run morph generate.", name, base, configFile, cfg.BasePath, base, configFile))
-	case !next.BasePathKnown && (cfg.BasePath != "" || config.Mentions("basePath")):
+	case !next.BasePathKnown && !(fallback && own.BasePathKnown) && (cfg.BasePath != "" || config.Mentions("basePath")):
 		warnings = append(warnings, unknownURLSetting(name, "basePath"))
 	}
 	return warnings

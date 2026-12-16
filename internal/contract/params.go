@@ -82,6 +82,16 @@ func (p Param) Suggestion() string {
 	return Param{Name: name, CatchAll: p.CatchAll, Optional: p.Optional}.Segment()
 }
 
+// CatchAllLastFix explains how to move folders out of a catch-all folder. url is the URL up to
+// the catch-all folder, such as /api/docs/[...slug], and rest are the URL segments of the folders
+// in it, such as edit or edit/history.
+func CatchAllLastFix(url string, rest []string) string {
+	folder := strings.Join(rest, "/")
+	parent := url[:strings.LastIndex(url, "/")]
+	catchAll := url[len(parent)+1:]
+	return fmt.Sprintf("Next.js requires a catch-all folder to be the last folder of the URL. Move %s out of %s: before it, as in %s/%s/%s, or next to it, as in %s/%s.", folder, catchAll, parent, folder, catchAll, parent, folder)
+}
+
 // ParamsSource is shared by the in-memory type checker and the disk emitter.
 func ParamsSource(pkg string, params []Param) ([]byte, error) {
 	var b strings.Builder

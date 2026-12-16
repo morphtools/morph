@@ -29,6 +29,8 @@ type Result struct {
 	Example  string `json:"example"`
 	Existing bool   `json:"existing"`
 	DryRun   bool   `json:"dryRun"`
+	// Warnings are about routes that the new route changes, such as a catch-all that loses URLs.
+	Warnings []string `json:"-"`
 }
 
 func diagnostic(source, message, fix string) []contract.Diagnostic {
@@ -62,6 +64,7 @@ func Plan(root string, args []string, ops []contract.Operation, nextRoutes []str
 		filename = p.symbol + ".operation.go"
 	}
 	p.Source = p.dir + "/" + filename
+	p.reusePathTypes(ops)
 	routes := slices.Clone(nextRoutes)
 	for _, op := range ops {
 		routes = append(routes, op.Path)
@@ -81,7 +84,7 @@ func Plan(root string, args []string, ops []contract.Operation, nextRoutes []str
 		}
 	}
 	for _, op := range ops {
-		if op.Path == p.Path && op.Method == p.Method && op.Name == p.Name && p.matches(op) {
+		if p.same(op) {
 			p.Existing = true
 			// The scan warns when a route that Next.js tries first takes every URL of the operation.
 			p.Source = op.Source
@@ -113,7 +116,93 @@ func Plan(root string, args []string, ops []contract.Operation, nextRoutes []str
 		return p.Result, failure(err.Error(), "Check the operation name and input fields.")
 	}
 	p.Code = src
+	p.Warnings = p.takenFromCatchAlls(ops, nextRoutes)
 	return p.Result, nil
+}
+
+// reusePathTypes gives a path field the integer type of the same field in an existing operation
+// whose URL has the same segments up to that parameter, such as int64 for [id] when posts.byId
+// has ID int `path:"id"`. Without it, the new operation embeds PathParams and gets a string, and
+// the client has two types for one URL. The scanner records int as int64 and uint as uint64.
+//
+// A repeat of an existing operation, with the same method and path, takes the types of that
+// operation only, so that it matches the operation and does not conflict with it, see same. Only a
+// new operation takes the integer type of another operation.
+func (p *plan) reusePathTypes(ops []contract.Operation) {
+	if i := slices.IndexFunc(ops, func(op contract.Operation) bool { return op.Method == p.Method && op.Path == p.Path }); i >= 0 {
+		ops = ops[i : i+1]
+	}
+	own := contract.Segments(p.Path)
+	for i := range p.fields {
+		f := &p.fields[i]
+		if f.Source != "path" {
+			continue
+		}
+		at := slices.IndexFunc(own, func(segment string) bool {
+			param, ok := contract.ParseSegment(segment)
+			return ok && param.Name == f.Name
+		})
+	search:
+		for _, op := range ops {
+			other := contract.Segments(op.Path)
+			if op.Input == nil || len(other) <= at || !slices.Equal(other[:at+1], own[:at+1]) {
+				continue
+			}
+			for _, g := range op.Input.Fields {
+				if g.Source == "path" && g.Name == f.Name && (g.Type.Kind == "int64" || g.Type.Kind == "uint64") {
+					f.Type = contract.Type{Kind: g.Type.Kind, Codec: g.Type.Codec}
+					p.explicitPath = true
+					break search
+				}
+			}
+		}
+	}
+}
+
+// takenFromCatchAlls warns when the new static route takes URLs from a catch-all route, such as
+// /api/files/archive from /api/files/[[...path]]: Next.js then sends those URLs to the new route,
+// and the client rejects them for the catch-all. It warns only when the catch-all serves those
+// URLs now: not when another route, such as an [id] folder next to the catch-all or a route of
+// another method at the same path, takes them first. It checks the URL of the example call, which
+// no static route such as /api/teams/foo/files/archive takes, so a route that takes the name for
+// one team only does not hide the warning for the others. A route with a dynamic segment after the
+// folder of the catch-all is left out, as the docs describe catch-alls next to [id] folders.
+//
+// Only a catch-all in the API folder counts. A catch-all page outside it, such as /[...slug] of a
+// CMS, gets the URLs of the API folder that no route serves, but it serves pages and does not need
+// their names, so a warning for every new API route would only be noise.
+func (p plan) takenFromCatchAlls(ops []contract.Operation, nextRoutes []string) []string {
+	names := map[string][]string{}
+	routes := slices.Clone(nextRoutes)
+	for _, op := range ops {
+		names[op.Path] = append(names[op.Path], op.Name)
+		routes = append(routes, op.Path)
+	}
+	// A URL of the new route that no route tried before it takes, as for the example call.
+	values, _ := contract.PathValues(p.Path, contract.Competitors(p.Path, routes))
+	if values == nil {
+		return nil
+	}
+	// The route that serves this URL now, before the new route exists.
+	slices.SortFunc(routes, func(a, b string) int {
+		return cmp.Or(contract.CompareRoutes(contract.Segments(a), contract.Segments(b)), strings.Compare(a, b))
+	})
+	now := contract.Preferred(contract.CallSegments(p.Path, values), routes)
+	param, ok := contract.ParseSegment(path.Base(now))
+	if !ok || !param.CatchAll || !strings.HasPrefix(now, "/api/") {
+		return nil
+	}
+	own, at := contract.Segments(p.Path), len(contract.Segments(now))-1
+	if at >= len(own) || slices.ContainsFunc(own[at:], func(item string) bool { _, dynamic := contract.ParseSegment(item); return dynamic }) {
+		return nil
+	}
+	items := own[at:]
+	name := strings.Join(items, "/")
+	effect := " instead of the catch-all"
+	if owners := names[now]; len(owners) > 0 {
+		effect = fmt.Sprintf(`, and the client rejects %s with %s: ["%s"]`, strings.Join(owners, " and "), param.Name, strings.Join(items, `", "`))
+	}
+	return []string{fmt.Sprintf("%s takes the name %q from the catch-all %s: Next.js now sends %s to the new route%s. If the catch-all needs this name, choose another path.", p.Path, name, now, p.Path, effect)}
 }
 
 // Write creates the validated source exclusively, after checking generated outputs.
@@ -150,6 +239,11 @@ func dynamicRule(existing, requested string) string {
 	return "Next.js requires the same name for a dynamic segment at this level: next dev and next start stop with an error, also when next build passes."
 }
 
+// same reports whether op is the operation that the command describes, see matches.
+func (p plan) same(op contract.Operation) bool {
+	return op.Path == p.Path && op.Method == p.Method && op.Name == p.Name && p.matches(op)
+}
+
 // Ignore implementation, result, input declaration order and source filename.
 func (p plan) matches(op contract.Operation) bool {
 	if op.Context != p.context {
@@ -167,7 +261,7 @@ func (p plan) matches(op contract.Operation) bool {
 	}
 	for _, f := range p.fields {
 		old := byName[f.Name]
-		if old.Source != f.Source || old.Optional != f.Optional || old.Type.Kind != wireKind(f.Type.Kind) || old.Type.Nullable || old.Type.Codec != "" {
+		if old.Source != f.Source || old.Optional != f.Optional || old.Type.Kind != wireKind(f.Type.Kind) || old.Type.Nullable || old.Type.Codec != f.Type.Codec {
 			return false
 		}
 	}

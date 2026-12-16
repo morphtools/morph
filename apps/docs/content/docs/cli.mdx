@@ -51,7 +51,7 @@ It needs Next.js 16.5.0 or later. With an older version, it stops with exit code
 
 It does only the steps that are not done yet, so you can run it again safely. It keeps your other settings, comments and formatting.
 
-If the app has Go routes, `init` runs [generation](#generate) last, even after an upgrade. Manual steps for files other than `AGENTS.md` and `CLAUDE.md` prevent generation. It lists changed files and marks each deleted file with `Removed`. If generation fails, `init` exits with code 1 and keeps the setup changes. Fix the error and run `init` again.
+If the app has Go routes, `init` runs [generation](#generate) last, even after an upgrade. It also generates when there are manual steps. It lists changed files and marks each deleted file with `Removed`. If generation fails, `init` exits with code 1 and keeps the setup changes. Fix the error and run `init` again.
 
 With `--dry-run`, `init` lists the commands that it would run and the files that it would change, including the files that generation would write or remove. It marks deletions with `Would remove` and writes nothing. The package manager and Go change their own files too, such as `package-lock.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `go.mod` and `go.sum`. The dry run lists their commands, but not these files, because `init` knows them only after the commands run.
 
@@ -77,8 +77,8 @@ To find the editor folder, Morph looks for `.vscode`, `.git` or `pnpm-workspace.
 ```
 
 - `changes` lists successful commands and the files that changed, even if a later step failed. `removed` lists any generated files that Morph deleted.
-- `manual` lists the steps that you must do by hand. For example, `init` can leave a custom `dev` script unchanged. If this list is not empty, `init` exits with code 1. It still generates bindings if all the steps concern `AGENTS.md` or `CLAUDE.md`. Do the steps and run `init` again.
-- `diagnostics` lists route errors from generation. A failed setup command appears in `error`. Both give exit code 1. Wrong arguments give exit code 2.
+- `manual` lists the steps that you must do by hand. For example, `init` can leave a custom `dev` script unchanged. If this list is not empty, `init` exits with code 1. It still generates the bindings. Do the steps and run `init` again.
+- `diagnostics` lists route errors from generation, and a refused symbolic link as [`MORPH500`](/docs/diagnostics#commands). A failed setup command appears in `error`. Both give exit code 1. Wrong arguments give exit code 2.
 - `warnings` lists problems that do not change the exit code, such as a `basePath` that Morph cannot read or `--webpack` in a script. Without `--json`, each warning starts with `warning:`.
 
 ## add
@@ -120,16 +120,16 @@ GET /api/docs/[...slug] api.docs.bySlug  src/app/api/docs/[...slug]/bySlug.go
 await api.docs.bySlug({ slug: ["example"] })
 ```
 
-The example call reaches the new route. It accounts for every route that [Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first): Morph routes, `route` and `page` files such as `route.ts` and `page.tsx`, and your own `route.go` files. A path value is `example`, or `example2` when another route has a folder named `example` at that place. A catch-all gets the fewest items that reach the route. For example, with a route in `/docs/[id]`, the example uses two items, `["example", "path"]`, because Next.js sends a URL with one item to `[id]`. An optional catch-all gets `[]` only when no list with items reaches it.
+The example call reaches the new route. It accounts for every route that [Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first): Morph routes, `route` and `page` files such as `route.ts` and `page.tsx`, and your own `route.go` files. A path value is `example`, or `example2` when another route has a folder named `example` at that place. An integer path value is `1`, or the next number when another route has a folder with that number at that place, such as `2` next to a route in `/posts/1`. A catch-all gets the fewest items that reach the route. For example, with a route in `/docs/[id]`, the example uses two items, `["example", "path"]`, because Next.js sends a URL with one item to `[id]`. An optional catch-all gets `[]` only when no list with items reaches it.
 
-If Next.js sends every URL of the new route to other routes, `add` fails with [`MORPH401`](/docs/diagnostics#commands) and writes nothing. For example, with routes in `/docs/[id]` and `/docs/[id]/[[...rest]]`, `npx morph add GET '/docs/[...slug]'` gives this message and fix:
+If Next.js sends every URL of the new route to other routes, `add` fails with [`MORPH401`](/docs/diagnostics#commands) and writes nothing. For example, with a route in `/docs/[id]/[[...rest]]`, `npx morph add GET '/docs/[...slug]'` gives this message and fix, because Next.js tries `[id]` before `[...slug]` and `[[...rest]]` takes the other items:
 
 ```text
 Next.js serves every URL of /api/docs/[...slug] with another route, such as /api/docs/[id]/[[...rest]], so the operation is unreachable.
 Choose another path, or move or remove the route /api/docs/[id]/[[...rest]].
 ```
 
-A route that you add later can take every URL of an existing operation. Then `add` for that operation prints no example line, and `add`, `generate`, `routes`, `check`, `dev` and `watch` print a warning with the file and line of the operation, its name, and the route that takes its URLs. The command exits with code 0:
+A route that you add later can take every URL of an existing operation, as when you create `/docs/[...slug]` first and `/docs/[id]/[[...rest]]` after it. Then `add` for that operation prints no example line, and `add`, `generate`, `routes`, `check`, `dev` and `watch` print a warning with the file and line of the operation, its name, and the route that takes its URLs. The command exits with code 0:
 
 ```text
 warning: src/app/api/docs/[...slug]/bySlug.go:16:6 Next.js serves every URL of /api/docs/[...slug] with another route, such as /api/docs/[id]/[[...rest]], so the operation docs.bySlug is unreachable. Move the operation to another path, or move or remove the route /api/docs/[id]/[[...rest]].
@@ -185,6 +185,10 @@ npx morph add POST /posts --context --body title:string
 npx morph add DELETE '/posts/[id]' --dry-run
 ```
 
+A path value is a `string`, through `PathParams`. When an existing operation already gives the same parameter an integer type, `int`, `int64`, `uint` or `uint64`, also with `morph:"bigint"`, `add` gives the new route the same TypeScript type: `int64` for `int` and `int64`, `uint64` for `uint` and `uint64`, such as `/posts/[id]/files` after `/posts/[id]` with `ID int`. The new input then lists every path field, without `PathParams`, and the example call uses a number, such as `1`, or `BigInt(1)` for a field with `morph:"bigint"`. Like any path value in the example, the number reaches the new route.
+
+When the new route is fully static after the folder of a catch-all, such as `/files/archive` next to `/files/[[...path]]`, `add` prints a warning: Next.js now sends that URL to the new route, so the catch-all can no longer get the item `archive`. If the catch-all serves names chosen by users, put the new route in another folder, see [Routes that Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first). There is no warning when the catch-all does not get that URL now, for example because a route in `/files/[id]` takes URLs with one item, or because the path already has a route with another method. A route for one value of a dynamic folder does not stop the warning for the other values: with `/teams/[team]/files/[...path]` and `/teams/foo/files/archive`, `/teams/[team]/files/archive` still takes `archive` from the catch-all for every other team. Only a catch-all in `app/api` or `src/app/api` counts. A catch-all page such as `app/[...slug]/page.tsx` also gets the URLs in `/api` that no route serves, but it does not need their names, so `add` does not warn about it.
+
 `add` never overwrites your code. If you run the same command again, it prints `Operation already exists.` and exits with code 0. If another route already uses the same method and URL, it fails with [`MORPH401`](/docs/diagnostics). The same is true for a page or route file that Next.js serves at the URL, such as `route.ts`. `add` counts only the files with a [page extension](/docs/writing-routes#page-extensions) of the Next.js config. When Morph cannot read the page extensions, such a file in the folder of the new route gives a warning, not an error.
 
 If an argument is wrong, `add` prints the error and the usage, writes nothing and exits with code 2. With `--json`, the JSON has one diagnostic with the code `MORPH401`.
@@ -222,11 +226,11 @@ All options go to `next dev`:
 
 `npx morph dev --help` prints the help of Morph. For the help of Next.js, run `npx morph dev -- --help`.
 
-- If there is an error in your Go routes when you start, `dev` prints it and stops. After the start, it prints errors and waits for the next save.
+- If there is an error in your Go routes when you start, or an installed Morph package differs from the Go tool ([`MORPH502`](/docs/diagnostics#commands)), `dev` prints it and stops before it starts Next.js. After the start, it prints errors and waits for the next save.
 - It runs `next` from `node_modules/.bin` in the app folder or in the nearest parent folder that has it, so `npm run dev`, `npx morph dev` and `go tool morph dev` all work. Without one, it runs `next` from your `PATH`.
 - It watches `.go` files, `go.mod` and `go.sum` in the app folder, and `package.json` and `morph.config.json` in its root. It skips `node_modules`, `vendor` and folders whose name starts with a dot, such as `.git` or `.claude`, at any depth, except in `app/api` and in the client folder. In the `app` or `src/app` folder of Next.js, it still looks for `page` and `route` files in these folders, because Next.js serves them, for example in `.well-known`. It also watches the folders of the Go packages that your routes import, directly or through other packages, even in a folder that it skips, such as `vendor/example.com/pkg` or a module in `.shared` that `go.mod` replaces. It learns these folders from the last run that loaded the imports of your routes, so a new import is watched after the run that it starts. If you change Go code in another folder of a monorepo, run `npx morph generate`.
-- If you delete a generated file or the client folder, it creates it again.
-- It also runs when you add, move or remove a `page` or `route` file in the `app` or `src/app` folder, such as `page.tsx` or `route.ts`, except in a private folder such as `_lib`, where Next.js serves nothing, or change `next.config.js`, `next.config.mjs`, `next.config.ts` or `next.config.mts` in the root of the app. If the config file is a symbolic link, a change of its target starts a run too. A symbolic link counts as a `page` or `route` file while it points to a regular file, so a run also starts when its target appears or disappears. If the app has no config file, or only `next.config.mts`, it watches the config file of the parent folder that Next.js reads, see [Page extensions](/docs/writing-routes#page-extensions) and [Values from next.config](#values-from-nextconfig). These files change the [routes that Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first). A change inside a `page` or `route` file does not start a run.
+- If you delete a generated file or the client folder, it creates it again, also when you delete it while a run writes the generated files.
+- It also runs when you add, move or remove a `page` or `route` file in the `app` or `src/app` folder, such as `page.tsx` or `route.ts`, except in a private folder such as `_lib`, where Next.js serves nothing, or change `next.config.js`, `next.config.mjs`, `next.config.ts` or `next.config.mts` in the root of the app. If the config file is a symbolic link, a change of its target starts a run too. Next.js does not see that change and does not restart, so restart `next dev` yourself. A symbolic link counts as a `page` or `route` file while it points to a regular file, so a run also starts when its target appears or disappears. If the app has no config file, or only `next.config.mts`, it watches the config file of the parent folder that Next.js reads, see [Page extensions](/docs/writing-routes#page-extensions) and [Values from next.config](#values-from-nextconfig). These files change the [routes that Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first). A change inside a `page` or `route` file does not start a run.
 - When it starts, it updates the Morph section of `AGENTS.md` or `CLAUDE.md` to the installed version, and prints `morph: updated the Morph section in AGENTS.md`, with the name of the file, on standard error. It only replaces a section that is there. It never adds one. `init` does not update a Morph section in `CLAUDE.md`, so only `dev` keeps that one current. `"agentFiles": false` in `morph.config.json` turns this off.
 - It skips folders that it cannot read, such as the data folder of a database container.
 - After an error, it prints `Errors fixed. Bindings are up to date.` when your next save fixes the error.
@@ -287,7 +291,7 @@ Correct the issue and run morph generate.
 Bindings may be stale. Fix errors and run morph generate.
 ```
 
-Delete the file and run `generate` again. If a formatter caused this, [exclude the client folder](/docs/installation#ignore-the-generated-code) from it.
+Morph cannot tell if a tool changed the file or if it is your own code. Do not delete it. Move the file aside, for example to a folder outside the app, check it for your own code, then run `generate` again. If a formatter caused this, [exclude the client folder](/docs/installation#ignore-the-generated-code) from it.
 
 ## check
 
@@ -297,12 +301,11 @@ Checks that your Go routes are correct and that the generated files match them. 
 npx morph check [--json]
 ```
 
-If the checks pass, the exit code is 0. Both `generate` and `check` compare installed Morph npm versions with the Go tool in `go.mod`. A mismatch gives [`MORPH502`](/docs/diagnostics#commands) and exit code 1 even when the generated client is current and the list of changes is empty. A local Go replacement or an unknown installed version skips this comparison. See [Match package versions](/docs/installation#match-package-versions).
+If the checks pass, the exit code is 0. `generate`, `check`, `dev` and `watch` compare installed Morph npm versions with the Go tool in `go.mod`. A mismatch gives [`MORPH502`](/docs/diagnostics#commands) and exit code 1 even when the generated client is current and the list of changes is empty. A local Go replacement or an unknown installed version skips this comparison. See [Match package versions](/docs/installation#match-package-versions).
 
 If the generated files are stale, `check` lists the files that `generate` would change and exits with code 1.
 
 ```text title="Output"
-src/morph/operations.ts
 src/morph/operations.ts:1:1 MORPH301 Generated output is stale.
 Run morph generate.
 Bindings may be stale. Fix errors and run morph generate.
@@ -430,7 +433,7 @@ This is one entry of `operations` from `routes --json`:
 }
 ```
 
-For an operation that shares URLs with other routes, `competitors` lists the [routes that Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first), in the order in which Next.js tries them. Each entry is a full URL path pattern with the base path, such as `/blog/api/docs/search` with `"basePath": "/blog"`, and with a slash at the end when `trailingSlash` is `true`, like `path`. A route whose last segment looks like a file name, such as `/api/docs/v1.0`, gets no slash, because Next.js serves it without one. For example, the operation of `docs/[...slug]` can have `"competitors": ["/api/docs/deep/[q]", "/api/docs/search", "/api/docs/[id]"]`. The field is absent if there are no such routes. The client rejects a call whose URL matches one of them.
+For an operation that shares URLs with other routes, `competitors` lists the [routes that Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first), in the order in which Next.js tries them. Each entry is a full URL path pattern with the base path, such as `/blog/api/docs/search` with `"basePath": "/blog"`, and with a slash at the end when `trailingSlash` is `true`, like `path`. A route whose last segment looks like a file name, such as `/api/docs/v1.0`, gets no slash, because Next.js serves it without one. For example, the operation of `docs/[...slug]` can have `"competitors": ["/api/docs/search", "/api/docs/deep/[q]", "/api/docs/[id]"]`. The field is absent if there are no such routes. The client rejects a call whose URL matches one of them.
 
 ## Exit codes
 
@@ -471,13 +474,14 @@ Run `npx morph generate` after a change. If you remove an adapter from the list,
 Morph reads `pageExtensions`, `basePath` and `trailingSlash` in the config file that Next.js reads. See [Page extensions](/docs/writing-routes#page-extensions) for how Morph finds the file. If the file is a symbolic link, Morph reads the file that the link points to, as Next.js does. Morph does not run the file. It reads only a small, plain part of JavaScript and TypeScript, and it uses a value only when the text of the file proves it:
 
 - The file exports a plain object literal: `export default { ... }`, `module.exports = { ... }`, or a top-level `const` with such an object that the file exports and uses nowhere else.
-- The export is a top-level statement that always runs. It is at the start of the file, after a `;` or a `}`, or on a new line after a complete statement. A condition before it, such as `if (dev)`, `else`, `?` or `&&`, makes the values unknown, and so does a `return` at the top level of the file.
+- The export is a top-level statement that always runs. It is at the start of the file, after a `;` or a `}`, or on a new line after a complete statement. A condition before it, such as `if (dev)`, `else`, `?` or `&&`, makes the values unknown.
+- The other top-level statements are only imports, `const`, `type` and `interface` declarations, `"use strict"` and empty statements. Any other statement, such as `if`, `return`, a loop, a block, a `function` or `class` declaration, `let`, `var` or a call such as `console.log(config)`, makes the values unknown: it can skip the export, as a `return` inside `if` does in a CommonJS file, or change the object. Morph does not depend on where a statement ends for this: a statement keyword such as `if`, `return`, `function`, `class`, `let`, `var`, `await` or `throw` outside brackets, also inside a `const` declaration as in `const f = function () {}`, a `++` or `--` outside brackets, and a `return` outside a function make the values unknown anywhere in the file. A property with the name of a keyword, such as `require("x").default`, is a name.
 - After the object there is only a `;`, the end of the file, or a new statement on the next line. A type after `satisfies` or `as` is allowed only as a name, such as `NextConfig` or `const`, or as `import("next").NextConfig`. Other types, such as `Partial<NextConfig>`, and operators such as `<` or `?` make the values unknown.
 - The value is a literal: a string for `basePath`, `true` or `false` for `trailingSlash`, an array of strings for `pageExtensions`. If the object does not set `trailingSlash`, Morph reads the old name `exportTrailingSlash`, because Next.js still uses it.
 - The object has no spread such as `...base` or `...(isDocs ? { basePath: "/docs" } : {})`, no computed key, no getter and no `__proto__`.
 - Nothing changes the object: no plugin call such as `withMDX(nextConfig)`, no exported function, no `Object.assign` and no assignment such as `nextConfig.basePath = "/docs"`.
-- The file has no template literal with a substitution, such as `` `${origin}/api` ``, also in a part of the file that does not set a value: the code in a substitution can change the object.
-- Outside strings and comments, the code has only ASCII characters and no backslash. A Unicode space such as U+00A0, a line separator such as U+2028 or an escaped name such as `c\u006fnfig` makes the values unknown. Strings and comments can contain any text.
+- The file has no template literal with a substitution, such as `` `${origin}/api` ``, and no call of `eval`, also in a part of the file that does not set a value: the code in a substitution or in `eval` can change the object.
+- Outside strings, template literals, regular expression literals and comments, the code has only ASCII characters and no backslash. A Unicode space such as U+00A0 or an escaped name such as `c\u006fnfig` makes the values unknown. Strings, template literals, regular expressions such as `/\.svg$/` and comments can contain any other text. The line separators U+2028 and U+2029 are allowed only in strings and template literals: anywhere else, also in a comment or a regular expression, they make the values unknown. A `/` right after a `}` or a `!`, or right after `of`, `await` or `yield` that is not a property name, makes the values unknown too: Morph does not tell a division from a regular expression there, because these words can also be the names of variables, and `!` can be the TypeScript non-null assertion, as in `n! / 2`.
 
 When Morph can read the whole object and the object does not set a value, Morph uses the default of Next.js. In all other cases, also for any code that is not in this list, Morph does not know the value. Then it does not copy the value to `morph.config.json` or to the generated client, and it does not reject client calls or stop a command because of it. It shows a warning:
 
@@ -485,10 +489,12 @@ When Morph can read the whole object and the object does not set a value, Morph 
 - `add`, `generate` and `check` warn as described in [check](#check). Keep the two values equal yourself.
 - For `pageExtensions`, see [Page extensions](/docs/writing-routes#page-extensions).
 
-Next.js reads `next.config.mts` only when Node.js supports TypeScript. Without this support, it reads the config file of the nearest parent folder. If the two files give different values, Morph cannot tell which values the app has. Then `generate` prints this warning and Morph does not use the values:
+Next.js reads `next.config.mts` only when Node.js supports TypeScript. Without this support, it reads the config file of the nearest parent folder. If the two files give different values, Morph cannot tell which values the app has. Then `init`, `generate` and `check` print this warning and Morph does not use the values:
 
 ```text
-warning: Next.js reads next.config.mts only when Node.js supports TypeScript, and ../next.config.mjs otherwise. The two files set pageExtensions, basePath or trailingSlash differently, so Morph cannot tell which values the app has and does not use them. Keep one of the files, or set the same values in both.
+warning: Next.js reads next.config.mts only when Node.js supports TypeScript, and ../next.config.mjs otherwise. The two files set basePath differently, so Morph cannot tell which values the app has and does not use them. Keep one of the files, or set the same values in both.
 ```
+
+If Morph can read a value in `next.config.mts` but not in the parent file, the warning says that Morph cannot read the value in the parent file, as in `Morph cannot read basePath in ../next.config.mjs`. Morph does not use the value then either.
 
 If a command prints an error code that you do not know, look it up in [Diagnostics](/docs/diagnostics).

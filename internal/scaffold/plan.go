@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/morphtools/morph/internal/contract"
@@ -16,6 +17,9 @@ type plan struct {
 	dir, symbol string
 	context     bool
 	fields      []contract.Field
+	// explicitPath writes each path field in the input in place of PathParams, because one of them
+	// reuses the integer type of an existing operation. See reusePathTypes.
+	explicitPath bool
 }
 
 var (
@@ -35,7 +39,8 @@ func nameProblem(name string) string {
 // FixError is an error in the arguments of add, with the change that fixes it.
 type FixError struct{ Problem, Fix string }
 
-func (e *FixError) Error() string { return e.Problem + ". " + strings.TrimSuffix(e.Fix, ".") }
+// Error ends with a period, as the other messages of the CLI do.
+func (e *FixError) Error() string { return e.Problem + ". " + strings.TrimSuffix(e.Fix, ".") + "." }
 
 // Explain splits an error of add into the problem and its fix. fix is "" when the error has none.
 func Explain(err error) (problem, fix string) {
@@ -96,13 +101,19 @@ func parse(args []string) (plan, error) {
 	var namespace []string
 	catchAll := ""
 	if raw != "/" {
-		for _, part := range strings.Split(raw[1:], "/") {
+		group := func(part string) bool {
+			return strings.HasPrefix(part, "(") && strings.HasSuffix(part, ")") && static.MatchString(part[1:len(part)-1])
+		}
+		parts := strings.Split(raw[1:], "/")
+		for i, part := range parts {
 			p.dir += "/" + part
-			if strings.HasPrefix(part, "(") && strings.HasSuffix(part, ")") && static.MatchString(part[1:len(part)-1]) {
+			if group(part) {
 				continue
 			}
 			if catchAll != "" {
-				return p, fmt.Errorf("catch-all segment %q must be the last URL segment", catchAll)
+				problem := fmt.Sprintf("catch-all segment %q must be the last URL segment", catchAll)
+				rest := slices.DeleteFunc(slices.Clone(parts[i:]), group)
+				return p, &FixError{problem, contract.CatchAllLastFix(strings.TrimPrefix(p.Path, "/api"), rest)}
 			}
 			p.Path += "/" + part
 			if param, ok := contract.ParseSegment(part); ok {

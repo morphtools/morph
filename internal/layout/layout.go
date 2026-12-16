@@ -19,11 +19,17 @@ type Layout struct {
 
 // Detect follows Next.js: a root app or pages folder wins over src/app and src/pages. With the
 // default tsconfig alias of create-next-app, "@/morph" then resolves in both layouts.
+//
+// A symbolic link in place of the root app folder counts as that folder, also without a target,
+// so the layout does not change when the link breaks: the commands then refuse the link, see
+// output.CheckLinks, and do not generate into src/app in place of app.
 func Detect(root string) Layout {
-	for _, dir := range []string{"app", "pages"} {
-		if info, err := os.Stat(filepath.Join(root, dir)); err == nil && info.IsDir() {
-			return Layout{App: "app", API: "app/api", Client: "morph", Unserved: "src/app/api"}
-		}
+	rootLayout := Layout{App: "app", API: "app/api", Client: "morph", Unserved: "src/app/api"}
+	if info, err := os.Lstat(filepath.Join(root, "app")); err == nil && (info.IsDir() || info.Mode()&fs.ModeSymlink != 0) {
+		return rootLayout
+	}
+	if info, err := os.Stat(filepath.Join(root, "pages")); err == nil && info.IsDir() {
+		return rootLayout
 	}
 	return Layout{App: "src/app", API: "src/app/api", Client: "src/morph"}
 }

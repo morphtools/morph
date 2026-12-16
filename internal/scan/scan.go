@@ -176,13 +176,25 @@ func (s *scanState) readNextConfig() {
 		s.warnings = append(s.warnings, fmt.Sprintf("Morph cannot read %s: %v. It does not check client calls against the page and route files of the app, and it cannot check basePath and trailingSlash. Next.js can serve some of those calls with one of these routes.", config.Name, err))
 		return
 	}
-	if config.Undecided() {
-		s.warnings = append(s.warnings, fmt.Sprintf("Next.js reads %s only when Node.js supports TypeScript, and %s otherwise. The two files set pageExtensions, basePath or trailingSlash differently, so Morph cannot tell which values the app has and does not use them. Keep one of the files, or set the same values in both.", config.Name, config.Fallback.Name))
+	differ, unread := config.Undecided()
+	if len(differ) > 0 {
+		s.warnings = append(s.warnings, fmt.Sprintf("Next.js reads %s only when Node.js supports TypeScript, and %s otherwise. The two files set %s differently, so Morph cannot tell which values the app has and does not use them. Keep one of the files, or set the same values in both.", config.Name, config.Fallback.Name, andList(differ)))
+	}
+	if len(unread) > 0 {
+		s.warnings = append(s.warnings, fmt.Sprintf("Next.js reads %s only when Node.js supports TypeScript, and %s otherwise. Morph cannot read %s in %s, so it cannot tell which values the app has and does not use them. Keep one of the files, or set the same values in both as literals that Morph can read. %s", config.Name, config.Fallback.Name, andList(unread), config.Fallback.Name, setup.ReadableSettings))
 	}
 	s.pageExtensions = config.Settings().PageExtensions
 	if s.pageExtensions == nil {
 		s.unknownExtensions = config.Name // See maybeServed.
 	}
+}
+
+// andList joins names for a message, as in basePath and trailingSlash.
+func andList(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 // maybeServed warns when Morph cannot read the page extensions and Next.js may serve a page or
@@ -234,9 +246,8 @@ func (s *scanState) scanRoutes(base, source string, code []byte) {
 			return nil
 		}
 		if !d.Type().IsRegular() {
-			if d.Name() == "route.go" {
-				r.handwritten = true
-			}
+			// The commands refuse a linked Go file with MORPH500 before they use the scan, see
+			// output.CheckLinks, so the scan never reads one.
 			return nil
 		}
 		if strings.HasSuffix(path, "_test.go") {
@@ -624,11 +635,19 @@ func (s *scanState) pathParamsHint(ds []contract.Diagnostic, r *route, params []
 		}
 	}
 	rel := s.location(r.dir, 0, 0).Source + "/"
+	// The hint goes once per folder, on the error that comes first in the sorted report. The other
+	// errors for the same rename keep their own fix.
+	first := -1
 	for i, d := range ds {
 		m := missingMember.FindStringSubmatch(d.Message)
 		if d.Code == "MORPH002" && strings.HasPrefix(d.Source, rel) && !strings.Contains(d.Source[len(rel):], "/") && m != nil && types[m[1]] {
-			ds[i].Fix = fmt.Sprintf("The dynamic folder names set the fields of PathParams: %s. Use these field names, or rename the folder.", strings.Join(fields, ", "))
+			if first < 0 || cmp.Or(cmp.Compare(d.Source, ds[first].Source), cmp.Compare(d.Line, ds[first].Line), cmp.Compare(d.Column, ds[first].Column)) < 0 {
+				first = i
+			}
 		}
+	}
+	if first >= 0 {
+		ds[first].Fix = fmt.Sprintf("The dynamic folder names set the fields of PathParams: %s. Use these field names, or rename the folder.", strings.Join(fields, ", "))
 	}
 }
 

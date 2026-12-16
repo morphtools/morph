@@ -39,6 +39,14 @@ type Post = {
 };
 ```
 
+## Type names
+
+A Go struct or enum keeps its Go name in TypeScript, such as `Post`. There are three exceptions:
+
+- The input and result types that follow the operation name, such as `ListInput` and `ListResult` for `list` in `app/api/data/list.go`, take the TypeScript name of the operation: `DataListInput` and `DataListResult`.
+- A name that is not exported in Go, or that the client already uses, such as `Date`, `Array` or `MorphError`, gets the folder prefix: `EventsDate`.
+- When two different Go types have the same name, for example a `Post` in `app/api/posts` and another `Post` in `app/api/archive`, Morph adds the name of the folder of each type to both: `PostsPost` and `ArchivePost`. If the folder names are the same too, it adds more of the import path. Code that imports `type Post` from `@/morph` then fails in `tsc`, so give each Go type its own name, or put a shared type in one Go package that both routes import.
+
 ## Supported types
 
 | Go | TypeScript |

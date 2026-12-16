@@ -72,6 +72,19 @@ export async function serverApi() {
 
 The origin must have the host and the port on which this app runs. `next dev` and `next start` set `process.env.PORT` to the port of the server, also with `--port 3001`, so the default above follows the port on your computer. It works only when the app is reachable at `localhost`. If the app runs behind a proxy, in a container, or on another host, for example with `next start --hostname 192.168.1.10`, set `APP_ORIGIN` in your configuration, for example `APP_ORIGIN=http://127.0.0.1:3000`. Without a correct origin, the server code calls another app, or nothing.
 
+`import "server-only"` makes the build fail when client code imports the file. Next.js provides this module, so you do not install it. The generated `@/morph/server` imports it too. Outside Next.js, for example in a Node.js script or a Vitest test, the import fails: Node.js cannot find the package, or the installed package throws an error. There, call `createOperations` from `@/morph/operations` with the same config, as in `createOperations({ origin })`. Or, in Vitest, point `server-only` to an empty file that contains only `export {};`:
+
+```ts title="vitest.config.ts"
+import { resolve } from "node:path";
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  test: {
+    alias: { "server-only": resolve(import.meta.dirname, "test/empty.ts") },
+  },
+});
+```
+
 ### Server Component
 
 ```tsx title="src/app/page.tsx"

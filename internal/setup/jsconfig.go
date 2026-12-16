@@ -2,6 +2,7 @@ package setup
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 )
 
@@ -33,6 +34,9 @@ var punctuators = []string{">>>=", "...", "===", "!==", "**=", "<<=", ">>=", ">>
 // beforeExpression are the keywords after which a slash starts a regular expression.
 var beforeExpression = map[string]bool{"return": true, "typeof": true, "instanceof": true, "in": true, "of": true, "new": true, "delete": true, "void": true, "throw": true, "case": true, "do": true, "else": true, "yield": true, "await": true}
 
+// contextual are the keywords of beforeExpression that can also be the names of variables.
+var contextual = map[string]bool{"of": true, "yield": true, "await": true}
+
 // tokenize splits source into tokens, without comments. ok is false for source that it cannot
 // split, such as an unterminated string, or that has unbalanced brackets. ok is also false for
 // source that the tokens can get wrong, which a plain config does not need:
@@ -42,7 +46,9 @@ var beforeExpression = map[string]bool{"return": true, "typeof": true, "instance
 //     // comment, or in a regular expression literal;
 //   - a backslash outside string, template and regular expression literals, as in the escaped
 //     identifier c\u006fnfig;
-//   - <!-- or -->, which start a comment in a CommonJS file.
+//   - <!-- or -->, which start a comment in a CommonJS file;
+//   - a slash after a closing brace, or after of, await or yield that is not a property name,
+//     which can be a division or start a regular expression.
 //
 // A byte order mark at the start is skipped. The offsets of the tokens are offsets in src.
 func tokenize(src []byte) (tokens []token, ok bool) {
@@ -148,6 +154,20 @@ func scanToken(src []byte, i int, prev []token) (int, byte) {
 			j++
 		}
 		return j, numberToken
+	case c == '/' && len(prev) > 0 && prev[len(prev)-1].is("}"):
+		// After a closing brace, a slash is a division when the brace ends an object literal, and
+		// starts a regular expression when it ends a block or a function declaration. A plain
+		// config has neither, so Morph does not tell them apart and reads no such source.
+		return -1, 0
+	case c == '/' && len(prev) > 0 && contextual[prev[len(prev)-1].text] && prev[len(prev)-1].kind == identToken && !member(prev, len(prev)-1):
+		// of, await and yield are keywords only in some places. As the names of variables, as in
+		// const of = 1; of / 2, a slash after them is a division. Morph does not tell the two apart.
+		return -1, 0
+	case c == '/' && len(prev) > 0 && prev[len(prev)-1].is("!"):
+		// In TypeScript, ! after a value asserts that it is not null, as in n! / 2, and a slash after
+		// it is a division. In JavaScript, !/x/.test(s) negates a regular expression. Morph does not
+		// tell the two apart.
+		return -1, 0
 	case c == '/' && regexAllowed(prev):
 		class := false
 		for j := i + 1; j < len(src); j++ {
@@ -199,7 +219,39 @@ func regexAllowed(prev []token) bool {
 		// A keyword, but not a property with the name of one, as in a.in / b.
 		return beforeExpression[t.text] && !member(prev, len(prev)-1)
 	case punctToken:
-		return t.text != ")" && t.text != "]" && t.text != "}" && t.text != "++" && t.text != "--"
+		switch t.text {
+		case ")":
+			return condition(prev)
+		case "]", "}", "++", "--":
+			return false
+		}
+		return true
+	}
+	return false
+}
+
+// conditions are the keywords whose statement has a condition in parentheses and then a statement.
+var conditions = map[string]bool{"if": true, "while": true, "for": true, "with": true}
+
+// condition reports whether the parenthesis at the end of prev closes the condition of an if,
+// while, for or with statement, as in if (debug) /x/.test(s). A statement starts after it, so a
+// slash there starts a regular expression and a bracket starts an array, not an index.
+func condition(prev []token) bool {
+	depth := 0
+	for i := len(prev) - 1; i >= 0; i-- {
+		switch {
+		case prev[i].is(")"):
+			depth++
+		case prev[i].is("("):
+			if depth--; depth > 0 {
+				continue
+			}
+			k := i - 1
+			if k > 0 && prev[k].kind == identToken && prev[k].text == "await" && prev[k-1].text == "for" {
+				k-- // for await (...)
+			}
+			return k >= 0 && prev[k].kind == identToken && conditions[prev[k].text] && !member(prev, k)
+		}
 	}
 	return false
 }
@@ -247,6 +299,9 @@ type literal struct {
 	kind byte     // stringToken, identToken for true and false, '[' for a list of strings, or 0 for any other value.
 	text string   // The string, or true or false.
 	list []string // The strings of a list.
+	// start and end are the indexes of the first token of the value and of the comma or brace
+	// after it. start is 0 for a shorthand property or a method.
+	start, end int
 }
 
 // readConfig reads the top-level properties of the object that the source of a Next.js config
@@ -277,24 +332,217 @@ func readConfig(src []byte) (props map[string]literal, ok bool) {
 	if !tokens[at].is("{") {
 		return nil, false
 	}
-	props, end, ok := objectLiteral(tokens, at)
-	if !ok || !statementEnd(tokens, end) {
+	props, end, spread, ok := objectLiteral(tokens, at)
+	if !ok || spread > 0 || !statementEnd(tokens, end) {
 		return nil, false
 	}
 	return props, true
 }
 
-// plain reports whether the tokens have none of the code that readConfig does not follow: a
-// template literal with a substitution, whose code can change the object, as in
-// `${Object.assign(config, { basePath: "/docs" })}`, or a top-level return, which can end a
-// CommonJS file before it sets module.exports.
+// plain reports whether the tokens have none of the code that Morph does not follow: a template
+// literal with a substitution, whose code can change the object, as in
+// `${Object.assign(config, { basePath: "/docs" })}`, a call of eval, whose string can do the same,
+// or a top-level statement that topLevel does not allow.
 func plain(tokens []token) bool {
-	for _, t := range tokens {
-		if t.kind == templateToken && strings.Contains(t.text, "${") || t.kind == identToken && t.text == "return" && t.depth == 0 {
+	for i, t := range tokens {
+		switch {
+		case t.kind == templateToken && strings.Contains(t.text, "${"),
+			t.kind == identToken && t.text == "eval" && !member(tokens, i) && !key(tokens, i):
 			return false
 		}
 	}
+	return topLevel(tokens)
+}
+
+// topLevel reports whether every top-level statement of the file is one that Morph allows next to
+// the export: an import, a const, type or interface declaration, the export default or
+// module.exports = statement, a "use strict" directive or an empty statement. Any other statement,
+// such as if, return, a loop, a block, a function or class declaration, let, var or a bare call,
+// can skip the export, as an early return does in a CommonJS file, or change the object out of
+// sight.
+//
+// The split into statements follows automatic semicolon insertion only roughly. So that a wrong
+// split cannot hide a statement in the one before it, topLevel does not depend on it for the
+// statements that can skip the export: a statement keyword or ++ or -- outside brackets, and a
+// return outside a function, make the file unknown wherever they are, see dangerous and
+// moduleReturn.
+func topLevel(tokens []token) bool {
+	if dangerous(tokens) || moduleReturn(tokens) {
+		return false
+	}
+	start := 0
+	for i := 1; i <= len(tokens); i++ {
+		if i < len(tokens) && (tokens[i].depth != 0 || !newStatement(tokens, start, i)) {
+			continue
+		}
+		if !allowed(tokens[start:i]) {
+			return false
+		}
+		start = i
+	}
 	return true
+}
+
+// statements are the keywords that start or continue a statement that topLevel does not allow, or
+// that only such a statement can have, as break and case. Outside brackets, a plain config never
+// has them, also inside a const declaration, as in const f = function () {}.
+var statements = map[string]bool{"if": true, "else": true, "return": true, "for": true, "while": true, "do": true, "switch": true, "case": true, "try": true, "catch": true, "finally": true, "throw": true, "function": true, "class": true, "let": true, "var": true, "with": true, "delete": true, "await": true, "yield": true, "break": true, "continue": true, "debugger": true}
+
+// dangerous reports whether the tokens outside brackets have a keyword of statements that is not
+// the name of a property, as in promise.catch, or ++ or --, which can end a statement where the
+// split does not see it. The with of import attributes, as in import data from "./data.json" with
+// { type: "json" }, is not the with statement, which takes parentheses.
+func dangerous(tokens []token) bool {
+	for i, t := range tokens {
+		switch {
+		case t.depth != 0:
+		case t.is("++"), t.is("--"):
+			return true
+		case t.kind == identToken && statements[t.text] && !member(tokens, i):
+			if t.text != "with" || i+1 == len(tokens) || !tokens[i+1].is("{") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// blocks are the keywords before the braces of a block, not of a function or an object.
+var blocks = map[string]bool{"if": true, "for": true, "while": true, "switch": true, "catch": true, "with": true}
+
+// moduleReturn reports whether a return can be outside a function, as in a block at the top
+// level: { if (skip) return }. Such a return ends a CommonJS file before its export. A return
+// counts as one in a function only when one of the brackets around it is a parenthesis or a square
+// bracket, where only a function can have a statement, or a brace after =>, after = or export
+// default, which start an object or a function body, or after the parameters of a function or a
+// method on the same line, as in headers() { or function () {. In doubt, as after a TypeScript
+// return type in headers(): Promise<Header[]> {, the brace counts as a block and the check goes on
+// with the brackets around it.
+func moduleReturn(tokens []token) bool {
+	for i, t := range tokens {
+		if t.kind != identToken || t.text != "return" || member(tokens, i) || key(tokens, i) {
+			continue
+		}
+		inFunction := false
+		for open := enclosing(tokens, i); open >= 0 && !inFunction; open = enclosing(tokens, open) {
+			inFunction = !tokens[open].is("{") || functionBrace(tokens, open)
+		}
+		if !inFunction {
+			return true
+		}
+	}
+	return false
+}
+
+// enclosing returns the index of the bracket that encloses tokens[i], or -1 at the top level.
+func enclosing(tokens []token, i int) int {
+	for j := i - 1; j >= 0; j-- {
+		if tokens[j].depth < tokens[i].depth {
+			return j
+		}
+	}
+	return -1
+}
+
+// functionBrace reports whether the brace at tokens[open] starts a function body or an object, see
+// moduleReturn.
+func functionBrace(tokens []token, open int) bool {
+	if open == 0 {
+		return false
+	}
+	switch prev := tokens[open-1]; {
+	case prev.is("=>"), prev.is("="):
+		return true
+	case prev.kind == identToken && prev.text == "default":
+		return open >= 2 && tokens[open-2].kind == identToken && tokens[open-2].text == "export"
+	case prev.is(")") && !tokens[open].nl:
+		// The parameters of a function or a method, not the condition of a block, as in if (x) {.
+		before := enclosing(tokens, open-1) - 1 // The token before the parenthesis.
+		if before >= 1 && tokens[before].kind == identToken && tokens[before].text == "await" && tokens[before-1].text == "for" {
+			before-- // for await (...) {
+		}
+		return !(before >= 0 && tokens[before].kind == identToken && blocks[tokens[before].text] && !member(tokens, before))
+	}
+	return false
+}
+
+// continuing are the identifiers that go on with the statement before them, as in
+// } satisfies NextConfig or } from "next".
+var continuing = map[string]bool{"as": true, "satisfies": true, "in": true, "instanceof": true, "from": true}
+
+// newStatement reports whether the top-level token at tokens[i] starts a statement, in the
+// statement that starts at tokens[start]. A statement starts after a semicolon. On the same line,
+// it also starts after a closing brace, as in interface A {} if (x) {}, unless the token goes on
+// with the statement. After a line break, it starts after a value when the token cannot go on with
+// the expression, see automatic semicolon insertion in JavaScript. The module string after from
+// and the body of an interface or the braces of an import go on with their statement.
+func newStatement(tokens []token, start, i int) bool {
+	prev, t := tokens[i-1], tokens[i]
+	keyword := prev.kind == identToken && !member(tokens, i-1)
+	switch {
+	case prev.is(";"):
+		return true
+	case !t.nl && !prev.is("}"):
+		return false
+	case t.nl && (prev.kind == punctToken && !prev.is(")") && !prev.is("]") && !prev.is("}") || keyword && openers[prev.text]):
+		// An operator or a keyword such as typeof before the line break: the expression goes on.
+		return false
+	case t.nl && keyword && prev.text == "from" && t.kind == stringToken:
+		return false // import type { NextConfig } from\n  "next"
+	case t.nl && t.is("{") && (interfaceHead(tokens[start:i]) || importHead(tokens[start:i])):
+		return false // interface Extra\n{ ... } or import type\n{ NextConfig } from "next"
+	case t.kind == identToken:
+		return !continuing[t.text]
+	case t.kind == punctToken:
+		return t.is("{") || t.is("!") || t.is("~") || t.is("++") || t.is("--") || t.is("@")
+	}
+	return true
+}
+
+// interfaceHead reports whether the statement s is an interface declaration before its body, as in
+// interface Extra or export interface Extra extends Base.
+func interfaceHead(s []token) bool {
+	if len(s) > 0 && s[0].kind == identToken && s[0].text == "export" {
+		s = s[1:]
+	}
+	return len(s) >= 2 && s[0].kind == identToken && s[0].text == "interface" && !slices.ContainsFunc(s, func(t token) bool { return t.is("{") })
+}
+
+// importHead reports whether the statement s is an import before its braces, as in import or
+// import type.
+func importHead(s []token) bool {
+	return len(s) >= 1 && len(s) <= 2 && s[0].kind == identToken && s[0].text == "import" && (len(s) == 1 || s[1].kind == identToken && s[1].text == "type")
+}
+
+// allowed reports whether a top-level statement is one that topLevel allows.
+func allowed(s []token) bool {
+	at := func(i int) token {
+		if i < len(s) {
+			return s[i]
+		}
+		return token{}
+	}
+	ident := func(i int, names ...string) bool {
+		return at(i).kind == identToken && (len(names) == 0 || slices.Contains(names, at(i).text))
+	}
+	switch first := s[0]; {
+	case first.is(";"):
+		return len(s) == 1
+	case first.kind == stringToken:
+		value, _ := stringValue(first)
+		return value == "use strict" && (len(s) == 1 || len(s) == 2 && s[1].is(";"))
+	case ident(0, "import"):
+		return !at(1).is("(") && !at(1).is(".") // Not import("x") or import.meta.
+	case ident(0, "const"):
+		return true
+	case ident(0, "type", "interface"):
+		return ident(1)
+	case ident(0, "export"):
+		return ident(1, "default", "const") || ident(1, "type", "interface") && ident(2)
+	case ident(0, "module"):
+		return at(1).is(".") && ident(2, "exports") && at(3).is("=")
+	}
+	return false
 }
 
 // member reports whether the token at i is the name of a property, as in config.module.
@@ -370,7 +618,7 @@ func statementStart(tokens []token, i int) bool {
 	case !tokens[i].nl:
 		return false
 	case prev.kind == identToken:
-		return !openers[prev.text]
+		return !openers[prev.text] || member(tokens, i-1)
 	case prev.is(")"):
 		return !header(tokens, i-1)
 	default:
@@ -385,7 +633,7 @@ func header(tokens []token, i int) bool {
 	for open >= 0 && tokens[open].depth != tokens[i].depth-1 {
 		open--
 	}
-	return open > 0 && tokens[open-1].kind == identToken && openers[tokens[open-1].text]
+	return open > 0 && tokens[open-1].kind == identToken && openers[tokens[open-1].text] && !member(tokens, open-1)
 }
 
 // statementEnd reports whether the statement ends before tokens[i], after an optional TypeScript
@@ -453,20 +701,31 @@ func constObject(tokens []token, name string) (at int, ok bool) {
 }
 
 // objectLiteral reads the properties of the object literal whose brace is tokens[open]. It returns
-// the index after the closing brace. ok is false for a spread, a computed key, a getter, a setter
-// or __proto__, which can set any key.
-func objectLiteral(tokens []token, open int) (props map[string]literal, end int, ok bool) {
+// the index after the closing brace, and the index of the last spread, as in ...shared, or 0 when
+// the object has none. A spread can set any key, so a property counts only when it comes after the
+// last spread. ok is false for a computed key, a getter, a setter or __proto__, which can set any
+// key too.
+func objectLiteral(tokens []token, open int) (props map[string]literal, end, spread int, ok bool) {
 	props = map[string]literal{}
 	inner := tokens[open].depth + 1
 	for i := open + 1; i < len(tokens); {
 		t := tokens[i]
 		if t.is("}") {
-			return props, i + 1, true
+			return props, i + 1, spread, true
+		}
+		if t.is("...") {
+			spread = i
+			for i++; i < len(tokens) && !(tokens[i].depth == inner && (tokens[i].is(",") || tokens[i].is("}"))); i++ {
+			}
+			if i < len(tokens) && tokens[i].is(",") {
+				i++
+			}
+			continue
 		}
 		if i+1 < len(tokens) && startsKey(tokens[i+1]) {
 			switch {
 			case t.kind == identToken && (t.text == "get" || t.text == "set"):
-				return nil, 0, false
+				return nil, 0, 0, false
 			case t.kind == identToken && t.text == "async", t.is("*"):
 				i++ // An async or generator method.
 			}
@@ -474,7 +733,7 @@ func objectLiteral(tokens []token, open int) (props map[string]literal, end int,
 		name, ok := propertyName(tokens[i])
 		// A __proto__ property sets the prototype, which can have any key.
 		if !ok || name == "__proto__" || i+1 >= len(tokens) {
-			return nil, 0, false
+			return nil, 0, 0, false
 		}
 		i++
 		value := literal{}
@@ -484,6 +743,7 @@ func objectLiteral(tokens []token, open int) (props map[string]literal, end int,
 			for i = start; i < len(tokens) && !(tokens[i].depth == inner && (tokens[i].is(",") || tokens[i].is("}"))); i++ {
 			}
 			value = literalValue(tokens[start:i])
+			value.start, value.end = start, i
 		case next.is("("), next.is("<"):
 			// A method, with its parameters, return type and body.
 			for ; i < len(tokens) && !(tokens[i].depth == inner && (tokens[i].is(",") || tokens[i].is("}"))); i++ {
@@ -491,14 +751,14 @@ func objectLiteral(tokens []token, open int) (props map[string]literal, end int,
 		case next.is(","), next.is("}"):
 			// A shorthand property, set to a variable.
 		default:
-			return nil, 0, false
+			return nil, 0, 0, false
 		}
 		props[name] = value
 		if i < len(tokens) && tokens[i].is(",") {
 			i++
 		}
 	}
-	return nil, 0, false
+	return nil, 0, 0, false
 }
 
 // startsKey reports whether a token can start the key of a property, as after get or async.

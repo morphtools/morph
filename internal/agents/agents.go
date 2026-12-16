@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/morphtools/morph/internal/layout"
@@ -82,7 +83,7 @@ func Block(l layout.Layout) string {
 		"One route function per file. The file name is the function name. Rename a route by renaming its file.",
 		"Do not use `map` or `any` in route types, or a pointer as a return value. Use structs and slices. `int` is fine for counts, sizes and limits, including in path and query fields. `int`, `int64`, `uint` and `uint64` map to TypeScript `number` (safe integers only, otherwise an error). For an ID that can reach 2^53, use `json:\"id,string\"` (TypeScript `string`) or `json:\"id,string\" morph:\"bigint\"` (TypeScript `bigint`) in JSON. For such an ID in a path or query field, use `morph:\"bigint\"` (TypeScript `bigint`) or a Go `string`.",
 		"A catch-all folder `[...slug]` or `[[...slug]]` must be the last segment. `PathParams` gets `Slug []string`, and TypeScript passes `slug: [\"a\", \"b\"]`. Do not declare `ParamValues` yourself.",
-		"Next.js sends a URL to a static folder first, then to `[id]`, then to a catch-all, whatever the method. So `{ id: \"search\" }` next to a `search` folder, or one catch-all item next to `[id]`, reaches the other route, and the client rejects the call with an `invalid_path` error that names it. Use another value or call that route.",
+		"Next.js sends a URL to a static folder first, then to `[id]`, then to a catch-all, whatever the method. So `{ id: \"search\" }` next to a `search` folder, or one catch-all item next to `[id]`, reaches the other route, and the client rejects the call with an `invalid_path` error that names it. Use another value or call that route. If the items of a catch-all are user data, such as file names, put other routes in a different folder, such as `files-search` or `search/files`, not next to the catch-all: each static route there takes a name from the data for good.",
 		"Return errors with `morph.Fail(status, \"CODE\", \"message\")`. Return field errors with `morph.Invalid(\"field\", \"message\")`.",
 		"Check the user in Go, in `Middleware` or in the route. Every route is a public URL.",
 		"A `GET` route must not change data. Morph rejects `POST`, `PUT`, `PATCH` and `DELETE` from other origins with 403 `CROSS_ORIGIN_REQUEST`. To allow an origin, return `morph.TrustOrigins(next, \"https://app.example.com\")` from `Middleware`.",
@@ -268,6 +269,7 @@ func LinksTo(root, name, other string) bool {
 		return false
 	}
 	path := filepath.Join(root, name)
+	fold := ignoresCase(path)
 	for range 255 { // Bound cycles as in filepath.EvalSymlinks.
 		target, err := os.Readlink(path)
 		if err != nil {
@@ -279,7 +281,9 @@ func LinksTo(root, name, other string) bool {
 			target = dir + target
 		}
 		dir, base := filepath.Split(target)
-		if base == other {
+		// On a volume that ignores letter case, as on macOS by default, agents.md
+		// is AGENTS.md once the real run creates it.
+		if base == other || fold && strings.EqualFold(base, other) {
 			if parent, err := os.Stat(dir); err == nil && os.SameFile(parent, app) {
 				return true
 			}
@@ -287,6 +291,27 @@ func LinksTo(root, name, other string) bool {
 		path = target
 	}
 	return false
+}
+
+// ignoresCase reports whether the folder of path, an existing file or link, also finds it by its
+// name in other letter case.
+func ignoresCase(path string) bool {
+	dir, name := filepath.Split(path)
+	other := strings.Map(func(r rune) rune {
+		if unicode.IsUpper(r) {
+			return unicode.ToLower(r)
+		}
+		return unicode.ToUpper(r)
+	}, name)
+	if other == name {
+		return false
+	}
+	a, err := os.Lstat(path)
+	if err != nil {
+		return false
+	}
+	b, err := os.Lstat(dir + other)
+	return err == nil && os.SameFile(a, b)
 }
 
 // Writable checks that Morph can replace the existing file at path without a side effect.

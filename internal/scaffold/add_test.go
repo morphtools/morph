@@ -3,6 +3,7 @@ package scaffold
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -249,10 +250,19 @@ func TestArgumentFix(t *testing.T) {
 		"GET /x --query valueOf:string": "Use an ASCII identifier that is not a reserved JavaScript name, such as limit.",
 		"GET /constructor":              "Choose another path segment.",
 		"POST /x --body opt?:string":    "Use --body opt:string, then make the field a pointer with omitempty in the Go file.",
+		"GET /docs/[...slug]/x":         "Next.js requires a catch-all folder to be the last folder of the URL. Move x out of [...slug]: before it, as in /docs/x/[...slug], or next to it, as in /docs/x.",
+		"GET /[[...rest]]/(g)/edit":     "Next.js requires a catch-all folder to be the last folder of the URL. Move edit out of [[...rest]]: before it, as in /edit/[[...rest]], or next to it, as in /edit.",
+		// Every folder after the catch-all moves, not only the first one.
+		"GET /docs/[[...slug]]/x/(g)/y": "Next.js requires a catch-all folder to be the last folder of the URL. Move x/y out of [[...slug]]: before it, as in /docs/x/y/[[...slug]], or next to it, as in /docs/x/y.",
 	} {
-		problem, got := Explain(Check(strings.Fields(command)))
+		err := Check(strings.Fields(command))
+		problem, got := Explain(err)
 		if got != fix || strings.Contains(problem, fix) {
 			t.Errorf("%s: %q %q", command, problem, got)
+		}
+		// The text output ends with a period, as the other messages do.
+		if err.Error() != problem+". "+fix {
+			t.Errorf("%s: %q", command, err)
 		}
 	}
 	if problem, fix := Explain(Check([]string{"GET"})); problem != "expected METHOD PATH" || fix != "" {
@@ -468,5 +478,143 @@ func TestDynamicSegmentConflict(t *testing.T) {
 	_, ds := Plan(t.TempDir(), []string{"GET", "/posts/[postId]/comments"}, []contract.Operation{op}, nil)
 	if len(ds) != 1 || ds[0].Code != "MORPH401" || ds[0].Source != op.Source || !strings.Contains(ds[0].Message, "[postId]") || !strings.Contains(ds[0].Message, "dynamic segment") || !strings.Contains(ds[0].Fix, "Use [id]") {
 		t.Fatalf("%+v", ds)
+	}
+}
+
+// A new operation reuses the integer type of a path parameter that an existing operation in the
+// same folder gives it, so the client has one type for one URL. Every path field is then written
+// in the input, because PathParams has only strings.
+func TestReusePathTypes(t *testing.T) {
+	op := func(path, name string, fields ...contract.Field) contract.Operation {
+		return contract.Operation{Location: contract.Location{Source: "src/app" + path + "/" + name + ".go"}, Name: name, Method: "GET", Path: path, Input: &contract.Type{Kind: "struct", Fields: fields}}
+	}
+	id := contract.Field{Name: "id", Source: "path", Type: contract.Type{Kind: "int64"}}
+	big := contract.Field{Name: "id", Source: "path", Type: contract.Type{Kind: "uint64", Codec: "bigint", Text: true}}
+	slug := contract.Field{Name: "slug", Source: "path", Type: contract.Type{Kind: "slice", Elem: &contract.Type{Kind: "string"}}}
+	for _, tc := range []struct {
+		command  string
+		existing contract.Operation
+		input    string
+		example  string
+	}{
+		{"DELETE /posts/[id]", op("/api/posts/[id]", "posts.byId", id), "type RemoveInput struct {\n\tID int64 `path:\"id\"`\n}", "await api.posts.remove({ id: 1 })"},
+		{"DELETE /posts/[id]", op("/api/posts/[id]", "posts.byId", big), "type RemoveInput struct {\n\tID uint64 `path:\"id\" morph:\"bigint\"`\n}", "await api.posts.remove({ id: BigInt(1) })"},
+		// A deeper route keeps the type of the parent folder and writes the other path fields too.
+		{"POST /posts/[id]/files/[...slug] --body title:string", op("/api/posts/[id]", "posts.byId", id), "type CreateInput struct {\n\tID    int64    `path:\"id\"`\n\tSlug  []string `path:\"slug\"`\n\tTitle string   `json:\"title\"`\n}", `await api.posts.files.create({ id: 1, slug: ["example"], title: "example" })`},
+		// A string parameter, or one of another folder, keeps PathParams.
+		{"DELETE /posts/[id]", op("/api/posts/[id]", "posts.byId", contract.Field{Name: "id", Source: "path", Type: contract.Type{Kind: "string"}}), "type RemoveInput struct {\n\tPathParams\n}", `await api.posts.remove({ id: "example" })`},
+		{"DELETE /posts/[id]", op("/api/users/[id]", "users.byId", id), "type RemoveInput struct {\n\tPathParams\n}", `await api.posts.remove({ id: "example" })`},
+		{"DELETE /docs/[...slug]", op("/api/docs/[...slug]", "docs.bySlug", slug), "type RemoveInput struct {\n\tPathParams\n}", `await api.docs.remove({ slug: ["example"] })`},
+	} {
+		root := t.TempDir()
+		got := add(t, root, tc.command, tc.existing)
+		if code := read(t, root, got.Source); !strings.Contains(code, tc.input) || got.Example != tc.example {
+			t.Errorf("%s with %s: %q\n%s", tc.command, tc.existing.Path, got.Example, code)
+		}
+	}
+	// A repeat of the same route with the reused type is the existing operation.
+	root := t.TempDir()
+	first := add(t, root, "DELETE /posts/[id]", op("/api/posts/[id]", "posts.byId", id))
+	removed := contract.Operation{Location: contract.Location{Source: first.Source}, Name: first.Name, Method: "DELETE", Path: first.Path, Input: &contract.Type{Kind: "struct", Fields: []contract.Field{id}}}
+	if again := add(t, root, "DELETE /posts/[id]", op("/api/posts/[id]", "posts.byId", id), removed); !again.Existing {
+		t.Fatalf("%+v", again)
+	}
+	// The repeat keeps its own type when the other operation later changes to another integer type
+	// or adds morph:"bigint": it matches the operation with the same method and path first.
+	bigInt := contract.Field{Name: "id", Source: "path", Type: contract.Type{Kind: "int64", Codec: "bigint", Text: true}}
+	unsigned := contract.Field{Name: "id", Source: "path", Type: contract.Type{Kind: "uint64"}}
+	for _, changed := range []contract.Field{bigInt, unsigned, big} {
+		again := add(t, root, "DELETE /posts/[id]", op("/api/posts/[id]", "posts.byId", changed), removed)
+		if !again.Existing || again.Source != first.Source || again.Example != "await api.posts.remove({ id: 1 })" {
+			t.Errorf("%+v: %+v", changed.Type, again)
+		}
+	}
+	// Another method at the path still takes the changed type.
+	if got := add(t, root, "PUT /posts/[id]", op("/api/posts/[id]", "posts.byId", bigInt), removed); !strings.Contains(read(t, root, got.Source), "ID int64 `path:\"id\" morph:\"bigint\"`") {
+		t.Errorf("%+v\n%s", got, read(t, root, got.Source))
+	}
+	// A repeat of an operation with a string parameter stays the existing operation after another
+	// operation changes the parameter to an integer, in a parent folder or in the same folder.
+	str := contract.Field{Name: "id", Source: "path", Type: contract.Type{Kind: "string"}}
+	for _, tc := range []struct{ command, other string }{
+		{"GET /projects/[id]/notes", "GET /projects/[id]"},
+		{"POST /projects/[id]", "GET /projects/[id]"},
+	} {
+		root := t.TempDir()
+		first := add(t, root, tc.command)
+		existing := contract.Operation{Location: contract.Location{Source: first.Source}, Name: first.Name, Method: first.Method, Path: first.Path, Input: &contract.Type{Kind: "struct", Fields: []contract.Field{str}}}
+		method, url, _ := strings.Cut(tc.other, " ")
+		other := op("/api"+url, "projects.byId", id)
+		other.Method = method
+		again := add(t, root, tc.command, other, existing)
+		if !again.Existing || again.Source != first.Source || !strings.Contains(again.Example, `id: "example"`) {
+			t.Errorf("%s: %+v", tc.command, again)
+		}
+	}
+}
+
+// A static route that takes a name from a catch-all route gets a warning that names both.
+func TestStaticRouteNextToCatchAll(t *testing.T) {
+	docs := func(folder, method, name string) contract.Operation {
+		return contract.Operation{Location: contract.Location{Source: "src/app/api/docs/" + folder + "/" + name + ".go"}, Name: "docs." + name, Method: method, Path: "/api/docs/" + folder}
+	}
+	byPath := contract.Operation{Location: contract.Location{Source: "src/app/api/files/[[...path]]/byPath.go"}, Name: "files.byPath", Method: "GET", Path: "/api/files/[[...path]]"}
+	teams := func(folder, name string) contract.Operation {
+		return contract.Operation{Location: contract.Location{Source: "src/app/api/teams/" + folder + "/" + name + ".go"}, Name: "teams." + name, Method: "GET", Path: "/api/teams/" + folder}
+	}
+	for _, tc := range []struct {
+		command string
+		ops     []contract.Operation
+		routes  []string
+		want    []string
+	}{
+		{"GET /files/archive --name list --dry-run", []contract.Operation{byPath}, nil, []string{`/api/files/archive takes the name "archive" from the catch-all /api/files/[[...path]]: Next.js now sends /api/files/archive to the new route, and the client rejects files.byPath with path: ["archive"]. If the catch-all needs this name, choose another path.`}},
+		{"POST /docs/a/b", nil, []string{"/api/docs/[...slug]"}, []string{`/api/docs/a/b takes the name "a/b" from the catch-all /api/docs/[...slug]: Next.js now sends /api/docs/a/b to the new route instead of the catch-all. If the catch-all needs this name, choose another path.`}},
+		// A [name] route next to the catch-all and a route elsewhere get no warning.
+		{"GET /files/[id]", []contract.Operation{byPath}, nil, nil},
+		{"GET /other", []contract.Operation{byPath}, nil, nil},
+		// The catch-all does not get the name now: an [id] folder next to it takes one-item URLs,
+		// or a route of another method has the path.
+		{"GET /docs/archive --dry-run", []contract.Operation{docs("[id]", "GET", "byId"), docs("[...slug]", "GET", "bySlug")}, nil, nil},
+		{"POST /docs/archive --dry-run", []contract.Operation{docs("archive", "GET", "list"), docs("[...slug]", "GET", "bySlug")}, nil, nil},
+		// A static route for one team does not hide the URLs that the catch-all serves for the
+		// other teams, and a route for one team takes the name from the catch-all for that team.
+		{"GET /teams/[team]/files/archive --dry-run", []contract.Operation{teams("[team]/files/[...path]", "byPath"), teams("foo/files/archive", "list")}, nil, []string{`/api/teams/[team]/files/archive takes the name "archive" from the catch-all /api/teams/[team]/files/[...path]: Next.js now sends /api/teams/[team]/files/archive to the new route, and the client rejects teams.byPath with path: ["archive"]. If the catch-all needs this name, choose another path.`}},
+		{"GET /teams/foo/files/archive --dry-run", []contract.Operation{teams("[team]/files/[...path]", "byPath")}, nil, []string{`/api/teams/foo/files/archive takes the name "archive" from the catch-all /api/teams/[team]/files/[...path]: Next.js now sends /api/teams/foo/files/archive to the new route, and the client rejects teams.byPath with path: ["archive"]. If the catch-all needs this name, choose another path.`}},
+		{"GET /teams/[team]/files/archive --dry-run", []contract.Operation{teams("[team]/files/[...path]", "byPath"), teams("[team]/files/[name]", "byName")}, nil, nil},
+		// A catch-all page outside the API folder, as in a CMS, does not need the names of API
+		// routes. One in the API folder does.
+		{"GET /items", nil, []string{"/[...slug]"}, nil},
+		{"GET /items", nil, []string{"/[[...slug]]", "/docs/[...slug]"}, nil},
+		{"GET /items", nil, []string{"/[...slug]", "/api/[...all]"}, []string{`/api/items takes the name "items" from the catch-all /api/[...all]: Next.js now sends /api/items to the new route instead of the catch-all. If the catch-all needs this name, choose another path.`}},
+	} {
+		r, ds := Plan(t.TempDir(), strings.Fields(tc.command), tc.ops, tc.routes)
+		if len(ds) != 0 || !slices.Equal(r.Warnings, tc.want) {
+			t.Errorf("%s: %q %+v", tc.command, r.Warnings, ds)
+		}
+	}
+}
+
+// The example of an integer path field uses a number that reaches the route, such as 2 when a
+// static route takes /api/posts/1.
+func TestIntegerExampleReachesRoute(t *testing.T) {
+	op := func(kind, codec string) contract.Operation {
+		id := contract.Field{Name: "id", Source: "path", Type: contract.Type{Kind: kind, Codec: codec}}
+		return contract.Operation{Location: contract.Location{Source: "src/app/api/posts/[id]/byId.go"}, Name: "posts.byId", Method: "GET", Path: "/api/posts/[id]", Input: &contract.Type{Kind: "struct", Fields: []contract.Field{id}}}
+	}
+	for _, tc := range []struct {
+		op     contract.Operation
+		routes []string
+		want   string
+	}{
+		{op("int64", ""), nil, "await api.posts.remove({ id: 1 })"},
+		{op("int64", ""), []string{"/api/posts/1"}, "await api.posts.remove({ id: 2 })"},
+		{op("uint64", "bigint"), []string{"/api/posts/1", "/api/posts/2"}, "await api.posts.remove({ id: BigInt(3) })"},
+		{op("int64", ""), []string{"/api/posts/search"}, "await api.posts.remove({ id: 1 })"},
+	} {
+		r, ds := Plan(t.TempDir(), strings.Fields("DELETE /posts/[id] --name remove --dry-run"), []contract.Operation{tc.op}, tc.routes)
+		if len(ds) != 0 || r.Example != tc.want {
+			t.Errorf("%v: %q %+v", tc.routes, r.Example, ds)
+		}
 	}
 }
