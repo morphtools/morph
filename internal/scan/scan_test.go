@@ -796,6 +796,42 @@ func hello(*http.Request)(bool,error){return true,nil}
 	}
 }
 
+// Next.js serves a page or route file that is a link to a regular file, and leaves a link without a
+// target out of next build, see layout.RouteFile.
+func TestSymlinkedNextRoutes(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "app/api/items/[id]/read.go", "package route\nimport \"net/http\"\ntype In struct{ PathParams }\n// morph:GET\nfunc read(*http.Request,In)(bool,error){panic(0)}")
+	write(t, root, "shared/route.ts", "export {}\n")
+	link := func(target, name string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+			t.Skip(err)
+		}
+	}
+	link("../../../../shared/route.ts", "app/api/items/search/route.ts")
+	link("missing.ts", "app/api/items/dangling/route.ts")
+	// next build serves the routes in a linked folder, but next dev stops answering, so Morph does
+	// not follow it.
+	link("../../../shared", "app/api/items/folder")
+	ops, _, ds, warnings := Plan(root, "", nil)
+	if len(ds) > 0 || len(warnings) > 0 || len(ops) != 1 || !slices.Equal(ops[0].Competitors, []string{"/api/items/search"}) {
+		t.Fatal(ds, warnings, ops)
+	}
+	// Next to an operation, a link to a regular file conflicts with the generated route.go, and a
+	// link without a target does not.
+	link("missing.ts", "app/api/items/[id]/route.ts")
+	if _, ds := Scan(root); len(ds) != 0 {
+		t.Fatal(ds)
+	}
+	write(t, root, "app/api/items/[id]/missing.ts", "export {}\n")
+	if _, ds := Scan(root); len(ds) != 1 || ds[0].Code != "MORPH103" {
+		t.Fatal(ds)
+	}
+}
+
 func TestImportedNestedDiagnostic(t *testing.T) {
 	root := fixture(t)
 	write(t, root, "app/api/handler.go", `package route

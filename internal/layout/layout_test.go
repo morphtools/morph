@@ -41,3 +41,36 @@ func TestDetect(t *testing.T) {
 		t.Errorf("file app: got %+v", l)
 	}
 }
+
+func TestRouteFile(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string) {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(target, name string) {
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("route.ts")
+	write("target.ts")
+	link("target.ts", "linked")
+	link("missing.ts", "dangling")
+	link("linked", "chained")
+	if err := os.Mkdir(filepath.Join(dir, "folder"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	link("folder", "folderlink")
+	want := map[string]bool{"route.ts": true, "target.ts": true, "linked": true, "dangling": false, "chained": true, "folder": false, "folderlink": false}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if got := RouteFile(filepath.Join(dir, e.Name()), e); got != want[e.Name()] {
+			t.Errorf("%s: got %v", e.Name(), got)
+		}
+	}
+}

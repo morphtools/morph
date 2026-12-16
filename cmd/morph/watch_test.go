@@ -95,6 +95,41 @@ func TestSnapshotSkips(t *testing.T) {
 	}
 }
 
+// A link counts as a page or route file while its target is a regular file, as in the scan, so the
+// watcher generates again when the link or its target appears or disappears.
+func TestSnapshotSymlinkedNextRoutes(t *testing.T) {
+	root := rootApp(t)
+	before, err := snapshot(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := func(what string, change func(), seen bool) {
+		t.Helper()
+		change()
+		after, err := snapshot(root, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sameSources(before, after) == seen {
+			t.Fatalf("%s: seen %v, want %v", what, !seen, seen)
+		}
+		before = after
+	}
+	link := filepath.Join(root, "app/api/docs/search/route.ts")
+	target := filepath.Join(root, "shared/route.ts")
+	step("dangling link", func() {
+		os.MkdirAll(filepath.Dir(link), 0755)
+		if err := os.Symlink("../../../../shared/route.ts", link); err != nil {
+			t.Skip(err)
+		}
+	}, false)
+	step("target", func() { write(t, root, "shared/route.ts", "export {}\n") }, true)
+	step("target edit", func() { write(t, root, "shared/route.ts", "export const GET = () => null;\n") }, false)
+	step("target removal", func() { os.Remove(target) }, true)
+	step("target again", func() { write(t, root, "shared/route.ts", "export {}\n") }, true)
+	step("link removal", func() { os.Remove(link) }, true)
+}
+
 // Next.js reads the config file of a parent folder in place of next.config.mts when Node.js does
 // not support TypeScript, so the watcher generates again when that file changes.
 func TestSnapshotTypeScriptConfigFallback(t *testing.T) {

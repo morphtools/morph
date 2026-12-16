@@ -56,10 +56,6 @@ func snapshot(root string, packages []string) ([]byte, error) {
 			fmt.Fprintf(generated, "%s\x00", path)
 			return nil
 		}
-		if !strings.HasSuffix(name, ".go") && nextRoute(app, path, name) {
-			fmt.Fprintf(sources, "%s\x00", path)
-			return nil
-		}
 		config := filepath.Dir(path) == root && (name == "package.json" || name == configFile || name == legacyConfigFile || slices.Contains(setup.NextConfigNames, name))
 		if !config && !strings.HasSuffix(name, ".go") && name != "go.mod" && name != "go.sum" {
 			return nil
@@ -96,6 +92,14 @@ func snapshot(root string, packages []string) ([]byte, error) {
 		if d.IsDir() {
 			if path != root && skipName(d.Name()) && !inTree(trees, path) && !inTree([]string{app}, path) {
 				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), ".go") && nextRoute(app, path, d.Name()) {
+			// The path of a page or route file is a source while it counts as one, also as a
+			// link, see layout.RouteFile.
+			if layout.RouteFile(path, d) {
+				fmt.Fprintf(sources, "%s\x00", path)
 			}
 			return nil
 		}

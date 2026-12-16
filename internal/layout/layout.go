@@ -2,6 +2,7 @@
 package layout
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -35,4 +36,22 @@ func Detect(root string) Layout {
 // The scan and the watcher look for the Next.js routes of the app with this rule.
 func Private(name string) bool {
 	return len(name) > 0 && name[0] == '_'
+}
+
+// RouteFile reports whether the entry d at path counts as a page or route file, such as route.ts,
+// when its name is one: a regular file, or a symbolic link to a regular file. Next.js 16 serves a
+// link to a regular file in next dev and next start. It leaves a link without a target out of
+// next build, while next dev answers its URLs with 404, so Morph does not count such a link and
+// rejects no call because of it. The scan and the watcher count the page and route files with
+// this rule. Neither follows a link to a folder: next build serves the routes in it, but next dev
+// stops answering, so Morph does not count them either.
+func RouteFile(path string, d fs.DirEntry) bool {
+	if d.Type().IsRegular() {
+		return true
+	}
+	if d.Type()&fs.ModeSymlink == 0 {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
 }

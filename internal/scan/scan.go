@@ -228,7 +228,7 @@ func (s *scanState) scanRoutes(base, source string, code []byte) {
 		if !strings.HasSuffix(path, ".go") {
 			// With unknown page extensions, any page or route file can be one that Next.js serves.
 			stem, _, _ := strings.Cut(d.Name(), ".")
-			if nextFile(d.Name(), s.pageExtensions) || s.pageExtensions == nil && (stem == "page" || stem == "route") {
+			if (nextFile(d.Name(), s.pageExtensions) || s.pageExtensions == nil && (stem == "page" || stem == "route")) && layout.RouteFile(path, d) {
 				r.nextFile = d.Name()
 			}
 			return nil
@@ -272,7 +272,7 @@ func nextFile(name string, exts []string) bool {
 
 // findNextRoutes records the routes in the app folder that Next.js serves and Morph does not
 // manage: a handwritten route.go, and a page or route file with a page extension when Morph knows
-// the page extensions. Some of these routes take URLs of an operation, see contract.Competitors.
+// the page extensions, see layout.RouteFile. Some of these routes take URLs of an operation, see contract.Competitors.
 //
 // Like Next.js, the walk skips only private folders, see layout.Private: Next.js also serves the
 // routes in dot folders such as .well-known, and in vendor and node_modules.
@@ -289,8 +289,9 @@ func (s *scanState) findNextRoutes(l layout.Layout) {
 		}
 		rel, _ := filepath.Rel(dir, filepath.Dir(path))
 		rel = filepath.ToSlash(rel)
-		served := nextFile(d.Name(), s.pageExtensions)
-		if stem, _, _ := strings.Cut(d.Name(), "."); s.pageExtensions == nil && (stem == "page" || stem == "route") && !strings.HasSuffix(d.Name(), ".go") {
+		file := layout.RouteFile(path, d)
+		served := nextFile(d.Name(), s.pageExtensions) && file
+		if stem, _, _ := strings.Cut(d.Name(), "."); s.pageExtensions == nil && (stem == "page" || stem == "route") && !strings.HasSuffix(d.Name(), ".go") && file {
 			s.maybeRoutes = append(s.maybeRoutes, nextRoute{servedPath(rel), s.location(path, 0, 0).Source})
 		}
 		if d.Name() == "route.go" {
