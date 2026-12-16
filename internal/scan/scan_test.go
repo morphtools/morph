@@ -377,6 +377,13 @@ func TestNextRouteConflicts(t *testing.T) {
 	}
 	write(t, root, "next.config.mjs", "export default { pageExtensions: [\"mdx\"] };\n")
 	check(root, "app/api/x/[id]/read.go", "MORPH103", "page.mdx in the same directory")
+	// When Morph cannot read the page extensions, it cannot prove the conflict: it warns, and
+	// generates the operation.
+	write(t, root, "next.config.mjs", "export default { ...(process.env.MDX ? { pageExtensions: [\"mdx\"] } : {}) };\n")
+	ops, _, ds, warnings := Plan(root, "", nil)
+	if len(ds) != 0 || len(ops) != 1 || len(warnings) != 2 || !strings.HasPrefix(warnings[1], "app/api/x/[id]/read.go:5:6 route.mjs in the same directory conflicts with the generated route.go if Next.js serves it.") {
+		t.Fatal(ds, ops, warnings)
+	}
 
 	root = fixture(t)
 	op(root, "docs/[...slug]/(group)/edit", "PATCH", "edit")
