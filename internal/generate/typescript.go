@@ -57,9 +57,10 @@ func operations(ops []contract.Operation, all models) []byte {
 			write(f.Type)
 		}
 		if ok {
-			if t.Kind != "slice" {
-				t.Nullable = false // Each reference adds its own nullability.
-			}
+			// Each reference adds its own nullability. A slice is nullable unless its field is
+			// optional, which the codec checks on the field, so the model does not depend on which
+			// field the generator saw first.
+			t.Nullable = t.Kind == "slice"
 			fmt.Fprintf(&b, "const %s = %s as const;\n\n", descriptorName(m), all.descriptor(t, true))
 		}
 	}

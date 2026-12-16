@@ -217,6 +217,38 @@ func TestOptionalInputsAcceptUndefined(t *testing.T) {
 	)
 }
 
+// An optional list is never null: the client leaves it out, and Go omits a nil or empty slice.
+func TestOptionalLists(t *testing.T) {
+	tags := contract.Type{Kind: "slice", Elem: &contract.Type{Kind: "string"}}
+	named := contract.Type{Kind: "slice", Name: "Tags", Identity: "pkg.Tags", Nullable: true, Elem: &contract.Type{Kind: "string"}}
+	optionalNamed := named
+	optionalNamed.Nullable = false
+	ids := contract.Type{Kind: "slice", Elem: &contract.Type{Kind: "int64"}}
+	note := contract.Type{Kind: "struct", Name: "Note", Identity: "pkg.Note", Fields: []contract.Field{
+		{Name: "tags", Source: "json", Optional: true, Type: tags},
+		{Name: "all", Source: "json", Type: named},
+	}}
+	input := contract.Type{Kind: "struct", Name: "Input", Identity: "pkg.Input", Fields: []contract.Field{
+		{Name: "id", Source: "query", Optional: true, Type: ids},
+		{Name: "tags", Source: "json", Optional: true, Type: optionalNamed},
+		{Name: "note", Source: "json", Type: note},
+	}}
+	output := contract.Type{Kind: "struct", Name: "Page", Identity: "pkg.Page", Fields: []contract.Field{
+		{Name: "tags", Source: "json", Optional: true, Type: tags},
+		{Name: "all", Source: "json", Type: named},
+	}}
+	ops := []contract.Operation{{Location: contract.Location{Source: "app/api/edit.go"}, Name: "edit", Symbol: "edit", Package: "route", Method: "PATCH", Path: "/api", Input: &input, Output: output}}
+	contains(t, render(t, ops)["src/morph/operations.ts"],
+		`export type Input = { "id"?: Array<number> | undefined; "tags"?: Tags | undefined; "note": Note; };`,
+		`export type Note = { "tags"?: Array<string> | undefined; "all": Tags | null; };`,
+		`export type Page = { "tags"?: Array<string>; "all": Tags | null; };`,
+		`{"name":"id","source":"query","optional":true,"type":{"kind":"slice","elem":{"kind":"int64"}}}`,
+		`{"name":"tags","source":"json","optional":true,"type":{"kind":"slice","elem":{"kind":"string"}}}`,
+		// The model is first seen in an optional field, and its descriptor still allows null for "all".
+		`const TagsDescriptor = {"kind":"slice","nullable":true,"elem":{"kind":"string"}} as const;`,
+	)
+}
+
 func TestURLIntegerTypes(t *testing.T) {
 	ops := fixture()[2:3]
 	ops[0].Input.Fields = []contract.Field{
