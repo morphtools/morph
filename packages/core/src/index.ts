@@ -162,9 +162,9 @@ async function send(url: string, init: RequestInit) {
 // segments with the URL as the client sends it, with encoded items. internal/contract/route.go in
 // the Go module has the same rules.
 function rank(segment: string): number {
-	if (segment.startsWith("[[...")) return 3;
-	if (segment.startsWith("[...")) return 2;
-	return segment.startsWith("[") ? 1 : 0;
+	if (!segment.startsWith("[") || !segment.endsWith("]")) return 0;
+	if (segment.startsWith("[[...") && segment.endsWith("]]")) return 3;
+	return segment.startsWith("[...") ? 2 : 1;
 }
 
 const segments = (route: string) => route.split("/").filter(Boolean);

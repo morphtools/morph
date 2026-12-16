@@ -344,13 +344,18 @@ func TestNextRouteConflicts(t *testing.T) {
 		write(t, root, "app/api/x/[id]/"+next, "export {}\n")
 		check(root, "app/api/x/[id]/read.go", "MORPH103", next+" in the same directory")
 	}
-	// Files with other extensions are not Next routes or pages.
+	// Files with other extensions are not Next routes or pages: by default, Next.js serves page and
+	// route files with the extensions tsx, ts, jsx and js.
 	root = fixture(t)
 	op(root, "x/[id]", "GET", "read")
-	write(t, root, "app/api/x/[id]/route.md", "notes\n")
+	for _, file := range []string{"route.md", "route.mjs", "page.mdx"} {
+		write(t, root, "app/api/x/[id]/"+file, "notes\n")
+	}
 	if _, _, ds, _ := Plan(root, "", nil); len(ds) != 0 {
 		t.Fatal(ds)
 	}
+	write(t, root, "next.config.mjs", "export default { pageExtensions: [\"mdx\"] };\n")
+	check(root, "app/api/x/[id]/read.go", "MORPH103", "page.mdx in the same directory")
 
 	root = fixture(t)
 	op(root, "docs/[...slug]/(group)/edit", "PATCH", "edit")
@@ -471,6 +476,56 @@ func TestCompetitors(t *testing.T) {
 	}
 	if !reflect.DeepEqual(twoItems, map[string]bool{"docs.bySlug": true, "guides.list": true}) {
 		t.Fatal(twoItems)
+	}
+}
+
+func TestNextRoutes(t *testing.T) {
+	setup := func(config string) string {
+		root := fixture(t)
+		if config != "" {
+			write(t, root, "next.config.ts", config)
+		}
+		write(t, root, "app/api/items/[...rest]/list.go", "package route\nimport \"net/http\"\ntype In struct{ PathParams }\n// morph:GET\nfunc list(*http.Request,In)(bool,error){panic(0)}")
+		// Next.js serves these folder names, also when Morph cannot name an operation folder so.
+		for _, file := range []string{"2026/route.ts", "v1.0/route.ts", "foo_bar/route.js", "then/page.jsx", "%5Fsecret/route.ts", "[post-id]/edit/route.ts", ".dot/route.ts", "@slot/preview/page.jsx", "(.)photo/page.tsx", "note/page.mdx", "old/route.mjs"} {
+			write(t, root, "app/api/items/"+file, "export {}\n")
+		}
+		write(t, root, "app/(shop)/api/items/search/page.jsx", "export {}\n")
+		write(t, root, "app/api/items/go/route.go", "package route\n")
+		// Next.js serves nothing in a private folder, and no route.go in a folder that starts
+		// with a dot.
+		write(t, root, "app/api/items/_private/route.ts", "export {}\n")
+		write(t, root, "app/api/items/_lib/deep/route.go", "package route\n")
+		write(t, root, "app/api/items/.hidden/route.go", "package route\n")
+		return root
+	}
+	competitors := func(root string) []string {
+		t.Helper()
+		ops, _, ds, warnings := Plan(root, "", nil)
+		if len(ds) > 0 || len(ops) != 1 {
+			t.Fatal(ds, ops)
+		}
+		if len(warnings) > 0 {
+			return append([]string{"warning"}, ops[0].Competitors...)
+		}
+		return ops[0].Competitors
+	}
+	served := []string{"/api/items/(.)photo", "/api/items/.dot", "/api/items/2026", "/api/items/_secret", "/api/items/foo_bar", "/api/items/go", "/api/items/preview", "/api/items/search", "/api/items/then", "/api/items/v1.0", "/api/items/[post-id]/edit"}
+	if got := competitors(setup("")); !slices.Equal(got, served) {
+		t.Fatalf("%q", got)
+	}
+	// Next.js serves only the page and route files with a page extension of the config.
+	got := competitors(setup("export default { pageExtensions: [\"tsx\", \"ts\", \"jsx\", \"js\", \"mdx\", \"mjs\"] };\n"))
+	if want := []string{"/api/items/(.)photo", "/api/items/.dot", "/api/items/2026", "/api/items/_secret", "/api/items/foo_bar", "/api/items/go", "/api/items/note", "/api/items/old", "/api/items/preview", "/api/items/search", "/api/items/then", "/api/items/v1.0", "/api/items/[post-id]/edit"}; !slices.Equal(got, want) {
+		t.Fatalf("%q", got)
+	}
+	if got := competitors(setup("export default { pageExtensions: [\"page.tsx\"] };\n")); !slices.Equal(got, []string{"/api/items/go"}) {
+		t.Fatalf("%q", got)
+	}
+	// When Morph cannot read the page extensions, it warns and does not check calls against the
+	// page and route files.
+	if got := competitors(setup("export default { pageExtensions: extensions };\n")); !slices.Equal(got, []string{"warning", "/api/items/go"}) {
+		t.Fatalf("%q", got)
 	}
 }
 
