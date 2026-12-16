@@ -21,12 +21,14 @@ import (
 	"github.com/morphtools/morph/internal/agents"
 	"github.com/morphtools/morph/internal/layout"
 	"github.com/morphtools/morph/internal/output"
+	"github.com/morphtools/morph/internal/setup"
 )
 
 // snapshot polls module sources so newly created routes and imported models need no registration.
 // The first half hashes the sources. The second half hashes only the paths of generated files, so
 // a deleted route.go or client folder is generated again, but the watcher's own writes do not
-// count as a source change.
+// count as a source change. The sources include the Next.js config and the paths of the page and
+// route files in the app folder, such as page.tsx: these routes can take URLs of an operation.
 //
 // The walk skips node_modules, vendor and dot folders, such as .git or a copy of the app in
 // .claude/worktrees, except in the route trees and the client folder: they can be large, and a
@@ -37,13 +39,18 @@ func snapshot(root string, packages []string) ([]byte, error) {
 	l := layout.Detect(root)
 	fmt.Fprintf(sources, "%s\x00", l.Client)
 	morphDir := filepath.Join(root, filepath.FromSlash(l.Client))
+	app := filepath.Join(root, filepath.FromSlash(l.App))
 	trees := routeTrees(root, l)
 	file := func(path, name string) error {
 		if strings.HasPrefix(path, morphDir+string(filepath.Separator)) && strings.HasSuffix(name, ".ts") {
 			fmt.Fprintf(generated, "%s\x00", path)
 			return nil
 		}
-		config := filepath.Dir(path) == root && (name == "package.json" || name == configFile || name == legacyConfigFile)
+		if (strings.HasPrefix(name, "page.") || strings.HasPrefix(name, "route.")) && !strings.HasSuffix(name, ".go") && inTree([]string{app}, path) {
+			fmt.Fprintf(sources, "%s\x00", path)
+			return nil
+		}
+		config := filepath.Dir(path) == root && (name == "package.json" || name == configFile || name == legacyConfigFile || slices.Contains(setup.NextConfigNames, name))
 		if !config && !strings.HasSuffix(name, ".go") && name != "go.mod" && name != "go.sum" {
 			return nil
 		}

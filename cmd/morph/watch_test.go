@@ -88,6 +88,72 @@ func TestSnapshotSkips(t *testing.T) {
 	}
 }
 
+// A Next.js page or route next to an operation can take some of its URLs, so the watcher generates
+// again when one is created, renamed or deleted, or when next.config changes.
+func TestSnapshotNextRoutes(t *testing.T) {
+	root := rootApp(t)
+	write(t, root, "app/api/docs/[...slug]/list.go", "package route\nimport \"net/http\"\ntype In struct{ PathParams }\n// morph:GET\nfunc list(*http.Request,In)(bool,error){panic(0)}\n")
+	before, err := snapshot(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := func(what string, change func(), seen bool) {
+		t.Helper()
+		change()
+		after, err := snapshot(root, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sameSources(before, after) == seen {
+			t.Fatalf("%s: seen %v, want %v", what, !seen, seen)
+		}
+		before = after
+	}
+	move := func(from, to string) {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, to)), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(filepath.Join(root, from), filepath.Join(root, to)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	step("create", func() { write(t, root, "app/api/docs/search/route.ts", "export {}\n") }, true)
+	step("edit", func() { write(t, root, "app/api/docs/search/route.ts", "export const GET = () => null;\n") }, false)
+	step("rename", func() { move("app/api/docs/search/route.ts", "app/api/docs/search/page.tsx") }, true)
+	step("move", func() { move("app/api/docs/search", "app/(shop)/api/docs/find") }, true)
+	step("delete", func() { os.RemoveAll(filepath.Join(root, "app/(shop)")) }, true)
+	step("other file", func() { write(t, root, "app/api/docs/notes.md", "notes\n") }, false)
+	step("config", func() { write(t, root, "next.config.ts", "export default { pageExtensions: [\"tsx\", \"mdx\"] };\n") }, true)
+	step("config edit", func() { write(t, root, "next.config.ts", "export default { pageExtensions: [\"tsx\"] };\n") }, true)
+
+	// The watcher writes the competing route into the client, and removes it again.
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- watch(ctx, root, []string{"watch"}) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	waitFor := func(text string, want bool) {
+		t.Helper()
+		for until := time.Now().Add(20 * time.Second); time.Now().Before(until); time.Sleep(100 * time.Millisecond) {
+			if b, err := os.ReadFile(filepath.Join(root, "morph/operations.ts")); err == nil && strings.Contains(string(b), text) == want {
+				return
+			}
+		}
+		t.Fatalf("morph/operations.ts: contains %q is not %v", text, want)
+	}
+	waitFor(`"name":"docs.list"`, true)
+	write(t, root, "app/(shop)/api/docs/search/page.tsx", "export default function Page() { return null; }\n")
+	waitFor(`"competitors":["/api/docs/search"]`, true)
+	if err := os.RemoveAll(filepath.Join(root, "app/(shop)")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(`"competitors"`, false)
+}
+
 // sharedModule makes the app import example.com/shared, a module in the dot folder .shared, which
 // the snapshot walk skips. It returns the source of its enum.
 func sharedModule(t *testing.T, root string) string {

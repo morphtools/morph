@@ -133,7 +133,7 @@ func analyze(root, source string, code []byte, previewMod string) Result {
 	}
 	s.unserved(l)
 	s.scanRoutes(l.API, source, code)
-	s.findNextRoutes(l.App, known)
+	s.findNextRoutes(l, known)
 	s.collisions()
 	s.competitors()
 	slices.SortStableFunc(s.diagnostics, func(a, b contract.Diagnostic) int {
@@ -218,15 +218,22 @@ func nextFile(name string, exts []string) bool {
 // findNextRoutes records the routes in the app folder that Next.js serves and Morph does not
 // manage: a handwritten route.go, and a page or route file with a page extension when the page
 // extensions are known. Some of these routes take URLs of an operation, see contract.Competitors.
-func (s *scanState) findNextRoutes(app string, pages bool) {
-	dir := filepath.Join(s.root, app)
+//
+// Like the watcher, the walk skips dot folders and node_modules outside the API folder, such as a Go
+// module cache in app/.gopath. Their routes rarely start with /api, so they rarely compete.
+func (s *scanState) findNextRoutes(l layout.Layout, pages bool) {
+	dir := filepath.Join(s.root, l.App)
+	api := filepath.Join(s.root, l.API) + string(filepath.Separator)
 	filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
 			return nil
+		case d.IsDir() && path == dir:
+			return nil
 		case d.IsDir():
 			// Next.js serves nothing in a private folder such as _lib.
-			if path != dir && strings.HasPrefix(d.Name(), "_") {
+			name := d.Name()
+			if strings.HasPrefix(name, "_") || (strings.HasPrefix(name, ".") || name == "node_modules") && !strings.HasPrefix(path, api) {
 				return filepath.SkipDir
 			}
 			return nil
