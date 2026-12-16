@@ -535,3 +535,27 @@ func TestStaticRouteNextToCatchAll(t *testing.T) {
 		}
 	}
 }
+
+// The example of an integer path field uses a number that reaches the route, such as 2 when a
+// static route takes /api/posts/1.
+func TestIntegerExampleReachesRoute(t *testing.T) {
+	op := func(kind, codec string) contract.Operation {
+		id := contract.Field{Name: "id", Source: "path", Type: contract.Type{Kind: kind, Codec: codec}}
+		return contract.Operation{Location: contract.Location{Source: "src/app/api/posts/[id]/byId.go"}, Name: "posts.byId", Method: "GET", Path: "/api/posts/[id]", Input: &contract.Type{Kind: "struct", Fields: []contract.Field{id}}}
+	}
+	for _, tc := range []struct {
+		op     contract.Operation
+		routes []string
+		want   string
+	}{
+		{op("int64", ""), nil, "await api.posts.remove({ id: 1 })"},
+		{op("int64", ""), []string{"/api/posts/1"}, "await api.posts.remove({ id: 2 })"},
+		{op("uint64", "bigint"), []string{"/api/posts/1", "/api/posts/2"}, "await api.posts.remove({ id: BigInt(3) })"},
+		{op("int64", ""), []string{"/api/posts/search"}, "await api.posts.remove({ id: 1 })"},
+	} {
+		r, ds := Plan(t.TempDir(), strings.Fields("DELETE /posts/[id] --name remove --dry-run"), []contract.Operation{tc.op}, tc.routes)
+		if len(ds) != 0 || r.Example != tc.want {
+			t.Errorf("%v: %q %+v", tc.routes, r.Example, ds)
+		}
+	}
+}

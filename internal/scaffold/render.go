@@ -3,6 +3,7 @@ package scaffold
 import (
 	"fmt"
 	"go/format"
+	"strconv"
 	"strings"
 
 	"github.com/morphtools/morph/internal/contract"
@@ -67,10 +68,16 @@ func (p plan) example(competitors []string) (call, winner string) {
 	}
 	var fields []string
 	for _, f := range p.fields {
-		value := "1"
+		number := "1"
+		if f.Source == "path" && f.Type.Kind != "string" && f.Type.Kind != "slice" {
+			// An integer path field takes the first number that reaches the route, such as 2 next
+			// to a folder named 1, as the words of PathValues do.
+			number = p.pathNumber(f.Name, values, competitors)
+		}
+		value := number
 		if f.Type.Codec == "bigint" {
 			// A bigint literal such as 1n needs an ES2020 target, which create-next-app does not set.
-			value = "BigInt(1)"
+			value = "BigInt(" + number + ")"
 		}
 		switch f.Type.Kind {
 		case "time":
@@ -98,4 +105,20 @@ func (p plan) example(competitors []string) (call, winner string) {
 		arg = "{ " + strings.Join(fields, ", ") + " }"
 	}
 	return "await api." + p.Name + "(" + arg + ")", ""
+}
+
+// pathNumber returns the first number from 1 that, as the value of the path field name, makes a URL
+// that Next.js serves with the route and not with a competitor. It changes values. Each competitor
+// that matches a number at the place of the field has that number as a static segment, so one of
+// the first len(competitors)+1 numbers reaches the route.
+func (p plan) pathNumber(name string, values map[string][]string, competitors []string) string {
+	number := "1"
+	for n := 1; n <= len(competitors)+1; n++ {
+		number = strconv.Itoa(n)
+		values[name] = []string{number}
+		if contract.Preferred(contract.CallSegments(p.Path, values), competitors) == "" {
+			break
+		}
+	}
+	return number
 }
