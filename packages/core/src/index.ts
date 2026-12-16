@@ -1,4 +1,4 @@
-import { convert, type Descriptor, type Issue } from "./codec.ts";
+import { convert, outOfRange, type Descriptor, type Issue } from "./codec.ts";
 
 export type { Descriptor, Issue } from "./codec.ts";
 
@@ -212,7 +212,7 @@ function invalidKey(input: unknown): string {
 export function operation<I, O, M extends string>(spec: Spec<M>, config?: ServerConfig): Operation<I, O, M> {
 	if (spec.contractVersion !== contractVersion) {
 		throw new Error(
-			"The generated Morph client is out of date or @morphtools/core and the Go tool have different versions. Run npx --no morph check. Match the versions, then run npx --no morph generate."
+			"The generated Morph client is out of date or @morphtools/core and the Go tool have different versions. Run morph check with your package manager, such as npx morph check. Match the versions, then run morph generate."
 		);
 	}
 	const origin = config ? serverOrigin(config.origin) : "";
@@ -315,9 +315,14 @@ export function operation<I, O, M extends string>(spec: Spec<M>, config?: Server
 		}
 		const issues: Issue[] = [];
 		const output = convert(spec.output, payload, "decode", issues);
-		// A common cause is a client that was generated before a change of the Go route.
-		const message = "Invalid response. If the Go route changed, run npx --no morph generate.";
-		if (issues.length) throw new MorphError("decode", message, { status, issues });
+		if (issues.length) {
+			// A common cause is a client that was generated before a change of the Go route. A value
+			// outside the range of its Go type comes from the route itself, and the issues say why.
+			const message = issues.every(outOfRange)
+				? "Invalid response: a value is outside the range of its type. See the issues."
+				: "Invalid response. If the Go route changed, run morph generate.";
+			throw new MorphError("decode", message, { status, issues });
+		}
 		return output as O;
 	}
 
