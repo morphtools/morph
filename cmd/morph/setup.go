@@ -825,6 +825,13 @@ func runCommand(dir, name string, args ...string) error {
 	cmd.Dir = dir
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
+	if name == "go" && len(args) >= 2 && args[0] == "mod" && args[1] == "init" {
+		// go mod tidy rejects route folders such as [id]. Keep all other Go messages.
+		const hint = "go: to add module requirements and sums:\n\tgo mod tidy\n"
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		defer func() { os.Stderr.Write(bytes.ReplaceAll(stderr.Bytes(), []byte(hint), nil)) }()
+	}
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
 	}
