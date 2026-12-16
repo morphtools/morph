@@ -451,7 +451,7 @@ For an operation with competing routes, both `routes --json` and the generated o
 ```json
 {
   "path": "/api/docs/[...slug]",
-  "competitors": ["/api/docs/deep/[q]", "/api/docs/search", "/api/docs/[id]"]
+  "competitors": ["/api/docs/search", "/api/docs/deep/[q]", "/api/docs/[id]"]
 }
 ```
 

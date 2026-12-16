@@ -122,14 +122,14 @@ await api.docs.bySlug({ slug: ["example"] })
 
 The example call reaches the new route. It accounts for every route that [Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first): Morph routes, `route` and `page` files such as `route.ts` and `page.tsx`, and your own `route.go` files. A path value is `example`, or `example2` when another route has a folder named `example` at that place. A catch-all gets the fewest items that reach the route. For example, with a route in `/docs/[id]`, the example uses two items, `["example", "path"]`, because Next.js sends a URL with one item to `[id]`. An optional catch-all gets `[]` only when no list with items reaches it.
 
-If Next.js sends every URL of the new route to other routes, `add` fails with [`MORPH401`](/docs/diagnostics#commands) and writes nothing. For example, with routes in `/docs/[id]` and `/docs/[id]/[[...rest]]`, `npx morph add GET '/docs/[...slug]'` gives this message and fix:
+If Next.js sends every URL of the new route to other routes, `add` fails with [`MORPH401`](/docs/diagnostics#commands) and writes nothing. For example, with a route in `/docs/[id]/[[...rest]]`, `npx morph add GET '/docs/[...slug]'` gives this message and fix, because Next.js tries `[id]` before `[...slug]` and `[[...rest]]` takes the other items:
 
 ```text
 Next.js serves every URL of /api/docs/[...slug] with another route, such as /api/docs/[id]/[[...rest]], so the operation is unreachable.
 Choose another path, or move or remove the route /api/docs/[id]/[[...rest]].
 ```
 
-A route that you add later can take every URL of an existing operation. Then `add` for that operation prints no example line, and `add`, `generate`, `routes`, `check`, `dev` and `watch` print a warning with the file and line of the operation, its name, and the route that takes its URLs. The command exits with code 0:
+A route that you add later can take every URL of an existing operation, as when you create `/docs/[...slug]` first and `/docs/[id]/[[...rest]]` after it. Then `add` for that operation prints no example line, and `add`, `generate`, `routes`, `check`, `dev` and `watch` print a warning with the file and line of the operation, its name, and the route that takes its URLs. The command exits with code 0:
 
 ```text
 warning: src/app/api/docs/[...slug]/bySlug.go:16:6 Next.js serves every URL of /api/docs/[...slug] with another route, such as /api/docs/[id]/[[...rest]], so the operation docs.bySlug is unreachable. Move the operation to another path, or move or remove the route /api/docs/[id]/[[...rest]].
@@ -430,7 +430,7 @@ This is one entry of `operations` from `routes --json`:
 }
 ```
 
-For an operation that shares URLs with other routes, `competitors` lists the [routes that Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first), in the order in which Next.js tries them. Each entry is a full URL path pattern with the base path, such as `/blog/api/docs/search` with `"basePath": "/blog"`, and with a slash at the end when `trailingSlash` is `true`, like `path`. A route whose last segment looks like a file name, such as `/api/docs/v1.0`, gets no slash, because Next.js serves it without one. For example, the operation of `docs/[...slug]` can have `"competitors": ["/api/docs/deep/[q]", "/api/docs/search", "/api/docs/[id]"]`. The field is absent if there are no such routes. The client rejects a call whose URL matches one of them.
+For an operation that shares URLs with other routes, `competitors` lists the [routes that Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first), in the order in which Next.js tries them. Each entry is a full URL path pattern with the base path, such as `/blog/api/docs/search` with `"basePath": "/blog"`, and with a slash at the end when `trailingSlash` is `true`, like `path`. A route whose last segment looks like a file name, such as `/api/docs/v1.0`, gets no slash, because Next.js serves it without one. For example, the operation of `docs/[...slug]` can have `"competitors": ["/api/docs/search", "/api/docs/deep/[q]", "/api/docs/[id]"]`. The field is absent if there are no such routes. The client rejects a call whose URL matches one of them.
 
 ## Exit codes
 
