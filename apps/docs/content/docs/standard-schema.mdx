@@ -47,11 +47,12 @@ The schemas use the same rules as the Go side, on TypeScript values:
 - `null` is only in fields that allow it.
 - Numbers are in the range of their Go type. For example, an `int32` field rejects `1.5` and `3000000000`.
 - An enum field has one of the enum values.
-- An `int64` or `uint64` field is a base-10 integer string in range, or a `bigint` with `morph:"bigint"`.
+- An `int`, `int64`, `uint` or `uint64` JSON field is a whole number from -9,007,199,254,740,991 to 9,007,199,254,740,991, and not negative for `uint` and `uint64`. With `,string`, and in a path or query field, it is a base-10 integer string in range, or a `bigint` with `morph:"bigint"`.
+- A `float32` field is a finite number that does not become infinite as a `float32`, so `1e39` fails.
 - A `time.Time` field is an RFC 3339 string, such as `"2026-12-14T09:30:00Z"`, or a valid `Date` with `morph:"date"`.
 - A fixed array, such as `[3]T`, has the correct length.
-- A path field is not empty, `.` or `..`.
-- Text has no lone UTF-16 surrogate, such as `"\ud800"`. Go does not accept them.
+- A path field is not empty, `.` or `..`. For a `[...slug]` field, the list has at least one item, and each item follows the same rule. For a `[[...slug]]` field, the list can be empty.
+- Text has no lone UTF-16 surrogate, such as `"\ud800"`. The Go route rejects them in a request.
 
 The schemas do not run your Go `Validate` method or other Go code. A schema cannot know that a title must not be empty, or that a post exists. Always handle the 422 error from the server too. See [Validation and errors](/docs/validation-and-errors#handle-errors-in-react).
 
@@ -155,7 +156,8 @@ An HTML input always gives a string. The schema does not change strings to numbe
 
 | Go field | Convert the input value |
 | --- | --- |
-| `int32`, `float64` and other numbers | `event.target.valueAsNumber`, or `register("count", { valueAsNumber: true })` in React Hook Form |
+| `int`, `int32`, `float64` and other numbers | `event.target.valueAsNumber`, or `register("count", { valueAsNumber: true })` in React Hook Form |
+| `int64` with `,string`, path and query fields of type `int64` | The string as it is |
 | `int64` with `morph:"bigint"` | `BigInt(value)` |
 | `time.Time` with `morph:"date"` | `new Date(value)` |
 | Optional field, such as `*string` with `omitempty` | `undefined` when the input is empty. An empty string is a value |

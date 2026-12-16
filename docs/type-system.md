@@ -1,6 +1,6 @@
 # Morph | Go to TypeScript
 
-Proposed v0 contract for [RFC 001](spec.md). The reference codec is Go's [encoding/json](https://pkg.go.dev/encoding/json#Marshal) with its default semantics. Generated application types describe decoded values. The generated codec owns the conversion to and from JSON. By default, preserve timestamps and large integers as JSON-safe strings across HTTP, React hydration and client caches.
+Proposed v0 contract for [RFC 001](spec.md). The reference codec is Go's [encoding/json](https://pkg.go.dev/encoding/json#Marshal) with its default semantics. Generated application types describe decoded values. The generated codec owns the conversion to and from JSON. Numbers are exact or fail at run time: no value changes silently. Timestamps, and 64-bit integers with the JSON string option, stay JSON-safe strings across HTTP, React hydration and client caches.
 
 ## One model, one JSON example
 
@@ -23,6 +23,7 @@ type Author struct {
 
 type Post struct {
 	ID        int64     `json:"id,string"`
+	Views     int       `json:"views"`
 	Status    Status    `json:"status"`
 	Author    Author    `json:"author"`
 	Subtitle  *string   `json:"subtitle"`
@@ -35,6 +36,7 @@ type Post struct {
 ```json
 {
   "id": "9007199254740993",
+  "views": 42,
   "status": "draft",
   "author": { "name": "Ada" },
   "subtitle": null,
@@ -50,6 +52,7 @@ export type Author = { name: string };
 
 export type Post = {
   id: string;
+  views: number;
   status: Status;
   author: Author;
   subtitle: string | null;
@@ -59,7 +62,7 @@ export type Post = {
 };
 ```
 
-The example allocates an empty slice. A nil slice would produce `"tags": null`. A nil subtitle is present. A nil summary disappears. The nanoseconds and the last digit of the ID survive without converting either value to a JavaScript number.
+The example allocates an empty slice. A nil slice would produce `"tags": null`. A nil subtitle is present. A nil summary disappears. The nanoseconds and the last digit of the ID survive without converting either value to a JavaScript number. `views` is a JSON number, which both sides accept only within the safe integer range. Use the string option for identifiers that can exceed 2^53-1, such as database or Snowflake IDs. A plain `int` suits counts and sizes.
 
 ## Developer surface
 
@@ -80,8 +83,10 @@ Infer the application payload alone. Exclude the request, context, signal, adapt
 | --- | --- | --- |
 | `string`, `bool` | `string`, `boolean` | No coercion in JSON |
 | `int8`, `int16`, `int32`, unsigned equivalents | `number` | Require an integer within the declared range |
+| `int`, `int64`, `uint`, `uint64` without the JSON string option | `number` | Require a safe integer, \|n\| <= 2^53-1, and n >= 0 when unsigned. The TypeScript codec, the Standard Schemas and the Go request decoder (400) reject other values. `int` and `uint` follow `int64` and `uint64` everywhere |
+| `float32` | `number` | Reject nonfinite values and values that round to an infinite float32. Go rounds to the nearest float32. Near the overflow tie the client rejects a few values that Go accepts |
 | `float64` | `number` | Reject nonfinite values before serialization |
-| `int64`, `uint64` with JSON option `string` | `string` by default, `bigint` with `morph:"bigint"` | Canonical decimal, exact signed or unsigned range, no exponent, leading zeros or negative zero |
+| `int`, `int64`, `uint`, `uint64` with JSON option `string` | `string` by default, `bigint` with `morph:"bigint"` | Canonical decimal, exact signed or unsigned range, no exponent, leading zeros or negative zero |
 | `time.Time` | `string` by default, `Date` with `morph:"date"` | RFC 3339 with zone, at most nine fractional digits. Only the string preserves the original offset and precision |
 | Named scalar such as `type UserID string` | Underlying scalar | Follow the underlying type unless an explicit enum or supported codec applies |
 | Tagged struct | Object | Apply the same rules recursively to exported JSON fields |
@@ -89,15 +94,15 @@ Infer the application payload alone. Exclude the request, context, signal, adapt
 | `[N]T` | Tuple of N elements | Check exact length before Go decoding. Limit generated tuples to 32 entries in v0 |
 | `*T` | `T \| null` | Required key without an omission option. Reject multiple pointer levels |
 
-Support non-pointer structs, supported scalars and collections as results. A top-level result cannot carry a field tag, so a bare 64-bit integer is unsupported. Request inputs are named structs or absent. An ordinary scalar field does not imply a non-empty or positive value. Check those constraints in `Validate`.
+Support non-pointer structs, supported scalars and collections as results. A top-level result cannot carry a field tag, so a bare 64-bit integer result is a safe-integer `number`. Request inputs are named structs or absent. An ordinary scalar field does not imply a non-empty or positive value. Check those constraints in `Validate`.
 
-**Special cases.** Reject `[]byte` and equivalent byte slices because Go encodes them as base64. A fixed byte array follows the tuple rule. Reject unquoted 64-bit integers, platform-sized integers, float32, maps, interfaces, recursive or embedded models and custom JSON or text codecs in v0. The only exception for embedding is the generated, untagged `PathParams` value in a top-level input. Flatten its fields into that input. Recognize the exact standard `time.Time` type before rejecting custom codecs. Never infer date semantics from a field name. Check both pointer and value method sets. Reject a pointer to a slice because two nil states would share one representation. Reject `encoding/json.Number` in JSON because Go writes it as a bare JSON number while its TypeScript type would be a string. In path and query fields it stays text.
+**Special cases.** Reject `[]byte` and equivalent byte slices because Go encodes them as base64. A fixed byte array follows the tuple rule. Reject `uintptr`, complex numbers, maps, interfaces, recursive or embedded models and custom JSON or text codecs in v0. The only exception for embedding is the generated, untagged `PathParams` value in a top-level input. Flatten its fields into that input. Recognize the exact standard `time.Time` type before rejecting custom codecs. Never infer date semantics from a field name. Check both pointer and value method sets. Reject a pointer to a slice because two nil states would share one representation. Reject `encoding/json.Number` in JSON because Go writes it as a bare JSON number while its TypeScript type would be a string. In path and query fields it stays text.
 
 **Field names.** Require explicit nonempty JSON names for exported wire fields. Ignore unexported fields and `json:"-"`. Reject duplicate names, unknown tag options and conflicting source tags. Read keys case-sensitively. Check required keys, nullability, integer ranges and array lengths before decoding into Go values. Decoding into a zero-valued struct alone loses presence information.
 
 ## Per-field conversions
 
-Use `string` for 64-bit integers and timestamps unless the Go field explicitly opts into conversion. The tag selects the application type for both inputs and outputs on browser and server. The HTTP representation stays a string in all cases.
+Timestamps, and 64-bit integers with the JSON string option, are strings unless the Go field explicitly opts into conversion. The tag selects the application type for both inputs and outputs on browser and server. The HTTP representation stays a string in all cases.
 
 ```go
 package products
@@ -121,13 +126,14 @@ export type Product = {
 };
 ```
 
-Apply conversions only to the declared field, including inside nested models. Tags cannot reach slice or array elements. For 64-bit integer or Date elements, diagnose the element and suggest struct elements with a tagged field. For a single pointer, preserve nullability and omission independently of conversion. For example, `*time.Time` with `json:"expiresAt,omitempty" morph:"date"` produces `expiresAt?: Date`. Reject unknown, repeated or incompatible conversion tags at generation time. Never infer a conversion from a field name or the contents of a string.
+Apply conversions only to the declared field, including inside nested models. Tags cannot reach slice or array elements. 64-bit integer elements are safe-integer numbers, so `[]int64` is `Array<number> | null` and `[2]int64` is a tuple, each item checked. Diagnose the string option or a conversion tag on a slice or array, and suggest struct elements with a tagged field. For a single pointer, preserve nullability and omission independently of conversion. For example, `*time.Time` with `json:"expiresAt,omitempty" morph:"date"` produces `expiresAt?: Date`. Reject unknown, repeated or incompatible conversion tags at generation time. Never infer a conversion from a field name or the contents of a string.
 
 ### Integers
 
-- For JSON fields require Go's `string` option even with `morph:"bigint"`. Reject unquoted 64-bit JSON numbers at generation time. Path and query fields use decimal text directly. Use a Go string for opaque IDs with leading zeros.
-- Validate canonical decimal spelling and the signed or unsigned range in both directions. Default callers supply decimal strings. Opted-in callers supply bigints, encoded with `value.toString(10)`. Decode validated strings with `BigInt(text)` only for opted-in fields. Never pass through `Number`.
-- Support `morph:"bigint"` on int64 and uint64 fields from JSON, path or query. Keep [TanStack query keys](https://tanstack.com/query/latest/docs/framework/react/guides/query-keys) and SWR keys based on the canonical URL. Changing only the application type leaves the key unchanged.
+- A 64-bit JSON field without the string option is a TypeScript `number`. Check at run time that it is a safe integer, in both directions and in the Go request decoder. A larger value is a decoding error, never a silent wrong value. `JSON.parse` rounds such a value, so the client cannot keep it.
+- For values that can exceed 2^53-1, such as database or Snowflake IDs, use Go's `string` option. For JSON fields require the `string` option with `morph:"bigint"`. Path and query fields use decimal text directly. Use a Go string for opaque IDs with leading zeros.
+- For decimal text, validate canonical decimal spelling and the signed or unsigned range in both directions. Default callers supply decimal strings. Opted-in callers supply bigints, encoded with `value.toString(10)`. Decode validated strings with `BigInt(text)` only for opted-in fields. Never pass through `Number`.
+- Support `morph:"bigint"` on int, int64, uint and uint64 fields from JSON with the string option, path or query. Keep [TanStack query keys](https://tanstack.com/query/latest/docs/framework/react/guides/query-keys) and SWR keys based on the canonical URL. Changing only the application type leaves the key unchanged.
 
 ### Timestamps
 
@@ -171,7 +177,7 @@ The last row is a Morph input rule. A plain Go pointer cannot distinguish an abs
 
 Allow `omitempty` only on supported pointers in v0. Reject it on values and slices, and reject `omitzero`. Include the suggested type change in the diagnostic. An optional property set to `undefined` is omitted before encoding and cache-key construction. Input models therefore declare it as `name?: T | undefined`, so callers can pass `undefined` under exactOptionalPropertyTypes. Output-only models keep `name?: T`. A named model is emitted once, so a model reachable from any input uses `name?: T | undefined` in outputs too. Reject undefined for required keys and array elements. Test both settings of [exactOptionalPropertyTypes](https://www.typescriptlang.org/tsconfig/exactOptionalPropertyTypes.html) with strict null checks.
 
-Path fields are required strings or explicit 64-bit integers. Query fields support strings, booleans, small integers, 64-bit integers and float64, including named equivalents. A single pointer makes a query field optional. Use canonical base-10 integers, finite decimal numbers and lowercase boolean tokens. Reject repeated scalar keys and null. Empty string is a supplied string. Nested structs, arrays and timestamps belong in JSON in v0.
+Path fields are required strings, enums or explicit `int`, `int64`, `uint` or `uint64`, sent as decimal text. A catch-all segment is a `[]string`, required with at least one item for `[...name]` and optional for `[[...name]]`. Query fields support strings, enums, booleans, integers of every supported width, float32 and float64, including named equivalents. 64-bit query integers are decimal text. A single pointer makes a query field optional. Use canonical base-10 integers, finite decimal numbers and lowercase boolean tokens. Reject repeated scalar keys and null. Empty string is a supplied string. Nested structs, arrays and timestamps belong in JSON in v0.
 
 ## Closed string enums
 
@@ -186,15 +192,15 @@ Reject incompatible requests with 400 before the operation runs. Reject unknown 
 Example generation diagnostic:
 
 ```text
-posts.go:12:2 MORPH201 Post.ID uses int64 without a lossless JSON representation.
-Use ID int64 `json:"id,string"` or a string identifier.
+posts.go:12:2 MORPH201 Post.ID: morph:"bigint" requires the JSON string option.
+Add the string option, such as json:"id,string" morph:"bigint", or remove the tag to send a JSON number.
 ```
 
 ## Acceptance tests
 
-1. Marshal the example in Go and feed the same bytes to the generated decoder. Check the decoded ID equals `"9007199254740993"` and all nine fractional digits survive. Round-trip both integer bounds and reject overflow. Verify the key is JSON-safe. Repeat with nil tags, an allocated empty slice and a nonempty slice.
+1. Marshal the example in Go and feed the same bytes to the generated decoder. Check the decoded ID equals `"9007199254740993"` and all nine fractional digits survive. Round-trip both integer bounds and reject overflow. For unquoted 64-bit fields, slices and arrays, accept ±(2^53-1) and reject 2^53 in the client codec, the Standard Schemas and the Go decoder. For float32, accept the largest finite value and reject values that round to infinity. Verify the key is JSON-safe. Repeat with nil tags, an allocated empty slice and a nonempty slice.
 2. Exercise every presence row in both directions. Include optional false, zero and empty strings. Verify that invalid input never calls the operation.
-3. Check signed and unsigned boundaries, overflow, unknown enum values, invalid timestamps, wrong array lengths, byte slices and unsupported codecs. Check nested error paths such as `Post.Author.Name`.
+3. Check signed and unsigned boundaries, overflow, the safe integer limit, `int` and `uint` as 64-bit types, unknown enum values, invalid timestamps, wrong array lengths, byte slices and unsupported codecs. Check nested error paths such as `Post.Author.Name`.
 4. Typecheck valid and invalid calls through core, server, TanStack and SWR. Include type-only extraction and optional fields. Assert there is no fallback to `any`.
 5. Exercise safeParse on valid and invalid nested fields, accepting strings by default and rejecting strings for opted-in bigint and Date fields. Verify that success does not bypass server validation.
 6. Edit an enum in an imported package. Verify the watcher updates the union and validators together. A comment-only edit must leave the wire contract unchanged.

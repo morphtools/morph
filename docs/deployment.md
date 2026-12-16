@@ -1,12 +1,12 @@
 # Self-host Morph on Linux
 
-Use the same Linux distribution, CPU architecture and Node version for the build and the server. Next compiles Go routes into native executables. A macOS build cannot run on Linux. Start with a single Linux host and a separate directory for each release.
+Use the same operating system and CPU architecture for the build and the server. Next compiles Go routes into native executables for the operating system and architecture of the build host, with CGO disabled. A macOS build cannot run on Linux. Start with a single Linux host and a separate directory for each release.
 
 The [release verification workflow](../.github/workflows/verify.yml) targets Ubuntu 24.04 on x86-64. Check the run for the commit you plan to deploy. A cross-build alone does not test the Linux runtime. This procedure covers self-hosted Next.js with experimental Go routes. Managed platforms need separate verification of native Go execution.
 
 ## Build a release
 
-Use Go 1.27, Node 26 and the pnpm version in the root package manifest. Keep the repository layout intact. The web module uses a local Go replacement and imports workspace packages. From a clean checkout at the repository root, run these commands as the application user.
+Use Go 1.27, Node 26 and the pnpm version in the root package manifest. Morph needs Go 1.27. Next alone needs Go 1.24. Keep the repository layout intact. The web module uses a local Go replacement and imports workspace packages. From a clean checkout at the repository root, run these commands as the application user.
 
 ```sh
 unset MORPH_FIXTURE MORPH_ORIGIN

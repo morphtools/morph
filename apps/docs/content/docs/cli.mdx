@@ -102,7 +102,16 @@ The output has three parts:
 2. An example call.
 3. All the files that Morph created or changed.
 
-Use the same parameter name for dynamic segments at the same level. For example, if `/posts/[id]` exists, use `/posts/[id]/comments`. Morph does not support catch-all segments such as `[...slug]` or `[[...slug]]`.
+Use the same parameter name for dynamic segments of the same kind at the same level. For example, if `/posts/[id]` exists, use `/posts/[id]/comments`. A catch-all segment, `[...slug]` or `[[...slug]]`, must be the last segment of the path. Its field is a list of strings, see [Catch-all folders](/docs/writing-routes#catch-all-folders):
+
+```bash
+npx morph add GET '/docs/[...slug]'
+```
+
+```text title="Output, first two lines"
+GET /api/docs/[...slug] api.docs.bySlug  src/app/api/docs/[...slug]/bySlug.go
+await api.docs.bySlug({ slug: ["example"] })
+```
 
 The new Go file contains the input struct and a function that returns status 501 until you write the code:
 
@@ -137,7 +146,7 @@ func rename(r *http.Request, in RenameInput) (RenameResult, error) {
 | `--dry-run` | Show what would happen and write nothing |
 | `--json` | Print [JSON](#json-output) |
 
-`TYPE` is `string`, `bool`, `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`, `uint64` or `float64`. Body fields can also be `time.Time`. For structs, slices and optional body fields, edit the Go file after you create it.
+`TYPE` is `string`, `bool`, `int`, `int8`, `int16`, `int32`, `int64`, `uint`, `uint8`, `uint16`, `uint32`, `uint64`, `float32` or `float64`. Body fields can also be `time.Time`. A 64-bit body field, such as `--body count:int`, is a JSON number without `,string`. For an ID that can be larger than 2^53, add `,string` to its `json` tag after you create the file. See [Integers](/docs/types#integers). For structs, slices and optional body fields, edit the Go file after you create it.
 
 More examples:
 
@@ -395,7 +404,7 @@ This is one entry of `operations` from `routes --json`:
 
 `go: no such tool "morph"` means that this module does not have the Go tool. Go to the root of the Next.js app, or run `npx @morphtools/core@latest init` to set up Morph. `npx morph` then also prints `npx morph init`, which sets up Morph with the version of the installed `@morphtools/core` package. With `--json`, the error is also on standard output as a JSON object.
 
-`morph: Go is not installed or not on PATH` means that the `morph` command cannot find Go. Install Go 1.27 and open a new terminal. The exit code is 1. With `--json`, the error is also on standard output as a JSON object.
+`morph: Go is not installed or not on PATH` means that the `morph` command cannot find Go. Install Go 1.27, which Morph needs, and open a new terminal. The exit code is 1. With `--json`, the error is also on standard output as a JSON object.
 
 Without `--json`, errors and warnings go to standard error, and everything else goes to standard output. A warning line starts with `warning:`. With `--json`, the warnings are in the JSON object on standard output, and a wrong option also gives one JSON object there.
 

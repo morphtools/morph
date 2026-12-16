@@ -51,6 +51,7 @@ If you do not choose a name, `morph add` uses these:
 | `GET /posts` | `list` |
 | `GET /posts/[id]` | `byId` |
 | `GET /posts/[slug]` | `bySlug` |
+| `GET /docs/[...slug]` or `GET /docs/[[...slug]]` | `bySlug` |
 | `POST` | `create` |
 | `PUT` | `replace` |
 | `PATCH` | `update` |
@@ -62,7 +63,7 @@ The input is a struct. The tag on each field tells Morph where the value comes f
 
 | Source | In Go | Notes |
 | --- | --- | --- |
-| Path | `PathParams` | Morph writes this struct. `[id]` becomes `in.ID`, `[slug]` becomes `in.Slug`, `[postId]` becomes `in.PostID` |
+| Path | `PathParams` | Morph writes this struct. `[id]` becomes `in.ID`, `[slug]` becomes `in.Slug`, `[postId]` becomes `in.PostID`. `[...slug]` becomes `in.Slug` of type `[]string`. See [Catch-all folders](#catch-all-folders) |
 | Query string | `` Limit int32 `query:"limit"` `` | All methods |
 | JSON body | `` Title string `json:"title"` `` | All methods except `GET` |
 
@@ -108,6 +109,46 @@ For an optional body field, use a pointer and `omitempty`:
 ```go
 Title *string `json:"title,omitempty"`
 ```
+
+### Catch-all folders
+
+A `[...slug]` folder matches one or more segments of the URL. A `[[...slug]]` folder also matches the URL without them. Each segment is one item of a `[]string` field in `PathParams`:
+
+```go title="src/app/api/docs/[...slug]/bySlug.go"
+type BySlugInput struct {
+	PathParams
+}
+
+// morph:GET
+func bySlug(r *http.Request, in BySlugInput) (docs.Page, error) {
+	return docs.Find(r.Context(), in.Slug)
+}
+```
+
+Morph writes this `params.go`:
+
+```go title="src/app/api/docs/[...slug]/params.go"
+type PathParams struct {
+	Slug []string `path:"slug"`
+}
+```
+
+In TypeScript, the field is a list:
+
+```ts
+// GET /api/docs/guides/setup
+await api.docs.bySlug({ slug: ["guides", "setup"] });
+```
+
+| Folder | TypeScript | `{ slug: [] }` or no `slug` |
+| --- | --- | --- |
+| `[...slug]` | `slug: Array<string>` | Error. The list needs at least one item |
+| `[[...slug]]` | `slug?: Array<string> \| undefined` | The URL without the segment, such as `/api/docs`. `in.Slug` is `nil` |
+
+- The client encodes each item. A `/` in an item stays in that item: `["a/b", "c"]` sends `/api/docs/a%2Fb/c`, and `in.Slug` is `[]string{"a/b", "c"}`.
+- An item cannot be empty, `.` or `..`. The client rejects it, and Go rejects it with status 400.
+- The catch-all folder must be the last folder of the URL. A `[id]` folder and a `[...slug]` folder can be in the same folder. A `[...slug]` folder and a `[[...slug]]` folder cannot. A `[[...slug]]` folder also serves the URL of its parent folder, so the parent folder cannot have routes. See [`MORPH105`](/docs/diagnostics#routes).
+- The generated `route.go` calls `ParamValues`, a function that Next.js generates in the folder. Do not declare your own `ParamValues`.
 
 ## Outputs
 

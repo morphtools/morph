@@ -82,7 +82,7 @@ Update TypeScript callers to `api.articles.getArticle({ id: "p1" })`. The operat
 - Commit the generated `route.go` and `params.go` files and the client modules in `morph` or `src/morph`. Keep formatters away from these files. If a checksum fails, save any manual work outside the generated file, remove the modified file and regenerate.
 - Run `go test ./...` at the repository root for the SDK and CLI. Run `pnpm typecheck` and `pnpm build` for the workspace. A Next build also compiles the dynamic route directories, which `go build ./...` in an app does not accept.
 
-Read [the operation specification](docs/spec.md) and [the type rules](docs/type-system.md). Go int64 and uint64 JSON fields need the string option. Their TypeScript representation and that of time.Time default to strings. Use the field tags `morph:"bigint"` and `morph:"date"` only when the application can handle those values across serialization boundaries.
+Read [the operation specification](docs/spec.md) and [the type rules](docs/type-system.md). Go int, int64, uint and uint64 JSON fields are TypeScript numbers that must stay within ±(2^53-1) at run time. Add the string option for IDs that can grow past that, such as database or Snowflake IDs. With the string option, these integers and time.Time default to TypeScript strings. Use the field tags `morph:"bigint"` and `morph:"date"` only when the application can handle those values across serialization boundaries.
 
 ### App configuration
 
