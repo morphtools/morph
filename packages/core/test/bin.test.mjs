@@ -54,11 +54,23 @@ test("explains how to set up Morph outside a module that declares the tool", (t)
 	const check = morph(["check", "--json"], { cwd });
 	assert.equal(check.status, 2);
 	assert.match(check.stderr, /npx morph init/);
+	// The keys and their order are those of a Go diagnostic.
+	assert.deepEqual(Object.keys(JSON.parse(check.stdout).diagnostics[0]), [
+		"source",
+		"line",
+		"column",
+		"code",
+		"message",
+		"fix",
+	]);
 	assert.deepEqual(JSON.parse(check.stdout), {
 		version: 1,
 		operations: [],
 		diagnostics: [
 			{
+				source: "",
+				line: 0,
+				column: 0,
 				code: "MORPH500",
 				message: "The Morph tool is not declared here.",
 				fix: "Run morph from the root of the Next.js app. To set up Morph there, run npx morph init.",
@@ -189,11 +201,27 @@ test("explains that Go is missing", (t) => {
 	const check = morph(["check", "--json"], { cwd: app, env });
 	assert.equal(check.status, 1);
 	assert.match(check.stderr, /Go is not installed or not on PATH/);
+	// The keys and their order are those of a Go diagnostic.
+	assert.deepEqual(Object.keys(JSON.parse(check.stdout).diagnostics[0]), [
+		"source",
+		"line",
+		"column",
+		"code",
+		"message",
+		"fix",
+	]);
 	assert.deepEqual(JSON.parse(check.stdout), {
 		version: 1,
 		operations: [],
 		diagnostics: [
-			{ code: "MORPH500", message: error, fix: "Install Go from https://go.dev/dl/ and open a new terminal." },
+			{
+				source: "",
+				line: 0,
+				column: 0,
+				code: "MORPH500",
+				message: error,
+				fix: "Install Go from https://go.dev/dl/ and open a new terminal.",
+			},
 		],
 	});
 	const cwd = tempDir(t);
