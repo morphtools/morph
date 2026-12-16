@@ -136,6 +136,9 @@ func TestInitFixUsesAppPackageManager(t *testing.T) {
 			if len(ds) != 1 || ds[0].Code != "MORPH502" || ds[0].Fix != "Run "+command+" to install @morphtools/core@0.1.2." {
 				t.Fatal(ds)
 			}
+			if got, want := morphCommand(root, "generate"), strings.TrimSuffix(command, "init")+"generate"; got != want {
+				t.Fatalf("generate command: got %q, want %q", got, want)
+			}
 		})
 	}
 }

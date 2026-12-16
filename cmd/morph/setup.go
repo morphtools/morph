@@ -318,7 +318,7 @@ func setupApp(root string, opts setupOptions) (r setupReport, err error) {
 			}
 			client := layout.Detect(root).Client
 			if _, err := os.Stat(filepath.Join(root, client, "operations.ts")); err == nil {
-				r.Warnings = append(r.Warnings, fmt.Sprintf("The URL settings in %s changed. The generated client in %s may be stale. Run npx --no morph generate to update it.", configFile, client))
+				r.Warnings = append(r.Warnings, fmt.Sprintf("The URL settings in %s changed. The generated client in %s may be stale. Run %s to update it.", configFile, client, morphCommand(root, "generate")))
 			}
 		}()
 	}
@@ -926,16 +926,21 @@ func packageManager(root string) (manager, dir string) {
 
 // initCommand uses the local Morph binary with the app's package manager.
 func initCommand(root string) string {
+	return morphCommand(root, "init")
+}
+
+// morphCommand runs a Morph subcommand with the app's package manager.
+func morphCommand(root, sub string) string {
 	manager, _ := packageManager(root)
 	switch manager {
 	case "pnpm":
-		return "pnpm exec morph init"
+		return "pnpm exec morph " + sub
 	case "yarn":
-		return "yarn morph init"
+		return "yarn morph " + sub
 	case "bun":
-		return "bun run morph init"
+		return "bun run morph " + sub
 	default:
-		return "npx --no morph init"
+		return "npx --no morph " + sub
 	}
 }
 
