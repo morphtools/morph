@@ -528,18 +528,14 @@ func (pkg packageJSON) versionDiagnostics(root, version string) []contract.Diagn
 // basePathMismatch returns a warning when the basePath of next.config and of morph.config.json
 // can differ, or "".
 func basePathMismatch(root string, cfg appConfig) string {
-	name, base, set, literal := nextBasePath(root)
+	name, base, literal, warning := nextBasePath(root, cfg.BasePath)
 	switch {
-	case set && !literal:
-		return unreadableBasePath(name)
 	case literal && !basePathPattern.MatchString(base):
 		return unsupportedBasePath(name, base)
 	case literal && base != cfg.BasePath:
 		return fmt.Sprintf("%s sets basePath: %q, but %s sets \"basePath\": %q. The generated client calls the wrong URLs and they fail with 404. Set \"basePath\": %q in %s and run morph generate.", name, base, configFile, cfg.BasePath, base, configFile)
-	case !set && cfg.BasePath != "":
-		return missingBasePath(name, cfg.BasePath)
 	}
-	return ""
+	return warning
 }
 
 // ignoresOutdated reports whether morph init would change the linter and formatter ignores, or

@@ -27,3 +27,19 @@ func TestBasePath(t *testing.T) {
 		}
 	}
 }
+
+func TestComposedConfig(t *testing.T) {
+	for src, want := range map[string]bool{
+		"export default { ...base }":     true,
+		"module.exports = withX(config)": true,
+		"const nextConfig: NextConfig = { experimental: {}, ...shared }; export default nextConfig": true,
+		"export default { experimental: { ...options }, list: [...items] }":                         false,
+		"export default { title: '...base', /* ...shared */ }":                                      false,
+		"export default {}; const other = { ...base }":                                              false,
+		"// export default withX(config)\nexport default {}":                                        false,
+	} {
+		if got := ComposedConfig([]byte(src)); got != want {
+			t.Errorf("ComposedConfig(%q) = %v", src, got)
+		}
+	}
+}

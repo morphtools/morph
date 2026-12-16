@@ -222,3 +222,20 @@ func TestAddConfigReport(t *testing.T) {
 		}
 	}
 }
+
+func TestHiddenBasePath(t *testing.T) {
+	for _, next := range []string{
+		"export default { experimental: { goRoutes: true }, ...base };",
+		"const config = { experimental: { goRoutes: true } }; export default withX(config);",
+	} {
+		root := readyApp(t, app(t))
+		write(t, root, "next.config.mjs", "import { base, withX } from './shared.mjs';\n"+next)
+		r, err := setupApp(root, setupOptions{workspace: root, noAgentFiles: true})
+		if err != nil || len(r.Manual) != 0 || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "basePath") || !strings.Contains(r.Warnings[0], configFile) {
+			t.Errorf("%s: %v %+v", next, err, r)
+		}
+		if check := invoke(t, root, "check"); !slices.Equal(check.Warnings, r.Warnings) {
+			t.Fatalf("check: %q, init: %q", check.Warnings, r.Warnings)
+		}
+	}
+}

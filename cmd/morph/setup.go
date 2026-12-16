@@ -186,9 +186,9 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	// every run, as in morph check: next.config can be right, so a step by hand would fail every
 	// run.
 	_, trailingSlash := nextTrailingSlash(root)
-	config, base, baseSet, baseLiteral := nextBasePath(root)
-	if baseSet && !baseLiteral {
-		r.Warnings = append(r.Warnings, unreadableBasePath(config))
+	config, base, baseLiteral, warning := nextBasePath(root, cfg.BasePath)
+	if warning != "" {
+		r.Warnings = append(r.Warnings, warning)
 	}
 	morphJSON, err := os.ReadFile(filepath.Join(root, source))
 	switch {
@@ -229,8 +229,6 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 			r.Manual = append(r.Manual, unsupportedBasePath(config, base))
 		case baseLiteral && base != cfg.BasePath:
 			r.Manual = append(r.Manual, fmt.Sprintf(`Set "basePath": %q in %s, because %s sets basePath: %q.`, base, configFile, config, base))
-		case !baseSet && cfg.BasePath != "":
-			r.Warnings = append(r.Warnings, missingBasePath(config, cfg.BasePath))
 		}
 		if !trailingSlash || cfg.TrailingSlash {
 			break
@@ -462,27 +460,37 @@ func lowestVersion(version string) (numbers []int, prerelease, ok bool) {
 
 var nextConfigNames = []string{"next.config.ts", "next.config.mts", "next.config.mjs", "next.config.js", "next.config.cjs"}
 
+func readNextConfig(root string) (string, []byte) {
+	for _, name := range nextConfigNames {
+		if raw, err := os.ReadFile(filepath.Join(root, name)); err == nil {
+			return name, raw
+		}
+	}
+	return "", nil
+}
+
 // nextTrailingSlash returns the name of the Next.js config and whether it clearly sets
 // trailingSlash: true.
 func nextTrailingSlash(root string) (string, bool) {
-	for _, name := range nextConfigNames {
-		if raw, err := os.ReadFile(filepath.Join(root, name)); err == nil {
-			return name, setup.TrailingSlash(raw)
-		}
-	}
-	return "", false
+	name, raw := readNextConfig(root)
+	return name, setup.TrailingSlash(raw)
 }
 
-// nextBasePath returns the name of the Next.js config and the basePath that it sets, as
-// setup.BasePath reads it.
-func nextBasePath(root string) (name, value string, set, literal bool) {
-	for _, name := range nextConfigNames {
-		if raw, err := os.ReadFile(filepath.Join(root, name)); err == nil {
-			value, set, literal = setup.BasePath(raw)
-			return name, value, set, literal
-		}
+// nextBasePath returns a literal base path or a warning when Morph cannot verify the prefix.
+func nextBasePath(root, morphBase string) (name, value string, literal bool, warning string) {
+	name, raw := readNextConfig(root)
+	value, set, literal := setup.BasePath(raw)
+	switch {
+	case literal:
+		return name, value, true, ""
+	case set:
+		return name, "", false, unreadableBasePath(name)
+	case morphBase != "":
+		return name, "", false, missingBasePath(name, morphBase)
+	case setup.ComposedConfig(raw):
+		return name, "", false, fmt.Sprintf("Morph cannot tell whether a plugin or shared config in %s sets basePath. If it does, set the same basePath in %s and run morph generate.", name, configFile)
 	}
-	return "", "", false, false
+	return name, "", false, ""
 }
 
 func nextConfig(root string, r *setupReport, change func(string, func() error) error) error {
