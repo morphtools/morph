@@ -270,28 +270,33 @@ func Target(root, name string) (string, error) {
 	return filepath.Join(root, filepath.Base(target)), nil
 }
 
-// LinksTo reports whether root/name is a symbolic link to the file other in the same folder, even
-// when other does not exist yet.
+// LinksTo follows a chain of links to other in the same folder, even when a
+// dry run has not created other yet and EvalSymlinks cannot resolve it.
 func LinksTo(root, name, other string) bool {
-	target, err := os.Readlink(filepath.Join(root, name))
-	if err != nil {
-		return false
-	}
-	dir, base := filepath.Split(target)
-	if base != other {
-		return false
-	}
-	// Compare the parents because a dry run has not created the target.
-	// Keep any ".." components so the filesystem resolves them through links.
-	if !filepath.IsAbs(target) {
-		dir = root + string(filepath.Separator) + dir
-	}
-	parent, err := os.Stat(dir)
-	if err != nil {
-		return false
-	}
 	app, err := os.Stat(root)
-	return err == nil && os.SameFile(parent, app)
+	if err != nil {
+		return false
+	}
+	path := filepath.Join(root, name)
+	for range 255 { // Bound cycles as in filepath.EvalSymlinks.
+		target, err := os.Readlink(path)
+		if err != nil {
+			return false
+		}
+		if !filepath.IsAbs(target) {
+			// Keep ".." components so the filesystem resolves them through links.
+			dir, _ := filepath.Split(path)
+			target = dir + target
+		}
+		dir, base := filepath.Split(target)
+		if base == other {
+			if parent, err := os.Stat(dir); err == nil && os.SameFile(parent, app) {
+				return true
+			}
+		}
+		path = target
+	}
+	return false
 }
 
 // Writable checks that Morph can replace the existing file at path without a side effect.

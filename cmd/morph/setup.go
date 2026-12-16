@@ -343,13 +343,13 @@ func agentFiles(root, workspace string, r *setupReport, change func(string, func
 		}
 	}
 
-	// Claude Code reads AGENTS.md only when there is no CLAUDE.md, so an existing CLAUDE.md must
-	// import it. A new CLAUDE.md is only for apps where Claude Code is in use.
+	// A new CLAUDE.md is only for apps where Claude Code is in use.
 	claudePath, err := agents.Target(root, "CLAUDE.md")
 	switch {
 	case errors.Is(err, agents.ErrLink):
+		// In a dry run, a link to the planned AGENTS.md still looks broken.
 		if !agents.LinksTo(root, "CLAUDE.md", "AGENTS.md") {
-			r.Manual = append(r.Manual, fmt.Sprintf("CLAUDE.md is a symbolic link that morph init does not follow, or not a regular file, so morph init did not change it. Add the line %s to the file that it links to.", agents.Import))
+			r.Manual = append(r.Manual, "CLAUDE.md is not a regular file or is a symbolic link that does not resolve to a file in this folder. Fix the file or link, then run morph init again.")
 		}
 		return nil
 	case errors.Is(err, os.ErrNotExist):

@@ -247,6 +247,40 @@ func TestLinksToMissingFile(t *testing.T) {
 	}
 }
 
+func TestClaudeLinkChain(t *testing.T) {
+	dir := t.TempDir()
+	link := func(name, target string) {
+		t.Helper()
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link("CLAUDE.md", "rules.md")
+	link("rules.md", "AGENTS.md")
+	link("absolute.md", filepath.Join(dir, "CLAUDE.md"))
+	link("outside.md", filepath.Join(t.TempDir(), "AGENTS.md"))
+	link("broken.md", "outside.md")
+	link("loop.md", "cycle.md")
+	link("cycle.md", "loop.md")
+	for _, name := range []string{"broken.md", "loop.md"} {
+		if LinksTo(dir, name, "AGENTS.md") {
+			t.Errorf("%s would bypass the manual step", name)
+		}
+	}
+	for _, name := range []string{"CLAUDE.md", "absolute.md"} {
+		if !LinksTo(dir, name, "AGENTS.md") {
+			t.Errorf("dry run missed the link from %s", name)
+		}
+	}
+	write(t, dir, "AGENTS.md", Block(root)+"\n")
+	for _, name := range []string{"CLAUDE.md", "absolute.md"} {
+		path, err := Target(dir, name)
+		if err != nil || path != filepath.Join(dir, "AGENTS.md") {
+			t.Fatalf("real run for %s: %s, %v", name, path, err)
+		}
+	}
+}
+
 func TestRefresh(t *testing.T) {
 	dir := t.TempDir()
 	// No section: Refresh adds nothing, and creates no file.
