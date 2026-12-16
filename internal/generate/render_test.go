@@ -325,4 +325,18 @@ func TestCatchAll(t *testing.T) {
 	if bytes.Contains(render(t, fixture())["src/app/api/(blog)/posts/[id]/route.go"], []byte("ParamValues")) {
 		t.Fatal("ParamValues in a route without a catch-all")
 	}
+
+	// Next.js sends a URL with one item to a [name] folder next to the catch-all, so the list has
+	// two or more items. Other siblings only go to the descriptor, which the client checks.
+	page.Fields[0].Siblings = []string{"[id]", "search"}
+	list.Fields[0].Siblings = []string{"[id]"}
+	files = render(t, ops)
+	contains(t, files["src/morph/operations.ts"],
+		`export type DocsPageInput = { "slug": [string, string, ...string[]]; "tags"?: string | undefined; };`,
+		`export type FilesListInput = { "path"?: [] | [string, string, ...string[]] | undefined; };`,
+		`{"name":"slug","source":"path","siblings":["[id]","search"],"type":{"kind":"slice","elem":{"kind":"string"}}}`,
+		`{"name":"path","source":"path","optional":true,"siblings":["[id]"],"type":{"kind":"slice","elem":{"kind":"string"}}}`,
+	)
+	page.Fields[0].Siblings = []string{"search", "[id]/edit"}
+	contains(t, render(t, ops)["src/morph/operations.ts"], `export type DocsPageInput = { "slug": Array<string>; "tags"?: string | undefined; };`, `"siblings":["search","[id]/edit"]`)
 }

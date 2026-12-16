@@ -15,6 +15,8 @@ interface Field {
 	source: "path" | "query" | "json";
 	optional?: boolean;
 	type: Descriptor;
+	// The routes next to a catch-all that Next.js prefers for some lists, such as "[id]" or "search".
+	siblings?: readonly string[];
 }
 
 export interface Issue {
@@ -66,10 +68,43 @@ function segment(value: unknown): boolean {
 	return typeof value === "string" && value !== "" && value !== "." && value !== ".." && value.isWellFormed();
 }
 
-// A catch-all path field is a list of segments. The required form needs at least one.
-function validPath(value: unknown, optional: boolean | undefined): boolean {
-	if (Array.isArray(value)) return (optional || value.length > 0) && value.every(segment);
-	return Number.isSafeInteger(value) || segment(value);
+// The sibling route that Next.js sends the URL of these catch-all items to, if any. Next.js tries a
+// static folder and a [name] folder before a catch-all at the same level. In a sibling path, a
+// static segment matches an equal item, [name] any item, [...name] one or more items and
+// [[...name]] any number of items. internal/contract.SiblingFor has the same rule.
+function sibling(items: unknown[], siblings: readonly string[]): string | undefined {
+	return siblings.find((route) => {
+		const parts = route.split("/");
+		for (const [index, part] of parts.entries()) {
+			if (part.startsWith("[[...")) return true;
+			if (part.startsWith("[...")) return items.length > index;
+			if (index >= items.length || (!part.startsWith("[") && part !== items[index])) return false;
+		}
+		return items.length === parts.length;
+	});
+}
+
+// Checks a path field after its conversion. A catch-all is a list of segments: the required form
+// needs at least one, and a list for a sibling route never reaches the catch-all.
+function checkPath(field: Field, value: unknown, path: Issue["path"], issues: Issue[]) {
+	const fail = (at: Issue["path"], message: string) => issues.push({ path: at, code: "invalid_path", message });
+	if (!Array.isArray(value)) {
+		// A number from an int field is valid: its text is always a segment.
+		if (!Number.isSafeInteger(value) && !segment(value)) fail(path, "Invalid path segment");
+		return;
+	}
+	let valid = true;
+	for (const [index, item] of value.entries()) {
+		// An item that is not a string already has an issue.
+		if (typeof item === "string" && segment(item)) continue;
+		if (typeof item === "string") fail([...path, index], "Invalid path segment");
+		valid = false;
+	}
+	if (!field.optional && value.length === 0) fail(path, "Expected at least one path segment");
+	const route = valid && field.siblings ? sibling(value, field.siblings) : undefined;
+	if (route === undefined) return;
+	const oneItem = value.length === 1 && route.startsWith("[") && !route.includes("/");
+	fail(path, `Next.js sends ${oneItem ? "a URL with one item" : "this URL"} to the sibling route ${route}`);
 }
 
 function validDate(value: unknown): value is Date {
@@ -111,9 +146,7 @@ export function convert(
 					continue;
 				}
 				const converted = convert(field.type, item, direction, issues, child);
-				if (field.source === "path" && converted !== undefined && !validPath(converted, field.optional)) {
-					issues.push({ path: child, code: "invalid_path", message: "Invalid path segment" });
-				}
+				if (field.source === "path" && converted !== undefined) checkPath(field, converted, child, issues);
 				result[key] = converted;
 			}
 			return { ...result };

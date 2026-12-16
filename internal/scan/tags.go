@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/morphtools/morph/internal/contract"
 )
 
 // Read each key explicitly because reflect.StructTag.Lookup hides duplicate tags.
@@ -49,8 +51,11 @@ func tags(raw string, input bool) (string, fieldOptions, error) {
 				name = ""
 				continue
 			}
-			if name == "" || unsafeName(name) {
-				return "", opt, fmt.Errorf("empty or unsafe field name %q", name)
+			if name == "" {
+				return "", opt, fmt.Errorf("empty field name")
+			}
+			if contract.ReservedName(name) {
+				return "", opt, fmt.Errorf("field name %q is a reserved JavaScript name", name)
 			}
 			if key == "json" {
 				for _, r := range name {

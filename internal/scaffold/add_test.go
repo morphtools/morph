@@ -64,6 +64,9 @@ func TestPlan(t *testing.T) {
 		"put /posts":                            "posts.replace", "patch /posts": "posts.update", "delete /posts": "posts.remove",
 		"GET /docs/[...slug]": "docs.bySlug", "GET /docs/[[...slug]]": "docs.bySlug", "GET /[[...path]]/(group)": "byPath",
 		"PATCH /docs/[...slug]": "docs.update",
+		// A GET name that repeats its folder becomes get. Other names stay.
+		"GET /posts/by-permalink/[...permalink]": "posts.byPermalink.get", "GET /by-id/[id]": "byId.get",
+		"GET /posts/by-slug/[...permalink]": "posts.bySlug.byPermalink", "POST /by-id/[id]": "byId.create",
 	} {
 		got := add(t, root, "--json "+command+" --dry-run")
 		if !got.DryRun || got.Existing || got.Name != name || !strings.HasPrefix(got.Example, "await api."+name+"(") {
@@ -147,6 +150,58 @@ func TestInvalidPlans(t *testing.T) {
 		reject(t, root, command)
 	}
 	empty(t, root)
+}
+
+func TestNameErrors(t *testing.T) {
+	for command, want := range map[string]string{
+		"GET /ctor/[...constructor]":         "invalid parameter [...constructor]: constructor is a reserved JavaScript name. Use an ASCII identifier that is not a reserved JavaScript name, such as [...slug]",
+		"GET /proto/[...__proto__]":          "__proto__ is a reserved JavaScript name",
+		"GET /special/[[...toString]]":       "invalid parameter [[...toString]]: toString is a reserved JavaScript name. Use an ASCII identifier that is not a reserved JavaScript name, such as [[...slug]]",
+		"GET /intl/[...café]":                `invalid parameter [...café]: "café" has the non-ASCII character 'é'.`,
+		"GET /x/[_x]":                        `invalid parameter [_x]: "_x" starts with _. Use an ASCII identifier that is not a reserved JavaScript name, such as [id]`,
+		"GET /[id]/x/[id]":                   "duplicate parameter [id]: it gives the Go field ID, like the earlier parameter id",
+		"GET /[id]/x/[...iD]":                "duplicate parameter [...iD]: it gives the Go field ID, like the earlier parameter id",
+		"GET /x --query valueOf:string":      `invalid field name "valueOf": valueOf is a reserved JavaScript name`,
+		"POST /x --body hasOwnProperty:int":  `invalid field name "hasOwnProperty": hasOwnProperty is a reserved JavaScript name`,
+		"POST /x --query a:int --body A:int": `duplicate field "A": it has the Go field name A, like "a"`,
+		"GET /x --name range":                `invalid operation name "range": range is a Go keyword. Choose another --name`,
+		"GET /x --name len":                  "len is a predeclared Go identifier",
+		"GET /x --name GET":                  "GET is reserved for the generated route.go",
+	} {
+		err := Check(strings.Fields(command))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", command, err)
+		}
+	}
+	// A Go keyword is a valid parameter: its Go field starts with an upper case letter.
+	if err := Check([]string{"GET", "/kw/[...type]"}); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestCatchAllExample(t *testing.T) {
+	op := func(path string) contract.Operation {
+		return contract.Operation{Location: contract.Location{Source: "app/api" + path + "/get.go"}, Name: "other." + path, Method: "GET", Path: "/api" + path}
+	}
+	for paths, want := range map[string]string{
+		"":                           `{ slug: ["example"] }`,
+		"/docs/[id]":                 `{ slug: ["example", "path"] }`,
+		"/docs/example":              `{ slug: ["example", "path"] }`,
+		"/docs/search /docs/example": `{ slug: ["example", "path"] }`,
+		"/docs/[id] /docs/[id]/path": `{ slug: ["example", "path", "to"] }`,
+		"/other/[id]":                `{ slug: ["example"] }`,
+	} {
+		var ops []contract.Operation
+		for _, path := range strings.Fields(paths) {
+			ops = append(ops, op(path))
+		}
+		for _, segment := range []string{"[...slug]", "[[...slug]]"} {
+			r, ds := Plan(t.TempDir(), []string{"GET", "/docs/" + segment, "--dry-run"}, ops)
+			if len(ds) != 0 || r.Example != "await api.docs.bySlug("+want+")" {
+				t.Errorf("%s %s: %+v %+v", paths, segment, r, ds)
+			}
+		}
+	}
 }
 
 func TestOptionalBodyFieldError(t *testing.T) {

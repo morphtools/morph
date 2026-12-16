@@ -103,11 +103,18 @@ func (all models) descriptor(t contract.Type, inline bool) string {
 	if len(t.Fields) > 0 {
 		fields := make([]string, len(t.Fields))
 		for i, f := range t.Fields {
-			optional := ""
+			extra := ""
 			if f.Optional {
-				optional = `,"optional":true`
+				extra = `,"optional":true`
 			}
-			fields[i] = fmt.Sprintf(`{"name":%s,"source":%s%s,"type":%s}`, quote(f.Name), quote(f.Source), optional, all.descriptor(f.Type, false))
+			if len(f.Siblings) > 0 {
+				siblings := make([]string, len(f.Siblings))
+				for j, sibling := range f.Siblings {
+					siblings[j] = quote(sibling)
+				}
+				extra += `,"siblings":[` + strings.Join(siblings, ",") + "]"
+			}
+			fields[i] = fmt.Sprintf(`{"name":%s,"source":%s%s,"type":%s}`, quote(f.Name), quote(f.Source), extra, all.descriptor(f.Type, false))
 		}
 		parts = append(parts, `"fields":[`+strings.Join(fields, ",")+"]")
 	}

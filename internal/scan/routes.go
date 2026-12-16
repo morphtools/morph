@@ -26,6 +26,11 @@ func unsafeName(name string) bool {
 	return false
 }
 
+// segmentError is an invalid route folder name with its own fix.
+type segmentError struct{ message, fix string }
+
+func (e segmentError) Error() string { return e.message }
+
 func derive(rel string) (url, namespace string, params []contract.Param, err error) {
 	url = "/api"
 	if rel == "." {
@@ -42,8 +47,12 @@ func derive(rel string) (url, namespace string, params []contract.Param, err err
 		}
 		url += "/" + part
 		if p, ok := contract.ParseSegment(part); ok {
-			if !identifier.MatchString(p.Name) || unsafeName(p.Name) || slices.ContainsFunc(params, func(q contract.Param) bool { return q.Name == p.Name }) {
-				err = fmt.Errorf("invalid or duplicate parameter %q", part)
+			if problem := contract.NameProblem(p.Name); problem != "" {
+				err = segmentError{fmt.Sprintf("Invalid parameter %s: %s.", part, problem), fmt.Sprintf("Rename the folder to %s or another ASCII identifier that is not a reserved JavaScript name.", p.Suggestion())}
+				return
+			}
+			if slices.ContainsFunc(params, func(q contract.Param) bool { return q.Name == p.Name }) {
+				err = segmentError{fmt.Sprintf("Duplicate parameter %s: an earlier folder of this route has the name %s.", part, p.Name), "Give each dynamic segment of a route its own name, such as [postId] and [commentId]."}
 				return
 			}
 			params = append(params, p)
@@ -62,7 +71,7 @@ func derive(rel string) (url, namespace string, params []contract.Param, err err
 			name += strings.ToUpper(w[:1]) + w[1:]
 		}
 		if unsafeName(name) {
-			err = fmt.Errorf("unsafe namespace %q", name)
+			err = segmentError{fmt.Sprintf("Unsafe namespace %q: %s is a reserved JavaScript name.", name, name), "Rename the folder to a name that is not a reserved JavaScript name."}
 			return
 		}
 		namespace += name + "."
@@ -146,7 +155,15 @@ func (s *scanState) routeConflicts(op contract.Operation, key string, urls, segm
 		if !ok {
 			segments[prefix] = op
 		} else if name := strings.Split(other.Path, "/")[i]; name != part {
-			s.report(op.Location, "MORPH105", fmt.Sprintf("Segment %s conflicts with %s in %s.", part, name, path.Dir(other.Source)), fmt.Sprintf("Next.js does not allow different names for dynamic segments at the same level. Rename the folder %s to %s, or move its routes.", part, name))
+			// Point at the name with fewer operations, usually the folder that was just added.
+			at, rename, keep := op, part, name
+			count, first := s.under(op.Path, i+1)
+			keepCount, keepFirst := s.under(other.Path, i+1)
+			if count > keepCount {
+				at, rename, keep = other, name, part
+				count, keepCount, keepFirst = keepCount, count, first
+			}
+			s.report(at.Location, "MORPH105", fmt.Sprintf("Segment %s conflicts with %s in %s.", rename, keep, path.Dir(keepFirst.Source)), fmt.Sprintf("Next.js does not allow different names for dynamic segments at the same level. Rename the folder %s to %s, or move its routes. %s has %s and %s has %s.", rename, keep, keep, operations(keepCount), rename, operations(count)))
 			return
 		}
 	}
@@ -175,6 +192,49 @@ func (s *scanState) routeConflicts(op contract.Operation, key string, urls, segm
 		s.report(op.Location, "MORPH105", fmt.Sprintf("Directory %s resolves to %s like %s.", dir, op.Path, path.Dir(other.Source)), "Keep all operations for one URL in a single directory.")
 	} else {
 		urls[key] = op
+	}
+}
+
+// under returns the number of operations whose URL path starts with the first n segments of p,
+// and the first of these operations.
+func (s *scanState) under(p string, n int) (int, contract.Operation) {
+	prefix := strings.Split(p, "/")[:n]
+	count, first := 0, contract.Operation{}
+	for _, op := range s.operations {
+		if parts := strings.Split(op.Path, "/"); len(parts) >= n && slices.Equal(parts[:n], prefix) {
+			if count == 0 {
+				first = op
+			}
+			count++
+		}
+	}
+	return count, first
+}
+
+func operations(n int) string {
+	if n == 1 {
+		return "1 operation"
+	}
+	return fmt.Sprintf("%d operations", n)
+}
+
+// siblings records on each catch-all path field the routes next to the catch-all that Next.js
+// prefers for some lists of items, see contract.Siblings. These include the Next.js routes and
+// pages in the API folder that Morph does not manage.
+func (s *scanState) siblings() {
+	routes := slices.Clone(s.nextRoutes)
+	for _, op := range s.operations {
+		routes = append(routes, op.Path)
+	}
+	for _, op := range s.operations {
+		if op.Input == nil {
+			continue
+		}
+		for i, f := range op.Input.Fields {
+			if f.Source == "path" && f.Type.Kind == "slice" {
+				op.Input.Fields[i].Siblings = contract.Siblings(op.Path, routes)
+			}
+		}
 	}
 }
 

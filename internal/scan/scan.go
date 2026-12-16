@@ -42,6 +42,9 @@ type scanState struct {
 	models      map[modelProblem]int // Index in diagnostics.
 	warnings    []string
 	packages    []string // See Result.Packages.
+	// nextRoutes are the URL paths of the folders in the API folder with a route or page that Morph
+	// does not manage, such as a handwritten route.go or a route.ts.
+	nextRoutes []string
 }
 
 // modelProblem identifies a problem of a model field independently of the path that reached it.
@@ -118,6 +121,7 @@ func analyze(root, source string, code []byte, previewMod string) Result {
 	s.unserved(l)
 	s.scanRoutes(l.API, source, code)
 	s.collisions()
+	s.siblings()
 	slices.SortStableFunc(s.diagnostics, func(a, b contract.Diagnostic) int {
 		return cmp.Or(cmp.Compare(a.Source, b.Source), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Column, b.Column), cmp.Compare(a.Message, b.Message), cmp.Compare(a.Code, b.Code))
 	})
@@ -367,6 +371,12 @@ func (s *scanState) checkRoutes(base string, routes map[string]*route) {
 		r := routes[dir]
 		if len(r.handlers) == 0 {
 			s.idleMiddleware(r)
+			rel, _ := filepath.Rel(base, dir)
+			// Next.js also serves these folders. A folder that Morph cannot name, such as _private
+			// or @slot, is not a URL segment, or it gives a URL that no client of Morph builds.
+			if url, _, _, err := derive(filepath.ToSlash(rel)); err == nil && (r.handwritten || r.nextFile != "") {
+				s.nextRoutes = append(s.nextRoutes, url)
+			}
 			continue
 		}
 		if r.handwritten {
@@ -415,7 +425,11 @@ func (s *scanState) checkRoutes(base string, routes map[string]*route) {
 		rel, _ := filepath.Rel(base, dir)
 		url, namespace, params, err := derive(filepath.ToSlash(rel))
 		if err != nil {
-			s.report(s.at(r.handlers[0].Name.Pos()), "MORPH104", err.Error(), "Use static kebab-case segments, groups, [param], and [...param] or [[...param]] as the last segment.")
+			fix := "Use static kebab-case segments, groups, [param], and [...param] or [[...param]] as the last segment."
+			if e, ok := err.(segmentError); ok {
+				fix = e.fix
+			}
+			s.report(s.at(r.handlers[0].Name.Pos()), "MORPH104", err.Error(), fix)
 			continue
 		}
 		if !s.paramValues(r) {
@@ -433,8 +447,12 @@ func (s *scanState) checkRoutes(base string, routes map[string]*route) {
 			}
 			r.files = append(r.files, s.parse(filepath.Join(dir, "params.go"), src))
 		}
+		reported := len(s.diagnostics)
 		pkg, err := loader.check(loader.identity(dir), r.files)
 		if err != nil {
+			if generated {
+				s.pathParamsHint(s.diagnostics[reported:], dir, params)
+			}
 			continue
 		}
 		if len(s.diagnostics) == 0 && s.rename(r, pkg, loader.module) {
@@ -449,6 +467,21 @@ func (s *scanState) checkRoutes(base string, routes map[string]*route) {
 		middleware := s.middleware(pkg)
 		for _, fn := range r.handlers {
 			s.operation(r, pkg, fn, url, namespace, params, generated, middleware)
+		}
+	}
+}
+
+// pathParamsHint explains a missing field in a route folder with a generated PathParams. A renamed
+// dynamic folder renames its field, such as Slug to Path for [...slug] to [...path].
+func (s *scanState) pathParamsHint(ds []contract.Diagnostic, dir string, params []contract.Param) {
+	fields := make([]string, len(params))
+	for i, p := range params {
+		fields[i] = contract.FieldName(p.Name) + " from " + p.Segment()
+	}
+	rel := s.location(dir, 0, 0).Source + "/"
+	for i, d := range ds {
+		if d.Code == "MORPH002" && strings.HasPrefix(d.Source, rel) && !strings.Contains(d.Source[len(rel):], "/") && strings.Contains(d.Message, "has no field or method") {
+			ds[i].Fix = fmt.Sprintf("The dynamic folder names set the fields of PathParams: %s. Use these field names, or rename the folder.", strings.Join(fields, ", "))
 		}
 	}
 }

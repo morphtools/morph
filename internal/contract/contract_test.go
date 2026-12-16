@@ -3,6 +3,7 @@ package contract
 import (
 	"go/parser"
 	"go/token"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -116,5 +117,75 @@ func TestFieldName(t *testing.T) {
 		if got := FieldName(name); got != want {
 			t.Errorf("FieldName(%q) = %q, want %q", name, got, want)
 		}
+	}
+}
+
+func TestNameProblem(t *testing.T) {
+	for _, name := range []string{"id", "slug", "postId", "_x", "type", "func", "range", "a1"} {
+		if problem := NameProblem(name); problem != "" {
+			t.Errorf("%s: %s", name, problem)
+		}
+	}
+	for name, want := range map[string]string{
+		"":                 "the name is empty",
+		"café":             `"café" has the non-ASCII character 'é'`,
+		"post-id":          `"post-id" has the character '-'`,
+		"2x":               `"2x" starts with a digit`,
+		"constructor":      "constructor is a reserved JavaScript name",
+		"__proto__":        "__proto__ is a reserved JavaScript name",
+		"toString":         "toString is a reserved JavaScript name",
+		"valueOf":          "valueOf is a reserved JavaScript name",
+		"hasOwnProperty":   "hasOwnProperty is a reserved JavaScript name",
+		"__lookupSetter__": "__lookupSetter__ is a reserved JavaScript name",
+		"then":             "then is a reserved JavaScript name",
+	} {
+		if got := NameProblem(name); got != want {
+			t.Errorf("NameProblem(%q) = %q, want %q", name, got, want)
+		}
+	}
+	if got := OperationNameProblem("range"); got != "range is a Go keyword" {
+		t.Error(got)
+	}
+	if got := OperationNameProblem("_x"); got != `"_x" starts with _` {
+		t.Error(got)
+	}
+	if got := (Param{Name: "x", CatchAll: true, Optional: true}).Suggestion(); got != "[[...slug]]" {
+		t.Error(got)
+	}
+}
+
+func TestSiblings(t *testing.T) {
+	routes := []string{
+		"/api/docs/[...slug]", "/api/docs", "/api/docs/[id]", "/api/docs/[id]/edit", "/api/docs/search", "/api/docs/search",
+		"/api/docs/deep/[q]", "/api/docs/[[...slug]]", "/api/other/x", "/api/docsx/y",
+	}
+	if got := Siblings("/api/docs/[...slug]", routes); !slices.Equal(got, []string{"[id]", "[id]/edit", "deep/[q]", "search"}) {
+		t.Fatal(got)
+	}
+	if got := Siblings("/api/[...all]", []string{"/api", "/api/hello", "/api/[...all]"}); !slices.Equal(got, []string{"hello"}) {
+		t.Fatal(got)
+	}
+	if !OneItemSibling([]string{"search", "[id]"}) || OneItemSibling([]string{"search", "[id]/edit"}) {
+		t.Fatal("OneItemSibling")
+	}
+}
+
+// The cases follow what Next.js 16.5.2 does with these folders next to docs/[...slug].
+func TestSiblingFor(t *testing.T) {
+	siblings := []string{"[id]/edit", "deep/[...rest]", "deep/[q]", "opt/[[...rest]]", "search", "write"}
+	for items, want := range map[string]string{
+		"search": "search", "write": "write", "a/edit": "[id]/edit", "deep/x": "deep/[...rest]", "deep/x/y": "deep/[...rest]",
+		"opt": "opt/[[...rest]]", "opt/x/y": "opt/[[...rest]]",
+		"Search": "", "search/x": "", "deep": "", "a": "", "a/edit/x": "", "other": "",
+	} {
+		if got := SiblingFor(strings.Split(items, "/"), siblings); got != want {
+			t.Errorf("SiblingFor(%s) = %q, want %q", items, got, want)
+		}
+	}
+	if got := SiblingFor([]string{"a"}, []string{"[id]"}); got != "[id]" {
+		t.Error(got)
+	}
+	if got := SiblingFor(nil, []string{"[id]", "search"}); got != "" {
+		t.Error(got)
 	}
 }

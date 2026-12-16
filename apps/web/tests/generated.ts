@@ -40,6 +40,9 @@ export function checkBindings(error: unknown, input: Read, post: Post) {
 	void api.docs.bySlug({ slug: "guides" });
 	// @ts-expect-error The catch-all of [...slug] is required.
 	void server.docs.bySlug({ lang: "en" });
+	// @ts-expect-error Next.js sends a guides URL with one segment to the sibling [topic] route.
+	void api.guides.bySlug({ slug: ["x"] });
+	const topic: Promise<{ topic: string }> = api.guides.byTopic({ topic: "x" });
 	const numbers: [number, number, number[] | null] = [post.views, post.score, post.revisions];
-	return { saved, read, options, write, docs, guides, numbers };
+	return { saved, read, options, write, docs, guides, topic, numbers };
 }

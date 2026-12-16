@@ -52,7 +52,11 @@ func Plan(root string, args []string, ops []contract.Operation) (Result, []contr
 		filename = p.symbol + ".operation.go"
 	}
 	p.Source = p.dir + "/" + filename
-	p.Example = p.example()
+	routes := make([]string, len(ops))
+	for i, op := range ops {
+		routes[i] = op.Path
+	}
+	p.Example = p.example(contract.Siblings(p.Path, routes))
 	for _, op := range ops {
 		if op.Path == p.Path && op.Method == p.Method && op.Name == p.Name && p.matches(op) {
 			p.Existing = true
