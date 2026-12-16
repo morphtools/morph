@@ -303,6 +303,26 @@ test("gives the pipe only to dev and watch", (t) => {
 	}
 });
 
+test("exits like the CLI when more copies of a stop signal come while it exits", async (t) => {
+	// A terminal sends Ctrl-C to the whole process group, and npm forwards its copy too, so the
+	// launcher can get the signal again after the CLI has stopped.
+	const dir = tempDir(t);
+	const { env } = fakeTool(t, `trap 'exit 0' INT; echo ready > "${dir}/ready"; while :; do sleep 0.01; done`);
+	for (let run = 0; run < 5; run++) {
+		const child = spawn(process.execPath, [bin, "watch"], { cwd: dir, env, stdio: "ignore" });
+		t.after(() => child.kill("SIGKILL"));
+		let result;
+		child.on("exit", (code, signal) => (result = { code, signal }));
+		await waitFor(() => existsSync(join(dir, "ready")), "the CLI did not start");
+		rmSync(join(dir, "ready"));
+		while (!result) {
+			child.kill("SIGINT");
+			await new Promise(setImmediate);
+		}
+		assert.deepEqual(result, { code: 0, signal: null }, `run ${run}`);
+	}
+});
+
 test("lets a short command finish when the parent of the launcher dies", async (t) => {
 	const dir = tempDir(t);
 	const { env } = fakeTool(t, `echo $$ > "${dir}/pid"; sleep 1; echo finished > "${dir}/finished"`);

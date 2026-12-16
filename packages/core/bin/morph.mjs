@@ -52,7 +52,7 @@ function goMissing() {
 
 // A terminal sends Ctrl+C to the whole process group, so the child already receives it. A signal sent
 // only to this process (a process manager, `kill`) must reach the child too, which stops `morph dev`
-// and its `next dev` cleanly. The CLI ignores a repeated signal while it shuts down.
+// and its `next dev` cleanly. The CLI and this launcher ignore a repeated signal while they shut down.
 const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
 
 // dev and watch run until they are stopped. Other commands end by themselves, and must finish even
@@ -120,7 +120,12 @@ function start(program, command, options, done) {
 	const child = spawn(program, command, { stdio, ...options, env });
 	// A process that the child started and that kept the pipe must not keep this process waiting.
 	child.on("exit", () => child.stdio[3]?.destroy());
-	const forward = (signal) => child.kill(signal);
+	let finished = false;
+	// The handlers stay until this process exits, so a copy of the signal that comes after the child
+	// ended, as from npm or the terminal, cannot kill this process with the default action.
+	const forward = (signal) => {
+		if (!finished) child.kill(signal);
+	};
 	for (const signal of signals) process.on(signal, forward);
 	let orphaned;
 	if (runsUntilStopped) {
@@ -137,12 +142,10 @@ function start(program, command, options, done) {
 		}, 200);
 		orphaned.unref();
 	}
-	let finished = false;
 	const finish = (result) => {
 		if (finished) return;
 		finished = true;
 		clearInterval(orphaned);
-		for (const signal of signals) process.off(signal, forward);
 		done(result);
 	};
 	child.on("error", (error) => finish({ error }));
@@ -153,6 +156,7 @@ function start(program, command, options, done) {
 // exit ends the launcher like the child ended. With the same signal, the caller sees how it stopped.
 function exit({ code, signal }) {
 	if (signal) {
+		process.removeAllListeners(signal);
 		process.kill(process.pid, signal);
 		return;
 	}
