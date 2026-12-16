@@ -58,6 +58,8 @@ APP_ORIGIN=http://localhost:3000
 
 `APP_ORIGIN` and the `session` cookie are examples, so use your own names. The origin has no path, for example `https://example.com`. Set it in your configuration. Do not take it from a request header, because the visitor controls that value.
 
+The origin must have the port on which this app runs. `http://localhost:3000` is right only for `next dev` and `next start` on the default port. If you start the app with `--port 3001`, set `APP_ORIGIN=http://localhost:3001`. Otherwise the server code calls the app that runs on port 3000, or nothing.
+
 ### Server Component
 
 ```tsx title="src/app/page.tsx"
