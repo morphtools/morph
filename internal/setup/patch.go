@@ -14,12 +14,8 @@ import (
 )
 
 var (
-	experimentalObject = regexp.MustCompile(`\bexperimental\s*:\s*\{`)
-	configObject       = regexp.MustCompile(`(?m)^[ \t]*(?:export\s+)?(?:const|let|var)\s+nextConfig\b[^=\n]*=\s*\{|\bexport\s+default\s+\{|\bmodule\.exports\s*=\s*\{`)
-	goRoutes           = regexp.MustCompile(`\bgoRoutes\b`)
-	goRoutesOn         = regexp.MustCompile(`\bgoRoutes\s*:\s*true\b`)
-	globalIgnores      = regexp.MustCompile(`\bglobalIgnores\(\s*\[`)
-	ignorePatterns     = regexp.MustCompile(`"ignorePatterns"\s*:\s*\[`)
+	globalIgnores  = regexp.MustCompile(`\bglobalIgnores\(\s*\[`)
+	ignorePatterns = regexp.MustCompile(`"ignorePatterns"\s*:\s*\[`)
 	// Strings, comments and commas of JSONC and JavaScript. Strings come first, so a // in a URL
 	// is not a comment.
 	tokens = regexp.MustCompile(`(?s)"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|` + "`(?:[^`\\\\]|\\\\.)*`" + `|//[^\r\n]*|/\*.*?\*/|,`)
@@ -50,26 +46,77 @@ func Clean(src []byte) []byte {
 	return clean
 }
 
-// NextConfig enables experimental.goRoutes. It returns false when it cannot find the place for it,
-// or when the file sets goRoutes to something other than true.
+// NextConfig enables experimental.goRoutes. It reads the file with the tokens of ReadNextSettings,
+// so text in a string, a template, a regular expression or a comment never counts. It returns false
+// when it cannot read the file, when it cannot find exactly one place for the setting, or when the
+// file names goRoutes other than as goRoutes: true.
 func NextConfig(src []byte) ([]byte, bool) {
-	clean := Clean(src)
-	if goRoutesOn.Match(clean) {
-		return src, true
-	}
-	if goRoutes.Match(clean) {
+	tokens, ok := tokenize(src)
+	if !ok {
 		return src, false
 	}
-	if at := experimentalObject.FindAllIndex(clean, -1); len(at) == 1 {
-		return insert(src, at[0][1], "goRoutes: true"), true
+	var goRoutes, experimental, objects []int
+	for i, t := range tokens {
+		switch {
+		case named(t, "goRoutes"):
+			goRoutes = append(goRoutes, i)
+		case named(t, "experimental"):
+			experimental = append(experimental, i)
+		}
+		if open := configObject(tokens, i); open > 0 {
+			objects = append(objects, open)
+		}
 	}
-	if bytes.Contains(clean, []byte("experimental")) {
-		return src, false
+	enabled := func(i int) bool {
+		return key(tokens, i) && i+3 < len(tokens) && tokens[i+2].kind == identToken && tokens[i+2].text == "true" && (tokens[i+3].is(",") || tokens[i+3].is("}"))
 	}
-	if at := configObject.FindAllIndex(clean, -1); len(at) == 1 {
-		return insert(src, at[0][1], "experimental: { goRoutes: true }"), true
+	switch {
+	case len(goRoutes) > 0:
+		return src, !slices.ContainsFunc(goRoutes, func(i int) bool { return !enabled(i) })
+	case len(experimental) == 1 && key(tokens, experimental[0]) && experimental[0]+2 < len(tokens) && tokens[experimental[0]+2].is("{"):
+		return insert(src, tokens[experimental[0]+2].pos+1, "goRoutes: true"), true
+	case len(experimental) == 0 && len(objects) == 1:
+		return insert(src, tokens[objects[0]].pos+1, "experimental: { goRoutes: true }"), true
 	}
 	return src, false
+}
+
+// named reports whether a token is the identifier name, or a string with it, as in "name": 1 or
+// config["name"].
+func named(t token, name string) bool {
+	if t.kind == identToken {
+		return t.text == name
+	}
+	value, ok := stringValue(t)
+	return ok && value == name
+}
+
+// configObject returns the index of the brace of the object that a top-level statement at
+// tokens[i] exports or names as the config, as in export default {, module.exports = { or const
+// nextConfig: NextConfig = {, or -1.
+func configObject(tokens []token, i int) int {
+	t := tokens[i]
+	if t.kind != identToken || t.depth != 0 || member(tokens, i) || key(tokens, i) {
+		return -1
+	}
+	at := func(j int, text string) bool { return j < len(tokens) && tokens[j].text == text }
+	switch {
+	case t.text == "export" && at(i+1, "default") && tokens[i+1].kind == identToken && at(i+2, "{"):
+		return i + 2
+	case t.text == "module" && at(i+1, ".") && at(i+2, "exports") && at(i+3, "=") && at(i+4, "{"):
+		return i + 4
+	case (t.text == "const" || t.text == "let" || t.text == "var") && at(i+1, "nextConfig"):
+		j := i + 2
+		if at(j, ":") {
+			// A type, such as NextConfig.
+			for j++; j < len(tokens) && !(tokens[j].is("=") && tokens[j].depth == 0); j++ {
+			}
+		}
+		if at(j, "=") && at(j+1, "{") {
+			return j + 1
+		}
+	}
+	return -1
 }
 
 // MorphTrailingSlash sets trailingSlash to true in morph.config.json. It returns false when the file
