@@ -319,8 +319,8 @@ export function operation<I, O, M extends string>(spec: Spec<M>, config?: Server
 		const issues: Issue[] = [];
 		const output = convert(spec.output, payload, "decode", issues);
 		if (issues.length) {
-			// A common cause is a client that was generated before a change of the Go route. A value
-			// outside the range of its Go type comes from the route itself, and the issues say why.
+			// A common cause is a client that was generated before a change of the Go route. An integer
+			// outside the safe range of a 64-bit field comes from the route itself, and the issues say why.
 			const message = issues.every(outOfRange)
 				? "Invalid response: a value is outside the range of its type. See the issues."
 				: "Invalid response. If the Go route changed, run morph generate.";

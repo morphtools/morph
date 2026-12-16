@@ -343,11 +343,36 @@ test("decode errors suggest generating again only for a possibly stale client", 
 		kind: "decode",
 		message: "Invalid response. If the Go route changed, run morph generate.",
 	});
-	t.mock.method(globalThis, "fetch", async () => Response.json({ count: 300 }));
-	await assert.rejects(op(), {
+	const wide = operation({ ...hello, output: struct(field("count", { kind: "int64" })) });
+	t.mock.method(globalThis, "fetch", async () => Response.json({ count: 2 ** 53 }));
+	await assert.rejects(wide(), {
 		kind: "decode",
 		message: "Invalid response: a value is outside the range of its type. See the issues.",
 	});
+});
+
+test("a value outside a range that Go cannot send means a stale client", async (t) => {
+	const stale = "Invalid response. If the Go route changed, run morph generate.";
+	// Go widened the field, for example int32 to int64, and the client was not generated again.
+	const cases = [
+		[{ kind: "int8" }, "300"],
+		[{ kind: "uint8" }, "-1"],
+		[{ kind: "int32" }, "3000000000"],
+		[{ kind: "uint32" }, "4294967296"],
+		[{ kind: "float32" }, "1e39"],
+		[{ kind: "float64" }, "1e400"],
+		[{ kind: "int64", text: true }, '"9223372036854775808"'],
+		[{ kind: "uint64", text: true }, '"-1"'],
+	];
+	for (const [output, body] of cases) {
+		const op = operation({ ...hello, output });
+		t.mock.method(globalThis, "fetch", async () => new Response(body));
+		await assert.rejects(op(), (error) => {
+			assert.equal(error.kind, "decode");
+			assert.equal(error.message, stale, `${output.kind} ${body}`);
+			return true;
+		});
+	}
 });
 
 test("a fraction or malformed decimal text for an integer is a wrong type, not a range issue", async (t) => {
@@ -361,10 +386,8 @@ test("a fraction or malformed decimal text for an integer is a wrong type, not a
 		[{ kind: "int64", text: true }, "01", stale],
 		[{ kind: "int64", text: true }, "1.5", stale],
 		[{ kind: "uint64", text: true, codec: "bigint" }, "-0", stale],
-		// A canonical integer outside the range stays a range issue.
+		// An integer outside the safe range stays a range issue.
 		[{ kind: "uint64" }, -1, range],
-		[{ kind: "int64", text: true }, "9223372036854775808", range],
-		[{ kind: "uint64", text: true }, "-1", range],
 	];
 	for (const [output, body, message] of cases) {
 		const op = operation({ ...hello, output });

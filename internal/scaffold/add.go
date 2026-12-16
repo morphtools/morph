@@ -90,6 +90,9 @@ func Plan(root string, args []string, ops []contract.Operation, nextRoutes []str
 			p.Source = op.Source
 			return p.Result, nil
 		}
+		if op.Path == p.Path && op.Method == p.Method && op.Name == p.Name {
+			return p.Result, diagnostic(op.Source, fmt.Sprintf("The operation %s already exists in %s, with other input fields, types or --context.", op.Name, op.Source), "Repeat add with flags that match its input, or edit "+op.Source+" yourself. For a new operation, choose another --name, method or path.")
+		}
 		sameRoute := op.Path == p.Path && (op.Method == p.Method || path.Dir(op.Source) != p.dir)
 		if sameRoute {
 			return p.Result, diagnostic(op.Source, fmt.Sprintf("route conflicts with %s %s in %s", op.Method, op.Path, op.Source), "Use the existing route directory and parameter names, or choose another method or path.")
@@ -98,7 +101,11 @@ func Plan(root string, args []string, ops []contract.Operation, nextRoutes []str
 			return p.Result, diagnostic(op.Source, fmt.Sprintf("%s conflicts with %s in %s. %s", requested, existing, op.Source, dynamicRule(existing, requested)), "Use "+existing+" instead of "+requested+".")
 		}
 		if catchAll, other := optionalParent(op.Path, p.Path); catchAll != "" {
-			return p.Result, diagnostic(op.Source, fmt.Sprintf("%s also serves %s, the URL of the route %s %s in %s.", catchAll, other, op.Method, op.Path, op.Source), "Next.js does not allow a route at the URL of an optional catch-all. Use [...name] for the catch-all, or choose another path.")
+			message := fmt.Sprintf("%s also serves %s, the URL of the route %s %s in %s.", catchAll, other, op.Method, op.Path, op.Source)
+			if catchAll == op.Path {
+				message = fmt.Sprintf("%s in %s also serves %s, the URL of the new route %s %s.", catchAll, op.Source, other, p.Method, p.Path)
+			}
+			return p.Result, diagnostic(op.Source, message, "Next.js does not allow a route at the URL of an optional catch-all. Use [...name] for the catch-all, or choose another path.")
 		}
 		if op.Name == p.Name || strings.HasPrefix(op.Name, p.Name+".") || strings.HasPrefix(p.Name, op.Name+".") {
 			return p.Result, diagnostic(op.Source, "name conflicts with "+op.Name+" in "+op.Source, "Choose another --name or path.")
