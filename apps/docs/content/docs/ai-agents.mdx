@@ -25,7 +25,7 @@ For a new installation, run this command in the root of the Next.js app.
 npx -y @morphtools/core@latest init --json
 ```
 
-This is the only command that does not use `--no`, because it downloads `@morphtools/core` on purpose. It sets up the whole app. [Installation](/docs/installation#what-init-changes) lists the changes.
+This is the only command that does not use `--no`, because it downloads `@morphtools/core` on purpose. It sets up the whole app. [Installation](/docs/installation#what-init-changes) lists the changes. With pnpm, `pnpm dlx` can select an older release or the placeholder `0.0.0` for `@latest`. [Run init](/docs/installation#run-init) gives the command for pnpm.
 
 If `manual` in the output is not empty, do those steps and run `npx --no morph init --json` again. Exit code 0 means that Morph is set up.
 
@@ -116,7 +116,7 @@ If the Go code has a problem, `diagnostics` has the place and the fix, and the e
 
 [`init`](/docs/installation#write-the-instructions-for-coding-agents) writes this section to the `AGENTS.md` of the app, and `morph dev` keeps it up to date. It sends the agent to the docs in `node_modules/@morphtools/core/dist/docs`, which are the docs of the installed version, as Markdown. If `CLAUDE.md` exists, `init` adds the line `@AGENTS.md` so Claude Code reads the section too. It skips this step if the file has its own Morph section or already imports `@AGENTS.md` or `@./AGENTS.md`. Examples in code blocks, inline code and HTML comments do not count as imports.
 
-This is the section for an app with an `app` folder in its root. In an app with a `src` folder, it names `src/app/api` and `src/morph`. If you set up Morph with `--no-agent-files`, you can copy it into your `AGENTS.md` or `CLAUDE.md` yourself.
+This is the section for an app with an `app` folder in its root. In an app with `src/app` and no `app` or `pages` folder in the root, it names `src/app/api` and `src/morph`. If you set up Morph with `--no-agent-files`, you can copy it into your `AGENTS.md` or `CLAUDE.md` yourself.
 
 ```md title="AGENTS.md"
 <!-- BEGIN:morph-agent-rules -->

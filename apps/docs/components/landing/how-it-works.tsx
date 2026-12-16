@@ -23,8 +23,8 @@ export function HowItWorks() {
 				<FlowLine className="absolute inset-x-[16%] top-24 h-0.5 max-lg:hidden" />
 				<ol className="relative grid gap-x-16 gap-y-12 lg:grid-cols-3">
 					<Step number={1} title="You write" art={<GoArt />}>
-						A Go function in <code>app/api/posts/[id]/byId.go</code>, with a <code>{"// morph:GET"}</code> comment on
-						top. Plain Go, one function per file.
+						A Go function in <code>src/app/api/posts/[id]/byId.go</code>, with a <code>{"// morph:GET"}</code> comment
+						on top. Plain Go, one function per file.
 					</Step>
 					<Step number={2} title="Morph writes" art={<FilesArt />}>
 						The route that serves <code>GET /api/posts/[id]</code>, the params that give you <code>in.ID</code>, and{" "}
