@@ -9,10 +9,10 @@
 			"outputs": ["dist/**", ".next/**", "!.next/cache/**", "!.next/dev/**"],
 			"passThroughEnv": ["TURBOPACK_GO"]
 		},
-		// The package bundles the docs pages as Markdown in dist/docs.
+		// The package bundles the docs pages as Markdown in dist/docs, with the converter of the docs site.
 		"@morphtools/core#build": {
 			"dependsOn": ["^build"],
-			"inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/docs/content/docs/**"],
+			"inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/docs/content/docs/**", "$TURBO_ROOT$/apps/docs/lib/markdown.ts"],
 			"outputs": ["dist/**"]
 		},
 		"@morphtools/docs#build": {
