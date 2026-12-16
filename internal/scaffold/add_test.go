@@ -121,14 +121,14 @@ func TestPostsAndRepeat(t *testing.T) {
 func TestScalarInputs(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "app/api/teams/[team]/posts/[id]/helper.go", "package posts\n")
-	got := add(t, root, "POST /teams/[team]/posts/[id] --context --query limit?:int32 --query active:bool --query page:uint --body=amount:uint64 --body count:int --body ratio:float32 --body stamp:time.Time")
+	got := add(t, root, "POST /teams/[team]/posts/[id] --context --query limit?:int --query active:bool --query page:uint --body=amount:uint64 --body count:int --body ratio:float32 --body stamp:time.Time")
 	code := read(t, root, got.Source)
-	for _, part := range []string{"package posts", "ctx *morph.Context", "PathParams", "*int32", "`query:\"limit\"`", "`query:\"active\"`", "`json:\"amount\"`", "`json:\"count\"`", "float32", "`query:\"page\"`", "time.Time"} {
+	for _, part := range []string{"package posts", "ctx *morph.Context", "PathParams", "Limit  *int", "`query:\"limit\"`", "`query:\"active\"`", "`json:\"amount\"`", "`json:\"count\"`", "float32", "`query:\"page\"`", "time.Time"} {
 		if !strings.Contains(code, part) {
 			t.Fatalf("missing %q in %s", part, code)
 		}
 	}
-	if !strings.Contains(got.Example, `page: "1", amount: 1, count: 1, ratio: 1`) {
+	if !strings.Contains(got.Example, `limit: 1, active: true, page: 1, amount: 1, count: 1, ratio: 1`) {
 		t.Fatal(got.Example)
 	}
 	r := add(t, root, "GET / --name hello --context")
@@ -298,8 +298,8 @@ func TestRepeatWithIntFields(t *testing.T) {
 	got := add(t, root, command)
 	// The scanner records int as int64 and uint as uint64.
 	op := contract.Operation{Location: contract.Location{Source: got.Source}, Name: got.Name, Method: "GET", Path: got.Path, Input: &contract.Type{Kind: "struct", Fields: []contract.Field{
-		{Name: "n", Source: "query", Type: contract.Type{Kind: "int64", Text: true}},
-		{Name: "m", Source: "query", Optional: true, Type: contract.Type{Kind: "uint64", Text: true}},
+		{Name: "n", Source: "query", Type: contract.Type{Kind: "int64"}},
+		{Name: "m", Source: "query", Optional: true, Type: contract.Type{Kind: "uint64"}},
 	}}}
 	if again := add(t, root, command, op); !again.Existing {
 		t.Fatalf("%+v", again)

@@ -216,6 +216,18 @@ func TestOptionalInputsAcceptUndefined(t *testing.T) {
 	)
 }
 
+func TestURLIntegerTypes(t *testing.T) {
+	ops := fixture()[2:3]
+	ops[0].Input.Fields = []contract.Field{
+		{Name: "id", Source: "path", Type: contract.Type{Kind: "uint64", Name: "ID", Identity: "pkg.ID"}},
+		{Name: "limit", Source: "query", Optional: true, Type: contract.Type{Kind: "int64"}},
+		{Name: "exact", Source: "query", Type: contract.Type{Kind: "uint64", Text: true, Codec: "bigint"}},
+	}
+	contains(t, render(t, ops)["src/morph/operations.ts"],
+		`export type ReadInput = { "id": number; "limit"?: number | undefined; "exact": bigint; };`,
+		`{"name":"id","source":"path","type":{"kind":"uint64"}},{"name":"limit","source":"query","optional":true,"type":{"kind":"int64"}},{"name":"exact","source":"query","type":{"kind":"uint64","codec":"bigint","text":true}}`)
+}
+
 func TestWireTypes(t *testing.T) {
 	fields := []contract.Field{
 		{Name: "active", Type: contract.Type{Kind: "bool"}},

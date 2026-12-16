@@ -172,6 +172,27 @@ func TestPath(t *testing.T) {
 	}
 }
 
+func TestNamedURLIntegers(t *testing.T) {
+	type ID uint64
+	type Limit int64
+	type input struct {
+		ID    ID     `path:"id"`
+		Limit *Limit `query:"limit"`
+		Exact ID     `query:"exact" morph:"bigint"`
+	}
+	h := morph.Handler(func(_ *http.Request, in input) (bool, error) {
+		return in.ID == 9007199254740991 && *in.Limit == -9007199254740991 && in.Exact == math.MaxUint64, nil
+	})
+	const query = "limit=-9007199254740991&exact=18446744073709551615"
+	check(t, serve(h, query, "9007199254740991", ""), 200, "true")
+	for _, id := range []string{"-1", "9007199254740992", "18446744073709551615"} {
+		check(t, serve(h, query, id, ""), 400, bad)
+	}
+	for _, limit := range []string{"-9007199254740992", "9007199254740992", "01", "1.0", "1e1", "-0"} {
+		check(t, serve(h, "limit="+limit+"&exact=0", "0", ""), 400, bad)
+	}
+}
+
 // paramValues stands in for the ParamValues helper that Next.js generates in a
 // route package for /docs/[[...slug]]. It decodes each segment on its own.
 func paramValues(r *http.Request, name string) []string {
@@ -386,8 +407,8 @@ func TestNumbers(t *testing.T) {
 	h := morph.Handler(func(_ *http.Request, in numbers) (numbers, error) { return in, nil })
 	const max = `{"int":-9007199254740991,"uint":9007199254740991,"big":9007199254740991,"ids":[-9007199254740991,0],"pair":[0,9007199254740991],"quoted":"-9007199254740993","ratio":3.4028235e+38,"ratios":[-3.4028235e+38,1e-45]}`
 	check(t, serve(h, "", "1", max), 200, `{"ID":1,"Page":null,"Scale":null,`+max[1:])
-	check(t, serve(h, "page=9007199254740993&scale=-3.4028235e%2B38", "9007199254740993", max), 200,
-		`{"ID":9007199254740993,"Page":9007199254740993,"Scale":-3.4028235e+38,`+max[1:])
+	check(t, serve(h, "page=9007199254740991&scale=-3.4028235e%2B38", "-9007199254740991", max), 200,
+		`{"ID":-9007199254740991,"Page":9007199254740991,"Scale":-3.4028235e+38,`+max[1:])
 	for old, replacements := range map[string][]string{
 		`"int":-9007199254740991`:      {`"int":-9007199254740992`, `"int":9007199254740992`, `"int":-9223372036854775808`, `"int":1e3`, `"int":1.0`, `"int":"1"`},
 		`"uint":9007199254740991`:      {`"uint":9007199254740992`, `"uint":-1`, `"uint":18446744073709551615`, `"uint":"1"`},
@@ -404,10 +425,12 @@ func TestNumbers(t *testing.T) {
 			t.Run(replacement, func(t *testing.T) { check(t, serve(h, "", "1", body), 400, bad) })
 		}
 	}
-	for _, query := range []string{"page=-1", "page=18446744073709551616", "scale=3.4028236e%2B38", "scale=1e39"} {
+	for _, query := range []string{"page=-1", "page=9007199254740992", "page=18446744073709551616", "scale=3.4028236e%2B38", "scale=1e39"} {
 		check(t, serve(h, query, "1", max), 400, bad)
 	}
-	check(t, serve(h, "", "9223372036854775808", max), 400, bad)
+	for _, id := range []string{"-9007199254740992", "9007199254740992", "9223372036854775808"} {
+		check(t, serve(h, "", id, max), 400, bad)
+	}
 
 	// Go rounds the decimal text once to float32. Below the tie, it is math.MaxFloat32. JavaScript first
 	// reads this text as the float64 tie itself, so Math.fround makes it infinite: the client is stricter.

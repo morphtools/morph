@@ -941,7 +941,9 @@ import "net/http"
 type Count int
 type Item struct{ N uint §json:"n,string"§ }
 type Input struct{
- ID int §path:"id"§
+ ID Count §path:"id"§
+ Limit *Count §query:"limit"§
+ Offset uint64 §query:"offset"§
  Page uint §query:"page" morph:"bigint"§
  Ratio *float32 §query:"ratio"§
  Big int64 §query:"big"§
@@ -975,20 +977,22 @@ func put(*http.Request,Input)([]int,error){panic(0)}
 		got[f.Name] = fmt.Sprintf("%s text=%t codec=%s", typ.Kind, typ.Text, typ.Codec)
 	}
 	want := map[string]string{
-		"id":    "int64 text=true codec=",
-		"page":  "uint64 text=true codec=bigint",
-		"ratio": "float32 text=false codec=",
-		"big":   "int64 text=true codec=",
-		"a":     "int64 text=false codec=",
-		"b":     "uint64 text=false codec=",
-		"c":     "int64 text=false codec=",
-		"d":     "float32 text=false codec=",
-		"e":     "int64 text=true codec=",
-		"f":     "int64 text=true codec=bigint",
-		"g":     "int64 text=false codec=",
-		"h":     "uint64 text=false codec=",
-		"i":     "float32 text=false codec=",
-		"j":     "uint64 text=true codec=",
+		"id":     "int64 text=false codec=",
+		"limit":  "int64 text=false codec=",
+		"offset": "uint64 text=false codec=",
+		"page":   "uint64 text=true codec=bigint",
+		"ratio":  "float32 text=false codec=",
+		"big":    "int64 text=false codec=",
+		"a":      "int64 text=false codec=",
+		"b":      "uint64 text=false codec=",
+		"c":      "int64 text=false codec=",
+		"d":      "float32 text=false codec=",
+		"e":      "int64 text=true codec=",
+		"f":      "int64 text=true codec=bigint",
+		"g":      "int64 text=false codec=",
+		"h":      "uint64 text=false codec=",
+		"i":      "float32 text=false codec=",
+		"j":      "uint64 text=true codec=",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)

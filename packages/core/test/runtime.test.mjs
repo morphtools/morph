@@ -56,6 +56,49 @@ test("server and browser use identical canonical keys and isolated headers", asy
 	}
 });
 
+test("URL integers use safe numbers by default and exact bigint values on request", async (t) => {
+	const fetch = t.mock.method(globalThis, "fetch", async () => Response.json("ok"));
+	const input = struct(
+		field("id", { kind: "int64" }, "path"),
+		field("limit", { kind: "uint64" }, "query", true),
+		field("exact", { kind: "uint64", codec: "bigint", text: true }, "query")
+	);
+	const op = operation({ ...base, input });
+	const params = { id: Number.MIN_SAFE_INTEGER, limit: Number.MAX_SAFE_INTEGER, exact: 18446744073709551615n };
+	for (const change of [
+		{ id: -(2 ** 53) },
+		{ id: 2 ** 53 },
+		{ id: "1" },
+		{ id: 1.5 },
+		{ limit: "10" },
+		{ limit: -1 },
+		{ limit: 2 ** 53 },
+		{ exact: 2n ** 64n },
+		{ exact: 1 },
+	]) {
+		const data = { ...params, ...change };
+		const { issues } = op.inputSchema["~standard"].validate(data);
+		assert.deepEqual(
+			issues.map((issue) => issue.path),
+			[Object.keys(change)]
+		);
+		await assert.rejects(op(data), { kind: "input", issues });
+	}
+	assert.equal(fetch.mock.callCount(), 0);
+	assert.equal(op.inputSchema.safeParse(params).success, true);
+	const url = "/app/api/posts/-9007199254740991?exact=18446744073709551615&limit=9007199254740991";
+	assert.equal(op.readKey(params)[3], url);
+	await op(params);
+	assert.equal(fetch.mock.calls[0].arguments[0], url);
+	assert.deepEqual(op.readKey({ ...params, id: -0, limit: 0 }), op.readKey({ ...params, id: 0, limit: -0 }));
+	const exact = operation({
+		...base,
+		input: struct(field("id", { kind: "int64", codec: "bigint", text: true }, "path")),
+	});
+	assert.equal(exact.readKey({ id: -(2n ** 63n) })[3], "/app/api/posts/-9223372036854775808");
+	await assert.rejects(exact({ id: 2n ** 63n }), { kind: "input" });
+});
+
 test("nested codecs preserve precision, nil slices, optional values and response compatibility", async (t) => {
 	const model = struct(
 		field("id", { kind: "int64", text: true }),

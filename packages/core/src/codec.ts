@@ -65,7 +65,7 @@ function segment(value: unknown): boolean {
 // A catch-all path field is a list of segments. The required form needs at least one.
 function validPath(value: unknown, optional: boolean | undefined): boolean {
 	if (Array.isArray(value)) return (optional || value.length > 0) && value.every(segment);
-	return segment(value);
+	return Number.isSafeInteger(value) || segment(value);
 }
 
 function validDate(value: unknown): value is Date {

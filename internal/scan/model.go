@@ -179,8 +179,7 @@ func (s *scanState) model(t types.Type, pos token.Pos, path string, opt fieldOpt
 			return fail("unsupported type "+t.String()+".", "Use a supported scalar, struct, slice or array.")
 		}
 	}
-	// A 64-bit integer in a JSON number must be a safe integer at run time. With the JSON
-	// string option, and in a path or query, it is decimal text that keeps every value.
+	// Wide integers must be safe unless JSON uses the string option or a URL field uses bigint.
 	wide := m.Kind == "int64" || m.Kind == "uint64"
 	if urlField {
 		if opt.source == "path" && !wide && m.Kind != "string" && m.Kind != "enum" {
@@ -189,7 +188,7 @@ func (s *scanState) model(t types.Type, pos token.Pos, path string, opt fieldOpt
 		if m.Kind == "time" || m.Kind == "struct" || m.Kind == "slice" || m.Kind == "array" {
 			return fail("invalid query type.", "Use a supported scalar.")
 		}
-		m.Text = wide
+		m.Text = wide && opt.codec == "bigint"
 	} else if opt.quoted {
 		if m.Kind == "slice" || m.Kind == "array" {
 			// Tags never reach elements, so suggest a shape the user can tag.
