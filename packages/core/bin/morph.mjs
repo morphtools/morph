@@ -11,6 +11,8 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
 const goDownload = "https://go.dev/dl/";
+const modulePath = "github.com/morphtools/morph";
+const toolPath = `${modulePath}/cmd/morph`;
 // The CLI uses Unix process and file APIs, so on Windows `go install` and `go tool` fail with a compile error.
 if (process.platform === "win32") {
 	console.error(
@@ -177,8 +179,53 @@ function setupCommand() {
 	return `${runners[agent] ?? "npx"} @morphtools/core@latest init`;
 }
 
+// directives returns the directives of go.mod in the current folder as [verb, ...fields], with the
+// verb of a block on each of its lines, or [] without go.mod.
+function directives() {
+	let text;
+	try {
+		text = readFileSync("go.mod", "utf8");
+	} catch {
+		return [];
+	}
+	const result = [];
+	let block;
+	for (const line of text.split("\n")) {
+		const fields = line
+			.replace(/\/\/.*/, "")
+			.trim()
+			.split(/\s+/)
+			.filter(Boolean)
+			.map((field) => field.replace(/^"(.*)"$/, "$1"));
+		if (fields.length === 0) continue;
+		if (block && fields[0] === ")") block = undefined;
+		else if (block) result.push([block, ...fields]);
+		else if (fields[1] === "(") block = fields[0];
+		else result.push(fields);
+	}
+	return result;
+}
+
+// hidingWorkspace returns the go.work file that hides the Morph tool: go.mod in the current folder
+// declares the tool, but Go uses a workspace that does not list this module. It returns "" otherwise.
+function hidingWorkspace() {
+	if (!directives().some(([verb, path]) => verb === "tool" && path === toolPath)) return "";
+	const work = spawnSync("go", ["env", "GOWORK"], { encoding: "utf8" }).stdout?.trim() ?? "";
+	return work === "off" ? "" : work;
+}
+
+// explainWorkspace explains a go.work that hides the Morph tool and exits like `go tool`.
+function explainWorkspace(work) {
+	const error = `Go uses the workspace ${work}, which does not list this module, so Go does not see the Morph tool that go.mod declares.`;
+	const fix = "Run go work use . here to add this module to the workspace, or set GOWORK=off for Morph.";
+	console.error(`morph: ${error} ${fix}`);
+	printReport(error, fix);
+	process.exit(2);
+}
 
 if (args[0] === "init" && !declared()) {
+	const work = hidingWorkspace();
+	if (work) explainWorkspace(work);
 	const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 	// 0.0.0 is the version inside the Morph repository, which has no matching release.
 	const release = version === "0.0.0" ? "latest" : `v${version}`;
@@ -230,6 +277,8 @@ if (args[0] === "init" && !declared()) {
 		// Go exits with 2 when go.mod does not declare the tool, and the CLI exits with 2 on a usage error.
 		// `go tool -n` tells the two apart without running the CLI.
 		if (result.code === 2 && !declared()) {
+			const work = hidingWorkspace();
+			if (work) explainWorkspace(work);
 			console.error(
 				`morph: the Morph tool is not declared here. Run morph from the root of the Next.js app. To set up Morph there, run:\n  ${setupCommand()}`
 			);

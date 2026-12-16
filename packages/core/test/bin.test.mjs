@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
@@ -106,6 +115,40 @@ test("gives the setup command of the package manager that runs the launcher", (t
 		const report = JSON.parse(morph(["check", "--json"], { cwd, env }).stdout);
 		assert.ok(report.diagnostics[0].fix.endsWith(`run ${command}.`), report.diagnostics[0].fix);
 	}
+});
+
+test("explains a Go workspace that does not use the app module", (t) => {
+	// A go.work in a parent folder lists only the Go backend, and the app module declares the tool.
+	const root = tempDir(t);
+	const cwd = join(root, "web");
+	mkdirSync(cwd);
+	writeFileSync(join(root, "go.mod"), "module example.test/backend\n\ngo 1.27\n");
+	writeFileSync(join(root, "go.work"), "go 1.27\n\nuse .\n");
+	writeFileSync(
+		join(cwd, "go.mod"),
+		`module example.test/web\n\ngo 1.27\n\nrequire github.com/morphtools/morph v${version} // indirect\n\ntool (\n\tgithub.com/morphtools/morph/cmd/morph\n)\n`
+	);
+	const env = { ...npmEnv(), GOWORK: "", GOFLAGS: "" };
+	const work = spawnSync("go", ["env", "GOWORK"], { cwd, env, encoding: "utf8" }).stdout.trim();
+	assert.ok(work.endsWith("go.work"), work);
+	const result = morph(["check"], { cwd, env });
+	assert.equal(result.status, 2);
+	assert.ok(result.stderr.includes(work), result.stderr);
+	assert.match(result.stderr, /go work use \./);
+	assert.match(result.stderr, /GOWORK=off/);
+	assert.doesNotMatch(result.stderr, /not declared|init/);
+
+	const check = morph(["check", "--json"], { cwd, env });
+	assert.equal(check.status, 2);
+	const [diagnostic] = JSON.parse(check.stdout).diagnostics;
+	assert.equal(diagnostic.code, "MORPH500");
+	assert.ok(diagnostic.message.includes(work), diagnostic.message);
+	assert.match(diagnostic.fix, /go work use \..*GOWORK=off/);
+
+	// init cannot help: it finds the tool in go.mod and reports that Morph is already set up.
+	const init = morph(["init", "--json"], { cwd, env });
+	assert.equal(init.status, 2);
+	assert.ok(JSON.parse(init.stdout).error.includes(work), init.stdout);
 });
 
 test("runs init from the Morph release when the app does not declare the tool", (t) => {
