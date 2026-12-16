@@ -377,3 +377,87 @@ func TestGoModInitOutput(t *testing.T) {
 		t.Fatalf("%v %q", err, data)
 	}
 }
+
+func TestStaleBindingsHint(t *testing.T) {
+	root := rootApp(t)
+	write(t, root, "src/app/api/posts/list.go", listPosts)
+	for _, args := range [][]string{{"routes"}, {"add", "GET", "/x", "--dry-run"}, {"generate"}, {"check"}} {
+		_, stderr, code := cli(t, root, args...)
+		want := args[0] == "generate" || args[0] == "check"
+		if code != 1 || !strings.Contains(stderr, "MORPH110") || strings.Contains(stderr, "Bindings may be stale") != want {
+			t.Errorf("%v: exit %d, %q", args, code, stderr)
+		}
+	}
+}
+
+func TestGenerateReportsRemovals(t *testing.T) {
+	const removed = "app/api/posts/route.go"
+	for _, jsonOut := range []bool{true, false} {
+		root := rootApp(t)
+		write(t, root, "app/api/posts/list.go", listPosts)
+		invoke(t, root, "generate")
+		if err := os.Remove(filepath.Join(root, "app/api/posts/list.go")); err != nil {
+			t.Fatal(err)
+		}
+		write(t, root, "app/api/items/list.go", listPosts)
+		args := []string{"generate"}
+		if jsonOut {
+			args = append(args, "--json")
+		}
+		out, stderr, code := cli(t, root, args...)
+		if code != 0 || stderr != "" || exists(root, removed) {
+			t.Fatalf("%v: exit %d %q %q", args, code, out, stderr)
+		}
+		if jsonOut {
+			var r report
+			if json.Unmarshal([]byte(out), &r) != nil || !slices.Equal(r.Removed, []string{removed}) || slices.Contains(r.Changes, removed) || !slices.Contains(r.Changes, "morph/operations.ts") {
+				t.Fatal(out)
+			}
+		} else if !strings.Contains(out, "Removed "+removed+"\n") || !strings.Contains(out, "morph/operations.ts\n") || strings.Count(out, removed) != 1 {
+			t.Fatal(out)
+		}
+	}
+}
+
+func TestInitPackageUpdateMessage(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "go.mod", "module example.test/app\ngo 1.27\nrequire "+modulePath+" v0.1.2\ntool "+toolPath+"\n")
+	write(t, root, "package.json", `{"dependencies":{"next":"16.5.1","@morphtools/core":"0.1.1"}}`)
+	write(t, root, "package-lock.json", "{}")
+	if r, err := setupApp(root, setupOptions{workspace: root}); err != nil || len(r.Manual) != 0 {
+		t.Fatal(err, r)
+	}
+	write(t, root, "node_modules/"+corePkg+"/package.json", `{"version":"0.1.1"}`)
+	write(t, root, "npm", "#!/bin/sh\nexit 0\n")
+	if err := os.Chmod(filepath.Join(root, "npm"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, stderr, code := cli(t, root, "init", "--workspace", ".")
+	if code != 0 || stderr != "" || !strings.HasPrefix(out, "Updated Morph in ") || !strings.Contains(out, "npm install @morphtools/core@0.1.2") {
+		t.Fatalf("exit %d %q %q", code, out, stderr)
+	}
+}
+
+func TestWebpackWarnings(t *testing.T) {
+	root := readyApp(t, rootApp(t))
+	write(t, root, "package.json", `{"scripts":{"dev":"next dev --port 3001 --webpack","build":"next build --webpack --debug"},"dependencies":{"next":"16.5.1","@morphtools/core":"0.1.0"}}`)
+	want := []string{
+		`Go routes require Turbopack. Remove --webpack from the "dev" script in package.json.`,
+		`Go routes require Turbopack. Remove --webpack from the "build" script in package.json.`,
+	}
+	for _, args := range [][]string{{"init", "--dry-run"}, {"init"}, {"init"}, {"check"}} {
+		out, stderr, code := cli(t, root, append(args, "--json")...)
+		var r report
+		if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &r) != nil || !slices.Equal(r.Warnings, want) {
+			t.Fatalf("%v: exit %d %q %q", args, code, out, stderr)
+		}
+	}
+	if pkg := read(t, root, "package.json"); !strings.Contains(pkg, "morph dev --port 3001 --webpack") || !strings.Contains(pkg, "morph check && next build --webpack --debug") {
+		t.Fatal(pkg)
+	}
+	write(t, root, "package.json", `{"scripts":{"dev":"morph dev --webpack-test","build":"next build && other --webpack","test":"next dev --webpack"}}`)
+	if r := invoke(t, root, "check"); len(r.Warnings) != 0 {
+		t.Fatal(r.Warnings)
+	}
+}

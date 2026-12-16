@@ -17,9 +17,11 @@ import (
 	"strings"
 
 	"github.com/morphtools/morph/internal/agents"
+	"github.com/morphtools/morph/internal/contract"
 	"github.com/morphtools/morph/internal/editor"
 	"github.com/morphtools/morph/internal/layout"
 	"github.com/morphtools/morph/internal/output"
+	"github.com/morphtools/morph/internal/scan"
 	"github.com/morphtools/morph/internal/setup"
 )
 
@@ -42,14 +44,17 @@ type setupOptions struct {
 }
 
 type setupReport struct {
-	Version int      `json:"version"`
-	App     string   `json:"app"`
-	DryRun  bool     `json:"dryRun"`
-	Changes []string `json:"changes"`
-	Manual  []string `json:"manual"`
-	// Warnings are problems that init cannot check, so they do not fail init.
+	Version     int                   `json:"version"`
+	App         string                `json:"app"`
+	DryRun      bool                  `json:"dryRun"`
+	Changes     []string              `json:"changes"`
+	Removed     []string              `json:"removed,omitempty"`
+	Manual      []string              `json:"manual"`
+	Diagnostics []contract.Diagnostic `json:"diagnostics,omitempty"`
+	// Warnings do not fail init.
 	Warnings []string `json:"warnings"`
 	Error    string   `json:"error,omitempty"`
+	updating bool     // The app already declared both the Go tool and the npm package.
 }
 
 // setupApp brings a Next.js app to a working Morph setup. Every step checks the current state first,
@@ -139,6 +144,7 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		return r, err
 	}
 	declared := mod != nil && mod.declares(toolPath)
+	r.updating = declared && pkg.has(corePkg)
 	version := opts.version
 	if declared {
 		version = mod.version()
@@ -146,6 +152,7 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		return r, fmt.Errorf("this development build of Morph cannot choose a version. Run go get -tool %s@latest first", toolPath)
 	}
 
+	beforeCommands := len(r.Changes)
 	// npm package, at the same version as the Go tool. The package manager runs before the Go
 	// changes, because it is the step that fails most often (a registry, a lockfile, a dependency
 	// that it cannot install). When it fails, init has not changed go.mod yet.
@@ -187,11 +194,15 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	}
 
 	// Go module and tool.
+	var previewMod string
 	goFiles := []string{"go.mod", "go.sum"}
 	if mod == nil {
 		name := opts.module
 		if name == "" {
 			name = moduleName(pkg.Name, root)
+		}
+		if opts.dryRun {
+			previewMod = fmt.Sprintf("module %q\ngo 1.27\nrequire %s %s\n", name, modulePath, version)
 		}
 		if err := command(goFiles, "go", "mod", "init", name); err != nil {
 			return r, err
@@ -201,6 +212,10 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		if err := command(goFiles, "go", "get", "-tool", toolPath+"@"+version); err != nil {
 			return r, err
 		}
+	}
+
+	if opts.dryRun && len(r.Changes) > beforeCommands {
+		r.Warnings = append(r.Warnings, "The listed commands can also change package manifests, lockfiles and Go module files. The dry run cannot list those changes.")
 	}
 
 	// next.config and package.json scripts.
@@ -216,6 +231,7 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		return r, err
 	}
 	r.Manual = append(r.Manual, manual...)
+	r.Warnings = append(r.Warnings, pkg.webpackWarnings()...)
 	fix := `Make the "dev" script run "morph dev" and the "build" script run "morph check && next build".`
 	if err := writeChange(root, "package.json", raw, scripts, fix, &r, change); err != nil {
 		return r, err
@@ -255,14 +271,8 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		if err := change(configFile, func() error { return writeNew(filepath.Join(root, configFile), data) }); err != nil {
 			return r, err
 		}
-		var set []string
-		if basePath != "" {
-			set = append(set, fmt.Sprintf(`"basePath": %q`, basePath))
-		}
-		if trailingSlash {
-			set = append(set, `"trailingSlash": true`)
-		}
-		staleClient(root, &r, set)
+		cfg.BasePath = basePath
+		cfg.TrailingSlash = trailingSlash
 	case err != nil:
 		return r, err
 	default:
@@ -281,14 +291,12 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 			r.Manual = append(r.Manual, fix)
 			break
 		}
-		changes := len(r.Changes)
 		if updated, ok := setup.MorphTrailingSlash(morphJSON); !ok {
 			r.Manual = append(r.Manual, fix)
 		} else if err := writeChange(root, configFile, morphJSON, updated, fix, &r, change); err != nil {
 			return r, err
-		}
-		if len(r.Changes) > changes {
-			staleClient(root, &r, []string{`"trailingSlash": true`})
+		} else {
+			cfg.TrailingSlash = true
 		}
 	}
 	if declared || !opts.dryRun {
@@ -310,10 +318,34 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	if err := ignores(root, pkg, &r, change); err != nil {
 		return r, err
 	}
-	if opts.noAgentFiles || cfg.NoAgentFiles {
+	if !opts.noAgentFiles && !cfg.NoAgentFiles {
+		if err := agentFiles(root, opts.workspace, &r, change); err != nil {
+			return r, err
+		}
+	}
+	if len(r.Manual) > 0 {
 		return r, nil
 	}
-	return r, agentFiles(root, opts.workspace, &r, change)
+
+	// Generate even if setup itself changed nothing, for example after a tool upgrade.
+	dir, err := lockApp(root)
+	if err != nil {
+		return r, err
+	}
+	defer dir.Close()
+	args := []string{"init"}
+	if opts.dryRun {
+		args = append(args, "--dry-run")
+	}
+	var generated report
+	err = generated.runRoutes(root, cfg, args, nil, scan.PreviewModule(root, previewMod))
+	r.Warnings = append(r.Warnings, generated.Warnings...)
+	r.Diagnostics = generated.Diagnostics
+	if err == nil {
+		r.Changes = append(r.Changes, generated.Changes...)
+		r.Removed = generated.Removed
+	}
+	return r, err
 }
 
 // agentFiles writes the Morph section to AGENTS.md and makes Claude Code read AGENTS.md. It never
@@ -414,6 +446,7 @@ const minNext = "16.5.0"
 func checkNext(root string, pkg packageJSON) error {
 	version := installedVersion(root, "next")
 	found := "Next.js " + version + " is installed"
+	installed := version != ""
 	if version == "" {
 		version = pkg.Dependencies["next"]
 		if version == "" {
@@ -434,7 +467,12 @@ func checkNext(root string, pkg packageJSON) error {
 			note = fmt.Sprintf(" Prereleases of %s, such as canary and rc versions, are older than %s.", minNext, minNext)
 		}
 	}
-	return fmt.Errorf("%s, but Morph needs Next.js %s or later, the first version with experimental Go routes (experimental.goRoutes).%s morph init made no changes. Upgrade Next.js to %s or later, then run morph init again", found, minNext, note, minNext)
+	fix := "Upgrade Next.js to " + minNext + " or later"
+	if !installed && (strings.ContainsAny(version, "^~>xX*") || strings.Count(version, ".") < 2) {
+		manager, _ := packageManager(root)
+		fix = fmt.Sprintf("Raise the minimum version in package.json to ^%s. If the current range permits a supported version, you can also run %s install so Morph checks the installed version", minNext, manager)
+	}
+	return fmt.Errorf("%s, but Morph needs Next.js %s or later, the first version with experimental Go routes (experimental.goRoutes).%s morph init made no changes. %s, then run morph init again", found, minNext, note, fix)
 }
 
 // installedVersion looks in the app first, then in parent folders for hoisted packages.
@@ -593,20 +631,6 @@ func ignores(root string, pkg packageJSON, r *setupReport, change func(string, f
 	return nil
 }
 
-// staleClient warns when init sets options that change the URLs of an existing generated client.
-// Init does not generate the client itself, and until morph generate runs, morph check fails with
-// MORPH301.
-func staleClient(root string, r *setupReport, set []string) {
-	if len(set) == 0 {
-		return
-	}
-	client := layout.Detect(root).Client
-	if _, err := os.Stat(filepath.Join(root, client, "operations.ts")); err != nil {
-		return
-	}
-	r.Warnings = append(r.Warnings, fmt.Sprintf("morph init sets %s in %s, so the generated client in %s calls the old URLs. Run npx morph generate to update it. Until then, morph check fails with MORPH301.", strings.Join(set, " and "), configFile, client))
-}
-
 // writeChange writes updated to the file when it differs from raw, and keeps the file mode. Like
 // the editor setup, it does not replace a symbolic link or another special file: it asks for the
 // change by hand with fix, so a shared target is not left behind.
@@ -649,7 +673,22 @@ func relative(root, path string) string {
 
 type packageJSON struct {
 	Name                          string
+	Scripts                       map[string]string
 	Dependencies, DevDependencies map[string]string
+}
+
+// morph dev forwards its flags to next dev. Stop at shell command separators so that
+// flags on a different command do not trigger this warning.
+var webpackFlag = regexp.MustCompile(`(?:^|[\s;&|])(?:next\s+(?:dev|build)|morph\s+dev)\s+(?:[^;&|\n]*\s)?--webpack(?:$|[\s;&|])`)
+
+func (p packageJSON) webpackWarnings() []string {
+	var warnings []string
+	for _, name := range []string{"dev", "build"} {
+		if webpackFlag.MatchString(p.Scripts[name]) {
+			warnings = append(warnings, fmt.Sprintf(`Go routes require Turbopack. Remove --webpack from the %q script in package.json.`, name))
+		}
+	}
+	return warnings
 }
 
 func (p packageJSON) has(name string) bool {
@@ -843,6 +882,21 @@ func packageManager(root string) (manager, dir string) {
 	return "npm", root
 }
 
+// initCommand uses the local Morph binary with the app's package manager.
+func initCommand(root string) string {
+	manager, _ := packageManager(root)
+	switch manager {
+	case "pnpm":
+		return "pnpm exec morph init"
+	case "yarn":
+		return "yarn morph init"
+	case "bun":
+		return "bun run morph init"
+	default:
+		return "npx --no morph init"
+	}
+}
+
 func packageFiles(root, dir, manager string) []string {
 	files := []string{"package.json"}
 	for _, lock := range lockfiles {
@@ -892,17 +946,22 @@ func runCommand(dir, name string, args ...string) error {
 }
 
 func printSetup(r setupReport, failed bool) {
+	unchanged := len(r.Changes) == 0 && len(r.Removed) == 0
 	switch {
+	case failed && unchanged:
+		fmt.Printf("morph init could not generate bindings in %s.\n", r.App)
 	case failed && r.DryRun:
 		fmt.Printf("Dry run. morph init stopped. Before the error, it would make these changes in %s:\n", r.App)
 	case failed:
 		fmt.Printf("morph init stopped after these changes in %s:\n", r.App)
-	case len(r.Changes) == 0 && len(r.Manual) > 0:
+	case unchanged && len(r.Manual) > 0:
 		fmt.Printf("morph init cannot finish the setup of Morph in %s by itself.\n", r.App)
-	case len(r.Changes) == 0:
+	case unchanged:
 		fmt.Printf("Morph is already set up in %s.\n", r.App)
 	case r.DryRun:
 		fmt.Printf("Dry run. morph init would make these changes in %s:\n", r.App)
+	case r.updating:
+		fmt.Printf("Updated Morph in %s:\n", r.App)
 	default:
 		fmt.Printf("Set up Morph in %s:\n", r.App)
 	}
@@ -910,6 +969,13 @@ func printSetup(r setupReport, failed bool) {
 	for _, c := range r.Changes {
 		fmt.Printf("  %s\n", c)
 		vscode = vscode || strings.Contains(c, ".vscode")
+	}
+	for _, path := range r.Removed {
+		if r.DryRun {
+			fmt.Println("  Would remove", path)
+		} else {
+			fmt.Println("  Removed", path)
+		}
 	}
 	if len(r.Manual) > 0 {
 		fmt.Println("Do these steps by hand, then run morph init again:")

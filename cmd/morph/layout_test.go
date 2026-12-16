@@ -59,15 +59,17 @@ func TestAddWarnings(t *testing.T) {
 	}
 }
 
+func ownedFile(body string) string {
+	return fmt.Sprintf("%s\n// SHA256: %x\n%s", output.Marker, sha256.Sum256([]byte(body)), body)
+}
+
 // Morph 0.1.0 wrote the client to src/morph in every app.
 func TestRootLayoutMigration(t *testing.T) {
+	t.Setenv("npm_config_user_agent", "")
 	root := rootApp(t)
 	write(t, root, "app/api/posts/list.go", listPosts)
-	owned := func(body string) string {
-		return fmt.Sprintf("%s\n// SHA256: %x\n%s", output.Marker, sha256.Sum256([]byte(body)), body)
-	}
-	write(t, root, "src/morph/index.ts", owned("export {};\n"))
-	write(t, root, "src/morph/tanstack/server.ts", owned("export {};\n"))
+	write(t, root, "src/morph/index.ts", ownedFile("export {};\n"))
+	write(t, root, "src/morph/tanstack/server.ts", ownedFile("export {};\n"))
 	write(t, root, "eslint.config.mjs", "export default [globalIgnores([\"src/morph/**\"])];\n")
 	var r report
 	if err := run(root, []string{"check"}, nil, &r); err != nil || !slices.Contains(r.Changes, "src/morph/tanstack/server.ts") {
@@ -77,7 +79,7 @@ func TestRootLayoutMigration(t *testing.T) {
 	if exists(root, "src") || !exists(root, "morph/index.ts") {
 		t.Fatal("generate kept the old client")
 	}
-	const hint = "Morph moved the generated client from src/morph to morph. Run npx morph init to update the linter and formatter ignores."
+	const hint = "Morph moved the generated client from src/morph to morph. Run npx --no morph init to update the linter and formatter ignores."
 	if !slices.Equal(r.Warnings, []string{hint}) {
 		t.Fatalf("%q", r.Warnings)
 	}
@@ -86,14 +88,14 @@ func TestRootLayoutMigration(t *testing.T) {
 	}
 	// Files that Morph does not own stay.
 	write(t, root, "src/morph/mine.ts", "export {};\n")
-	write(t, root, "src/morph/index.ts", owned("export {};\n"))
+	write(t, root, "src/morph/index.ts", ownedFile("export {};\n"))
 	invoke(t, root, "generate")
 	if !exists(root, "src/morph/mine.ts") || exists(root, "src/morph/index.ts") {
 		t.Fatal("generate removed a file that Morph does not own")
 	}
 	// No hint when the ignores already have the new folder.
 	write(t, root, "eslint.config.mjs", "export default [globalIgnores([\"morph/**\"])];\n")
-	write(t, root, "src/morph/index.ts", owned("export {};\n"))
+	write(t, root, "src/morph/index.ts", ownedFile("export {};\n"))
 	if r := invoke(t, root, "generate"); exists(root, "src/morph/index.ts") || len(r.Warnings) > 0 {
 		t.Fatalf("ignores up to date: %q", r.Warnings)
 	}

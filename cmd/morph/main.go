@@ -29,7 +29,7 @@ import (
 type command struct{ name, args, help string }
 
 var commands = []command{
-	{"init", "[--workspace DIR] [--module PATH] [--no-agent-files] [--dry-run] [--json]", "Set up Morph in a Next.js app: go.mod, packages, next.config, scripts, morph.config.json, editor, AGENTS.md"},
+	{"init", "[--workspace DIR] [--module PATH] [--no-agent-files] [--dry-run] [--json]", "Set up Morph in a Next.js app: go.mod, packages, next.config, scripts, morph.config.json, editor, AGENTS.md, bindings for existing routes"},
 	{"packages", "[--workspace DIR] [--cwd DIR] [patterns...]", "Serve a go/packages driver request on stdin"},
 	{"add", "METHOD PATH [--name NAME] [--context] [--query 'key?:type'] [--body key:type] [--dry-run] [--json]", "Create a Go operation and update the bindings"},
 	{"generate", "[--json]", "Update owned bindings and HTTP handlers"},
@@ -181,14 +181,15 @@ func main() {
 			writeJSON(r)
 		} else {
 			if err == nil || len(r.Changes) > 0 {
-				printSetup(r, err != nil)
+				printSetup(r, err != nil || len(r.Diagnostics) > 0)
 			}
+			printDiagnostics(r.Diagnostics)
 			// With --json, the error is in the report only.
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
 			}
 		}
-		if err != nil || len(r.Manual) > 0 {
+		if err != nil || len(r.Manual) > 0 || len(r.Diagnostics) > 0 {
 			os.Exit(1)
 		}
 	case "packages":
@@ -269,6 +270,7 @@ type report struct {
 	Operations  []contract.Operation  `json:"operations"`
 	Diagnostics []contract.Diagnostic `json:"diagnostics"`
 	Changes     []string              `json:"changes,omitempty"`
+	Removed     []string              `json:"removed,omitempty"`
 	Add         *scaffold.Result      `json:"add,omitempty"`
 	Warnings    []string              `json:"warnings,omitempty"`
 	packages    []string              // See scan.Result.Packages.
@@ -332,29 +334,27 @@ func execute(root string, args []string, w *watchState) bool {
 		for _, path := range r.Changes {
 			fmt.Println(path)
 		}
+		for _, path := range r.Removed {
+			fmt.Println("Removed", path)
+		}
 		// The watcher prints the same errors once, not again after each save that keeps them.
 		errs := r.Diagnostics
 		if w.retries() && slices.Equal(errs, w.diagnostics) {
 			errs = nil
 		}
-		for _, d := range errs {
-			if d.Source != "" {
-				fmt.Fprintf(os.Stderr, "%s:%d:%d ", d.Source, d.Line, d.Column)
-			}
-			fmt.Fprintf(os.Stderr, "%s %s\n%s\n", d.Code, d.Message, d.Fix)
-		}
+		printDiagnostics(errs)
 		for _, warning := range r.Warnings {
 			// The watcher prints a warning once, not again after each change.
 			if w == nil || !slices.Contains(w.warnings, warning) {
 				fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
 			}
 		}
-		// An add conflict leaves the bindings alone. Config and package errors have their own fixes.
+		// Only check and generate need a reminder. Config and package errors have their own fixes.
 		// The watcher prints the line only with errors that it prints.
 		if w.retries() && len(errs) > 0 {
 			fmt.Fprintln(os.Stderr, "Bindings may be stale. Fix the errors and save to update them.")
-		} else if slices.ContainsFunc(errs, func(d contract.Diagnostic) bool {
-			return d.Code != "MORPH401" && d.Code != "MORPH501" && d.Code != "MORPH502"
+		} else if (args[0] == "generate" || args[0] == "check") && slices.ContainsFunc(errs, func(d contract.Diagnostic) bool {
+			return d.Code != "MORPH501" && d.Code != "MORPH502"
 		}) {
 			fmt.Fprintln(os.Stderr, "Bindings may be stale. Fix errors and run morph generate.")
 		}
@@ -369,16 +369,35 @@ func execute(root string, args []string, w *watchState) bool {
 	return len(r.Diagnostics) == 0
 }
 
+func printDiagnostics(diagnostics []contract.Diagnostic) {
+	for _, d := range diagnostics {
+		if d.Source != "" {
+			fmt.Fprintf(os.Stderr, "%s:%d:%d ", d.Source, d.Line, d.Column)
+		}
+		fmt.Fprintf(os.Stderr, "%s %s\n%s\n", d.Code, d.Message, d.Fix)
+	}
+}
+
+// lockApp serializes generation across commands, including the final step of init.
+func lockApp(root string) (*os.File, error) {
+	dir, err := os.Open(root)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX); err != nil {
+		dir.Close()
+		return nil, err
+	}
+	return dir, nil
+}
+
 // run expects arguments that main already checked.
 func run(root string, args []string, w *watchState, r *report) error {
-	dir, err := os.Open(root)
+	dir, err := lockApp(root)
 	if err != nil {
 		return err
 	}
 	defer dir.Close()
-	if err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX); err != nil {
-		return err
-	}
 	if _, err := os.Stat(root + "/go.mod"); err != nil {
 		return fmt.Errorf("expected go.mod at the app root: %w", err)
 	}
@@ -394,6 +413,7 @@ func run(root string, args []string, w *watchState, r *report) error {
 		return err
 	}
 	if args[0] == "check" {
+		r.Warnings = append(r.Warnings, cfg.pkg.webpackWarnings()...)
 		mod, err := readModule(root)
 		if err != nil {
 			return err
@@ -410,7 +430,11 @@ func run(root string, args []string, w *watchState, r *report) error {
 			r.Warnings = append(r.Warnings, warning)
 		}
 	}
-	scanned := scan.Analyze(root, "", nil)
+	return r.runRoutes(root, cfg, args, w, scan.Analyze(root, "", nil))
+}
+
+// runRoutes uses the effective config and scan, including those planned by init --dry-run.
+func (r *report) runRoutes(root string, cfg appConfig, args []string, w *watchState, scanned scan.Result) error {
 	ops, edits, ds := scanned.Operations, scanned.Edits, scanned.Diagnostics
 	configWarnings := r.Warnings
 	r.Warnings = append(configWarnings, scanned.Warnings...)
@@ -420,6 +444,10 @@ func run(root string, args []string, w *watchState, r *report) error {
 		return nil
 	}
 	switch args[0] {
+	case "init":
+		if len(ops) == 0 {
+			return nil
+		}
 	case "add":
 		result, ds := scaffold.Plan(root, args[1:], ops)
 		if len(ds) > 0 {
@@ -478,12 +506,19 @@ func run(root string, args []string, w *watchState, r *report) error {
 		}
 	}
 	for _, c := range changes {
-		r.Changes = append(r.Changes, c.Path)
+		if (args[0] == "generate" || args[0] == "init") && c.Data == nil {
+			r.Removed = append(r.Removed, c.Path)
+		} else {
+			r.Changes = append(r.Changes, c.Path)
+		}
 	}
 	if args[0] == "check" {
 		for _, c := range changes {
 			r.Diagnostics = append(r.Diagnostics, contract.Diagnostic{Location: contract.Location{Source: c.Path, Line: 1, Column: 1}, Code: "MORPH301", Message: "Generated output is stale.", Fix: "Run morph generate."})
 		}
+		return nil
+	}
+	if args[0] == "init" && slices.Contains(args, "--dry-run") {
 		return nil
 	}
 	written := false
@@ -517,7 +552,7 @@ func run(root string, args []string, w *watchState, r *report) error {
 	}
 	// The ignores that init wrote for the 0.1.0 client do not cover the new client folder.
 	if l.Legacy != "" && slices.ContainsFunc(changes, func(c output.Change) bool { return c.Data == nil && strings.HasPrefix(c.Path, l.Legacy+"/") }) && ignoresOutdated(root) {
-		r.Warnings = append(r.Warnings, fmt.Sprintf("Morph moved the generated client from %s to %s. Run npx morph init to update the linter and formatter ignores.", l.Legacy, l.Client))
+		r.Warnings = append(r.Warnings, fmt.Sprintf("Morph moved the generated client from %s to %s. Run %s to update the linter and formatter ignores.", l.Legacy, l.Client, initCommand(root)))
 	}
 	return nil
 }
@@ -530,7 +565,7 @@ func (pkg packageJSON) versionDiagnostics(root, version string) []contract.Diagn
 	var ds []contract.Diagnostic
 	for _, name := range pkg.morphPackages() {
 		if got := installedVersion(root, name); got != "" && got != want {
-			fix := fmt.Sprintf("Run npx --no morph init to install %s@%s.", name, want)
+			fix := fmt.Sprintf("Run %s to install %s@%s.", initCommand(root), name, want)
 			if newerRelease(got, want) {
 				fix += fmt.Sprintf(" Or run go get -tool %s@v%s to update the Go tool.", toolPath, got)
 			}

@@ -125,6 +125,9 @@ func Apply(root string, changes []Change) error {
 			}
 			if strings.HasSuffix(c.Path, ".ts") {
 				prune(root, c.Path)
+			} else if name := filepath.Base(path); name == "route.go" || name == "params.go" {
+				// Only the route folder itself. Remove leaves a nonempty folder intact.
+				os.Remove(filepath.Dir(path))
 			}
 			continue
 		}
