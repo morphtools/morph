@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/morphtools/morph/internal/contract"
@@ -167,6 +168,52 @@ func TestRemoveEmptyRouteFolder(t *testing.T) {
 			t.Fatalf("keep=%v: %v %v", keep, entries, err)
 		}
 		if _, err := os.Stat(filepath.Dir(path)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A link to a page or route file that Morph does not manage, with or without a target, does not stop
+// generation. A link where Morph writes, or in the client folder, still does.
+func TestLinkedRouteFiles(t *testing.T) {
+	root := t.TempDir()
+	link := func(target, name string) {
+		t.Helper()
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, path); err != nil {
+			t.Skip(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "shared.js"), []byte("export const GET = () => null;\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	link("../../../shared.js", "app/api/search/route.js")
+	link("missing.js", "app/api/dangling/route.js")
+	link("../../../shared.js", "app/api/docs/page.jsx")
+	const route = "app/api/posts/route.go"
+	files := map[string][]byte{route: []byte("package route\n"), "morph/index.ts": []byte("export {}\n")}
+	changes, err := Plan(root, files)
+	if err != nil || len(changes) != 2 {
+		t.Fatal(changes, err)
+	}
+	if err := Apply(root, changes); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := Plan(root, files); err != nil || len(c) != 0 {
+		t.Fatal(c, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(root, "shared.js")); err != nil || string(b) != "export const GET = () => null;\n" {
+		t.Fatal(string(b), err)
+	}
+	for _, name := range []string{"app/api/other/route.go", "app/api/other/params.go", "morph/route.ts"} {
+		link("../../../shared.js", name)
+		if _, err := Plan(root, files); err == nil || !strings.Contains(err.Error(), "refusing symlink") {
+			t.Fatal(name, err)
+		}
+		if err := os.Remove(filepath.Join(root, name)); err != nil {
 			t.Fatal(err)
 		}
 	}

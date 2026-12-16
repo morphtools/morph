@@ -53,6 +53,11 @@ func Plan(root string, files map[string][]byte) ([]Change, error) {
 				return err
 			}
 			if d.Type()&os.ModeSymlink != 0 {
+				// A link to a page or route file that Morph does not manage, such as a shared
+				// route.ts, is not output: Morph never writes or removes it. The scan checks it.
+				if !client && unmanagedRoute(d.Name()) {
+					return nil
+				}
 				return fmt.Errorf("refusing symlink %s", path)
 			}
 			if !d.IsDir() && (d.Name() == "route.go" || d.Name() == "params.go" || client && strings.HasSuffix(path, ".ts")) {
@@ -114,6 +119,12 @@ func Plan(root string, files map[string][]byte) ([]Change, error) {
 	}
 	sort.Slice(changes, func(i, j int) bool { return changes[i].Path < changes[j].Path })
 	return changes, nil
+}
+
+// unmanagedRoute reports whether a file with this name in the API folder is a page or route file
+// that Morph does not write, such as route.ts or page.mdx.
+func unmanagedRoute(name string) bool {
+	return (strings.HasPrefix(name, "page.") || strings.HasPrefix(name, "route.")) && name != "route.go"
 }
 
 func Apply(root string, changes []Change) error {
