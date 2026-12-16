@@ -9,7 +9,7 @@ import (
 )
 
 // ErrUnclosed reports a Markdown block that would hide an appended import.
-var ErrUnclosed = errors.New("unclosed code fence or HTML comment")
+var ErrUnclosed = errors.New("unclosed code fence, HTML comment or raw HTML block")
 
 // ApplyClaude adds an import to CLAUDE.md unless it already imports AGENTS.md
 // or has its own Morph section. It never replaces a private section.
@@ -31,16 +31,46 @@ func ApplyClaude(src []byte) ([]byte, error) {
 var (
 	blockPrefix     = regexp.MustCompile(`^(?: {0,3}(?:>[ \t]?|(?:[-*+]|\d+[.)])[ \t]))+`)
 	htmlBlock       = regexp.MustCompile(`^ {0,3}<[a-zA-Z/]`)
+	rawTag          = regexp.MustCompile(`(?i)^<(pre|script|style|textarea)(?:[ \t\r>]|$)`)
+	declaration     = regexp.MustCompile(`^<![a-zA-Z]`)
 	codeFence       = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})")
 	inlineDelimiter = regexp.MustCompile("<!--|-->|`+")
 )
 
+// Unlike ordinary HTML blocks, these blocks continue across blank lines.
+// Comments are handled inline because Claude also reads text after "-->".
+func rawHTMLEnd(line string) string {
+	if strings.HasPrefix(line, "    ") {
+		return ""
+	}
+	line = strings.TrimLeft(line, " ")
+	if tag := rawTag.FindStringSubmatch(line); tag != nil {
+		return "</" + strings.ToLower(tag[1]) + ">"
+	}
+	switch {
+	case strings.HasPrefix(line, "<![CDATA["):
+		return "]]>"
+	case strings.HasPrefix(line, "<?"):
+		return "?>"
+	case declaration.MatchString(line):
+		return ">"
+	}
+	return ""
+}
+
 // claudeImport checks whole words outside Markdown examples. Claude Code
 // also resolves an import before a sentence-ending period or a comma.
 func claudeImport(text string) (bool, error) {
-	var fence, span, fencePrefix string
+	var fence, span, fencePrefix, rawEnd string
 	var comment, html bool
 	for line := range strings.SplitSeq(text, "\n") {
+		// Check before stripping a quote prefix: ">" can end a declaration.
+		if rawEnd != "" {
+			if strings.Contains(strings.ToLower(line), rawEnd) {
+				rawEnd = ""
+			}
+			continue
+		}
 		// Quotes and list items can contain fenced examples and HTML blocks.
 		prefix := blockPrefix.FindString(line)
 		line = line[len(prefix):]
@@ -61,9 +91,18 @@ func claudeImport(text string) (bool, error) {
 			html = strings.TrimSpace(line) != ""
 			continue
 		}
-		if !comment && htmlBlock.MatchString(line) {
-			html, span = true, ""
-			continue
+		if !comment {
+			if end := rawHTMLEnd(line); end != "" {
+				span = ""
+				if !strings.Contains(strings.ToLower(line), end) {
+					rawEnd = end
+				}
+				continue
+			}
+			if htmlBlock.MatchString(line) {
+				html, span = true, ""
+				continue
+			}
 		}
 		match := codeFence.FindStringSubmatch(line)
 		if !comment && match != nil {
@@ -103,7 +142,7 @@ func claudeImport(text string) (bool, error) {
 			}
 		}
 	}
-	if fence != "" || comment {
+	if fence != "" || comment || rawEnd != "" {
 		return false, ErrUnclosed
 	}
 	return false, nil

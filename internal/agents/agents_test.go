@@ -401,6 +401,7 @@ func TestClaudeImports(t *testing.T) {
 		"See @AGENTS.md for rules", "@AGENTS.md", "See @./AGENTS.md.",
 		"<!-- note --> See @AGENTS.md", "<!--\nnote\n--> @AGENTS.md", "<!-- a -->\n@AGENTS.md",
 		"<details>\n\n@AGENTS.md\n\n</details>",
+		"<div>\n\n@AGENTS.md\n\n</div>", "<prefix>\n\n@AGENTS.md",
 	} {
 		if got, err := ApplyClaude([]byte(in)); err != nil || string(got) != in {
 			t.Errorf("redundant import after %q: %q, %v", in, got, err)
@@ -409,6 +410,30 @@ func TestClaudeImports(t *testing.T) {
 	for _, in := range []string{"```md\n@AGENTS.md", "<!-- @AGENTS.md"} {
 		if got, err := ApplyClaude([]byte(in)); err == nil || string(got) != in {
 			t.Errorf("cannot safely append to %q: %q, %v", in, got, err)
+		}
+	}
+}
+
+func TestClaudeRawHTML(t *testing.T) {
+	for _, block := range []struct{ start, end string }{
+		{"<pre>", "</pre>"}, {"   <PrE class=\"sample\">", "</PRE>"},
+		{"<script type=\"text/plain\">", "text</script>"}, {"<style>", "</style>"},
+		{"<textarea>", "</textarea>"}, {"<![CDATA[", "]]>"}, {"<?xml", "?>"},
+		{"<!DOCTYPE foo", ">"}, {"<!X", ">"}, {"<!--", "-->"},
+	} {
+		open := block.start + "\n\n@AGENTS.md\n\n"
+		if got, err := ApplyClaude([]byte(open)); !errors.Is(err, ErrUnclosed) || string(got) != open {
+			t.Errorf("open block %q: got %q, %v", open, got, err)
+		}
+		closed := open + block.end
+		got, err := ApplyClaude([]byte(closed))
+		if err != nil || string(got) != closed+"\n\n"+Import+"\n" {
+			t.Errorf("closed block %q: got %q, %v", closed, got, err)
+		}
+		for _, in := range []string{closed + "\n" + Import, block.start + block.end + "\n" + Import} {
+			if got, err := ApplyClaude([]byte(in)); err != nil || string(got) != in {
+				t.Errorf("active import after %q: got %q, %v", in, got, err)
+			}
 		}
 	}
 }
