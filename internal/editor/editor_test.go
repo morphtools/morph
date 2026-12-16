@@ -326,3 +326,54 @@ func TestStubWithoutUserCache(t *testing.T) {
 		}
 	})
 }
+
+// One workspace folder has one driver, for one app. A second app in the workspace gets an
+// *OtherAppError that names the first app, also from Check, and the files stay as they are. The
+// driver of an older release for the same app is replaced.
+func TestInitOtherApp(t *testing.T) {
+	root := t.TempDir()
+	const mod = "module example.com/%s\n\ngo 1.27\ntool github.com/morphtools/morph/cmd/morph\n"
+	web := filepath.Join(root, "apps", "web")
+	admin := filepath.Join(root, "apps", "admin")
+	write(t, web, "go.mod", fmt.Sprintf(mod, "web"))
+	write(t, admin, "go.mod", fmt.Sprintf(mod, "admin"))
+	if _, err := Init(web, root, true); err != nil {
+		t.Fatal(err)
+	}
+	launcher := filepath.Join(root, ".vscode", "morph-packages")
+	before, err := os.ReadFile(launcher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, write := range []bool{false, true} {
+		changes, err := Init(admin, root, write)
+		other, ok := err.(*OtherAppError)
+		if !ok || other.App != web || other.Launcher != launcher || changes != nil {
+			t.Fatal(write, changes, err)
+		}
+	}
+	if other, ok := Check(admin, root).(*OtherAppError); !ok || other.App != web {
+		t.Fatal(other)
+	}
+	if err := Check(web, root); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := os.ReadFile(launcher); !bytes.Equal(after, before) {
+		t.Fatal("changed the driver of the other app")
+	}
+	// The app folder of a script with a quote in its path.
+	if got, ok := scriptApp(launcherScript("apps/it's")); !ok || got != "apps/it's" {
+		t.Fatal(got, ok)
+	}
+	// An older script for the same app.
+	old := bytes.Replace(before, []byte("set -eu\n"), []byte("set -e\n"), 1)
+	if err := os.WriteFile(launcher, old, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if changes, err := Init(web, root, true); err != nil || !slices.Equal(changes, []string{launcher}) {
+		t.Fatal(changes, err)
+	}
+	if after, _ := os.ReadFile(launcher); !bytes.Equal(after, before) {
+		t.Fatalf("%s", after)
+	}
+}

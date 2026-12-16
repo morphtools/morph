@@ -292,19 +292,23 @@ func setupApp(root string, opts setupOptions) (r setupReport, err error) {
 			}
 		}()
 	}
+	var files []string
 	if declared || !opts.dryRun {
-		files, err := editor.Init(root, opts.workspace, !opts.dryRun)
-		if err != nil {
-			return r, err
-		}
-		for _, file := range files {
-			r.Changes = append(r.Changes, relative(root, file))
-		}
-	} else {
-		// Without the tool in go.mod, the editor check cannot run yet. A new app gets both files.
+		files, err = editor.Init(root, opts.workspace, !opts.dryRun)
+	} else if err = editor.Check(root, opts.workspace); err == nil {
+		// Without the tool in go.mod, the editor setup cannot run yet. A new app gets both files.
 		for _, name := range []string{"morph-packages", "settings.json"} {
-			r.Changes = append(r.Changes, relative(root, filepath.Join(opts.workspace, ".vscode", name)))
+			files = append(files, filepath.Join(opts.workspace, ".vscode", name))
 		}
+	}
+	// The other steps do not depend on the editor, so they go on.
+	if other, ok := errors.AsType[*editor.OtherAppError](err); ok {
+		r.Manual = append(r.Manual, otherAppEditor(root, other))
+	} else if err != nil {
+		return r, err
+	}
+	for _, file := range files {
+		r.Changes = append(r.Changes, relative(root, file))
 	}
 
 	// Linters and formatters skip the generated folder.
@@ -341,6 +345,16 @@ func setupApp(root string, opts setupOptions) (r setupReport, err error) {
 		r.Removed = generated.Removed
 	}
 	return r, err
+}
+
+// otherAppEditor is the step by hand when the editor workspace of the app already has the editor
+// driver of another app, as in a monorepo with two Morph apps.
+func otherAppEditor(root string, other *editor.OtherAppError) string {
+	app := "another app"
+	if other.App != "" {
+		app = "the app in " + relative(root, other.App)
+	}
+	return fmt.Sprintf("%s is the Morph editor driver of %s. VS Code runs one such driver for each workspace folder, so morph init did not set up the editor for this app. For Go editor support in this app, run %s --workspace . to set up the editor in this app folder, and open this folder as its own workspace folder in VS Code.", relative(root, other.Launcher), app, initCommand(root))
 }
 
 // agentFiles writes the Morph section to AGENTS.md and makes Claude Code read AGENTS.md. It never
