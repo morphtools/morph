@@ -564,27 +564,16 @@ func lowestVersion(version string) (numbers []int, prerelease, ok bool) {
 	return numbers, m[4] != "", true
 }
 
-var nextConfigNames = []string{"next.config.ts", "next.config.mts", "next.config.mjs", "next.config.js", "next.config.cjs"}
-
-func readNextConfig(root string) (string, []byte) {
-	for _, name := range nextConfigNames {
-		if raw, err := os.ReadFile(filepath.Join(root, name)); err == nil {
-			return name, raw
-		}
-	}
-	return "", nil
-}
-
 // nextTrailingSlash returns the name of the Next.js config and whether it clearly sets
 // trailingSlash: true.
 func nextTrailingSlash(root string) (string, bool) {
-	name, raw := readNextConfig(root)
+	name, raw := setup.ReadNextConfig(root)
 	return name, setup.TrailingSlash(raw)
 }
 
 // nextBasePath returns a literal base path or a warning when Morph cannot verify the prefix.
 func nextBasePath(root, morphBase string) (name, value string, literal bool, warning string) {
-	name, raw := readNextConfig(root)
+	name, raw := setup.ReadNextConfig(root)
 	value, set, literal := setup.BasePath(raw)
 	switch {
 	case literal:
@@ -601,7 +590,7 @@ func nextBasePath(root, morphBase string) (name, value string, literal bool, war
 // shared config can set a basePath that Morph cannot see, or "". Only init shows it: many apps wrap
 // their config in a plugin without a basePath, and morph check runs on every build.
 func composedBasePath(root, morphBase string) string {
-	name, raw := readNextConfig(root)
+	name, raw := setup.ReadNextConfig(root)
 	if morphBase != "" || !setup.ComposedConfig(raw) {
 		return ""
 	}
@@ -612,7 +601,7 @@ func composedBasePath(root, morphBase string) string {
 }
 
 func nextConfig(root string, r *setupReport, change func(string, func() error) error) error {
-	for _, name := range nextConfigNames {
+	for _, name := range setup.NextConfigNames {
 		raw, err := os.ReadFile(filepath.Join(root, name))
 		if os.IsNotExist(err) {
 			continue

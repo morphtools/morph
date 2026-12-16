@@ -1,0 +1,240 @@
+{
+	"about": "Route matching cases for internal/contract and packages/core. Each call result is what Next.js 16.5.2 served for that URL in development and production, with Turbopack. routes are the URL path patterns that Next.js serves. competitors are the routes that Next.js tries before path, in its order. route is the route that Next.js serves the URL of the call with, or empty for path itself. field is the input field that the client reports.",
+	"cases": [
+		{
+			"path": "/api/mixed/[...slug]",
+			"routes": ["/api/mixed/[...slug]", "/api/mixed/[id]", "/api/mixed/[id]/edit"],
+			"competitors": ["/api/mixed/[id]", "/api/mixed/[id]/edit"],
+			"minItems": 2,
+			"calls": [
+				{ "input": { "slug": ["a"] }, "route": "/api/mixed/[id]", "field": "slug" },
+				{ "input": { "slug": ["a/b"] }, "route": "/api/mixed/[id]", "field": "slug" },
+				{ "input": { "slug": ["a", "b"] }, "route": "" },
+				{ "input": { "slug": ["a", "edit"] }, "route": "/api/mixed/[id]/edit", "field": "slug" },
+				{ "input": { "slug": ["a", "edit", "x"] }, "route": "" }
+			]
+		},
+		{
+			"path": "/api/docs/[...slug]",
+			"routes": [
+				"/api/docs/[...slug]",
+				"/api/docs/search",
+				"/api/docs/my-docs",
+				"/api/docs/write",
+				"/api/docs/deep/[q]",
+				"/api/docs/pg",
+				"/api/docs"
+			],
+			"competitors": ["/api/docs/deep/[q]", "/api/docs/my-docs", "/api/docs/pg", "/api/docs/search", "/api/docs/write"],
+			"calls": [
+				{ "input": { "slug": ["search"] }, "route": "/api/docs/search", "field": "slug" },
+				{ "input": { "slug": ["Search"] }, "route": "" },
+				{ "input": { "slug": ["search", "x"] }, "route": "" },
+				{ "input": { "slug": ["search/x"] }, "route": "" },
+				{ "input": { "slug": ["my-docs"] }, "route": "/api/docs/my-docs", "field": "slug" },
+				{ "input": { "slug": ["write"] }, "route": "/api/docs/write", "field": "slug" },
+				{ "input": { "slug": ["write", "x"] }, "route": "" },
+				{ "input": { "slug": ["deep"] }, "route": "" },
+				{ "input": { "slug": ["deep", "x"] }, "route": "/api/docs/deep/[q]", "field": "slug" },
+				{ "input": { "slug": ["deep/x"] }, "route": "" },
+				{ "input": { "slug": ["deep", "x", "y"] }, "route": "" },
+				{ "input": { "slug": ["pg"] }, "route": "/api/docs/pg", "field": "slug" },
+				{ "input": { "slug": ["other"] }, "route": "" }
+			]
+		},
+		{
+			"path": "/api/pr/[...slug]",
+			"routes": [
+				"/api/pr/[...slug]",
+				"/api/pr/[id]",
+				"/api/pr/[id]/edit",
+				"/api/pr/deep/[...rest]",
+				"/api/pr/deep/[q]",
+				"/api/pr/search"
+			],
+			"competitors": [
+				"/api/pr/deep/[q]",
+				"/api/pr/deep/[...rest]",
+				"/api/pr/search",
+				"/api/pr/[id]",
+				"/api/pr/[id]/edit"
+			],
+			"minItems": 2,
+			"calls": [
+				{ "input": { "slug": ["search"] }, "route": "/api/pr/search", "field": "slug" },
+				{ "input": { "slug": ["x"] }, "route": "/api/pr/[id]", "field": "slug" },
+				{ "input": { "slug": ["deep"] }, "route": "/api/pr/[id]", "field": "slug" },
+				{ "input": { "slug": ["deep", "edit"] }, "route": "/api/pr/deep/[q]", "field": "slug" },
+				{ "input": { "slug": ["x", "edit"] }, "route": "/api/pr/[id]/edit", "field": "slug" },
+				{ "input": { "slug": ["deep", "x", "y"] }, "route": "/api/pr/deep/[...rest]", "field": "slug" },
+				{ "input": { "slug": ["a", "b"] }, "route": "" }
+			]
+		},
+		{
+			"path": "/api/guides/[[...slug]]",
+			"routes": ["/api/guides/[[...slug]]", "/api/guides/search"],
+			"competitors": ["/api/guides/search"],
+			"calls": [
+				{ "input": {}, "route": "" },
+				{ "input": { "slug": [] }, "route": "" },
+				{ "input": { "slug": ["search"] }, "route": "/api/guides/search", "field": "slug" },
+				{ "input": { "slug": ["search", "x"] }, "route": "" },
+				{ "input": { "slug": ["other"] }, "route": "" }
+			]
+		},
+		{
+			"path": "/api/opt/[[...slug]]",
+			"routes": ["/api/opt/[[...slug]]", "/api/opt/[id]"],
+			"competitors": ["/api/opt/[id]"],
+			"minItems": 2,
+			"calls": [
+				{ "input": {}, "route": "" },
+				{ "input": { "slug": ["a"] }, "route": "/api/opt/[id]", "field": "slug" },
+				{ "input": { "slug": ["a", "b"] }, "route": "" }
+			]
+		},
+		{
+			"path": "/api/p2/[...slug]",
+			"routes": [
+				"/api/p2/[...slug]",
+				"/api/p2/2026",
+				"/api/p2/v1.0",
+				"/api/p2/foo_bar",
+				"/api/p2/then",
+				"/api/p2/_secret",
+				"/api/p2/Upper",
+				"/api/p2/a%20b",
+				"/api/p2/a+b",
+				"/api/p2/%5fsec2",
+				"/api/p2/mid_x",
+				"/api/p2/.dot",
+				"/api/p2/e%C3%A9",
+				"/api/p2/c d",
+				"/api/p2/ü",
+				"/api/p2/[post-id]/edit"
+			],
+			"competitors": [
+				"/api/p2/%5fsec2",
+				"/api/p2/.dot",
+				"/api/p2/2026",
+				"/api/p2/Upper",
+				"/api/p2/_secret",
+				"/api/p2/a%20b",
+				"/api/p2/a+b",
+				"/api/p2/c d",
+				"/api/p2/e%C3%A9",
+				"/api/p2/foo_bar",
+				"/api/p2/mid_x",
+				"/api/p2/then",
+				"/api/p2/v1.0",
+				"/api/p2/ü",
+				"/api/p2/[post-id]/edit"
+			],
+			"calls": [
+				{ "input": { "slug": ["2026"] }, "route": "/api/p2/2026", "field": "slug" },
+				{ "input": { "slug": ["v1.0"] }, "route": "/api/p2/v1.0", "field": "slug" },
+				{ "input": { "slug": ["foo_bar"] }, "route": "/api/p2/foo_bar", "field": "slug" },
+				{ "input": { "slug": ["then"] }, "route": "/api/p2/then", "field": "slug" },
+				{ "input": { "slug": ["Upper"] }, "route": "/api/p2/Upper", "field": "slug" },
+				{ "input": { "slug": ["upper"] }, "route": "" },
+				{ "input": { "slug": ["_secret"] }, "route": "/api/p2/_secret", "field": "slug" },
+				{ "input": { "slug": ["a b"] }, "route": "/api/p2/a%20b", "field": "slug" },
+				{ "input": { "slug": ["a%20b"] }, "route": "" },
+				{ "input": { "slug": ["a+b"] }, "route": "" },
+				{ "input": { "slug": ["_sec2"] }, "route": "" },
+				{ "input": { "slug": ["mid_x"] }, "route": "/api/p2/mid_x", "field": "slug" },
+				{ "input": { "slug": [".dot"] }, "route": "/api/p2/.dot", "field": "slug" },
+				{ "input": { "slug": ["eé"] }, "route": "/api/p2/e%C3%A9", "field": "slug" },
+				{ "input": { "slug": ["é"] }, "route": "" },
+				{ "input": { "slug": ["c d"] }, "route": "" },
+				{ "input": { "slug": ["ü"] }, "route": "" },
+				{ "input": { "slug": ["x"] }, "route": "" },
+				{ "input": { "slug": ["x", "edit"] }, "route": "/api/p2/[post-id]/edit", "field": "slug" },
+				{ "input": { "slug": ["x", "edit", "y"] }, "route": "" }
+			]
+		},
+		{
+			"path": "/api/parent/[org]/[...slug]",
+			"routes": ["/api/parent/[org]/[...slug]", "/api/parent/root/stats"],
+			"competitors": ["/api/parent/root/stats"],
+			"calls": [
+				{ "input": { "org": "root", "slug": ["stats"] }, "route": "/api/parent/root/stats", "field": "org" },
+				{ "input": { "org": "root", "slug": ["other"] }, "route": "" },
+				{ "input": { "org": "other", "slug": ["stats"] }, "route": "" },
+				{ "input": { "org": "root", "slug": ["stats", "x"] }, "route": "" }
+			]
+		},
+		{
+			"path": "/api/q/[x]/c/d",
+			"routes": ["/api/q/[x]/c/d", "/api/q/s/[...rest]", "/api/q/[x]/b", "/api/q/b/[y]"],
+			"competitors": ["/api/q/s/[...rest]"],
+			"calls": [
+				{ "input": { "x": "s" }, "route": "/api/q/s/[...rest]", "field": "x" },
+				{ "input": { "x": "z" }, "route": "" }
+			]
+		},
+		{
+			"path": "/api/q/[x]/b",
+			"routes": ["/api/q/[x]/c/d", "/api/q/s/[...rest]", "/api/q/[x]/b", "/api/q/b/[y]"],
+			"competitors": ["/api/q/b/[y]", "/api/q/s/[...rest]"],
+			"calls": [
+				{ "input": { "x": "b" }, "route": "/api/q/b/[y]", "field": "x" },
+				{ "input": { "x": "z" }, "route": "" }
+			]
+		},
+		{
+			"path": "/api/o/[[...all]]",
+			"routes": ["/api/o/[[...all]]", "/api/o/x/[id]", "/api/o/[k]/y"],
+			"competitors": ["/api/o/x/[id]", "/api/o/[k]/y"],
+			"calls": [
+				{ "input": { "all": [] }, "route": "" },
+				{ "input": { "all": ["x"] }, "route": "" },
+				{ "input": { "all": ["x", "y"] }, "route": "/api/o/x/[id]", "field": "all" },
+				{ "input": { "all": ["z", "y"] }, "route": "/api/o/[k]/y", "field": "all" },
+				{ "input": { "all": ["x", "z", "w"] }, "route": "" }
+			]
+		},
+		{
+			"path": "/api/o/[k]/y",
+			"routes": ["/api/o/[[...all]]", "/api/o/x/[id]", "/api/o/[k]/y"],
+			"competitors": ["/api/o/x/[id]"],
+			"calls": [
+				{ "input": { "k": "x" }, "route": "/api/o/x/[id]", "field": "k" },
+				{ "input": { "k": "z" }, "route": "" }
+			]
+		},
+		{
+			"path": "/api/icp/[...slug]",
+			"routes": [
+				"/api/icp/[...slug]",
+				"/api/icp/(.)photo",
+				"/api/icp/photo",
+				"/api/icp/(..)up",
+				"/api/icp/(...)top",
+				"/api/icp/sub/(..)(..)two"
+			],
+			"competitors": [
+				"/api/icp/(.)photo",
+				"/api/icp/(..)up",
+				"/api/icp/(...)top",
+				"/api/icp/photo",
+				"/api/icp/sub/(..)(..)two"
+			],
+			"calls": [
+				{ "input": { "slug": ["(.)photo"] }, "route": "/api/icp/(.)photo", "field": "slug" },
+				{ "input": { "slug": ["photo"] }, "route": "/api/icp/photo", "field": "slug" },
+				{ "input": { "slug": ["(..)up"] }, "route": "/api/icp/(..)up", "field": "slug" },
+				{ "input": { "slug": ["up"] }, "route": "" },
+				{ "input": { "slug": ["(...)top"] }, "route": "/api/icp/(...)top", "field": "slug" },
+				{ "input": { "slug": ["sub"] }, "route": "" },
+				{ "input": { "slug": ["sub", "(..)(..)two"] }, "route": "/api/icp/sub/(..)(..)two", "field": "slug" }
+			]
+		},
+		{
+			"path": "/api/hello",
+			"routes": ["/api/hello", "/api/[...all]", "/api/hello/[id]", "/api"],
+			"competitors": [],
+			"calls": [{ "input": {}, "route": "" }]
+		}
+	]
+}

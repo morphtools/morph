@@ -1,8 +1,11 @@
 package contract
 
 import (
+	"encoding/json"
 	"go/parser"
 	"go/token"
+	"os"
+	"path"
 	"slices"
 	"strings"
 	"testing"
@@ -154,38 +157,56 @@ func TestNameProblem(t *testing.T) {
 	}
 }
 
-func TestSiblings(t *testing.T) {
-	routes := []string{
-		"/api/docs/[...slug]", "/api/docs", "/api/docs/[id]", "/api/docs/[id]/edit", "/api/docs/search", "/api/docs/search",
-		"/api/docs/deep/[q]", "/api/docs/[[...slug]]", "/api/other/x", "/api/docsx/y",
+// The shared cases in testdata/routes.json also run in packages/core/test/runtime.test.mjs.
+func TestRoutes(t *testing.T) {
+	data, err := os.ReadFile("testdata/routes.json")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := Siblings("/api/docs/[...slug]", routes); !slices.Equal(got, []string{"[id]", "[id]/edit", "deep/[q]", "search"}) {
-		t.Fatal(got)
+	var file struct {
+		Cases []struct {
+			Path        string
+			Routes      []string
+			Competitors []string
+			MinItems    int
+			Calls       []struct {
+				Input map[string]any
+				Route string
+			}
+		}
 	}
-	if got := Siblings("/api/[...all]", []string{"/api", "/api/hello", "/api/[...all]"}); !slices.Equal(got, []string{"hello"}) {
-		t.Fatal(got)
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatal(err)
 	}
-	if !OneItemSibling([]string{"search", "[id]"}) || OneItemSibling([]string{"search", "[id]/edit"}) {
-		t.Fatal("OneItemSibling")
+	for _, c := range file.Cases {
+		if got := Competitors(c.Path, c.Routes); !slices.Equal(got, c.Competitors) && len(got)+len(c.Competitors) > 0 {
+			t.Errorf("Competitors(%s) = %q, want %q", c.Path, got, c.Competitors)
+		}
+		if p, ok := ParseSegment(path.Base(c.Path)); ok && p.CatchAll && OneItemTaken(c.Path, c.Competitors) != (c.MinItems == 2) {
+			t.Errorf("OneItemTaken(%s) = %v", c.Path, c.MinItems != 2)
+		}
+		for _, call := range c.Calls {
+			values := map[string][]string{}
+			for name, value := range call.Input {
+				if items, ok := value.([]any); ok {
+					for _, item := range items {
+						values[name] = append(values[name], item.(string))
+					}
+				} else {
+					values[name] = []string{value.(string)}
+				}
+			}
+			if got := Preferred(CallSegments(c.Path, values), c.Competitors); got != call.Route {
+				t.Errorf("%s %v: Preferred = %q, want %q", c.Path, call.Input, got, call.Route)
+			}
+		}
 	}
 }
 
-// The cases follow what Next.js 16.5.2 does with these folders next to docs/[...slug].
-func TestSiblingFor(t *testing.T) {
-	siblings := []string{"[id]/edit", "deep/[...rest]", "deep/[q]", "opt/[[...rest]]", "search", "write"}
-	for items, want := range map[string]string{
-		"search": "search", "write": "write", "a/edit": "[id]/edit", "deep/x": "deep/[...rest]", "deep/x/y": "deep/[...rest]",
-		"opt": "opt/[[...rest]]", "opt/x/y": "opt/[[...rest]]",
-		"Search": "", "search/x": "", "deep": "", "a": "", "a/edit/x": "", "other": "",
-	} {
-		if got := SiblingFor(strings.Split(items, "/"), siblings); got != want {
-			t.Errorf("SiblingFor(%s) = %q, want %q", items, got, want)
+func TestEncodeSegment(t *testing.T) {
+	for item, want := range map[string]string{"a b": "a%20b", "a/b": "a%2Fb", "(.)x": "(.)x", "-_.!~*'()": "-_.!~*'()", "eé": "e%C3%A9", "%2F": "%252F", "a+b&c=d?#": "a%2Bb%26c%3Dd%3F%23"} {
+		if got := EncodeSegment(item); got != want {
+			t.Errorf("EncodeSegment(%q) = %q, want %q", item, got, want)
 		}
-	}
-	if got := SiblingFor([]string{"a"}, []string{"[id]"}); got != "[id]" {
-		t.Error(got)
-	}
-	if got := SiblingFor(nil, []string{"[id]", "search"}); got != "" {
-		t.Error(got)
 	}
 }

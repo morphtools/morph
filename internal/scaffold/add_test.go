@@ -11,7 +11,7 @@ import (
 
 func add(t *testing.T, root, command string, ops ...contract.Operation) Result {
 	t.Helper()
-	r, ds := Plan(root, strings.Fields(command), ops)
+	r, ds := Plan(root, strings.Fields(command), ops, nil)
 	if len(ds) > 0 {
 		t.Fatalf("%s: %+v", command, ds)
 	}
@@ -23,7 +23,7 @@ func add(t *testing.T, root, command string, ops ...contract.Operation) Result {
 
 func reject(t *testing.T, root, command string, ops ...contract.Operation) {
 	t.Helper()
-	_, ds := Plan(root, strings.Fields(command), ops)
+	_, ds := Plan(root, strings.Fields(command), ops, nil)
 	if len(ds) == 0 || ds[0].Source == "" || ds[0].Code == "" || ds[0].Message == "" || ds[0].Fix == "" {
 		t.Fatalf("%s: expected actionable diagnostic, got %+v", command, ds)
 	}
@@ -186,9 +186,9 @@ func TestCatchAllExample(t *testing.T) {
 	for paths, want := range map[string]string{
 		"":                           `{ slug: ["example"] }`,
 		"/docs/[id]":                 `{ slug: ["example", "path"] }`,
-		"/docs/example":              `{ slug: ["example", "path"] }`,
-		"/docs/search /docs/example": `{ slug: ["example", "path"] }`,
-		"/docs/[id] /docs/[id]/path": `{ slug: ["example", "path", "to"] }`,
+		"/docs/example":              `{ slug: ["example2"] }`,
+		"/docs/search /docs/example": `{ slug: ["example2"] }`,
+		"/docs/[id] /docs/[id]/path": `{ slug: ["example", "path2"] }`,
 		"/other/[id]":                `{ slug: ["example"] }`,
 	} {
 		var ops []contract.Operation
@@ -196,11 +196,40 @@ func TestCatchAllExample(t *testing.T) {
 			ops = append(ops, op(path))
 		}
 		for _, segment := range []string{"[...slug]", "[[...slug]]"} {
-			r, ds := Plan(t.TempDir(), []string{"GET", "/docs/" + segment, "--dry-run"}, ops)
+			r, ds := Plan(t.TempDir(), []string{"GET", "/docs/" + segment, "--dry-run"}, ops, nil)
 			if len(ds) != 0 || r.Example != "await api.docs.bySlug("+want+")" {
 				t.Errorf("%s %s: %+v %+v", paths, segment, r, ds)
 			}
 		}
+	}
+
+	// The Next.js routes that Morph does not manage count too, such as a page at /docs/[id], and
+	// a path value avoids their static segments.
+	for routes, want := range map[string]string{
+		"/api/docs/[id]":                                        `docs.bySlug({ slug: ["example", "path"] })`,
+		"/api/docs/example/[[...rest]]":                         `docs.bySlug({ slug: ["example2"] })`,
+		"/api/docs/[id] /api/docs/example/[[...rest]]":          `docs.bySlug({ slug: ["example2", "path"] })`,
+		"/api/[org]/docs /api/example/[...rest] /api/docs/[id]": `bySlug({ org: "example2", slug: ["example"] })`,
+	} {
+		path := "/docs/[...slug]"
+		if strings.Contains(routes, "[org]") {
+			path = "/[org]/[...slug]"
+		}
+		r, ds := Plan(t.TempDir(), []string{"GET", path, "--dry-run"}, nil, strings.Fields(routes))
+		if len(ds) != 0 || r.Example != "await api."+want {
+			t.Errorf("%s: %s %+v", routes, r.Example, ds)
+		}
+	}
+
+	// An optional catch-all without items is the only URL that reaches the route.
+	r, ds := Plan(t.TempDir(), []string{"GET", "/docs/[[...slug]]", "--dry-run"}, nil, []string{"/api/docs/[id]/[[...rest]]"})
+	if len(ds) != 0 || r.Example != "await api.docs.bySlug({ slug: [] })" {
+		t.Errorf("%+v %+v", r, ds)
+	}
+	// Next.js serves every URL of the route with another route.
+	_, ds = Plan(t.TempDir(), []string{"GET", "/docs/[...slug]", "--dry-run"}, nil, []string{"/api/docs/[id]", "/api/docs/[id]/[[...rest]]"})
+	if len(ds) != 1 || ds[0].Message != "Next.js serves every URL of /api/docs/[...slug] with another route, such as /api/docs/[id]/[[...rest]], so the operation is unreachable." {
+		t.Errorf("%+v", ds)
 	}
 }
 
@@ -314,14 +343,14 @@ func TestCatchAllConflict(t *testing.T) {
 		{"[...slug]", "[...path]"}, {"[[...slug]]", "[[...path]]"}, {"[...slug]", "[[...slug]]"}, {"[[...slug]]", "[...path]"},
 	} {
 		existing, requested := pair[0], pair[1]
-		_, ds := Plan(t.TempDir(), []string{"POST", "/posts/" + requested}, []contract.Operation{op(existing)})
+		_, ds := Plan(t.TempDir(), []string{"POST", "/posts/" + requested}, []contract.Operation{op(existing)}, nil)
 		if len(ds) != 1 || ds[0].Source != op(existing).Source || !strings.Contains(ds[0].Message, requested+" conflicts with "+existing) || ds[0].Fix != "Use "+existing+" instead of "+requested+"." {
 			t.Errorf("%s %s: %+v", existing, requested, ds)
 		}
 	}
 	// Next.js allows a [name] and a catch-all at the same level.
 	for existing, requested := range map[string]string{"[...slug]": "[id]", "[id]": "[[...slug]]"} {
-		if _, ds := Plan(t.TempDir(), []string{"POST", "/posts/" + requested}, []contract.Operation{op(existing)}); len(ds) != 0 {
+		if _, ds := Plan(t.TempDir(), []string{"POST", "/posts/" + requested}, []contract.Operation{op(existing)}, nil); len(ds) != 0 {
 			t.Errorf("%s %s: %+v", existing, requested, ds)
 		}
 	}
@@ -335,14 +364,14 @@ func TestOptionalCatchAllParentConflict(t *testing.T) {
 		root := t.TempDir()
 		existing := op(existing)
 		existing.Path = strings.Replace(existing.Path, "/(group)", "", 1)
-		_, ds := Plan(root, []string{"POST", requested}, []contract.Operation{existing})
+		_, ds := Plan(root, []string{"POST", requested}, []contract.Operation{existing}, nil)
 		if len(ds) != 1 || ds[0].Code != "MORPH401" || !strings.Contains(ds[0].Message, "also serves") || !strings.Contains(ds[0].Fix, "optional catch-all") {
 			t.Errorf("%s %s: %+v", existing.Path, requested, ds)
 		}
 		empty(t, root)
 	}
 	// A required catch-all does not match the URL without its segment.
-	if _, ds := Plan(t.TempDir(), []string{"POST", "/docs/[...slug]"}, []contract.Operation{op("docs")}); len(ds) != 0 {
+	if _, ds := Plan(t.TempDir(), []string{"POST", "/docs/[...slug]"}, []contract.Operation{op("docs")}, nil); len(ds) != 0 {
 		t.Errorf("%+v", ds)
 	}
 }
@@ -366,7 +395,7 @@ func TestDynamicSegmentConflict(t *testing.T) {
 		Location: contract.Location{Source: "app/api/posts/[id]/getPost.go"},
 		Path:     "/api/posts/[id]", Method: "GET", Name: "posts.getPost",
 	}
-	_, ds := Plan(t.TempDir(), []string{"GET", "/posts/[postId]/comments"}, []contract.Operation{op})
+	_, ds := Plan(t.TempDir(), []string{"GET", "/posts/[postId]/comments"}, []contract.Operation{op}, nil)
 	if len(ds) != 1 || ds[0].Code != "MORPH401" || ds[0].Source != op.Source || !strings.Contains(ds[0].Message, "[postId]") || !strings.Contains(ds[0].Message, "dynamic segment") || !strings.Contains(ds[0].Fix, "Use [id]") {
 		t.Fatalf("%+v", ds)
 	}

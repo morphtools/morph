@@ -21,12 +21,14 @@ import (
 	"github.com/morphtools/morph/internal/agents"
 	"github.com/morphtools/morph/internal/layout"
 	"github.com/morphtools/morph/internal/output"
+	"github.com/morphtools/morph/internal/setup"
 )
 
 // snapshot polls module sources so newly created routes and imported models need no registration.
 // The first half hashes the sources. The second half hashes only the paths of generated files, so
 // a deleted route.go or client folder is generated again, but the watcher's own writes do not
-// count as a source change.
+// count as a source change. The sources include the Next.js config and the paths of the page and
+// route files in the app folder, such as page.tsx: these routes can take URLs of an operation.
 //
 // The walk skips node_modules, vendor and dot folders, such as .git or a copy of the app in
 // .claude/worktrees, except in the route trees and the client folder: they can be large, and a
@@ -37,13 +39,18 @@ func snapshot(root string, packages []string) ([]byte, error) {
 	l := layout.Detect(root)
 	fmt.Fprintf(sources, "%s\x00", l.Client)
 	morphDir := filepath.Join(root, filepath.FromSlash(l.Client))
+	app := filepath.Join(root, filepath.FromSlash(l.App))
 	trees := routeTrees(root, l)
 	file := func(path, name string) error {
 		if strings.HasPrefix(path, morphDir+string(filepath.Separator)) && strings.HasSuffix(name, ".ts") {
 			fmt.Fprintf(generated, "%s\x00", path)
 			return nil
 		}
-		config := filepath.Dir(path) == root && (name == "package.json" || name == configFile || name == legacyConfigFile)
+		if (strings.HasPrefix(name, "page.") || strings.HasPrefix(name, "route.")) && !strings.HasSuffix(name, ".go") && inTree([]string{app}, path) {
+			fmt.Fprintf(sources, "%s\x00", path)
+			return nil
+		}
+		config := filepath.Dir(path) == root && (name == "package.json" || name == configFile || name == legacyConfigFile || slices.Contains(setup.NextConfigNames, name))
 		if !config && !strings.HasSuffix(name, ".go") && name != "go.mod" && name != "go.sum" {
 			return nil
 		}
@@ -211,9 +218,10 @@ func currentParents() parents {
 }
 
 // gone reports whether the parent died, so that this process now has another parent, or the
-// launcher died.
-func (p parents) gone() bool {
-	return os.Getppid() != p.ppid || p.launcher != 0 && !alive(p.launcher)
+// launcher died. A launcher that died stays a zombie until its parent collects it, and kill(pid, 0)
+// still succeeds for a zombie, so with zombies, gone also asks ps for the state of the launcher.
+func (p parents) gone(zombies bool) bool {
+	return os.Getppid() != p.ppid || p.launcher != 0 && (!alive(p.launcher) || zombies && zombie(p.launcher))
 }
 
 func alive(pid int) bool {
@@ -221,9 +229,16 @@ func alive(pid int) bool {
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
+// zombie reports whether ps shows the process as a zombie: a process that ended, but that its
+// parent has not collected yet. Without a usable ps, it reports false.
+func zombie(pid int) bool {
+	out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+	return err == nil && strings.HasPrefix(strings.TrimSpace(string(out)), "Z")
+}
+
 func watch(ctx context.Context, root string, args []string) error {
 	started := currentParents()
-	if started.gone() {
+	if started.gone(true) {
 		return nil
 	}
 	// Before the first run, the imports of the routes are unknown, so the snapshot only walks.
@@ -241,7 +256,7 @@ func watch(ctx context.Context, root string, args []string) error {
 	}
 	state.final = false
 	// The first run can take a while, and next dev must not start without the launcher.
-	if started.gone() {
+	if started.gone(true) {
 		return nil
 	}
 	var failed bool
@@ -301,6 +316,8 @@ func watch(ctx context.Context, root string, args []string) error {
 	tick := time.NewTicker(300 * time.Millisecond)
 	defer tick.Stop()
 	var pending []byte
+	// ps costs more than the other checks, so the watcher asks it about once a second.
+	ticks := 0
 	for {
 		select {
 		case <-ctx.Done():
@@ -309,7 +326,8 @@ func watch(ctx context.Context, root string, args []string) error {
 			close(done)
 			return err
 		case <-tick.C:
-			if started.gone() {
+			ticks++
+			if started.gone(ticks%3 == 0) {
 				return nil
 			}
 			now, err := snapshot(root, state.packages)

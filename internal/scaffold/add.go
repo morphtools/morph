@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/morphtools/morph/internal/contract"
@@ -34,8 +35,9 @@ func diagnostic(source, message, fix string) []contract.Diagnostic {
 }
 
 // Plan uses the caller's validated inventory. The caller holds the generation
-// lock across scanning, creation and subsequent generation.
-func Plan(root string, args []string, ops []contract.Operation) (Result, []contract.Diagnostic) {
+// lock across scanning, creation and subsequent generation. nextRoutes are the URL path patterns
+// of the Next.js routes that Morph does not manage, see scan.Result.
+func Plan(root string, args []string, ops []contract.Operation, nextRoutes []string) (Result, []contract.Diagnostic) {
 	p, err := parse(args)
 	if err != nil {
 		return Result{}, diagnostic("add", err.Error(), "Use add METHOD /path [--name operation] [--query key:type] [--body key:type].")
@@ -52,11 +54,12 @@ func Plan(root string, args []string, ops []contract.Operation) (Result, []contr
 		filename = p.symbol + ".operation.go"
 	}
 	p.Source = p.dir + "/" + filename
-	routes := make([]string, len(ops))
-	for i, op := range ops {
-		routes[i] = op.Path
+	routes := slices.Clone(nextRoutes)
+	for _, op := range ops {
+		routes = append(routes, op.Path)
 	}
-	p.Example = p.example(contract.Siblings(p.Path, routes))
+	example, winner := p.example(contract.Competitors(p.Path, routes))
+	p.Example = example
 	for _, op := range ops {
 		if op.Path == p.Path && op.Method == p.Method && op.Name == p.Name && p.matches(op) {
 			p.Existing = true
@@ -80,6 +83,9 @@ func Plan(root string, args []string, ops []contract.Operation) (Result, []contr
 		if op.Name == p.Name || strings.HasPrefix(op.Name, p.Name+".") || strings.HasPrefix(p.Name, op.Name+".") {
 			return p.Result, diagnostic(op.Source, "name conflicts with "+op.Name+" in "+op.Source, "Choose another --name or path.")
 		}
+	}
+	if winner != "" {
+		return p.Result, diagnostic(p.Source, fmt.Sprintf("Next.js serves every URL of %s with another route, such as %s, so the operation is unreachable.", p.Path, winner), "Choose another path, or move the other route.")
 	}
 	pkg, ds := p.inspect(app)
 	if ds != nil {

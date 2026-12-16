@@ -320,7 +320,10 @@ func execute(root string, args []string, w *watchState) bool {
 		}
 	} else {
 		if a := r.Add; a != nil {
-			fmt.Printf("%s %s api.%s  %s\n%s\n", a.Method, a.Path, a.Name, a.Source, a.Example)
+			fmt.Printf("%s %s api.%s  %s\n", a.Method, a.Path, a.Name, a.Source)
+			if a.Example != "" {
+				fmt.Println(a.Example)
+			}
 			if a.Existing {
 				fmt.Println("Operation already exists.")
 			}
@@ -454,7 +457,7 @@ func (r *report) runRoutes(root string, cfg appConfig, args []string, w *watchSt
 			return nil
 		}
 	case "add":
-		result, ds := scaffold.Plan(root, args[1:], ops)
+		result, ds := scaffold.Plan(root, args[1:], ops, scanned.NextRoutes)
 		if len(ds) > 0 {
 			r.Diagnostics = append(r.Diagnostics, ds...)
 			return nil
@@ -476,6 +479,9 @@ func (r *report) runRoutes(root string, cfg appConfig, args []string, w *watchSt
 	}
 	for i := range ops {
 		ops[i].Path = cfg.routePath(ops[i].Path)
+		for j, competitor := range ops[i].Competitors {
+			ops[i].Competitors[j] = cfg.routePath(competitor)
+		}
 	}
 	if args[0] == "routes" {
 		r.Operations = append(r.Operations, ops...)

@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"go/format"
 	"go/token"
-	"path"
-	"slices"
 	"strings"
 )
 
@@ -82,64 +80,6 @@ func (p Param) Suggestion() string {
 		name = "slug"
 	}
 	return Param{Name: name, CatchAll: p.CatchAll, Optional: p.Optional}.Segment()
-}
-
-// Siblings returns the routes that Next.js prefers to the catch-all route at the URL path
-// catchAll, such as /api/docs/[...slug], for some lists of items. routes are the URL paths of all
-// routes. Next.js tries a static folder and a [name] folder before a catch-all folder at the same
-// level, so each route under the parent of the catch-all, except the catch-all itself, takes the
-// URLs that its path matches. Each result is a route path relative to that parent, such as [id],
-// search or deep/[q], sorted and without duplicates. See SiblingFor.
-func Siblings(catchAll string, routes []string) []string {
-	parent := path.Dir(catchAll) + "/"
-	var siblings []string
-	for _, route := range routes {
-		rel, ok := strings.CutPrefix(route, parent)
-		first, _, _ := strings.Cut(rel, "/")
-		// The catch-all folder itself, or a catch-all that Next.js rejects next to it.
-		if p, dynamic := ParseSegment(first); !ok || dynamic && p.CatchAll {
-			continue
-		}
-		siblings = append(siblings, rel)
-	}
-	slices.Sort(siblings)
-	return slices.Compact(siblings)
-}
-
-// SiblingFor returns the first of siblings, see Siblings, that Next.js serves the URL of the
-// catch-all items with, or "". A static segment matches an equal item, [name] any item, [...name]
-// one or more items and [[...name]] any number of items. The TypeScript client has the same rule.
-func SiblingFor(items, siblings []string) string {
-	for _, sibling := range siblings {
-		if matchRoute(items, strings.Split(sibling, "/")) {
-			return sibling
-		}
-	}
-	return ""
-}
-
-func matchRoute(items, parts []string) bool {
-	for i, part := range parts {
-		p, dynamic := ParseSegment(part)
-		switch {
-		case p.Optional:
-			return true
-		case p.CatchAll:
-			return len(items) > i
-		case i >= len(items) || !dynamic && part != items[i]:
-			return false
-		}
-	}
-	return len(items) == len(parts)
-}
-
-// OneItemSibling reports whether a [name] folder next to the catch-all takes every URL with one
-// item, so that the catch-all receives two or more items, or none when it is optional.
-func OneItemSibling(siblings []string) bool {
-	return slices.ContainsFunc(siblings, func(s string) bool {
-		_, dynamic := ParseSegment(s)
-		return dynamic && !strings.Contains(s, "/")
-	})
 }
 
 // ParamsSource is shared by the in-memory type checker and the disk emitter.

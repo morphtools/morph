@@ -15,6 +15,9 @@ interface Spec<M extends string> {
 	name: string;
 	method: M;
 	path: string;
+	// The routes that Next.js tries before path and that match some of its URLs, in the order in
+	// which Next.js tries them, such as "/api/docs/search" next to "/api/docs/[...slug]".
+	competitors?: readonly string[];
 	input?: Descriptor;
 	output: Descriptor;
 }
@@ -37,10 +40,10 @@ export interface Schema<T> {
 	"safeParse"(value: unknown): ParseResult<T>;
 }
 
-function schema<T>(descriptor: Descriptor): Schema<T> {
+function schema<T>(check: (value: unknown, issues: Issue[]) => unknown): Schema<T> {
 	function validate(value: unknown) {
 		const issues: Issue[] = [];
-		convert(descriptor, value, "encode", issues);
+		check(value, issues);
 		return issues.length ? { issues } : { value: value as T };
 	}
 
@@ -153,6 +156,31 @@ async function send(url: string, init: RequestInit) {
 	}
 }
 
+// Next.js matches a URL with the routes of the app in a fixed order, and the first route that
+// matches serves it. At the first segment where two route paths differ, it tries a static segment
+// before [name], [name] before [...name] and [...name] before [[...name]]. It compares static
+// segments with the URL as the client sends it, with encoded items. internal/contract/route.go in
+// the Go module has the same rules.
+function rank(segment: string): number {
+	if (!segment.startsWith("[") || !segment.endsWith("]")) return 0;
+	if (segment.startsWith("[[...") && segment.endsWith("]]")) return 3;
+	return segment.startsWith("[...") ? 2 : 1;
+}
+
+const segments = (route: string) => route.split("/").filter(Boolean);
+
+// Whether the route matches the segments of a URL path. A static segment matches an equal segment,
+// [name] any segment, [...name] one or more and [[...name]] any number.
+function matches(route: string[], url: string[]): boolean {
+	for (const [index, part] of route.entries()) {
+		const kind = rank(part);
+		if (kind === 3) return true;
+		if (kind === 2) return url.length > index;
+		if (index >= url.length || (kind === 0 && part !== url[index])) return false;
+	}
+	return url.length === route.length;
+}
+
 // A stable cache key for input that does not pass validation. It never starts with "/".
 function invalidKey(input: unknown): string {
 	try {
@@ -174,11 +202,39 @@ export function operation<I, O, M extends string>(spec: Spec<M>, config?: Server
 	if (!/^\/(?![/\\])/.test(spec.path)) throw new TypeError("Expected an absolute route path");
 	const fields = spec.input?.fields ?? [];
 	const hasBody = fields.some((field) => field.source === "json");
+	const route = segments(spec.path);
+
+	// The segments of the URL path. Each [name], [...name] or [[...name]] segment takes its encoded
+	// values. An optional catch-all without values leaves out its segment.
+	function url(data: Record<string, unknown>): string[] {
+		return route.flatMap((part) => {
+			if (rank(part) === 0) return [part];
+			const name = part.replace(/[[\].]/g, "");
+			// Own properties only: an absent optional catch-all such as [[...toString]] must not read
+			// a member of Object.prototype.
+			const value = Object.hasOwn(data, name) ? data[name] : [];
+			return (Array.isArray(value) ? value : [value]).map((item) => encodeURIComponent(String(item)));
+		});
+	}
 
 	function encode(value: unknown, issues: Issue[]) {
-		if (spec.input) return convert(spec.input, value, "encode", issues) as Record<string, unknown>;
-		if (value !== undefined) issues.push({ path: [], code: "unexpected_input", message: "Expected no input" });
-		return {};
+		if (!spec.input) {
+			if (value !== undefined) issues.push({ path: [], code: "unexpected_input", message: "Expected no input" });
+			return {};
+		}
+		const data = convert(spec.input, value, "encode", issues) as Record<string, unknown>;
+		if (issues.length || !spec.competitors) return data;
+		// Next.js serves the URL with the first competing route that matches it. The issue is at the
+		// field of the first segment where that route is more specific.
+		const path = url(data);
+		const other = spec.competitors.find((competitor) => matches(segments(competitor), path));
+		if (other !== undefined) {
+			const parts = segments(other);
+			const at = route.findIndex((part, index) => rank(part) !== rank(parts[index] ?? ""));
+			const field = route[at]?.replace(/[[\].]/g, "") ?? "";
+			issues.push({ path: [field], code: "invalid_path", message: `Next.js sends this URL to the route ${other}` });
+		}
+		return data;
 	}
 
 	function request(input: I): { issues: Issue[] } | { path: string; body: Record<string, unknown> } {
@@ -187,15 +243,9 @@ export function operation<I, O, M extends string>(spec: Spec<M>, config?: Server
 		if (issues.length) return { issues };
 		const query = new URLSearchParams();
 		const body: Record<string, unknown> = Object.create(null);
-		// Each [name], [...name] or [[...name]] segment takes its encoded values. An optional
-		// catch-all without values leaves out its segment and the slash before it.
-		let path = spec.path.replace(/\/\[{1,2}(?:\.{3})?(\w+)\]{1,2}/g, (_segment, name: string) => {
-			// Own properties only: an absent optional catch-all such as [[...toString]] must not read
-			// a member of Object.prototype.
-			const value = Object.hasOwn(data, name) ? data[name] : [];
-			const values: unknown[] = Array.isArray(value) ? value : [value];
-			return values.map((item) => "/" + encodeURIComponent(String(item))).join("");
-		});
+		const parts = url(data);
+		let path = "/" + parts.join("/");
+		if (parts.length > 0 && spec.path.endsWith("/")) path += "/";
 		for (const { name, source } of fields) {
 			if (!Object.hasOwn(data, name)) continue;
 			const value = data[name];
@@ -248,8 +298,8 @@ export function operation<I, O, M extends string>(spec: Spec<M>, config?: Server
 
 	return Object.assign(call, {
 		method: spec.method,
-		inputSchema: (spec.input ? schema<I>(spec.input) : undefined) as Operation<I, O, M>["inputSchema"],
-		outputSchema: schema<O>(spec.output),
+		inputSchema: (spec.input ? schema<I>(encode) : undefined) as Operation<I, O, M>["inputSchema"],
+		outputSchema: schema<O>((value, issues) => convert(spec.output, value, "encode", issues)),
 		readKey(input: I): ReadKey {
 			const built = request(input);
 			return ["morph", "read", spec.name, "path" in built ? built.path : invalidKey(input)];
