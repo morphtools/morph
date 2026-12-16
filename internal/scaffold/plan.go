@@ -29,6 +29,10 @@ func safe(name string) bool {
 
 func upper(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
 
+func catchAll(segment string) bool {
+	return strings.HasPrefix(segment, "[...") || strings.HasPrefix(segment, "[[...")
+}
+
 func parse(args []string) (plan, error) {
 	var p plan
 	var query, body []string
@@ -82,6 +86,9 @@ func parse(args []string) (plan, error) {
 				continue
 			}
 			p.Path += "/" + part
+			if catchAll(part) {
+				return p, fmt.Errorf("catch-all segment %q is not supported", part)
+			}
 			if strings.HasPrefix(part, "[") && strings.HasSuffix(part, "]") {
 				key := part[1 : len(part)-1]
 				if err := p.addField(key, "path", "string", false); err != nil {
