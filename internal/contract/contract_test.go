@@ -203,6 +203,37 @@ func TestRoutes(t *testing.T) {
 	}
 }
 
+// CompareRoutes must be transitive, as slices.SortFunc requires. The routes of the shared cases
+// include intercepting segments next to static segments with a marker, such as (.)[id] and (.)z.
+func TestCompareRoutesTransitive(t *testing.T) {
+	data, err := os.ReadFile("testdata/routes.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct{ Cases []struct{ Routes []string } }
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatal(err)
+	}
+	var routes [][]string
+	for _, c := range file.Cases {
+		for _, route := range c.Routes {
+			routes = append(routes, Segments(route))
+		}
+	}
+	for _, a := range routes {
+		for _, b := range routes {
+			if CompareRoutes(a, b) != -CompareRoutes(b, a) {
+				t.Fatalf("CompareRoutes(%q, %q) is not antisymmetric", a, b)
+			}
+			for _, c := range routes {
+				if CompareRoutes(a, b) <= 0 && CompareRoutes(b, c) <= 0 && CompareRoutes(a, c) > 0 {
+					t.Fatalf("CompareRoutes is not transitive for %q, %q and %q", a, b, c)
+				}
+			}
+		}
+	}
+}
+
 func TestEncodeSegment(t *testing.T) {
 	for item, want := range map[string]string{"a b": "a%20b", "a/b": "a%2Fb", "(.)x": "(.)x", "-_.!~*'()": "-_.!~*'()", "eé": "e%C3%A9", "%2F": "%252F", "a+b&c=d?#": "a%2Bb%26c%3Dd%3F%23"} {
 		if got := EncodeSegment(item); got != want {
