@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/morphtools/morph/internal/contract"
 )
 
 // TestMain runs the command itself when a test starts the test binary as morph.
@@ -476,6 +478,37 @@ func TestCheckTextNamesStaleFilesInDiagnostics(t *testing.T) {
 	stdout, stderr, code := cli(t, root, "check")
 	if code != 1 || stdout != "" || !strings.Contains(stderr, "morph/operations.ts:1:1 MORPH301 Generated output is stale.\n") {
 		t.Fatalf("exit %d %q %q", code, stdout, stderr)
+	}
+}
+
+// A link to a file that Morph never writes does not stop generation. A refused link gets a fix
+// that says what to do with it.
+func TestLinksInTheAPIFolder(t *testing.T) {
+	root := rootApp(t)
+	write(t, root, "app/api/posts/list.go", listPosts)
+	write(t, root, "shared/README.md", "notes\n")
+	write(t, root, "shared/folder/notes.md", "notes\n")
+	for name, target := range map[string]string{"app/api/posts/README.md": "../../../shared/README.md", "app/api/posts/layout.tsx": "missing.tsx"} {
+		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	invoke(t, root, "generate")
+	if err := os.Symlink("../../shared/folder", filepath.Join(root, "app/api/alias")); err != nil {
+		t.Fatal(err)
+	}
+	stdout, _, code := cli(t, root, "check", "--json")
+	var r report
+	if err := json.Unmarshal([]byte(stdout), &r); err != nil || code != 1 || len(r.Diagnostics) != 1 {
+		t.Fatalf("exit %d %q", code, stdout)
+	}
+	want := contract.Diagnostic{
+		Code:    "MORPH500",
+		Message: "app/api/alias is a symbolic link to a folder. Morph does not follow links in app/api, so it cannot see the Go routes and the generated files in that folder.",
+		Fix:     "Replace the link with a regular folder, or move the link out of app/api. Then run morph generate.",
+	}
+	if r.Diagnostics[0] != want {
+		t.Fatalf("%+v", r.Diagnostics[0])
 	}
 }
 

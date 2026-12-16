@@ -311,6 +311,13 @@ func execute(root string, args []string, w *watchState) bool {
 		if w.retries() {
 			fix = "Correct the issue. The watcher generates again after the next change."
 		}
+		// A refused link has its own fix, such as replacing the link with a regular folder.
+		if link, ok := errors.AsType[*output.LinkError](err); ok {
+			fix = link.Fix + " Then run morph generate."
+			if w.retries() {
+				fix = link.Fix + " The watcher generates again after the next change."
+			}
+		}
 		r.Diagnostics = append(r.Diagnostics, contract.Diagnostic{Code: "MORPH500", Message: err.Error(), Fix: fix})
 	}
 	if r.Diagnostics == nil {

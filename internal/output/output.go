@@ -48,12 +48,7 @@ func Plan(root string, files map[string][]byte) ([]Change, error) {
 				return err
 			}
 			if d.Type()&os.ModeSymlink != 0 {
-				// A link to a page or route file that Morph does not manage, such as a shared
-				// route.ts, is not output: Morph never writes or removes it. The scan checks it.
-				if !client && unmanagedRoute(d.Name()) {
-					return nil
-				}
-				return fmt.Errorf("refusing symlink %s", path)
+				return checkLink(root, base, path, client)
 			}
 			if !d.IsDir() && (d.Name() == "route.go" || d.Name() == "params.go" || client && strings.HasSuffix(path, ".ts")) {
 				rel, err := filepath.Rel(root, path)
@@ -80,7 +75,10 @@ func Plan(root string, files map[string][]byte) ([]Change, error) {
 				return nil, err
 			}
 			if info.Mode()&os.ModeSymlink != 0 {
-				return nil, fmt.Errorf("refusing symlink %s", p)
+				return nil, &LinkError{
+					Problem: fmt.Sprintf("%s is a symbolic link, and Morph does not write generated files such as %s through a link", rel(root, p), name),
+					Fix:     "Replace the link with a regular folder or file.",
+				}
 			}
 		}
 		data, wanted := files[name]
@@ -110,6 +108,51 @@ func Plan(root string, files map[string][]byte) ([]Change, error) {
 	}
 	sort.Slice(changes, func(i, j int) bool { return changes[i].Path < changes[j].Path })
 	return changes, nil
+}
+
+// LinkError is a symbolic link that Morph refuses because it can hide or change generated output.
+type LinkError struct{ Problem, Fix string }
+
+func (e *LinkError) Error() string { return e.Problem + "." }
+
+// checkLink decides about a symbolic link in base, the API folder or the client folder. Morph never
+// follows a link and never writes through one. A link to a file that Morph does not write, such as
+// a shared layout.tsx, route.ts or README.md, is not output, so it is skipped. Morph refuses a link
+// where it writes (route.go and params.go in the API folder, .ts files in the client folder) and
+// a link to a folder: Morph cannot see the Go routes or the generated files behind it.
+func checkLink(root, base, path string, client bool) error {
+	name := filepath.Base(path)
+	where := filepath.ToSlash(base)
+	switch {
+	case !client && (name == "route.go" || name == "params.go"):
+		return &LinkError{
+			Problem: fmt.Sprintf("%s is a symbolic link. Morph generates route.go and params.go in %s and does not write through a link", rel(root, path), where),
+			Fix:     "Replace the link with a regular copy of its target, or remove it.",
+		}
+	case client && strings.HasSuffix(name, ".ts"):
+		return &LinkError{
+			Problem: fmt.Sprintf("%s is a symbolic link. Morph generates the .ts files in %s and does not write through a link", rel(root, path), where),
+			Fix:     fmt.Sprintf("Remove the link. Keep your own files outside %s.", where),
+		}
+	case !client && unmanagedRoute(name):
+		// Next.js may serve such a link. The scan counts it as a route, and Morph never writes it.
+		return nil
+	}
+	if info, err := os.Stat(path); err != nil || !info.IsDir() {
+		return nil
+	}
+	return &LinkError{
+		Problem: fmt.Sprintf("%s is a symbolic link to a folder. Morph does not follow links in %s, so it cannot see the Go routes and the generated files in that folder", rel(root, path), where),
+		Fix:     fmt.Sprintf("Replace the link with a regular folder, or move the link out of %s.", where),
+	}
+}
+
+// rel returns the slash path of path in root for a message.
+func rel(root, path string) string {
+	if r, err := filepath.Rel(root, path); err == nil {
+		return filepath.ToSlash(r)
+	}
+	return path
 }
 
 // unmanagedRoute reports whether a file with this name in the API folder is a page or route file
