@@ -287,13 +287,16 @@ func readConfig(src []byte) (props map[string]literal, ok bool) {
 	return props, true
 }
 
-// plain reports whether the tokens have none of the code that readConfig does not follow: a
-// template literal with a substitution, whose code can change the object, as in
-// `${Object.assign(config, { basePath: "/docs" })}`, or a top-level return, which can end a
-// CommonJS file before it sets module.exports.
+// plain reports whether the tokens have none of the code that Morph does not follow: a template
+// literal with a substitution, whose code can change the object, as in
+// `${Object.assign(config, { basePath: "/docs" })}`, a call of eval, whose string can do the same,
+// or a top-level return, which can end a CommonJS file before it sets module.exports.
 func plain(tokens []token) bool {
-	for _, t := range tokens {
-		if t.kind == templateToken && strings.Contains(t.text, "${") || t.kind == identToken && t.text == "return" && t.depth == 0 {
+	for i, t := range tokens {
+		switch {
+		case t.kind == templateToken && strings.Contains(t.text, "${"),
+			t.kind == identToken && t.text == "return" && t.depth == 0,
+			t.kind == identToken && t.text == "eval" && !member(tokens, i) && !key(tokens, i):
 			return false
 		}
 	}

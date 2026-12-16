@@ -226,6 +226,23 @@ func TestMentions(t *testing.T) {
 		{"export default {}; /* goRoutes */", "goRoutes", false},
 		{"const a = \"goRoutesX\"; export default { myGoRoutes: true };", "goRoutes", false},
 		{"export default withPlugin({ env: { A: \"basePath\" } });", "basePath", false},
+		// Strings outside keys and indexes, templates and regular expressions are text.
+		{"const labels = [\"goRoutes\"];\nexport default () => ({});\n", "goRoutes", false},
+		{"const re = /goRoutes/;\nexport default () => ({});\n", "goRoutes", false},
+		{"const t = `goRoutes`;\nexport default () => ({});\n", "goRoutes", false},
+		{"const t = `${a}goRoutes`;\nexport default () => ({});\n", "goRoutes", false},
+		{"const label = process.env.X ? \"goRoutes\" : \"test\";\nexport default () => ({});\n", "goRoutes", false},
+		{"import shared from \"./shared.mjs\"; const note = `goRoutes`; export default { ...shared };", "goRoutes", false},
+		{"export default f(\"goRoutes\", { a: [1, \"goRoutes\"] });", "goRoutes", false},
+		{"export default x(`basePath`);", "basePath", false},
+		{"export default {}; // goRoutes", "goRoutes", false},
+		// Identifiers, keys, computed keys and indexes are code.
+		{"export default { experimental: { [\"goRoutes\"]: true } };", "goRoutes", true},
+		{"config.experimental.goRoutes = true;", "goRoutes", true},
+		{"export default withX({ experimental: { goRoutes: true }, ä: 1 });", "goRoutes", true},
+		{"\ufeffexport default { goRoutes };", "goRoutes", true},
+		// Source that Morph cannot split into tokens counts as no code.
+		{"export default { goRoutes: true, a: \"", "goRoutes", false},
 	} {
 		if got := (NextConfigFile{Name: "next.config.mjs", Source: []byte(tc.src)}).Mentions(tc.setting); got != tc.want {
 			t.Errorf("Mentions(%q) in %q = %v, want %v", tc.setting, tc.src, got, tc.want)
