@@ -12,7 +12,7 @@ import (
 	"github.com/morphtools/morph/internal/layout"
 )
 
-var root = layout.Layout{App: "app", API: "app/api", Client: "morph", Unserved: "src/app/api", Legacy: "src/morph"}
+var root = layout.Layout{App: "app", API: "app/api", Client: "morph", Unserved: "src/app/api"}
 var src = layout.Layout{App: "src/app", API: "src/app/api", Client: "src/morph"}
 
 const nextBlock = "<!-- BEGIN:nextjs-agent-rules -->\n\n## This is NOT the Next.js you know\n\n<!-- END:nextjs-agent-rules -->\n"

@@ -102,16 +102,16 @@ func TestInitRegeneratesOnUpgrade(t *testing.T) {
 	}
 	init()
 	const file = "morph/operations.ts"
-	const legacy = "src/morph/operations.ts"
+	const stale = "morph/stale.ts"
 	current := read(t, root, file)
-	// Simulate older, still owned output and an obsolete client in the 0.1.0 location.
+	// Simulate older, still owned output and a client file that the new version does not write.
 	before := ownedFile("export {}\n")
 	write(t, root, file, before)
-	write(t, root, legacy, before)
-	if r := init("--dry-run"); !slices.Equal(r.Changes, []string{file}) || !slices.Equal(r.Removed, []string{legacy}) || !exists(root, legacy) || read(t, root, file) != before {
+	write(t, root, stale, before)
+	if r := init("--dry-run"); !slices.Equal(r.Changes, []string{file}) || !slices.Equal(r.Removed, []string{stale}) || !exists(root, stale) || read(t, root, file) != before {
 		t.Fatal(r)
 	}
-	if r := init(); !slices.Equal(r.Changes, []string{file}) || !slices.Equal(r.Removed, []string{legacy}) || exists(root, legacy) || read(t, root, file) != current {
+	if r := init(); !slices.Equal(r.Changes, []string{file}) || !slices.Equal(r.Removed, []string{stale}) || exists(root, stale) || read(t, root, file) != current {
 		t.Fatal(r)
 	}
 	invoke(t, root, "check")

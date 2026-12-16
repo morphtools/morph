@@ -15,8 +15,6 @@ type Layout struct {
 	// Unserved is src/app/api in the root layout: Next.js serves no route there. It is empty in
 	// the src layout, because the src layout has no root app folder.
 	Unserved string
-	// Legacy is src/morph in the root layout: Morph 0.1.0 wrote the client there for every app.
-	Legacy string
 }
 
 // Detect follows Next.js: a root app or pages folder wins over src/app and src/pages. With the
@@ -24,7 +22,7 @@ type Layout struct {
 func Detect(root string) Layout {
 	for _, dir := range []string{"app", "pages"} {
 		if info, err := os.Stat(filepath.Join(root, dir)); err == nil && info.IsDir() {
-			return Layout{App: "app", API: "app/api", Client: "morph", Unserved: "src/app/api", Legacy: "src/morph"}
+			return Layout{App: "app", API: "app/api", Client: "morph", Unserved: "src/app/api"}
 		}
 	}
 	return Layout{App: "src/app", API: "src/app/api", Client: "src/morph"}

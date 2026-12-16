@@ -30,7 +30,7 @@ func TestDetect(t *testing.T) {
 		if l.Client != c.client || l.API != l.App+"/api" {
 			t.Errorf("%v: got %+v", c.dirs, l)
 		}
-		if (l.Client == "morph") != (l.Unserved == "src/app/api" && l.Legacy == "src/morph") {
+		if (l.Client == "morph") != (l.Unserved == "src/app/api") {
 			t.Errorf("%v: got %+v", c.dirs, l)
 		}
 	}

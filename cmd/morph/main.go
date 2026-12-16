@@ -552,10 +552,6 @@ func (r *report) runRoutes(root string, cfg appConfig, args []string, w *watchSt
 	if err := output.Apply(root, changes); err != nil {
 		return regenerate(err)
 	}
-	// The ignores that init wrote for the 0.1.0 client do not cover the new client folder.
-	if l.Legacy != "" && slices.ContainsFunc(changes, func(c output.Change) bool { return c.Data == nil && strings.HasPrefix(c.Path, l.Legacy+"/") }) && ignoresOutdated(root) {
-		r.Warnings = append(r.Warnings, fmt.Sprintf("Morph moved the generated client from %s to %s. Run %s to update the linter and formatter ignores.", l.Legacy, l.Client, initCommand(root)))
-	}
 	return nil
 }
 
@@ -611,21 +607,6 @@ func urlSettingWarnings(root string, cfg appConfig) []string {
 		warnings = append(warnings, unknownURLSetting(name, "basePath"))
 	}
 	return warnings
-}
-
-// ignoresOutdated reports whether morph init would change the linter and formatter ignores, or
-// ask to change them by hand.
-func ignoresOutdated(root string) bool {
-	pkg, err := readPackage(root)
-	if err != nil {
-		return true
-	}
-	var r setupReport
-	err = ignores(root, pkg, &r, func(text string, _ func() error) error {
-		r.Changes = append(r.Changes, text)
-		return nil
-	})
-	return err != nil || len(r.Changes) > 0 || len(r.Manual) > 0
 }
 
 func (cfg appConfig) filterAdapters(files map[string][]byte, client string) {
