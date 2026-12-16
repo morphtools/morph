@@ -228,7 +228,29 @@ func TestCatchAllExample(t *testing.T) {
 	}
 	// Next.js serves every URL of the route with another route.
 	_, ds = Plan(t.TempDir(), []string{"GET", "/docs/[...slug]", "--dry-run"}, nil, []string{"/api/docs/[id]", "/api/docs/[id]/[[...rest]]"})
-	if len(ds) != 1 || ds[0].Message != "Next.js serves every URL of /api/docs/[...slug] with another route, such as /api/docs/[id]/[[...rest]], so the operation is unreachable." {
+	if len(ds) != 1 || ds[0].Message != "Next.js serves every URL of /api/docs/[...slug] with another route, such as /api/docs/[id]/[[...rest]], so the operation is unreachable." || ds[0].Fix != "Choose another path, or move or remove the route /api/docs/[id]/[[...rest]]." {
+		t.Errorf("%+v", ds)
+	}
+}
+
+// A diagnostic gives the fix of a known problem in the arguments, such as a reserved name.
+func TestArgumentFix(t *testing.T) {
+	for command, fix := range map[string]string{
+		"GET /rs/[then]":                "Use an ASCII identifier that is not a reserved JavaScript name, such as [id].",
+		"GET /x --query valueOf:string": "Use an ASCII identifier that is not a reserved JavaScript name, such as limit.",
+		"GET /constructor":              "Choose another path segment.",
+		"POST /x --body opt?:string":    "Use --body opt:string, then make the field a pointer with omitempty in the Go file.",
+	} {
+		problem, got := Explain(Check(strings.Fields(command)))
+		if got != fix || strings.Contains(problem, fix) {
+			t.Errorf("%s: %q %q", command, problem, got)
+		}
+	}
+	if problem, fix := Explain(Check([]string{"GET"})); problem != "expected METHOD PATH" || fix != "" {
+		t.Errorf("%q %q", problem, fix)
+	}
+	_, ds := Plan(t.TempDir(), strings.Fields("GET /rs/[then] --dry-run"), nil, nil)
+	if len(ds) != 1 || ds[0].Message != "invalid parameter [then]: then is a reserved JavaScript name" || ds[0].Fix != "Use an ASCII identifier that is not a reserved JavaScript name, such as [id]." {
 		t.Errorf("%+v", ds)
 	}
 }

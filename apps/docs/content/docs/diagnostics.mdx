@@ -96,8 +96,8 @@ For `morph:"bigint"` on the wrong type in a path or query, the fix is `Remove th
 For example, `npx morph add GET '/docs/[...toString]' --json` gives `MORPH401` with this message and fix.
 
 ```text
-invalid parameter [...toString]: toString is a reserved JavaScript name. Use an ASCII identifier that is not a reserved JavaScript name, such as [...slug]
-Run morph add --help.
+invalid parameter [...toString]: toString is a reserved JavaScript name
+Use an ASCII identifier that is not a reserved JavaScript name, such as [...slug].
 ```
 
 The most common `MORPH500` is this one:

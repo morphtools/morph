@@ -92,6 +92,11 @@ func TestUsage(t *testing.T) {
 			t.Errorf("%v: exit %d, %v: %s", args, code, err, stdout)
 		}
 	}
+	// The fix of a known problem is the advice of the message.
+	stdout, _, _ := cli(t, root, "add", "GET", "/rs/[then]", "--json")
+	if !strings.Contains(stdout, `"message":"invalid parameter [then]: then is a reserved JavaScript name","fix":"Use an ASCII identifier that is not a reserved JavaScript name, such as [id]."`) {
+		t.Errorf("%s", stdout)
+	}
 }
 
 func TestDevExitCode(t *testing.T) {

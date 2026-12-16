@@ -3,6 +3,7 @@ package scaffold
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"go/build"
@@ -40,7 +41,8 @@ func diagnostic(source, message, fix string) []contract.Diagnostic {
 func Plan(root string, args []string, ops []contract.Operation, nextRoutes []string) (Result, []contract.Diagnostic) {
 	p, err := parse(args)
 	if err != nil {
-		return Result{}, diagnostic("add", err.Error(), "Use add METHOD /path [--name operation] [--query key:type] [--body key:type].")
+		problem, fix := Explain(err)
+		return Result{}, diagnostic("add", problem, cmp.Or(fix, "Use add METHOD /path [--name operation] [--query key:type] [--body key:type]."))
 	}
 	app, err := os.OpenRoot(root)
 	if err != nil {
@@ -85,7 +87,7 @@ func Plan(root string, args []string, ops []contract.Operation, nextRoutes []str
 		}
 	}
 	if winner != "" {
-		return p.Result, diagnostic(p.Source, fmt.Sprintf("Next.js serves every URL of %s with another route, such as %s, so the operation is unreachable.", p.Path, winner), "Choose another path, or move the other route.")
+		return p.Result, diagnostic(p.Source, fmt.Sprintf("Next.js serves every URL of %s with another route, such as %s, so the operation is unreachable.", p.Path, winner), "Choose another path, or move or remove the route "+winner+".")
 	}
 	pkg, ds := p.inspect(app)
 	if ds != nil {
