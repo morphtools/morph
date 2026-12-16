@@ -412,6 +412,47 @@ func list(r *http.Request, in ListInput) ([]string, error) { return in.Path, nil
 	}
 }
 
+func TestNameDiagnostics(t *testing.T) {
+	root := fixture(t)
+	tests := []struct{ dir, file, code, message, fix string }{
+		{"intl/[...café]", "get", "104", `Invalid parameter [...café]: "café" has the non-ASCII character 'é'.`, "Rename the folder to [...slug] or another ASCII identifier"},
+		{"special/[[...toString]]", "get", "104", "Invalid parameter [[...toString]]: toString is a reserved JavaScript name.", "Rename the folder to [[...slug]]"},
+		{"ctor/[...constructor]", "get", "104", "constructor is a reserved JavaScript name.", "[...slug]"},
+		{"proto/[__proto__]", "get", "104", "__proto__ is a reserved JavaScript name.", "Rename the folder to [id]"},
+		{"value/[valueOf]", "get", "104", "valueOf is a reserved JavaScript name.", "[id]"},
+		{"dash/[post-id]", "get", "104", `"post-id" has the character '-'.`, "[id]"},
+		{"dup/[id]/x/[id]", "get", "104", "Duplicate parameter [id]: an earlier folder of this route has the name id.", "its own name"},
+		{"query", "get", "203", `field name "toString" is a reserved JavaScript name`, "wire name"},
+		{"body", "get", "203", `field name "hasOwnProperty" is a reserved JavaScript name`, "wire name"},
+	}
+	for _, tc := range tests {
+		input := "PathParams"
+		switch tc.dir {
+		case "query":
+			input = "A *string §query:\"toString\"§"
+		case "body":
+			input = "A *string §json:\"hasOwnProperty,omitempty\"§"
+		}
+		write(t, root, "app/api/"+tc.dir+"/"+tc.file+".go", "package route\nimport \"net/http\"\ntype In struct{ "+input+" }\n// morph:PUT\nfunc get(*http.Request, In)(bool,error){panic(0)}\n")
+	}
+	// A Go keyword is a valid parameter: its Go field starts with an upper case letter.
+	write(t, root, "app/api/kw/[...type]/get.go", "package route\nimport \"net/http\"\ntype In struct{ PathParams }\n// morph:GET\nfunc get(*http.Request, In)([]string,error){return nil,nil}\n")
+	_, ds := Scan(root)
+	for _, tc := range tests {
+		if !slices.ContainsFunc(ds, func(d contract.Diagnostic) bool {
+			return d.Code == "MORPH"+tc.code && d.Source == "app/api/"+tc.dir+"/"+tc.file+".go" && strings.Contains(d.Message, tc.message) && strings.Contains(d.Fix, tc.fix)
+		}) {
+			t.Errorf("missing diagnostic for %s", tc.dir)
+		}
+	}
+	if slices.ContainsFunc(ds, func(d contract.Diagnostic) bool { return strings.HasPrefix(d.Source, "app/api/kw/") }) {
+		t.Error("rejected [...type]")
+	}
+	if t.Failed() {
+		t.Logf("%+v", ds)
+	}
+}
+
 func TestCatchAllDiagnostics(t *testing.T) {
 	root := fixture(t)
 	tests := []struct{ dir, code, message, input string }{
@@ -554,14 +595,29 @@ func save(r *http.Request,in SaveInput)(Saved,error){return Saved{},nil}
 }
 
 func TestOperationFilenameDiagnostics(t *testing.T) {
-	for _, name := range []string{"bad-name", "func", "constructor", "params", "morphGET"} {
+	for name, message := range map[string]string{
+		"bad-name":    `Invalid operation filename "bad-name.go": "bad-name" has the character '-'.`,
+		"func":        `Invalid operation filename "func.go": func is a Go keyword.`,
+		"range":       `Invalid operation filename "range.go": range is a Go keyword.`,
+		"string":      `Invalid operation filename "string.go": string is a predeclared Go identifier.`,
+		"constructor": `Invalid operation filename "constructor.go": constructor is a reserved JavaScript name.`,
+		"then":        `Invalid operation filename "then.go": then is a reserved JavaScript name.`,
+		"params":      `Invalid operation filename "params.go": Morph generates params.go for PathParams.`,
+		"morphGET":    `Invalid operation filename "morphGET.go": morphGET is reserved for the generated route.go.`,
+		"café":        `Invalid operation filename "café.go": "café" has the non-ASCII character 'é'.`,
+	} {
 		root := fixture(t)
-		write(t, root, "app/api/"+name+"/"+name+".go", "package route\nimport \"net/http\"\n// morph:GET\nfunc hello(*http.Request)(bool,error){return true,nil}")
-		if _, edits, ds, _ := Plan(root, "", nil); len(ds) == 0 || ds[0].Code != "MORPH104" || len(edits) != 0 {
+		write(t, root, "app/api/items/"+name+".go", "package route\nimport \"net/http\"\n// morph:GET\nfunc hello(*http.Request)(bool,error){return true,nil}")
+		if _, edits, ds, _ := Plan(root, "", nil); len(ds) == 0 || ds[0].Code != "MORPH104" || !strings.Contains(ds[0].Message, message) || len(edits) != 0 {
 			t.Fatal(name, edits, ds)
 		}
 	}
 	root := fixture(t)
+	write(t, root, "app/api/constructor/hello.go", "package route\nimport \"net/http\"\n// morph:GET\nfunc hello(*http.Request)(bool,error){return true,nil}")
+	if _, _, ds, _ := Plan(root, "", nil); len(ds) != 1 || ds[0].Message != `Unsafe namespace "constructor": constructor is a reserved JavaScript name.` {
+		t.Fatal(ds)
+	}
+	root = fixture(t)
 	write(t, root, "app/api/combined.go", `package route
 import "net/http"
 // morph:GET

@@ -404,7 +404,11 @@ func (s *scanState) checkRoutes(base string, routes map[string]*route) {
 		rel, _ := filepath.Rel(base, dir)
 		url, namespace, params, err := derive(filepath.ToSlash(rel))
 		if err != nil {
-			s.report(s.at(r.handlers[0].Name.Pos()), "MORPH104", err.Error(), "Use static kebab-case segments, groups, [param], and [...param] or [[...param]] as the last segment.")
+			fix := "Use static kebab-case segments, groups, [param], and [...param] or [[...param]] as the last segment."
+			if e, ok := err.(segmentError); ok {
+				fix = e.fix
+			}
+			s.report(s.at(r.handlers[0].Name.Pos()), "MORPH104", err.Error(), fix)
 			continue
 		}
 		if !s.paramValues(r) {

@@ -73,6 +73,15 @@ func (p Param) Segment() string {
 	return "[" + p.Name + "]"
 }
 
+// Suggestion returns a valid folder name of the same kind as p: [id], [...slug] or [[...slug]].
+func (p Param) Suggestion() string {
+	name := "id"
+	if p.CatchAll {
+		name = "slug"
+	}
+	return Param{Name: name, CatchAll: p.CatchAll, Optional: p.Optional}.Segment()
+}
+
 // ParamsSource is shared by the in-memory type checker and the disk emitter.
 func ParamsSource(pkg string, params []Param) ([]byte, error) {
 	var b strings.Builder

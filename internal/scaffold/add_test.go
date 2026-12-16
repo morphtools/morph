@@ -149,6 +149,33 @@ func TestInvalidPlans(t *testing.T) {
 	empty(t, root)
 }
 
+func TestNameErrors(t *testing.T) {
+	for command, want := range map[string]string{
+		"GET /ctor/[...constructor]":         "invalid parameter [...constructor]: constructor is a reserved JavaScript name. Use an ASCII identifier that is not a reserved JavaScript name, such as [...slug]",
+		"GET /proto/[...__proto__]":          "__proto__ is a reserved JavaScript name",
+		"GET /special/[[...toString]]":       "invalid parameter [[...toString]]: toString is a reserved JavaScript name. Use an ASCII identifier that is not a reserved JavaScript name, such as [[...slug]]",
+		"GET /intl/[...café]":                `invalid parameter [...café]: "café" has the non-ASCII character 'é'.`,
+		"GET /x/[_x]":                        `invalid parameter [_x]: "_x" starts with _. Use an ASCII identifier that is not a reserved JavaScript name, such as [id]`,
+		"GET /[id]/x/[id]":                   "duplicate parameter [id]: it gives the Go field ID, like the earlier parameter id",
+		"GET /[id]/x/[...iD]":                "duplicate parameter [...iD]: it gives the Go field ID, like the earlier parameter id",
+		"GET /x --query valueOf:string":      `invalid field name "valueOf": valueOf is a reserved JavaScript name`,
+		"POST /x --body hasOwnProperty:int":  `invalid field name "hasOwnProperty": hasOwnProperty is a reserved JavaScript name`,
+		"POST /x --query a:int --body A:int": `duplicate field "A": it has the Go field name A, like "a"`,
+		"GET /x --name range":                `invalid operation name "range": range is a Go keyword. Choose another --name`,
+		"GET /x --name len":                  "len is a predeclared Go identifier",
+		"GET /x --name GET":                  "GET is reserved for the generated route.go",
+	} {
+		err := Check(strings.Fields(command))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", command, err)
+		}
+	}
+	// A Go keyword is a valid parameter: its Go field starts with an upper case letter.
+	if err := Check([]string{"GET", "/kw/[...type]"}); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestOptionalBodyFieldError(t *testing.T) {
 	err := Check(strings.Fields("POST /types --body opt?:string"))
 	if err == nil || !strings.Contains(err.Error(), "--query") || !strings.Contains(err.Error(), "omitempty") {

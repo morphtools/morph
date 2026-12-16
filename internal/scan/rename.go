@@ -54,8 +54,12 @@ func (s *scanState) rename(r *route, pkg *types.Package, mod module) bool {
 		loc := s.at(fn.Name.Pos())
 		next := operationName(loc.Source)
 		old := fn.Name.Name
-		if !contract.ValidOperationName(next) || filepath.Base(loc.Source) == "params.go" {
-			s.report(loc, "MORPH104", fmt.Sprintf("Invalid operation filename %q.", filepath.Base(loc.Source)), "Use a Go identifier such as getProduct.go. Use params.operation.go for params.")
+		problem := contract.OperationNameProblem(next)
+		if filepath.Base(loc.Source) == "params.go" {
+			problem = "Morph generates params.go for PathParams"
+		}
+		if problem != "" {
+			s.report(loc, "MORPH104", fmt.Sprintf("Invalid operation filename %q: %s.", filepath.Base(loc.Source), problem), "Rename the file to a Go identifier that is not reserved, such as getProduct.go. Use params.operation.go for params.")
 			continue
 		}
 		if old == next {

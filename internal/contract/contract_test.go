@@ -118,3 +118,37 @@ func TestFieldName(t *testing.T) {
 		}
 	}
 }
+
+func TestNameProblem(t *testing.T) {
+	for _, name := range []string{"id", "slug", "postId", "_x", "type", "func", "range", "a1"} {
+		if problem := NameProblem(name); problem != "" {
+			t.Errorf("%s: %s", name, problem)
+		}
+	}
+	for name, want := range map[string]string{
+		"":                 "the name is empty",
+		"café":             `"café" has the non-ASCII character 'é'`,
+		"post-id":          `"post-id" has the character '-'`,
+		"2x":               `"2x" starts with a digit`,
+		"constructor":      "constructor is a reserved JavaScript name",
+		"__proto__":        "__proto__ is a reserved JavaScript name",
+		"toString":         "toString is a reserved JavaScript name",
+		"valueOf":          "valueOf is a reserved JavaScript name",
+		"hasOwnProperty":   "hasOwnProperty is a reserved JavaScript name",
+		"__lookupSetter__": "__lookupSetter__ is a reserved JavaScript name",
+		"then":             "then is a reserved JavaScript name",
+	} {
+		if got := NameProblem(name); got != want {
+			t.Errorf("NameProblem(%q) = %q, want %q", name, got, want)
+		}
+	}
+	if got := OperationNameProblem("range"); got != "range is a Go keyword" {
+		t.Error(got)
+	}
+	if got := OperationNameProblem("_x"); got != `"_x" starts with _` {
+		t.Error(got)
+	}
+	if got := (Param{Name: "x", CatchAll: true, Optional: true}).Suggestion(); got != "[[...slug]]" {
+		t.Error(got)
+	}
+}

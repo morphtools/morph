@@ -26,6 +26,11 @@ func unsafeName(name string) bool {
 	return false
 }
 
+// segmentError is an invalid route folder name with its own fix.
+type segmentError struct{ message, fix string }
+
+func (e segmentError) Error() string { return e.message }
+
 func derive(rel string) (url, namespace string, params []contract.Param, err error) {
 	url = "/api"
 	if rel == "." {
@@ -42,8 +47,12 @@ func derive(rel string) (url, namespace string, params []contract.Param, err err
 		}
 		url += "/" + part
 		if p, ok := contract.ParseSegment(part); ok {
-			if !identifier.MatchString(p.Name) || unsafeName(p.Name) || slices.ContainsFunc(params, func(q contract.Param) bool { return q.Name == p.Name }) {
-				err = fmt.Errorf("invalid or duplicate parameter %q", part)
+			if problem := contract.NameProblem(p.Name); problem != "" {
+				err = segmentError{fmt.Sprintf("Invalid parameter %s: %s.", part, problem), fmt.Sprintf("Rename the folder to %s or another ASCII identifier that is not a reserved JavaScript name.", p.Suggestion())}
+				return
+			}
+			if slices.ContainsFunc(params, func(q contract.Param) bool { return q.Name == p.Name }) {
+				err = segmentError{fmt.Sprintf("Duplicate parameter %s: an earlier folder of this route has the name %s.", part, p.Name), "Give each dynamic segment of a route its own name, such as [postId] and [commentId]."}
 				return
 			}
 			params = append(params, p)
@@ -62,7 +71,7 @@ func derive(rel string) (url, namespace string, params []contract.Param, err err
 			name += strings.ToUpper(w[:1]) + w[1:]
 		}
 		if unsafeName(name) {
-			err = fmt.Errorf("unsafe namespace %q", name)
+			err = segmentError{fmt.Sprintf("Unsafe namespace %q: %s is a reserved JavaScript name.", name, name), "Rename the folder to a name that is not a reserved JavaScript name."}
 			return
 		}
 		namespace += name + "."
