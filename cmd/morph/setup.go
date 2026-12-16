@@ -453,9 +453,12 @@ func sharedClaude(root, path string) (target, imports string, ready bool) {
 		return target, imports, false
 	}
 	imported, err := agents.Imports(raw, imports)
-	if err == nil && !imported {
-		// Claude Code also reads an import by the absolute path of the file.
-		imported, err = agents.Imports(raw, filepath.ToSlash(filepath.Join(app, "AGENTS.md")))
+	// Claude Code also reads an import by the absolute path of the file, with or without the
+	// symbolic links in the path, as pwd shows it.
+	for _, dir := range []string{app, root} {
+		if err == nil && !imported {
+			imported, err = agents.Imports(raw, filepath.ToSlash(filepath.Join(dir, "AGENTS.md")))
+		}
 	}
 	return target, imports, agents.HasBlock(raw) || err == nil && imported
 }

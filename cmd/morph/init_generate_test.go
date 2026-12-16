@@ -214,7 +214,15 @@ func TestInitSharedClaudeFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	abs := "@" + filepath.ToSlash(filepath.Join(app, "AGENTS.md"))
-	for _, imported := range []string{"", "@AGENTS.md", "@./AGENTS.md", "@" + rel, "@" + rel, abs} {
+	// The path of the app before symbolic links are resolved, as pwd shows it. On macOS the temporary
+	// folder is under /var, a link to /private/var.
+	linked := "@" + filepath.ToSlash(filepath.Join(root, "AGENTS.md"))
+	if linked == abs {
+		t.Fatal("the test needs an app path with a symbolic link")
+	}
+	// A shell gives the path with the link in PWD, and the CLI uses it as the app folder.
+	t.Setenv("PWD", root)
+	for _, imported := range []string{"", "@AGENTS.md", "@./AGENTS.md", "@" + rel, "@" + rel, abs, linked} {
 		data := "# Shared\n\n`@" + rel + "`\n"
 		if imported != "" {
 			data += "\n" + imported + "\n"
@@ -225,7 +233,7 @@ func TestInitSharedClaudeFile(t *testing.T) {
 		if stderr != "" || json.Unmarshal([]byte(out), &r) != nil || len(r.Diagnostics) > 0 {
 			t.Fatalf("exit %d %q %q", code, out, stderr)
 		}
-		if imported == "@"+rel || imported == abs {
+		if imported == "@"+rel || imported == abs || imported == linked {
 			if code != 0 || len(r.Manual)+len(r.Changes) != 0 {
 				t.Fatal(code, r)
 			}
