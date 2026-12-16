@@ -247,6 +247,40 @@ func TestLinksToMissingFile(t *testing.T) {
 	}
 }
 
+func TestClaudeLinkChain(t *testing.T) {
+	dir := t.TempDir()
+	link := func(name, target string) {
+		t.Helper()
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link("CLAUDE.md", "rules.md")
+	link("rules.md", "AGENTS.md")
+	link("absolute.md", filepath.Join(dir, "CLAUDE.md"))
+	link("outside.md", filepath.Join(t.TempDir(), "AGENTS.md"))
+	link("broken.md", "outside.md")
+	link("loop.md", "cycle.md")
+	link("cycle.md", "loop.md")
+	for _, name := range []string{"broken.md", "loop.md"} {
+		if LinksTo(dir, name, "AGENTS.md") {
+			t.Errorf("%s would bypass the manual step", name)
+		}
+	}
+	for _, name := range []string{"CLAUDE.md", "absolute.md"} {
+		if !LinksTo(dir, name, "AGENTS.md") {
+			t.Errorf("dry run missed the link from %s", name)
+		}
+	}
+	write(t, dir, "AGENTS.md", Block(root)+"\n")
+	for _, name := range []string{"CLAUDE.md", "absolute.md"} {
+		path, err := Target(dir, name)
+		if err != nil || path != filepath.Join(dir, "AGENTS.md") {
+			t.Fatalf("real run for %s: %s, %v", name, path, err)
+		}
+	}
+}
+
 func TestRefresh(t *testing.T) {
 	dir := t.TempDir()
 	// No section: Refresh adds nothing, and creates no file.
@@ -262,8 +296,20 @@ func TestRefresh(t *testing.T) {
 	if changed, err := Refresh(dir, src); err != nil || !slices.Equal(changed, []string{"AGENTS.md"}) {
 		t.Fatal(changed, err)
 	}
-	if got := read(t, dir, "AGENTS.md"); got != nextBlock+"\n"+Block(src)+"\n\n# Mine\n" {
+	got := read(t, dir, "AGENTS.md")
+	if got != nextBlock+"\n"+Block(src)+"\n\n# Mine\n" {
 		t.Fatalf("%q", got)
+	}
+	for _, rule := range []string{
+		"move the file aside, check it for your own code, then run `npx --no morph generate`",
+		"`go test` also fails inside a catch-all folder", "only Next.js builds provide `ParamValues`",
+		"counts, sizes and limits, including in path and query fields", "safe integers only",
+		"`json:\"id,string\" morph:\"bigint\"`", "For such an ID in a path or query field, use `morph:\"bigint\"` (TypeScript `bigint`) or a Go `string`",
+		"only within one route folder in `next dev` and across folders in production",
+	} {
+		if !strings.Contains(got, rule) {
+			t.Errorf("refreshed section is missing %q", rule)
+		}
 	}
 	if changed, err := Refresh(dir, src); err != nil || len(changed) > 0 {
 		t.Fatal("second refresh", changed, err)
@@ -374,7 +420,9 @@ func TestClaudeImports(t *testing.T) {
 		"````md\n```\n@AGENTS.md\n```\n````",
 		"\ufeff```md\r\n@AGENTS.md\r\n```",
 		"@AGENTS.md.bak", "name@AGENTS.md", "@AGENTS.md/other", "@AGENTS.md.,",
-		"<!-- example\n    -->", "    @AGENTS.md", "See @AGENTS.md;", "See\n    @AGENTS.md",
+		"<!-- example\n    -->", "    @AGENTS.md", "See\n\n    @AGENTS.md",
+		"# See\n    @AGENTS.md", "See\n---\n    @AGENTS.md", "See\n```\n```\n    @AGENTS.md",
+		"See @AGENTS.md?", "See @AGENTS.md!!", "See @AGENTS.md:",
 		"<instructions>\n@AGENTS.md\n</instructions>",
 		"<rules>\nRead the project rules in @AGENTS.md before you work.\n</rules>",
 		"<details>\n@AGENTS.md\n</details>", "<div>\n@AGENTS.md\n</div>", "   <div>\n@AGENTS.md\n</div>",
@@ -396,11 +444,13 @@ func TestClaudeImports(t *testing.T) {
 	}
 	for _, in := range []string{
 		"See @AGENTS.md.", "See @AGENTS.md, please", "- @./AGENTS.md",
+		"See @AGENTS.md;", "See @AGENTS.md!", "See\n    @AGENTS.md", "See\r\n    @AGENTS.md\r\n",
 		"<!-- @AGENTS.md --> See @AGENTS.md", "Use ` @AGENTS.md ` or @./AGENTS.md.",
 		"```\n<!--\n```\n@AGENTS.md", "`<!--` See @AGENTS.md",
 		"See @AGENTS.md for rules", "@AGENTS.md", "See @./AGENTS.md.",
 		"<!-- note --> See @AGENTS.md", "<!--\nnote\n--> @AGENTS.md", "<!-- a -->\n@AGENTS.md",
 		"<details>\n\n@AGENTS.md\n\n</details>",
+		"<div>\n\n@AGENTS.md\n\n</div>", "<prefix>\n\n@AGENTS.md",
 	} {
 		if got, err := ApplyClaude([]byte(in)); err != nil || string(got) != in {
 			t.Errorf("redundant import after %q: %q, %v", in, got, err)
@@ -409,6 +459,30 @@ func TestClaudeImports(t *testing.T) {
 	for _, in := range []string{"```md\n@AGENTS.md", "<!-- @AGENTS.md"} {
 		if got, err := ApplyClaude([]byte(in)); err == nil || string(got) != in {
 			t.Errorf("cannot safely append to %q: %q, %v", in, got, err)
+		}
+	}
+}
+
+func TestClaudeRawHTML(t *testing.T) {
+	for _, block := range []struct{ start, end string }{
+		{"<pre>", "</pre>"}, {"   <PrE class=\"sample\">", "</PRE>"},
+		{"<script type=\"text/plain\">", "text</script>"}, {"<style>", "</style>"},
+		{"<textarea>", "</textarea>"}, {"<![CDATA[", "]]>"}, {"<?xml", "?>"},
+		{"<!DOCTYPE foo", ">"}, {"<!X", ">"}, {"<!--", "-->"},
+	} {
+		open := block.start + "\n\n@AGENTS.md\n\n"
+		if got, err := ApplyClaude([]byte(open)); !errors.Is(err, ErrUnclosed) || string(got) != open {
+			t.Errorf("open block %q: got %q, %v", open, got, err)
+		}
+		closed := open + block.end
+		got, err := ApplyClaude([]byte(closed))
+		if err != nil || string(got) != closed+"\n\n"+Import+"\n" {
+			t.Errorf("closed block %q: got %q, %v", closed, got, err)
+		}
+		for _, in := range []string{closed + "\n" + Import, block.start + block.end + "\n" + Import} {
+			if got, err := ApplyClaude([]byte(in)); err != nil || string(got) != in {
+				t.Errorf("active import after %q: got %q, %v", in, got, err)
+			}
 		}
 	}
 }

@@ -149,19 +149,19 @@ The API routes in `app/api` are Go functions. Morph generates the Next.js route 
 - List all routes: `npx --no morph routes --json`. Each entry has the TypeScript name, the Go file and the line.
 - Create a route: `npx --no morph add METHOD '/path/[id]' --name NAME --body key:type --query 'key?:type' --json`. Then edit the Go file that it creates.
 - After each change to a Go route, run `npx --no morph generate --json`. If `diagnostics` is not empty, apply `fix` and run it again. Then run `npx --no -- tsc --noEmit`.
-- Never edit `route.go`, `params.go` or the files in `morph`. Never format that folder. If a command reports "unowned or modified file", delete that file and run `npx --no morph generate`.
+- Never edit `route.go`, `params.go` or the files in `morph`. Never format that folder. If a command reports "unowned or modified file", move the file aside, check it for your own code, then run `npx --no morph generate`.
 - One route function per file. The file name is the function name. Rename a route by renaming its file.
-- Do not use `map` or `any` in route types, or a pointer as a return value. Use structs and slices. `int` is fine for counts and sizes. For an ID that can pass 2^53, such as a database or Snowflake ID, use `json:"id,string"` or a `string`: a larger plain integer is a run-time error.
-- A catch-all folder `[...slug]` or `[[...slug]]` must be the last segment. `PathParams` gets `Slug []string`, and TypeScript passes `slug: ["a", "b"]`. Do not declare `ParamValues`: Next.js generates it in each route folder.
+- Do not use `map` or `any` in route types, or a pointer as a return value. Use structs and slices. `int` is fine for counts, sizes and limits, including in path and query fields. `int`, `int64`, `uint` and `uint64` map to TypeScript `number` (safe integers only, otherwise an error). For an ID that can reach 2^53, use `json:"id,string"` (TypeScript `string`) or `json:"id,string" morph:"bigint"` (TypeScript `bigint`) in JSON. For such an ID in a path or query field, use `morph:"bigint"` (TypeScript `bigint`) or a Go `string`.
+- A catch-all folder `[...slug]` or `[[...slug]]` must be the last segment. `PathParams` gets `Slug []string`, and TypeScript passes `slug: ["a", "b"]`. Do not declare `ParamValues` yourself.
 - Return errors with `morph.Fail(status, "CODE", "message")`. Return field errors with `morph.Invalid("field", "message")`.
 - Check the user in Go, in `Middleware` or in the route. Every route is a public URL.
 - A `GET` route must not change data. Morph rejects `POST`, `PUT`, `PATCH` and `DELETE` from other origins with 403 `CROSS_ORIGIN_REQUEST`. To allow an origin, return `morph.TrustOrigins(next, "https://app.example.com")` from `Middleware`.
 - `func Middleware(next http.Handler) http.Handler` in a route folder runs before every route in that folder only, not in subfolders. For an auth check, add a `middleware.go` to each folder that needs it. To stop a request, call `morph.WriteError(w, morph.Fail(...))` and do not call `next`.
 - To check form or other client data, use `api.NAME.inputSchema` or `api.NAME.outputSchema`. They are Standard Schemas with `safeParse`. Do not write a Zod copy of a Go type. The schemas do not run the Go `Validate` method, so also handle the 422 error.
 - Put structs and code that more than one route folder uses in `internal/`. Do not define the same struct in two folders.
-- Do not share data between route folders in Go variables, such as a cache. In `next dev` each route folder runs in its own Go process. Use a database.
+- Use a database for shared data, since a demo shares in-memory data only within one route folder in `next dev` and across folders in production (`next start`).
 - In client components import `api` from `@/morph`, or from `@/morph/tanstack` or `@/morph/swr` with those adapters. In server code use `createServerApi` from `@/morph/server`.
-- `go test ./...`, `go build ./...` and `go mod tidy` fail in the app, because Go does not accept folder names such as `[id]`. Keep the logic of a route in `internal/`, test it with `go test ./internal/...`, and add dependencies with `go get`.
+- `go test ./...`, `go build ./...` and `go mod tidy` fail in the app, because Go does not accept folder names such as `[id]`. `go test` also fails inside a catch-all folder because only Next.js builds provide `ParamValues`. Keep route logic in `internal/`, test it with `go test ./internal/...`, and add dependencies with `go get`.
 
 `morph init` writes this section and `morph dev` keeps it up to date. Do not edit it, because the next update replaces it. Write your own instructions outside the BEGIN and END lines.
 
