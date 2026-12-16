@@ -87,7 +87,7 @@ type NextSettings struct {
 }
 
 // ReadableSettings explains, for a warning, which settings of a Next.js config Morph can read.
-const ReadableSettings = "Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call, condition, template substitution or other change of the object. The only other top-level statements can be imports and const, type and interface declarations. Code outside strings, template literals, regular expressions and comments must be ASCII, with no backslash, and U+2028 and U+2029 can appear only in strings and template literals."
+const ReadableSettings = "Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call, condition, template substitution or other change of the object. The only other top-level statements can be imports and const, type and interface declarations. Code outside strings, template literals, regular expressions and comments must be ASCII, with no backslash, and U+2028 and U+2029 can appear only in strings and template literals. A slash right after }, !, of, await or yield makes the file unreadable, because it can be a division or start a regular expression."
 
 // ReadNextSettings returns the settings of the source of a Next.js config. Morph knows a setting
 // only when it knows the whole exported config object, see readConfig, and the object leaves the

@@ -185,3 +185,4 @@ func TestSetupSecondApp(t *testing.T) {
 		t.Fatal(err, r.Manual)
 	}
 }
+

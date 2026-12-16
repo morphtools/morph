@@ -77,7 +77,7 @@ func setupApp(root string, opts setupOptions) (r setupReport, err error) {
 	if err := output.CheckLinks(root); err != nil {
 		return r, err
 	}
-	record :=func(text string) {
+	record := func(text string) {
 		if !slices.Contains(r.Changes, text) {
 			r.Changes = append(r.Changes, text)
 		}
@@ -600,8 +600,17 @@ func unknownInitSettings(next setup.NextConfigFile, s setup.NextSettings) []stri
 	return nil
 }
 
-// unknownGoRoutes explains a manual goRoutes step when Morph cannot prove the exported object.
-const unknownGoRoutes = "morph init adds it only to a plain object literal that the file exports directly, through a const, or through a const that is the only argument of a plugin call, as in withPlugin(nextConfig) or withA(withB(nextConfig)). In this file it cannot tell which object Next.js receives, for example because of an object written inside a plugin call, a plugin call with more arguments, an exported function, a spread, a template substitution, a condition, a second export, or a top-level statement other than an import or a const, type or interface declaration, such as if, let or a function call. Add it to the object that Next.js receives yourself: for withPlugin({ ... }), inside that object. After a spread, keep the spread options, as in { ...shared, experimental: { ...shared.experimental, goRoutes: true } }."
+// unknownGoRoutes tells how to add goRoutes by hand to a config file that init cannot change.
+const unknownGoRoutes = "Add it to the object that Next.js receives yourself: for withPlugin({ ... }), inside that object. After a spread, keep the spread options, as in { ...shared, experimental: { ...shared.experimental, goRoutes: true } }."
+
+// goRoutesProblem says why init cannot change the config file name with the source src, with why
+// from setup.NextConfig.
+func goRoutesProblem(name string, src []byte, why string) string {
+	if !setup.Readable(src) {
+		return fmt.Sprintf("Morph cannot read %s: %s.", name, why)
+	}
+	return fmt.Sprintf("Morph cannot prove which settings Next.js receives from %s: %s.", name, why)
+}
 
 func nextConfig(root string, r *setupReport, change func(string, func() error) error) error {
 	config := setup.FindNextConfig(root)
@@ -619,22 +628,19 @@ func nextConfig(root string, r *setupReport, change func(string, func() error) e
 		fallbackGoRoutes(*config.Fallback, config.Name, r)
 	}
 	fix := fmt.Sprintf("Add experimental: { goRoutes: true } to the configuration in %s.", config.Name)
-	updated, goRoutes := setup.NextConfig(config.Source)
+	updated, goRoutes, why := setup.NextConfig(config.Source)
+	problem := goRoutesProblem(config.Name, config.Source, why)
 	switch {
 	// The file can enable goRoutes in code that Morph cannot follow, so a step by hand could ask
 	// to change a correct config.
 	case goRoutes == setup.GoRoutesUnknown && config.NamesProperty("goRoutes"):
-		reason := fmt.Sprintf("Morph cannot tell which object %s exports", config.Name)
-		if !setup.Readable(config.Source) {
-			reason = "Morph cannot read " + config.Name
-		}
-		r.Warnings = append(r.Warnings, fmt.Sprintf("%s, so init cannot tell whether it sets experimental: { goRoutes: true }, and does not change it. If it does not, add it by hand.", reason))
+		r.Warnings = append(r.Warnings, problem+" So morph init cannot tell whether the file sets experimental: { goRoutes: true }, and does not change it. If it does not, add it by hand.")
 		return nil
 	case goRoutes == setup.GoRoutesUnknown && setup.Readable(config.Source):
-		r.Manual = append(r.Manual, fix+" "+unknownGoRoutes)
+		r.Manual = append(r.Manual, fix+" "+problem+" "+unknownGoRoutes)
 		return nil
 	case goRoutes == setup.GoRoutesUnknown:
-		r.Manual = append(r.Manual, fix)
+		r.Manual = append(r.Manual, fix+" "+problem)
 		return nil
 	// Other apps can share a config file in a parent folder, so init does not change it.
 	case goRoutes == setup.GoRoutesOff || strings.HasPrefix(config.Name, "../") && !bytes.Equal(updated, config.Source):
@@ -650,7 +656,7 @@ func nextConfig(root string, r *setupReport, change func(string, func() error) e
 // goRoutes: true, and warns in place of a step when fallback names goRoutes in code that Morph
 // cannot follow, see NamesProperty.
 func fallbackGoRoutes(fallback setup.NextConfigFile, name string, r *setupReport) {
-	updated, goRoutes := setup.NextConfig(fallback.Source)
+	updated, goRoutes, _ := setup.NextConfig(fallback.Source)
 	if fallback.Err == nil && goRoutes == setup.GoRoutesOn && bytes.Equal(updated, fallback.Source) {
 		return
 	}

@@ -2,6 +2,7 @@ package setup
 
 import (
 	"bytes"
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -15,6 +16,7 @@ type token struct {
 	text  string
 	kind  byte // One of the token kinds below.
 	pos   int  // The offset of the token in the source.
+	line  int  // The line of the token, from 1.
 	nl    bool // A line break comes before the token.
 	depth int  // The number of brackets that are open before the token.
 }
@@ -52,6 +54,20 @@ var contextual = map[string]bool{"of": true, "yield": true, "await": true}
 //
 // A byte order mark at the start is skipped. The offsets of the tokens are offsets in src.
 func tokenize(src []byte) (tokens []token, ok bool) {
+	tokens, why := lex(src)
+	return tokens, why == ""
+}
+
+// lex is tokenize, with the reason why it cannot split src, such as "the string on line 3 does
+// not end", or "" when it can.
+func lex(src []byte) (tokens []token, why string) {
+	// line counts the line breaks up to src[i], from the last offset that it got.
+	lines, last := 1, 0
+	line := func(i int) int {
+		lines += bytes.Count(src[last:i], []byte("\n"))
+		last = i
+		return lines
+	}
 	nl := false
 	for i := len(src) - len(bytes.TrimPrefix(src, bom)); i < len(src); {
 		c := src[i]
@@ -61,36 +77,48 @@ func tokenize(src []byte) (tokens []token, ok bool) {
 			i++
 		case c == ' ' || c == '\t' || c == '\f' || c == '\v':
 			i++
-		case c >= 0x80 || c == '\\' || bytes.HasPrefix(src[i:], []byte("<!--")) || bytes.HasPrefix(src[i:], []byte("-->")):
-			return nil, false
+		case c >= 0x80:
+			return nil, fmt.Sprintf("line %d has a character that is not ASCII outside strings, template literals, regular expressions and comments", line(i))
+		case c == '\\':
+			return nil, fmt.Sprintf("line %d has a backslash outside strings, template literals and regular expressions", line(i))
+		case bytes.HasPrefix(src[i:], []byte("<!--")) || bytes.HasPrefix(src[i:], []byte("-->")):
+			return nil, fmt.Sprintf("line %d has <!-- or -->, which start a comment in a CommonJS file", line(i))
 		case bytes.HasPrefix(src[i:], []byte("//")):
 			end := i
 			for end < len(src) && src[end] != '\n' && src[end] != '\r' {
 				end++
 			}
 			if lineSeparator(src[i:end]) {
-				return nil, false
+				return nil, fmt.Sprintf("the comment on line %d has U+2028 or U+2029, which JavaScript reads as a line break", line(i))
 			}
 			i = end
 		case bytes.HasPrefix(src[i:], []byte("/*")):
 			end := bytes.Index(src[i+2:], []byte("*/"))
-			if end < 0 || lineSeparator(src[i:i+end+2]) {
-				return nil, false
+			if end < 0 {
+				return nil, fmt.Sprintf("the comment on line %d does not end", line(i))
+			}
+			if lineSeparator(src[i : i+end+2]) {
+				return nil, fmt.Sprintf("the comment on line %d has U+2028 or U+2029, which JavaScript reads as a line break", line(i))
 			}
 			nl = nl || bytes.ContainsAny(src[i:i+end+2], "\r\n")
 			i += end + 4
 		default:
 			end, kind := scanToken(src, i, tokens)
-			if end < 0 || kind == regexToken && lineSeparator(src[i:end]) {
-				return nil, false
+			switch {
+			case end < 0 && c == '/' && ambiguousSlash(tokens) != "":
+				return nil, fmt.Sprintf("the slash after %s on line %d can be a division or start a regular expression", ambiguousSlash(tokens), line(i))
+			case end < 0:
+				return nil, fmt.Sprintf("the string, template literal or regular expression on line %d does not end", line(i))
+			case kind == regexToken && lineSeparator(src[i:end]):
+				return nil, fmt.Sprintf("the regular expression on line %d has U+2028 or U+2029, which JavaScript reads as a line break", line(i))
 			}
-			tokens = append(tokens, token{text: string(src[i:end]), kind: kind, pos: i, nl: nl})
+			tokens = append(tokens, token{text: string(src[i:end]), kind: kind, pos: i, line: line(i), nl: nl})
 			nl = false
 			i = end
 		}
 	}
 	// Brackets must pair up.
-	var open []string
+	var open []int
 	for i := range tokens {
 		tokens[i].depth = len(open)
 		if tokens[i].kind != punctToken {
@@ -98,15 +126,22 @@ func tokenize(src []byte) (tokens []token, ok bool) {
 		}
 		switch t := tokens[i].text; t {
 		case "(", "[", "{":
-			open = append(open, t)
+			open = append(open, i)
 		case ")", "]", "}":
-			if len(open) == 0 || open[len(open)-1] != map[string]string{")": "(", "]": "[", "}": "{"}[t] {
-				return nil, false
+			if len(open) == 0 {
+				return nil, fmt.Sprintf("the %s on line %d closes no bracket", t, tokens[i].line)
+			}
+			if o := tokens[open[len(open)-1]]; o.text != map[string]string{")": "(", "]": "[", "}": "{"}[t] {
+				return nil, fmt.Sprintf("the %s on line %d does not close the %s on line %d", t, tokens[i].line, o.text, o.line)
 			}
 			open = open[:len(open)-1]
 		}
 	}
-	return tokens, len(open) == 0
+	if len(open) > 0 {
+		t := tokens[open[len(open)-1]]
+		return nil, fmt.Sprintf("the %s on line %d is not closed", t.text, t.line)
+	}
+	return tokens, ""
 }
 
 // scanToken returns the end and the kind of the token at src[i], or -1 when the token does not
@@ -154,19 +189,7 @@ func scanToken(src []byte, i int, prev []token) (int, byte) {
 			j++
 		}
 		return j, numberToken
-	case c == '/' && len(prev) > 0 && prev[len(prev)-1].is("}"):
-		// After a closing brace, a slash is a division when the brace ends an object literal, and
-		// starts a regular expression when it ends a block or a function declaration. A plain
-		// config has neither, so Morph does not tell them apart and reads no such source.
-		return -1, 0
-	case c == '/' && len(prev) > 0 && contextual[prev[len(prev)-1].text] && prev[len(prev)-1].kind == identToken && !member(prev, len(prev)-1):
-		// of, await and yield are keywords only in some places. As the names of variables, as in
-		// const of = 1; of / 2, a slash after them is a division. Morph does not tell the two apart.
-		return -1, 0
-	case c == '/' && len(prev) > 0 && prev[len(prev)-1].is("!"):
-		// In TypeScript, ! after a value asserts that it is not null, as in n! / 2, and a slash after
-		// it is a division. In JavaScript, !/x/.test(s) negates a regular expression. Morph does not
-		// tell the two apart.
+	case c == '/' && ambiguousSlash(prev) != "":
 		return -1, 0
 	case c == '/' && regexAllowed(prev):
 		class := false
@@ -196,6 +219,26 @@ func scanToken(src []byte, i int, prev []token) (int, byte) {
 		}
 	}
 	return i + 1, punctToken
+}
+
+// ambiguousSlash returns the token before a slash after the tokens prev when Morph does not tell a
+// division from a regular expression there, or "":
+//   - After a closing brace, a slash is a division when the brace ends an object literal, and starts
+//     a regular expression when it ends a block or a function declaration. A plain config has
+//     neither.
+//   - of, await and yield are keywords only in some places. As the names of variables, as in
+//     const of = 1; of / 2, a slash after them is a division.
+//   - In TypeScript, ! after a value asserts that it is not null, as in n! / 2, and a slash after it
+//     is a division. In JavaScript, !/x/.test(s) negates a regular expression.
+func ambiguousSlash(prev []token) string {
+	if len(prev) == 0 {
+		return ""
+	}
+	t := prev[len(prev)-1]
+	if t.is("}") || t.is("!") || t.kind == identToken && contextual[t.text] && !member(prev, len(prev)-1) {
+		return t.text
+	}
+	return ""
 }
 
 // identPart reports whether c can be part of an identifier. Morph reads only ASCII identifiers,
@@ -317,15 +360,15 @@ func readConfig(src []byte) (props map[string]literal, ok bool) {
 	if !ok || !plain(tokens) {
 		return nil, false
 	}
-	at, ok := exportedValue(tokens)
-	if !ok {
+	at, why := exportedValue(tokens)
+	if why != "" {
 		return nil, false
 	}
 	if t := tokens[at]; t.kind == identToken {
 		if !statementEnd(tokens, at+1) {
 			return nil, false
 		}
-		if at, ok = constObject(tokens, t.text); !ok {
+		if at, why = constObject(tokens, t.text); why != "" {
 			return nil, false
 		}
 	}
@@ -344,14 +387,27 @@ func readConfig(src []byte) (props map[string]literal, ok bool) {
 // `${Object.assign(config, { basePath: "/docs" })}`, a call of eval, whose string can do the same,
 // or a top-level statement that topLevel does not allow.
 func plain(tokens []token) bool {
+	return unplain(tokens) == ""
+}
+
+// unplain returns why plain is false for the tokens, or "".
+func unplain(tokens []token) string {
 	for i, t := range tokens {
 		switch {
-		case t.kind == templateToken && strings.Contains(t.text, "${"),
-			t.kind == identToken && t.text == "eval" && !member(tokens, i) && !key(tokens, i):
-			return false
+		case t.kind == templateToken && strings.Contains(t.text, "${"):
+			return fmt.Sprintf("the template literal on line %d has a substitution, whose code can change the object", t.line)
+		case t.kind == identToken && t.text == "eval" && !member(tokens, i) && !key(tokens, i):
+			return fmt.Sprintf("line %d calls eval, whose code can change the object", t.line)
 		}
 	}
-	return topLevel(tokens)
+	switch i := blocked(tokens); {
+	case i < 0:
+		return ""
+	case tokens[i].kind == identToken && tokens[i].text == "return":
+		return fmt.Sprintf("line %d has a return outside a function, which can end the file before the export", tokens[i].line)
+	default:
+		return fmt.Sprintf("line %d has top-level code at %q that is not an import, the export or a const, type or interface declaration, and such code can skip the export or change the object", tokens[i].line, tokens[i].text)
+	}
 }
 
 // topLevel reports whether every top-level statement of the file is one that Morph allows next to
@@ -367,8 +423,18 @@ func plain(tokens []token) bool {
 // return outside a function, make the file unknown wherever they are, see dangerous and
 // moduleReturn.
 func topLevel(tokens []token) bool {
-	if dangerous(tokens) || moduleReturn(tokens) {
-		return false
+	return blocked(tokens) < 0
+}
+
+// blocked returns the index of the token that makes topLevel false: the first token of a statement
+// that it does not allow, or the token that dangerous or moduleReturn finds. It returns -1 when
+// topLevel is true.
+func blocked(tokens []token) int {
+	if i := dangerous(tokens); i >= 0 {
+		return i
+	}
+	if i := moduleReturn(tokens); i >= 0 {
+		return i
 	}
 	start := 0
 	for i := 1; i <= len(tokens); i++ {
@@ -376,11 +442,11 @@ func topLevel(tokens []token) bool {
 			continue
 		}
 		if !allowed(tokens[start:i]) {
-			return false
+			return start
 		}
 		start = i
 	}
-	return true
+	return -1
 }
 
 // statements are the keywords that start or continue a statement that topLevel does not allow, or
@@ -388,29 +454,29 @@ func topLevel(tokens []token) bool {
 // has them, also inside a const declaration, as in const f = function () {}.
 var statements = map[string]bool{"if": true, "else": true, "return": true, "for": true, "while": true, "do": true, "switch": true, "case": true, "try": true, "catch": true, "finally": true, "throw": true, "function": true, "class": true, "let": true, "var": true, "with": true, "delete": true, "await": true, "yield": true, "break": true, "continue": true, "debugger": true}
 
-// dangerous reports whether the tokens outside brackets have a keyword of statements that is not
+// dangerous returns the index of a token outside brackets that is a keyword of statements and not
 // the name of a property, as in promise.catch, or ++ or --, which can end a statement where the
-// split does not see it. The with of import attributes, as in import data from "./data.json" with
+// split does not see it, or -1. The with of import attributes, as in import data from "./data.json" with
 // { type: "json" }, is not the with statement, which takes parentheses.
-func dangerous(tokens []token) bool {
+func dangerous(tokens []token) int {
 	for i, t := range tokens {
 		switch {
 		case t.depth != 0:
 		case t.is("++"), t.is("--"):
-			return true
+			return i
 		case t.kind == identToken && statements[t.text] && !member(tokens, i):
 			if t.text != "with" || i+1 == len(tokens) || !tokens[i+1].is("{") {
-				return true
+				return i
 			}
 		}
 	}
-	return false
+	return -1
 }
 
 // blocks are the keywords before the braces of a block, not of a function or an object.
 var blocks = map[string]bool{"if": true, "for": true, "while": true, "switch": true, "catch": true, "with": true}
 
-// moduleReturn reports whether a return can be outside a function, as in a block at the top
+// moduleReturn returns the index of a return that can be outside a function, or -1, as in a block at the top
 // level: { if (skip) return }. Such a return ends a CommonJS file before its export. A return
 // counts as one in a function only when one of the brackets around it is a parenthesis or a square
 // bracket, where only a function can have a statement, or a brace after =>, after = or export
@@ -418,7 +484,7 @@ var blocks = map[string]bool{"if": true, "for": true, "while": true, "switch": t
 // method on the same line, as in headers() { or function () {. In doubt, as after a TypeScript
 // return type in headers(): Promise<Header[]> {, the brace counts as a block and the check goes on
 // with the brackets around it.
-func moduleReturn(tokens []token) bool {
+func moduleReturn(tokens []token) int {
 	for i, t := range tokens {
 		if t.kind != identToken || t.text != "return" || member(tokens, i) || key(tokens, i) {
 			continue
@@ -428,10 +494,10 @@ func moduleReturn(tokens []token) bool {
 			inFunction = !tokens[open].is("{") || functionBrace(tokens, open)
 		}
 		if !inFunction {
-			return true
+			return i
 		}
 	}
-	return false
+	return -1
 }
 
 // enclosing returns the index of the bracket that encloses tokens[i], or -1 at the top level.
@@ -558,9 +624,9 @@ func key(tokens []token, i int) bool {
 
 // exportedValue returns the index of the first token of the value that the file exports: the token
 // after the only export default or module.exports = of the file, which must start a top-level
-// statement, see statementStart. ok is false when the file has another export that can be the
-// config, or another use of module or exports, which can change it.
-func exportedValue(tokens []token) (at int, ok bool) {
+// statement, see statementStart. why is not "" when the file has no such export, another export
+// that can be the config, or another use of module or exports, which can change it.
+func exportedValue(tokens []token) (at int, why string) {
 	at = -1
 	for i, t := range tokens {
 		if t.kind != identToken || member(tokens, i) || key(tokens, i) {
@@ -572,28 +638,41 @@ func exportedValue(tokens []token) (at int, ok bool) {
 			}
 			return token{}
 		}
+		second := fmt.Sprintf("line %d has a second export", t.line)
+		skipped := fmt.Sprintf("the export on line %d does not start a statement that always runs, as after if or in an expression", t.line)
 		switch t.text {
 		case "export":
 			switch {
 			case next(1).text == "default" && next(1).kind == identToken:
-				if at >= 0 || !statementStart(tokens, i) {
-					return 0, false
+				if at >= 0 {
+					return 0, second
+				}
+				if !statementStart(tokens, i) {
+					return 0, skipped
 				}
 				at = i + 2
 			case next(1).is("{"), next(1).is("*"), next(1).is("="):
 				// export { config as default }, export * from and the export = of TypeScript.
-				return 0, false
+				return 0, fmt.Sprintf("line %d exports with export %s, which Morph does not follow", t.line, next(1).text)
 			}
 		case "module":
-			if at >= 0 || !statementStart(tokens, i) || !next(1).is(".") || next(2).text != "exports" || !next(3).is("=") {
-				return 0, false
+			switch {
+			case !next(1).is(".") || next(2).text != "exports" || !next(3).is("="):
+				return 0, fmt.Sprintf("line %d uses module other than in module.exports =, which can change the export", t.line)
+			case at >= 0:
+				return 0, second
+			case !statementStart(tokens, i):
+				return 0, skipped
 			}
 			at = i + 4
 		case "exports":
-			return 0, false
+			return 0, fmt.Sprintf("line %d uses exports, which can change the export", t.line)
 		}
 	}
-	return at, at >= 0 && at < len(tokens)
+	if at < 0 || at >= len(tokens) {
+		return 0, "it has no export default or module.exports ="
+	}
+	return at, ""
 }
 
 // openers are the keywords after which a line break does not end a statement: the statement goes
@@ -670,10 +749,10 @@ func typeName(tokens []token, i int) int {
 }
 
 // constObject returns the index of the brace of the object literal that a top-level const
-// declaration of name sets. ok is false when name has another declaration, or a reference other
-// than the declaration and the export: such a reference can change the object, as Object.assign or
-// a property assignment do.
-func constObject(tokens []token, name string) (at int, ok bool) {
+// declaration of name sets. why is not "" when there is no such declaration, when name has another
+// declaration, or when it has a reference other than the declaration and the export: such a
+// reference can change the object, as Object.assign or a property assignment do.
+func constObject(tokens []token, name string) (at int, why string) {
 	at, refs := -1, 0
 	for i, t := range tokens {
 		if t.kind != identToken || t.text != name || member(tokens, i) || key(tokens, i) {
@@ -684,7 +763,7 @@ func constObject(tokens []token, name string) (at int, ok bool) {
 			continue
 		}
 		if at >= 0 {
-			return 0, false
+			return 0, fmt.Sprintf("line %d declares %s a second time", t.line, name)
 		}
 		j := i + 1
 		if j < len(tokens) && tokens[j].is(":") {
@@ -693,11 +772,17 @@ func constObject(tokens []token, name string) (at int, ok bool) {
 			}
 		}
 		if j+1 >= len(tokens) || !tokens[j].is("=") || !tokens[j+1].is("{") {
-			return 0, false
+			return 0, fmt.Sprintf("the const %s on line %d is not set to an object literal", name, t.line)
 		}
 		at = j + 1
 	}
-	return at, at >= 0 && refs == 2
+	switch {
+	case at < 0:
+		return 0, fmt.Sprintf("%s is not a const declared at the top level of the file", name)
+	case refs != 2:
+		return 0, fmt.Sprintf("the file uses %s in more places than its declaration and the export, and such a use can change the object", name)
+	}
+	return at, ""
 }
 
 // objectLiteral reads the properties of the object literal whose brace is tokens[open]. It returns
