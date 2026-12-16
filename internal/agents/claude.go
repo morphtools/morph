@@ -28,6 +28,16 @@ func ApplyClaude(src []byte) ([]byte, error) {
 	return append(bytes.Clone(src), separator(src)+Import+newline(src)...), nil
 }
 
+// Imports reports whether the CLAUDE.md text src imports the file at path, relative to the folder
+// of src, as @path or @./path, outside Markdown examples. It also reports ErrEncoding and
+// ErrUnclosed, as ApplyClaude does.
+func Imports(src []byte, path string) (bool, error) {
+	if !utf8.Valid(src) || bytes.IndexByte(src, 0) >= 0 {
+		return false, ErrEncoding
+	}
+	return claudeImport(string(bytes.TrimPrefix(src, bom)), path)
+}
+
 const (
 	quoteMarker = ` {0,3}>[ \t]?`
 	listMarker  = ` {0,3}(?:[-*+]|\d+[.)])[ \t]`

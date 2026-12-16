@@ -374,10 +374,17 @@ func agentFiles(root, workspace string, r *setupReport, change func(string, func
 	switch {
 	case errors.Is(err, agents.ErrLink):
 		// In a dry run, a link to the planned AGENTS.md still looks broken.
-		if agents.LinksTo(root, "CLAUDE.md", "AGENTS.md") || sharedClaudeReady(claudePath) {
+		if agents.LinksTo(root, "CLAUDE.md", "AGENTS.md") {
 			return nil
 		}
-		r.Manual = append(r.Manual, `Morph cannot change CLAUDE.md through this link or special file. Fix the file or link, add @AGENTS.md to the linked file, or set "agentFiles": false in `+configFile+".")
+		target, imports, ready := sharedClaude(root, claudePath)
+		switch {
+		case ready:
+		case imports != "":
+			r.Manual = append(r.Manual, fmt.Sprintf(`CLAUDE.md links to %s, outside the app, so morph init does not change it. Claude Code reads an import in that file from the folder of that file, where @AGENTS.md is not the AGENTS.md of this app. Add @%s to the linked file, or set "agentFiles": false in %s.`, target, imports, configFile))
+		default:
+			r.Manual = append(r.Manual, `Morph cannot change CLAUDE.md through this link or special file. Fix the file or link, add @AGENTS.md to the linked file, or set "agentFiles": false in `+configFile+".")
+		}
 		return nil
 	case errors.Is(err, os.ErrNotExist):
 		if !agents.UsesClaude(root, workspace) {
@@ -396,18 +403,34 @@ func agentFiles(root, workspace string, r *setupReport, change func(string, func
 	return err
 }
 
-// A shared file outside the app can already import AGENTS.md or have its own section.
-func sharedClaudeReady(path string) bool {
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return false
-	}
-	raw, err := os.ReadFile(path)
+// sharedClaude reads the file that the CLAUDE.md link at path leads to, outside the app. That file
+// is ready when it has its own Morph section, or when it imports the AGENTS.md of the app. Claude
+// Code reads an import from the folder of the file that has it, so the import is imports, the path
+// of AGENTS.md relative to that folder, such as ../web/AGENTS.md. imports is "" when the link does
+// not lead to a regular file.
+func sharedClaude(root, path string) (target, imports string, ready bool) {
+	target, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return false
+		return "", "", false
 	}
-	updated, err := agents.ApplyClaude(raw)
-	return err == nil && bytes.Equal(raw, updated)
+	app, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", "", false
+	}
+	if info, err := os.Stat(target); err != nil || !info.Mode().IsRegular() {
+		return "", "", false
+	}
+	rel, err := filepath.Rel(filepath.Dir(target), filepath.Join(app, "AGENTS.md"))
+	if err != nil {
+		return "", "", false
+	}
+	imports = filepath.ToSlash(rel)
+	raw, err := os.ReadFile(target)
+	if err != nil {
+		return target, imports, false
+	}
+	imported, err := agents.Imports(raw, imports)
+	return target, imports, agents.HasBlock(raw) || err == nil && imported
 }
 
 // updateAgentFile changes the existing instruction file at path with update. When update fails or

@@ -265,6 +265,22 @@ func TestLinksToOtherCase(t *testing.T) {
 	}
 }
 
+func TestImports(t *testing.T) {
+	for _, tc := range []struct {
+		src, path string
+		want      bool
+	}{
+		{"@../web/AGENTS.md\n", "../web/AGENTS.md", true},
+		{"See @./../web/AGENTS.md.\n", "../web/AGENTS.md", true},
+		{"@AGENTS.md\n", "../web/AGENTS.md", false},
+		{"```\n@../web/AGENTS.md\n```\n", "../web/AGENTS.md", false},
+	} {
+		if got, err := Imports([]byte(tc.src), tc.path); err != nil || got != tc.want {
+			t.Errorf("Imports(%q, %q) = %v, %v", tc.src, tc.path, got, err)
+		}
+	}
+}
+
 func TestClaudeLinkChain(t *testing.T) {
 	dir := t.TempDir()
 	link := func(name, target string) {

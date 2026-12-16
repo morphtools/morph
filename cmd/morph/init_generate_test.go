@@ -199,10 +199,24 @@ func TestInitSharedClaudeFile(t *testing.T) {
 	if err := os.Symlink(filepath.Join(shared, name), filepath.Join(root, name)); err != nil {
 		t.Fatal(err)
 	}
-	for _, imported := range []bool{false, true, true} {
-		data := "# Shared\n\n`@AGENTS.md`\n"
-		if imported {
-			data += "\n@AGENTS.md\n"
+	// Claude Code reads the import from the folder of the shared file, so a bare @AGENTS.md there
+	// is another file.
+	app, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := filepath.EvalSymlinks(shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(dir, filepath.Join(app, "AGENTS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, imported := range []string{"", "@AGENTS.md", "@./AGENTS.md", "@" + rel, "@" + rel} {
+		data := "# Shared\n\n`@" + rel + "`\n"
+		if imported != "" {
+			data += "\n" + imported + "\n"
 		}
 		write(t, shared, name, data)
 		out, stderr, code := cli(t, root, "init", "--json")
@@ -210,12 +224,12 @@ func TestInitSharedClaudeFile(t *testing.T) {
 		if stderr != "" || json.Unmarshal([]byte(out), &r) != nil || len(r.Diagnostics) > 0 {
 			t.Fatalf("exit %d %q %q", code, out, stderr)
 		}
-		if imported {
+		if imported == "@"+rel {
 			if code != 0 || len(r.Manual)+len(r.Changes) != 0 {
 				t.Fatal(code, r)
 			}
-		} else if code != 1 || len(r.Manual) != 1 || !strings.Contains(r.Manual[0], "@AGENTS.md") || !strings.Contains(r.Manual[0], `"agentFiles": false`) {
-			t.Fatal(code, r)
+		} else if code != 1 || len(r.Manual) != 1 || !strings.Contains(r.Manual[0], "Add @"+rel+" to the linked file") || !strings.Contains(r.Manual[0], `"agentFiles": false`) {
+			t.Fatal(imported, code, r)
 		}
 		if !exists(root, "morph/operations.ts") || !exists(root, "app/api/posts/route.go") || read(t, shared, name) != data {
 			t.Fatal("missing bindings or changed shared file")
