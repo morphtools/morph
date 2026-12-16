@@ -31,6 +31,8 @@ CLI:
 - `morph init` copies `basePath` and `trailingSlash` from `next.config` only when it can prove the values, and warns in other cases. When the config is fully known and sets no `basePath`, but `morph.config.json` sets one, `init` asks you to remove it and exits 1.
 - `morph generate` reports a version difference between `@morphtools/core` and the Go tool (MORPH502) before it writes files, and lists removed files.
 - `kill -9` of the package manager or of the launcher, also when it stays as a zombie, now stops `next dev` and `morph watch`. The launcher gives the CLI a pipe in `MORPH_LAUNCHER_FD` for this, so use the same Morph version in `package.json` and `go.mod`. To find a package manager above a shell, the launcher needs `ps`.
+- Ctrl-C on `morph watch` and `morph dev` now always exits cleanly. Before, a late copy of the signal could end the command with exit 1.
+- Every command warns about an operation that no URL reaches, because a route that Next.js prefers takes all its URLs.
 - The editor driver works when its cache folder is read-only.
 - Clearer messages for MORPH002, MORPH104, MORPH105, MORPH203, MORPH401, MORPH501 and MORPH502.
 - Agent file fixes for `CLAUDE.md` links and raw HTML in lists and quotes.
