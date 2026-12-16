@@ -467,6 +467,25 @@ func TestNameDiagnostics(t *testing.T) {
 	}
 }
 
+func TestRenamedFolderHint(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "app/api/docs/[...path]/bySlug.go", `package route
+import ("net/http"; "strings")
+type In struct{ PathParams }
+// morph:GET
+func bySlug(r *http.Request, in In) (string, error) { return strings.Join(in.Slug, "/") + in.Lang, nil }
+`)
+	_, ds := Scan(root)
+	if len(ds) != 2 {
+		t.Fatalf("%+v", ds)
+	}
+	for _, d := range ds {
+		if d.Code != "MORPH002" || d.Fix != "The dynamic folder names set the fields of PathParams: Path from [...path]. Use these field names, or rename the folder." {
+			t.Fatalf("%+v", d)
+		}
+	}
+}
+
 func TestCatchAllDiagnostics(t *testing.T) {
 	root := fixture(t)
 	tests := []struct{ dir, code, message, input string }{

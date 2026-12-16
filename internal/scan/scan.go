@@ -426,8 +426,12 @@ func (s *scanState) checkRoutes(base string, routes map[string]*route) {
 			}
 			r.files = append(r.files, s.parse(filepath.Join(dir, "params.go"), src))
 		}
+		reported := len(s.diagnostics)
 		pkg, err := loader.check(loader.identity(dir), r.files)
 		if err != nil {
+			if generated {
+				s.pathParamsHint(s.diagnostics[reported:], dir, params)
+			}
 			continue
 		}
 		if len(s.diagnostics) == 0 && s.rename(r, pkg, loader.module) {
@@ -442,6 +446,21 @@ func (s *scanState) checkRoutes(base string, routes map[string]*route) {
 		middleware := s.middleware(pkg)
 		for _, fn := range r.handlers {
 			s.operation(r, pkg, fn, url, namespace, params, generated, middleware)
+		}
+	}
+}
+
+// pathParamsHint explains a missing field in a route folder with a generated PathParams. A renamed
+// dynamic folder renames its field, such as Slug to Path for [...slug] to [...path].
+func (s *scanState) pathParamsHint(ds []contract.Diagnostic, dir string, params []contract.Param) {
+	fields := make([]string, len(params))
+	for i, p := range params {
+		fields[i] = contract.FieldName(p.Name) + " from " + p.Segment()
+	}
+	rel := s.location(dir, 0, 0).Source + "/"
+	for i, d := range ds {
+		if d.Code == "MORPH002" && strings.HasPrefix(d.Source, rel) && !strings.Contains(d.Source[len(rel):], "/") && strings.Contains(d.Message, "has no field or method") {
+			ds[i].Fix = fmt.Sprintf("The dynamic folder names set the fields of PathParams: %s. Use these field names, or rename the folder.", strings.Join(fields, ", "))
 		}
 	}
 }
