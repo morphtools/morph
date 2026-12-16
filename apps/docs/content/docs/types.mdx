@@ -59,6 +59,7 @@ A Go struct or enum keeps its Go name in TypeScript, such as `Post`. There are t
 | `time.Time` | `string`, or `Date` if you ask for it |
 | struct | object |
 | `[]T` | `Array<T> \| null` |
+| `[]T` with `omitempty` | an optional property: `Array<T>`, never `null` |
 | `[3]T` (up to 32 items) | `[T, T, T]` |
 | `*T` | `T \| null` |
 | `*T` with `omitempty` | an optional property |
@@ -67,7 +68,7 @@ A Go struct or enum keeps its Go name in TypeScript, such as `Post`. There are t
 
 Each exported struct field needs a `json` tag. Use `json:"-"` to leave a field out.
 
-A path field is a `string`, an enum, `int`, `int64`, `uint` or `uint64`. A `[...slug]` or `[[...slug]]` folder gives a `[]string` path field. See [Catch-all folders](/docs/writing-routes#catch-all-folders). A query field can be any single value except `time.Time`.
+A path field is a `string`, an enum, `int`, `int64`, `uint` or `uint64`. A `[...slug]` or `[[...slug]]` folder gives a `[]string` path field. See [Catch-all folders](/docs/writing-routes#catch-all-folders). A query field can be any single value except `time.Time`, or a slice of these values, such as `[]string`. See [Optional lists](/docs/writing-routes#optional-lists).
 
 A number in a path or query field follows the same rules as in JSON. An `int`, `int64`, `uint` or `uint64` path or query field is a TypeScript `number`, limited to 2^53-1. See [Integers](#integers). In the URL, the client writes the number as decimal text. For a value that can be above 2^53-1, use a Go `string` field, which accepts any text, or add `morph:"bigint"` to get a `bigint` with the full range of the Go type. A path or query field does not take `,string`.
 
@@ -78,14 +79,38 @@ A number in a path or query field follows the same rules as in JSON. An `int`, `
 | `` string `json:"name"` `` | `name: string` | Error | Error |
 | `` *string `json:"name"` `` | `name: string \| null` | Error | Accepted |
 | `` *string `json:"name,omitempty"` `` | `name?: string` | Accepted | Error |
+| `` []string `json:"tags,omitempty"` `` | `tags?: Array<string>` | Accepted | Error |
 
-Use the last form for optional fields in a `PATCH` route. `nil` means that the caller did not send the field. An empty string, `0` or `false` is a real value.
+Use the `omitempty` forms for optional fields in a `PATCH` route. `nil` means that the caller did not send the field. An empty string, `0` or `false` is a real value.
+
+An optional list needs no pointer, because a `nil` slice already means that the caller did not send the list. `[]` gives an empty slice that is not `nil`. So in a `PATCH` route, `nil` means "do not change" and an empty slice means "remove all the items":
+
+```go
+type EditInput struct {
+	PathParams
+	Tags []string `json:"tags,omitempty"`
+}
+
+// morph:PATCH
+func edit(r *http.Request, in EditInput) (posts.Post, error) {
+	post, err := posts.Find(r.Context(), in.ID)
+	if err != nil {
+		return posts.Post{}, err
+	}
+	if in.Tags != nil {
+		post.Tags = in.Tags // [] removes all the tags.
+	}
+	return posts.Save(r.Context(), post)
+}
+```
+
+In a response, Go leaves out an empty slice too, not only a `nil` slice. The client then gets no key, not `[]`. If the client must tell an empty list from a missing one, use `[]T` without `omitempty` in the response type.
 
 In an input type, an optional property also accepts `undefined`, for example `wait?: boolean | undefined`. The client does not send a field that is `undefined`. So `{ wait: flag ? true : undefined }` works, also with `exactOptionalPropertyTypes`.
 
 Morph writes each named type once. If an input also uses a type, the type gets `| undefined` everywhere, also where an output uses it. In the example above, `Post` is only an output, so it has `summary?: string`. If an input also used `Post`, it would have `summary?: string | undefined`.
 
-`omitempty` only works with pointers.
+`omitempty` works only with pointers and slices. `*[]T` is not supported: use `[]T`.
 
 A Go slice can be `nil`, and Go writes that as `null`. This is why TypeScript shows `Array<string> | null`. If you want an empty array, return `[]string{}`.
 
@@ -184,7 +209,7 @@ Morph reports an error when you use one of these types, in a JSON, path or query
 | Generic types such as `Page[T]` | A normal struct such as `PostPage` |
 | Structs that contain themselves | The ID of the other item |
 | Types with their own `MarshalJSON` or `MarshalText`, such as many UUID types | `string`, and convert it in your function |
-| `*[]T` or `**T` | `[]T` or `*T` |
+| `*[]T` or `**T` | `[]T` or `*T`. For an optional list, use `[]T` with `omitempty` |
 | A pointer as the return value, such as `*Post` | `Post`, with `morph.Fail` when there is no result |
 
 The error gives the exact field:
