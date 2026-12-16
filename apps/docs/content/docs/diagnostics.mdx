@@ -105,6 +105,6 @@ The most common `MORPH500` is this one:
 MORPH500 src/morph/operations.ts: unowned or modified file, move it aside before generation
 ```
 
-A formatter, a merge or a person changed a generated file. Delete the file and run `npx morph generate`. If the file is your own code, move it out of the client folder, `morph` or `src/morph`.
+A formatter, a merge or a person changed a generated file, or the file is your own code. Morph cannot tell which. Do not delete the file. Move it aside, for example to a folder outside the app, check it for your own code, then run `npx morph generate`. Keep your own code out of the client folder, `morph` or `src/morph`.
 
 To read errors from a script or an agent, use [`--json`](/docs/cli#json-output).
