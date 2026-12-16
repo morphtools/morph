@@ -32,6 +32,9 @@ func TestNextConfig(t *testing.T) {
 		// Strings, regular expressions and templates are not code.
 		{"string mentions experimental", "module.exports = {env:{TEXT:\"experimental: { example }\"}}", "module.exports = {experimental: { goRoutes: true }, env:{TEXT:\"experimental: { example }\"}}"},
 		{"string mentions goRoutes", "const note=\"goRoutes: true\"; module.exports={};", "const note=\"goRoutes: true\"; module.exports={ experimental: { goRoutes: true } };"},
+		{"enabled with as const", "import type { NextConfig } from \"next\";\nconst nextConfig = { experimental: { goRoutes: true as const } } satisfies NextConfig;\nexport default nextConfig;\n", "import type { NextConfig } from \"next\";\nconst nextConfig = { experimental: { goRoutes: true as const } } satisfies NextConfig;\nexport default nextConfig;\n"},
+		{"string value goRoutes", "module.exports = { env: { MODE: \"goRoutes\" } };\n", "module.exports = { experimental: { goRoutes: true }, env: { MODE: \"goRoutes\" } };\n"},
+		{"string value experimental", "module.exports = { env: { MODE: \"experimental\" }, experimental: {} };\n", "module.exports = { env: { MODE: \"experimental\" }, experimental: { goRoutes: true } };\n"},
 		{"regular expression mentions goRoutes", "const re = /goRoutes: true/; module.exports={};", "const re = /goRoutes: true/; module.exports={ experimental: { goRoutes: true } };"},
 		{"template mentions goRoutes", "module.exports = { env: { A: `goRoutes: true ${x}` } };", "module.exports = { experimental: { goRoutes: true }, env: { A: `goRoutes: true ${x}` } };"},
 		{"quoted keys", "export default { \"experimental\": { \"ppr\": true } };\n", "export default { \"experimental\": { goRoutes: true, \"ppr\": true } };\n"},

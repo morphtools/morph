@@ -58,9 +58,9 @@ func NextConfig(src []byte) ([]byte, bool) {
 	var goRoutes, experimental, objects []int
 	for i, t := range tokens {
 		switch {
-		case named(t, "goRoutes"):
+		case named(t, "goRoutes") && reference(tokens, i):
 			goRoutes = append(goRoutes, i)
-		case named(t, "experimental"):
+		case named(t, "experimental") && reference(tokens, i):
 			experimental = append(experimental, i)
 		}
 		if open := configObject(tokens, i); open > 0 {
@@ -68,7 +68,15 @@ func NextConfig(src []byte) ([]byte, bool) {
 		}
 	}
 	enabled := func(i int) bool {
-		return key(tokens, i) && i+3 < len(tokens) && tokens[i+2].kind == identToken && tokens[i+2].text == "true" && (tokens[i+3].is(",") || tokens[i+3].is("}"))
+		if !key(tokens, i) || i+3 >= len(tokens) || tokens[i+2].kind != identToken || tokens[i+2].text != "true" {
+			return false
+		}
+		end := i + 3
+		// TypeScript allows goRoutes: true as const.
+		if end+2 < len(tokens) && tokens[end].kind == identToken && tokens[end].text == "as" && tokens[end+1].kind == identToken && tokens[end+1].text == "const" {
+			end += 2
+		}
+		return tokens[end].is(",") || tokens[end].is("}")
 	}
 	switch {
 	case len(goRoutes) > 0:
@@ -79,6 +87,16 @@ func NextConfig(src []byte) ([]byte, bool) {
 		return insert(src, tokens[objects[0]].pos+1, "experimental: { goRoutes: true }"), true
 	}
 	return src, false
+}
+
+// reference reports whether the name at tokens[i] can refer to the setting: an identifier, or a
+// string that is a property key or an index, as in "goRoutes": true or config["goRoutes"]. Any
+// other string, such as the value in { mode: "goRoutes" }, is only text.
+func reference(tokens []token, i int) bool {
+	if tokens[i].kind == identToken {
+		return true
+	}
+	return key(tokens, i) || (i > 0 && tokens[i-1].is("["))
 }
 
 // Readable reports whether Morph can split the source of a config into tokens, see tokenize.
