@@ -120,7 +120,7 @@ These minimal examples use public data. Production writes require authorization 
 
 ## Create an endpoint
 
-Run from the Next app root. These are proposed commands. The first two create the read and write used above. The third illustrates an optional query field.
+Run from the Next app root. The first two create the read and write used above. The third illustrates an optional query field.
 
 ```sh
 morph add GET '/posts/[id]'
@@ -353,7 +353,7 @@ func PATCH(w http.ResponseWriter, r *http.Request) {
 }
 ```
 
-Without middleware, emit `morph.Handler(rename)` directly as the handler initializer. Build each chain once. Never capture request-specific state during initialization. Reject collisions with generated names. Proposed SDK signatures:
+Without middleware, emit `morph.Handler(rename)` directly as the handler initializer. Build each chain once. Never capture request-specific state during initialization. Reject collisions with generated names. SDK signatures:
 
 ```go
 func Handler[I, O any](fn func(*http.Request, I) (O, error), opts ...Option) http.Handler

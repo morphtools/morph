@@ -1,6 +1,6 @@
 # Morph | Go to TypeScript
 
-Proposed v0 contract for [RFC 001](spec.md). The reference codec is Go's [encoding/json](https://pkg.go.dev/encoding/json#Marshal) with its default semantics. Generated application types describe decoded values. The generated codec owns the conversion to and from JSON. Integers are exact or fail at run time: no integer changes silently. Floats round to the nearest value of their Go type, and a float32 that would round to infinity or to zero fails. Timestamps, and 64-bit integers with the JSON string option, stay JSON-safe strings across HTTP, React hydration and client caches.
+The v0 contract of [RFC 001](spec.md). The reference codec is Go's [encoding/json](https://pkg.go.dev/encoding/json#Marshal) with its default semantics. Generated application types describe decoded values. The generated codec owns the conversion to and from JSON. Integers are exact or fail at run time: no integer changes silently. Floats round to the nearest value of their Go type, and a float32 that would round to infinity or to zero fails. Timestamps, and 64-bit integers with the JSON string option, stay JSON-safe strings across HTTP, React hydration and client caches.
 
 ## One model, one JSON example
 
