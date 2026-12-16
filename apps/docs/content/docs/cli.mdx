@@ -5,7 +5,7 @@ description: All Morph commands with examples, real output, options, JSON format
 
 The Morph CLI creates Go routes, keeps the generated files up to date and lists the routes of your app.
 
-Run it with `npx morph` from the root of the Next.js app, the folder that contains `go.mod`.
+Run it with `npx morph` from the root of the Next.js app, the folder that contains `go.mod`. The examples in these docs use `npx morph`. Coding agents and CI use `npx --no morph`, which runs the same command. See the warning below.
 
 The `morph` command comes with `@morphtools/core`. It runs `go tool morph`, the Morph CLI that `go.mod` declares, with the same options. So the CLI always has the version in `go.mod`.
 
@@ -169,8 +169,8 @@ npm run dev
 ```
 
 ```text title="Output, shortened"
-▲ Next.js 16.5.1 (Turbopack)
-- Local:         http://127.0.0.1:38764
+▲ Next.js 16.5.2 (Turbopack)
+- Local:         http://localhost:3000
 ✓ Ready in 120ms
  GET /api/posts/p1 501 in 226ms
 src/morph/operations.ts
@@ -210,7 +210,7 @@ It prints the path of each file that it updates. Stop it with Ctrl+C. It has no 
 
 ## version
 
-Prints the version of the Morph CLI. `npx morph --version` does the same.
+Prints the version of the Morph CLI. `morph --version` does the same, but with `npx --no` write `--` before `morph`, as in `npx --no -- morph --version`. Without it, `npx --no morph --version` prints the version of npm.
 
 ```bash
 npx morph version
@@ -300,9 +300,21 @@ The columns are the method, the URL, the TypeScript name and the line of the Go 
 
 Your editor runs this command to load Go packages from folders such as `[id]`. You do not run it yourself.
 
+```bash
+npx morph packages [--workspace DIR] [--cwd DIR] [patterns...]
+```
+
+It is the Go packages driver that `init` sets up: `GOPACKAGESDRIVER` in `.vscode/settings.json` points to `.vscode/morph-packages`, and that script runs `go tool morph packages`. The command reads the request of the Go tools as JSON on standard input and writes the packages as JSON on standard output.
+
+| Option | Meaning |
+| --- | --- |
+| `--workspace DIR` | The folder that you open in the editor. By default, Morph finds it as `init` does |
+| `--cwd DIR` | The folder where the editor started the driver. Relative file paths in the request are relative to it. By default, the current folder |
+| `patterns` | The packages to load, as the Go tools give them. For a pattern that Morph does not handle, it answers with `"NotHandled": true`, and the Go tools use `go list` |
+
 ## JSON output
 
-`add`, `generate`, `check` and `routes` accept `--json`. `init` too, with [its own format](#init). They print one JSON object on one line to standard output. Here it is formatted:
+`add`, `generate`, `check` and `routes` accept `--json`. `init` too, with [its own format](#init). They print one JSON object on one line to standard output. The only exception is when Go cannot find the Morph tool, see [Exit codes](#exit-codes). Here it is formatted:
 
 ```bash
 npx morph check --json
@@ -376,11 +388,11 @@ This is one entry of `operations` from `routes --json`:
 | 1 | There is an error, `check` found files that are out of date, or `init` lists steps to do by hand |
 | 2 | The command does not exist, an option or argument is wrong, or Go cannot find the tool |
 
-`go: no such tool "morph"` means that this module does not have the Go tool. Go to the root of the Next.js app, or run `npx @morphtools/core@latest init` to set up Morph. `npx morph` then also prints this command.
+`go: no such tool "morph"` means that this module does not have the Go tool. Go to the root of the Next.js app, or run `npx @morphtools/core@latest init` to set up Morph. `npx morph` then also tells you to run `npx morph init`, which sets up Morph with the installed version of `@morphtools/core`. The exit code is 2, and standard output is empty, also with `--json`.
 
 `morph: Go is not installed or not on PATH` means that the `morph` command cannot find Go. Install Go 1.27 and open a new terminal. The exit code is 1. With `--json`, the error is also on standard output as a JSON object.
 
-Without `--json`, errors go to standard error and everything else goes to standard output. With `--json`, a wrong option also gives one JSON object on standard output.
+Without `--json`, errors and warnings go to standard error, and everything else goes to standard output. A warning line starts with `warning:`. With `--json`, the warnings are in the JSON object on standard output, and a wrong option also gives one JSON object there.
 
 ## morph.config.json
 
