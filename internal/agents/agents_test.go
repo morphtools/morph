@@ -109,8 +109,12 @@ func TestBlankFiles(t *testing.T) {
 		if err != nil || string(got) != prefix+block+nl || !HasBlock(got) {
 			t.Errorf("Apply(%q) = %q, %v", in, got, err)
 		}
-		if got := AddImport([]byte(in)); string(got) != prefix+Import+nl || string(AddImport(got)) != string(got) {
-			t.Errorf("AddImport(%q) = %q", in, got)
+		got, err = ApplyClaude([]byte(in))
+		if err != nil || string(got) != prefix+Import+nl {
+			t.Errorf("ApplyClaude(%q) = %q, %v", in, got, err)
+		}
+		if again, err := ApplyClaude(got); err != nil || string(again) != string(got) {
+			t.Errorf("second run after %q: %q, %v", in, again, err)
 		}
 	}
 }
@@ -167,7 +171,7 @@ func TestWritable(t *testing.T) {
 	}
 }
 
-func TestAddImport(t *testing.T) {
+func TestApplyClaude(t *testing.T) {
 	for in, want := range map[string]string{
 		"":                         "@AGENTS.md\n",
 		"# Claude\n":               "# Claude\n\n@AGENTS.md\n",
@@ -181,8 +185,8 @@ func TestAddImport(t *testing.T) {
 		"- @./AGENTS.md\n":         "- @./AGENTS.md\n",
 		"Not @AGENTS.mdx\n":        "Not @AGENTS.mdx\n\n@AGENTS.md\n",
 	} {
-		if got := string(AddImport([]byte(in))); got != want {
-			t.Errorf("%q: %q, want %q", in, got, want)
+		if got, err := ApplyClaude([]byte(in)); err != nil || string(got) != want {
+			t.Errorf("%q: %q, %v, want %q", in, got, err, want)
 		}
 	}
 }
@@ -357,5 +361,43 @@ func TestUsesClaude(t *testing.T) {
 	write(t, workspace, "CLAUDE.md", "")
 	if !UsesClaude(dir, workspace) {
 		t.Error("missed workspace CLAUDE.md")
+	}
+}
+
+func TestClaudeImports(t *testing.T) {
+	for _, in := range []string{
+		"(@AGENTS.md)", "`@AGENTS.md`", "See ` @AGENTS.md ` here",
+		"Use `` a ` @./AGENTS.md b `` here",
+		"Use `this\n@AGENTS.md\nexample`",
+		"<!-- @AGENTS.md -->", "Example <!--\n @./AGENTS.md \n--> done",
+		"```\n@AGENTS.md\n```", "  ~~~md\n@./AGENTS.md\n  ~~~~",
+		"````md\n```\n@AGENTS.md\n```\n````",
+		"\ufeff```md\r\n@AGENTS.md\r\n```",
+		"@AGENTS.md.bak", "name@AGENTS.md", "@AGENTS.md/other", "@AGENTS.md.,",
+		"<!-- example\n    -->", "    @AGENTS.md",
+	} {
+		nl := newline([]byte(in))
+		got, err := ApplyClaude([]byte(in))
+		if err != nil || string(got) != in+nl+nl+Import+nl {
+			t.Errorf("missing active import after %q: %q, %v", in, got, err)
+		}
+		if again, err := ApplyClaude(got); err != nil || string(again) != string(got) {
+			t.Errorf("second run after %q: %q, %v", in, again, err)
+		}
+	}
+	for _, in := range []string{
+		"See @AGENTS.md.", "See @AGENTS.md, please", "- @./AGENTS.md",
+		"<!-- @AGENTS.md --> See @AGENTS.md", "Use ` @AGENTS.md ` or @./AGENTS.md.",
+		"```\n<!--\n```\n@AGENTS.md", "`<!--` See @AGENTS.md",
+		"See @AGENTS.md for rules", "@AGENTS.md",
+	} {
+		if got, err := ApplyClaude([]byte(in)); err != nil || string(got) != in {
+			t.Errorf("redundant import after %q: %q, %v", in, got, err)
+		}
+	}
+	for _, in := range []string{"```md\n@AGENTS.md", "<!-- @AGENTS.md"} {
+		if got, err := ApplyClaude([]byte(in)); err == nil || string(got) != in {
+			t.Errorf("cannot safely append to %q: %q, %v", in, got, err)
+		}
 	}
 }

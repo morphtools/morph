@@ -331,6 +331,8 @@ func updateAgentFile(root, path string, r *setupReport, change func(string, func
 	switch {
 	case errors.Is(err, agents.ErrBroken):
 		r.Manual = append(r.Manual, fmt.Sprintf("%s has a %v. Fix or remove the markers %s and %s, then run morph init again.", name, err, agents.Begin, agents.End))
+	case errors.Is(err, agents.ErrUnclosed):
+		r.Manual = append(r.Manual, fmt.Sprintf("%s has an %v. Close it before adding %s, then run morph init again.", name, err, agents.Import))
 	case errors.Is(err, agents.ErrEncoding):
 		r.Manual = append(r.Manual, fmt.Sprintf("%s is not UTF-8 text, so morph init did not change it. Save it as UTF-8, then run morph init again.", name))
 	case errors.Is(err, agents.ErrHardLink):

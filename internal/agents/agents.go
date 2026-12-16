@@ -205,30 +205,6 @@ func HasBlock(src []byte) bool {
 	return found && err == nil
 }
 
-// ApplyClaude leaves a private Morph section intact and rejects broken markers
-// before adding an import to CLAUDE.md.
-func ApplyClaude(src []byte) ([]byte, error) {
-	if !utf8.Valid(src) || bytes.IndexByte(src, 0) >= 0 {
-		return src, ErrEncoding
-	}
-	_, _, found, err := find(src)
-	if err != nil || found {
-		return src, err
-	}
-	return AddImport(src), nil
-}
-
-// AddImport returns src with a line that imports AGENTS.md, unless src already imports it, as in
-// a line such as "See @AGENTS.md for the rules".
-func AddImport(src []byte) []byte {
-	for _, word := range strings.Fields(string(bytes.TrimPrefix(src, bom))) {
-		if word == Import || word == "@./AGENTS.md" {
-			return src
-		}
-	}
-	return append(bytes.Clone(src), separator(src)+Import+newline(src)...)
-}
-
 var bom = []byte("\xEF\xBB\xBF")
 
 func newline(src []byte) string {
