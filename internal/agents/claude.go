@@ -28,8 +28,15 @@ func ApplyClaude(src []byte) ([]byte, error) {
 	return append(bytes.Clone(src), separator(src)+Import+newline(src)...), nil
 }
 
+const (
+	quoteMarker = ` {0,3}>[ \t]?`
+	listMarker  = ` {0,3}(?:[-*+]|\d+[.)])[ \t]`
+)
+
 var (
-	blockPrefix     = regexp.MustCompile(`^(?: {0,3}(?:>[ \t]?|(?:[-*+]|\d+[.)])[ \t]))+`)
+	blockPrefix     = regexp.MustCompile("^(?:" + quoteMarker + "|" + listMarker + ")+")
+	quotePrefix     = regexp.MustCompile("^" + quoteMarker)
+	listPrefix      = regexp.MustCompile("^" + listMarker)
 	htmlBlock       = regexp.MustCompile(`^ {0,3}<[a-zA-Z/]`)
 	rawTag          = regexp.MustCompile(`(?i)^<(pre|script|style|textarea)(?:[ \t\r>]|$)`)
 	declaration     = regexp.MustCompile(`^<![a-zA-Z]`)
@@ -59,19 +66,45 @@ func rawHTMLEnd(line string) string {
 	return ""
 }
 
+// rawContent strips only the containers that opened the raw block. A new list
+// item ends the previous one. Its indented content can span blank lines.
+func rawContent(line, prefix string) (string, bool) {
+	for prefix != "" {
+		if quote := quotePrefix.FindString(prefix); quote != "" {
+			next := quotePrefix.FindString(line)
+			if next == "" {
+				return "", false
+			}
+			line, prefix = line[len(next):], prefix[len(quote):]
+			continue
+		}
+		width := len(listPrefix.FindString(prefix))
+		if strings.TrimSpace(line) == "" {
+			return "", true
+		}
+		if len(line)-len(strings.TrimLeft(line, " \t")) < width {
+			return "", false
+		}
+		line, prefix = line[width:], prefix[width:]
+	}
+	return line, true
+}
+
 // claudeImport checks whole words outside Markdown examples.
 func claudeImport(text string) (bool, error) {
-	var fence, span, fencePrefix, rawEnd string
+	var fence, span, fencePrefix, rawEnd, rawPrefix string
 	var comment, html, paragraph bool
 	for line := range strings.SplitSeq(text, "\n") {
 		continuation := paragraph
 		paragraph = false
-		// Check before stripping a quote prefix: ">" can end a declaration.
 		if rawEnd != "" {
-			if strings.Contains(strings.ToLower(line), rawEnd) {
-				rawEnd = ""
+			if content, inside := rawContent(line, rawPrefix); inside {
+				if strings.Contains(strings.ToLower(content), rawEnd) {
+					rawEnd = ""
+				}
+				continue
 			}
-			continue
+			rawEnd = ""
 		}
 		// Quotes and list items can contain fenced examples and HTML blocks.
 		prefix := blockPrefix.FindString(line)
@@ -97,7 +130,7 @@ func claudeImport(text string) (bool, error) {
 			if end := rawHTMLEnd(line); end != "" {
 				span = ""
 				if !strings.Contains(strings.ToLower(line), end) {
-					rawEnd = end
+					rawEnd, rawPrefix = end, prefix
 				}
 				continue
 			}
@@ -152,7 +185,8 @@ func claudeImport(text string) (bool, error) {
 			}
 		}
 	}
-	if fence != "" || comment || rawEnd != "" {
+	// A top-level import appended after a blank line ends any list or quote.
+	if fence != "" || comment || rawEnd != "" && rawPrefix == "" {
 		return false, ErrUnclosed
 	}
 	return false, nil
