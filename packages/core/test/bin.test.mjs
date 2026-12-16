@@ -364,3 +364,39 @@ test("stops the CLI when a package manager with a shell between it and the launc
 		"the shell, the launcher or the CLI is still running"
 	);
 });
+
+test("stops the CLI when a package manager behind a shell dies and its parent does not collect it", async (t) => {
+	// The package manager stays a zombie while its parent, here perl, does not wait for it, and
+	// kill(pid, 0) still succeeds for a zombie.
+	const script = `"${process.execPath}" "${bin}" watch; echo done`;
+	const manager = `require("node:child_process").spawn("sh", ["-c", ${JSON.stringify(script)}], { stdio: "inherit" }); setInterval(() => {}, 60_000);`;
+	const parent = spawn(
+		"perl",
+		[
+			"-e",
+			'my $pid = fork; if (!$pid) { exec @ARGV; exit 1 } $| = 1; print "$pid\\n"; sleep 60',
+			process.execPath,
+			"-e",
+			manager,
+		],
+		{ cwd: app, stdio: ["ignore", "pipe", "ignore"] }
+	);
+	t.after(() => parent.kill("SIGKILL"));
+	let output = "";
+	parent.stdout.on("data", (chunk) => (output += chunk));
+	const pid = Number(await waitFor(() => output.trim(), "perl did not start the package manager"));
+	const shell = Number(await waitFor(() => children(pid)[0], "the shell did not start"));
+	const launcher = Number(await waitFor(() => children(shell)[0], "the launcher did not start"));
+	const cli = Number(await waitFor(() => children(launcher).map(cliOf).find(Boolean), "the CLI did not start"));
+	t.after(() => {
+		for (const pid of [shell, launcher, cli]) if (alive(pid)) process.kill(pid, "SIGKILL");
+	});
+	const zombie = () =>
+		spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" })
+			.stdout.trim()
+			.startsWith("Z");
+	process.kill(pid, "SIGKILL");
+	await waitFor(zombie, "the package manager is not a zombie");
+	await waitFor(() => !alive(launcher) && !alive(cli), "the launcher or the CLI is still running");
+	assert.ok(zombie(), "perl collected the package manager");
+});
