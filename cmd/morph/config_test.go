@@ -30,6 +30,18 @@ func TestSetupNewConfig(t *testing.T) {
 	}
 }
 
+func TestSetupValidatesBeforeRename(t *testing.T) {
+	root := readyApp(t, app(t))
+	const legacy = `{"adapters":["tanstack"]}`
+	write(t, root, legacyConfigFile, legacy)
+	for _, dryRun := range []bool{true, false} {
+		r, err := setupApp(root, setupOptions{workspace: root, dryRun: dryRun})
+		if err == nil || !strings.Contains(err.Error(), `morph.json: adapter "tanstack" requires @morphtools/tanstack`) || len(r.Changes) > 0 || exists(root, configFile) || read(t, root, legacyConfigFile) != legacy {
+			t.Errorf("dry run %v: %v %+v", dryRun, err, r)
+		}
+	}
+}
+
 // Morph 0.1.1 and earlier read morph.json.
 func TestSetupRenamesLegacyConfig(t *testing.T) {
 	root := readyApp(t, rootApp(t))

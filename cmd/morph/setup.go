@@ -83,15 +83,7 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		_, err := os.Stat(filepath.Join(root, configFile))
 		switch {
 		case os.IsNotExist(err):
-			rename := func() error {
-				return os.Rename(filepath.Join(root, legacyConfigFile), filepath.Join(root, configFile))
-			}
-			if err := change("rename "+legacyConfigFile+" to "+configFile, rename); err != nil {
-				return r, err
-			}
-			if opts.dryRun {
-				source = legacyConfigFile
-			}
+			source = legacyConfigFile
 		case err != nil:
 			return r, err
 		default:
@@ -103,6 +95,17 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	cfg, err := readConfig(root, source)
 	if err != nil {
 		return r, err
+	}
+	if source == legacyConfigFile {
+		rename := func() error {
+			return os.Rename(filepath.Join(root, legacyConfigFile), filepath.Join(root, configFile))
+		}
+		if err := change("rename "+legacyConfigFile+" to "+configFile, rename); err != nil {
+			return r, err
+		}
+		if !opts.dryRun {
+			source = configFile
+		}
 	}
 	command := func(files []string, name string, args ...string) error {
 		return change(strings.Join(append([]string{name}, args...), " "), func() error {
