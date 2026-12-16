@@ -31,5 +31,6 @@ export function checkBindings(error: unknown, input: Read, post: Post) {
 	swr.posts.byId.swrMutation();
 	// @ts-expect-error Post timestamps default to strings.
 	post.createdAt.getTime();
-	return { saved, read, options, write };
+	const numbers: [number, number, number[] | null] = [post.views, post.score, post.revisions];
+	return { saved, read, options, write, numbers };
 }

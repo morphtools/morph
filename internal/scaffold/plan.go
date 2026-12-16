@@ -160,7 +160,7 @@ func (p *plan) addField(key, source, kind string, optional bool) error {
 		}
 	}
 	switch kind {
-	case "string", "bool", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "float64":
+	case "string", "bool", "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64", "float32", "float64":
 	case "time.Time":
 		if source != "json" {
 			return fmt.Errorf("time.Time requires a JSON body")

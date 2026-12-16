@@ -119,12 +119,15 @@ func TestPostsAndRepeat(t *testing.T) {
 func TestScalarInputs(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "app/api/teams/[team]/posts/[id]/helper.go", "package posts\n")
-	got := add(t, root, "POST /teams/[team]/posts/[id] --context --query limit?:int32 --query active:bool --body=amount:uint64 --body stamp:time.Time")
+	got := add(t, root, "POST /teams/[team]/posts/[id] --context --query limit?:int32 --query active:bool --query page:uint --body=amount:uint64 --body count:int --body ratio:float32 --body stamp:time.Time")
 	code := read(t, root, got.Source)
-	for _, part := range []string{"package posts", "ctx *morph.Context", "PathParams", "*int32", "`query:\"limit\"`", "`query:\"active\"`", "`json:\"amount,string\"`", "time.Time"} {
+	for _, part := range []string{"package posts", "ctx *morph.Context", "PathParams", "*int32", "`query:\"limit\"`", "`query:\"active\"`", "`json:\"amount\"`", "`json:\"count\"`", "float32", "`query:\"page\"`", "time.Time"} {
 		if !strings.Contains(code, part) {
 			t.Fatalf("missing %q in %s", part, code)
 		}
+	}
+	if !strings.Contains(got.Example, `page: "1", amount: 1, count: 1, ratio: 1`) {
+		t.Fatal(got.Example)
 	}
 	r := add(t, root, "GET / --name hello --context")
 	if r.Example != "await api.hello()" || !strings.Contains(read(t, root, r.Source), "func hello(ctx *morph.Context)") {
@@ -137,7 +140,7 @@ func TestInvalidPlans(t *testing.T) {
 	for _, command := range []string{
 		"", "GET", "HEAD /", "GET / --unknown", "GET / --name", "GET / --name=", "GET / --name bad-name", "GET / --name func", "GET / --name route", "GET / --name morphGET",
 		"GET / --body id:string", "GET ../posts", "GET /../escape", "GET /a//b", "GET /a/", "GET /[...all]", "GET /[id]/[id]", "GET /[]", "GET /a%2fb", "GET /constructor", "GET /a\\b",
-		"PUT /[id] --body id:int32", "POST / --query a:string --body A:string", "POST / --body id?:string", "POST / --body x:int", "GET / --query since:time.Time", "GET / --query bad", "GET / --query x:float32",
+		"PUT /[id] --body id:int32", "POST / --query a:string --body A:string", "POST / --body id?:string", "POST / --body x:uintptr", "GET / --query since:time.Time", "GET / --query bad", "GET / --query x:complex64",
 	} {
 		reject(t, root, command)
 	}
