@@ -262,6 +262,11 @@ func TestAddExample(t *testing.T) {
 	if exists(root, "src/app/api/files/[...path]") {
 		t.Fatal("created an unreachable operation")
 	}
+	// The diagnostic names the route, not the file that add did not create.
+	_, stderr, code := cli(t, root, "add", "GET", "/files/[...path]")
+	if code != 1 || !strings.HasPrefix(stderr, "MORPH401 Next.js serves every URL of /api/files/[...path] with another route, such as /api/files/[id]/[[...rest]], so the operation is unreachable.\n") {
+		t.Fatal(code, stderr)
+	}
 }
 
 func TestAddPreflight(t *testing.T) {

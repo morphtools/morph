@@ -24,7 +24,7 @@ func add(t *testing.T, root, command string, ops ...contract.Operation) Result {
 func reject(t *testing.T, root, command string, ops ...contract.Operation) {
 	t.Helper()
 	_, ds := Plan(root, strings.Fields(command), ops, nil)
-	if len(ds) == 0 || ds[0].Source == "" || ds[0].Code == "" || ds[0].Message == "" || ds[0].Fix == "" {
+	if len(ds) == 0 || ds[0].Code == "" || ds[0].Message == "" || ds[0].Fix == "" {
 		t.Fatalf("%s: expected actionable diagnostic, got %+v", command, ds)
 	}
 }
@@ -226,9 +226,10 @@ func TestCatchAllExample(t *testing.T) {
 	if len(ds) != 0 || r.Example != "await api.docs.bySlug({ slug: [] })" {
 		t.Errorf("%+v %+v", r, ds)
 	}
-	// Next.js serves every URL of the route with another route.
+	// Next.js serves every URL of the route with another route. The diagnostic points to no file:
+	// add does not create the file of the operation.
 	_, ds = Plan(t.TempDir(), []string{"GET", "/docs/[...slug]", "--dry-run"}, nil, []string{"/api/docs/[id]", "/api/docs/[id]/[[...rest]]"})
-	if len(ds) != 1 || ds[0].Message != "Next.js serves every URL of /api/docs/[...slug] with another route, such as /api/docs/[id]/[[...rest]], so the operation is unreachable." || ds[0].Fix != "Choose another path, or move or remove the route /api/docs/[id]/[[...rest]]." {
+	if len(ds) != 1 || ds[0].Location != (contract.Location{}) || ds[0].Message != "Next.js serves every URL of /api/docs/[...slug] with another route, such as /api/docs/[id]/[[...rest]], so the operation is unreachable." || ds[0].Fix != "Choose another path, or move or remove the route /api/docs/[id]/[[...rest]]." {
 		t.Errorf("%+v", ds)
 	}
 }
@@ -255,12 +256,12 @@ func TestArgumentFix(t *testing.T) {
 	}
 	// Next.js does not build a route with the URL of another one, such as one in a route group.
 	for path, message := range map[string]string{
-		"/docs/[...slug]":   "route conflicts with /api/docs/[...path], a Next.js route that Morph does not manage.",
+		"/docs/[...slug]":   "/api/docs/[...slug] conflicts with /api/docs/[...path], a Next.js route that Morph does not manage.",
 		"/blog":             "/api/blog/[[...rest]] also serves /api/blog, the URL of a Next.js route that Morph does not manage.",
 		"/news/[[...slug]]": "/api/news/[[...slug]] also serves /api/news, the URL of a Next.js route that Morph does not manage.",
 	} {
 		_, ds = Plan(t.TempDir(), []string{"GET", path, "--dry-run"}, nil, []string{"/api/docs/[...path]", "/api/blog/[[...rest]]", "/api/news"})
-		if len(ds) != 1 || ds[0].Message != message {
+		if len(ds) != 1 || ds[0].Message != message || ds[0].Source != "" {
 			t.Errorf("%s: %+v", path, ds)
 		}
 	}

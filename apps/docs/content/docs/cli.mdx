@@ -383,7 +383,7 @@ npx morph check --json
 | --- | --- |
 | `version` | The version of this format, now `1` |
 | `operations` | The routes. Only `routes` fills it. In the other commands it is empty |
-| `diagnostics` | The problems. Empty when the command succeeds. See [Diagnostics](/docs/diagnostics) |
+| `diagnostics` | The problems. Empty when the command succeeds. A problem without a file, such as a wrong argument of `add` or a new route that `add` cannot create, has the `source` `""` and the `line` and `column` `0`. See [Diagnostics](/docs/diagnostics) |
 | `changes` | Files written or planned. For `check` and `add`, this list includes deletions. Missing when there are no changes |
 | `removed` | Generated files deleted by `generate` or `init`, or marked for deletion by `init --dry-run`. Missing when there are none |
 | `add` | The new route: `method`, `name`, `path`, `source`, `example`, `existing` and `dryRun`. Only for `add` |

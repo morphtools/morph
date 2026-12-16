@@ -35,6 +35,12 @@ func diagnostic(source, message, fix string) []contract.Diagnostic {
 	return []contract.Diagnostic{{Location: contract.Location{Source: source, Line: 1, Column: 1}, Code: "MORPH401", Message: message, Fix: fix}}
 }
 
+// failure is a diagnostic without a file, for a problem of the arguments or of the new route. add
+// writes no file when it fails, so it cannot point to the file of the new operation.
+func failure(message, fix string) []contract.Diagnostic {
+	return []contract.Diagnostic{{Code: "MORPH401", Message: message, Fix: fix}}
+}
+
 // Plan uses the caller's validated inventory. The caller holds the generation
 // lock across scanning, creation and subsequent generation. nextRoutes are the URL path patterns
 // of the Next.js routes that Morph does not manage, see scan.Result.
@@ -42,7 +48,7 @@ func Plan(root string, args []string, ops []contract.Operation, nextRoutes []str
 	p, err := parse(args)
 	if err != nil {
 		problem, fix := Explain(err)
-		return Result{}, diagnostic("add", problem, cmp.Or(fix, "Use add METHOD /path [--name operation] [--query key:type] [--body key:type]."))
+		return Result{}, failure(problem, cmp.Or(fix, "Use add METHOD /path [--name operation] [--query key:type] [--body key:type]."))
 	}
 	app, err := os.OpenRoot(root)
 	if err != nil {
@@ -65,10 +71,10 @@ func Plan(root string, args []string, ops []contract.Operation, nextRoutes []str
 	// Next.js does not build a route with the URL of another one, also in another route group.
 	for _, route := range nextRoutes {
 		if contract.Shape(route) == contract.Shape(p.Path) {
-			return p.Result, diagnostic(p.Source, fmt.Sprintf("route conflicts with %s, a Next.js route that Morph does not manage.", route), "Choose another path, or move the other route.")
+			return p.Result, failure(fmt.Sprintf("%s conflicts with %s, a Next.js route that Morph does not manage.", p.Path, route), "Choose another path, or move the other route.")
 		}
 		if catchAll, other := optionalParent(route, p.Path); catchAll != "" {
-			return p.Result, diagnostic(p.Source, fmt.Sprintf("%s also serves %s, the URL of a Next.js route that Morph does not manage.", catchAll, other), "Next.js does not allow a route at the URL of an optional catch-all. Use [...name] for the catch-all, or choose another path.")
+			return p.Result, failure(fmt.Sprintf("%s also serves %s, the URL of a Next.js route that Morph does not manage.", catchAll, other), "Next.js does not allow a route at the URL of an optional catch-all. Use [...name] for the catch-all, or choose another path.")
 		}
 	}
 	for _, op := range ops {
@@ -96,7 +102,7 @@ func Plan(root string, args []string, ops []contract.Operation, nextRoutes []str
 		}
 	}
 	if winner != "" {
-		return p.Result, diagnostic(p.Source, fmt.Sprintf("Next.js serves every URL of %s with another route, such as %s, so the operation is unreachable.", p.Path, winner), "Choose another path, or move or remove the route "+winner+".")
+		return p.Result, failure(fmt.Sprintf("Next.js serves every URL of %s with another route, such as %s, so the operation is unreachable.", p.Path, winner), "Choose another path, or move or remove the route "+winner+".")
 	}
 	pkg, ds := p.inspect(app)
 	if ds != nil {
@@ -104,7 +110,7 @@ func Plan(root string, args []string, ops []contract.Operation, nextRoutes []str
 	}
 	src, err := p.render(pkg)
 	if err != nil {
-		return p.Result, diagnostic(p.Source, err.Error(), "Check the operation name and input fields.")
+		return p.Result, failure(err.Error(), "Check the operation name and input fields.")
 	}
 	p.Code = src
 	return p.Result, nil
