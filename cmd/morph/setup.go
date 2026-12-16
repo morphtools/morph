@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -66,7 +67,9 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		return r, err
 	}
 	change := func(text string, apply func() error) error {
-		r.Changes = append(r.Changes, text)
+		if !slices.Contains(r.Changes, text) {
+			r.Changes = append(r.Changes, text)
+		}
 		if opts.dryRun {
 			return nil
 		}
@@ -102,9 +105,19 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	if err != nil {
 		return r, err
 	}
-	command := func(name string, args ...string) error {
+	command := func(files []string, name string, args ...string) error {
 		return change(strings.Join(append([]string{name}, args...), " "), func() error {
-			return opts.run(root, name, args...)
+			before := make(map[string][sha256.Size]byte)
+			for _, file := range files {
+				before[file] = fileDigest(filepath.Join(root, file))
+			}
+			err := opts.run(root, name, args...)
+			for _, file := range files {
+				if !slices.Contains(r.Changes, file) && before[file] != fileDigest(filepath.Join(root, file)) {
+					r.Changes = append(r.Changes, file)
+				}
+			}
+			return err
 		})
 	}
 
@@ -136,29 +149,31 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 			}
 		}
 		if len(packages) > 0 {
-			manager := packageManager(root)
+			manager, dir := packageManager(root)
 			verb := "add"
 			if manager == "npm" {
 				verb = "install"
 			}
-			if err := command(manager, append([]string{verb}, packages...)...); err != nil {
+			files := packageFiles(root, dir, manager)
+			if err := command(files, manager, append([]string{verb}, packages...)...); err != nil {
 				return r, err
 			}
 		}
 	}
 
 	// Go module and tool.
+	goFiles := []string{"go.mod", "go.sum"}
 	if mod == nil {
 		name := opts.module
 		if name == "" {
 			name = moduleName(pkg.Name, root)
 		}
-		if err := command("go", "mod", "init", name); err != nil {
+		if err := command(goFiles, "go", "mod", "init", name); err != nil {
 			return r, err
 		}
 	}
 	if !declared {
-		if err := command("go", "get", "-tool", toolPath+"@"+version); err != nil {
+		if err := command(goFiles, "go", "get", "-tool", toolPath+"@"+version); err != nil {
 			return r, err
 		}
 	}
@@ -395,7 +410,8 @@ func checkNext(root string, pkg packageJSON) error {
 			version = pkg.DevDependencies["next"]
 		}
 		if _, _, ok := lowestVersion(version); !ok {
-			return fmt.Errorf("Next.js is not installed, and morph init cannot tell which version package.json allows with next %q. Morph needs Next.js %s or later. morph init made no changes. Run %s install to install the dependencies, then run morph init again", version, minNext, packageManager(root))
+			manager, _ := packageManager(root)
+			return fmt.Errorf("Next.js is not installed, and morph init cannot tell which version package.json allows with next %q. Morph needs Next.js %s or later. morph init made no changes. Run %s install to install the dependencies, then run morph init again", version, minNext, manager)
 		}
 		found = fmt.Sprintf("package.json allows next %q", version)
 	}
@@ -748,16 +764,17 @@ func moduleName(pkgName, root string) string {
 	return "app"
 }
 
+var lockfiles = []struct{ file, manager string }{
+	{"pnpm-lock.yaml", "pnpm"}, {"yarn.lock", "yarn"}, {"bun.lock", "bun"}, {"bun.lockb", "bun"}, {"package-lock.json", "npm"},
+}
+
 // packageManager chooses the package manager from the nearest lockfile, then from the command that
-// started morph, then npm.
-func packageManager(root string) string {
-	locks := []struct{ file, manager string }{
-		{"pnpm-lock.yaml", "pnpm"}, {"yarn.lock", "yarn"}, {"bun.lock", "bun"}, {"bun.lockb", "bun"}, {"package-lock.json", "npm"},
-	}
+// started morph, then npm. The directory is where the package manager keeps its lockfile.
+func packageManager(root string) (manager, dir string) {
 	for dir := root; ; dir = filepath.Dir(dir) {
-		for _, lock := range locks {
+		for _, lock := range lockfiles {
 			if _, err := os.Stat(filepath.Join(dir, lock.file)); err == nil {
-				return lock.manager
+				return lock.manager, dir
 			}
 		}
 		if filepath.Dir(dir) == dir {
@@ -767,10 +784,39 @@ func packageManager(root string) string {
 	agent := os.Getenv("npm_config_user_agent")
 	for _, manager := range []string{"pnpm", "yarn", "bun"} {
 		if strings.HasPrefix(agent, manager+"/") {
-			return manager
+			return manager, root
 		}
 	}
-	return "npm"
+	return "npm", root
+}
+
+func packageFiles(root, dir, manager string) []string {
+	files := []string{"package.json"}
+	for _, lock := range lockfiles {
+		if lock.manager == manager {
+			files = append(files, lock.file)
+		}
+	}
+	if manager == "pnpm" {
+		files = append(files, "pnpm-workspace.yaml")
+	}
+	if dir != root {
+		for _, file := range files {
+			files = append(files, relative(root, filepath.Join(dir, file)))
+		}
+	}
+	return files
+}
+
+// Compare contents so that rewriting an unchanged lockfile does not count as a change.
+// A missing file and a newly created empty file have different digests.
+func fileDigest(path string) [sha256.Size]byte {
+	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+		if data, err := os.ReadFile(path); err == nil {
+			return sha256.Sum256(data)
+		}
+	}
+	return [sha256.Size]byte{}
 }
 
 // runCommand runs a setup command. Its output goes to standard error, so --json output stays clean.

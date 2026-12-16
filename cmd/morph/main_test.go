@@ -508,8 +508,10 @@ func TestSetup(t *testing.T) {
 		case "go mod init acme/web-app":
 			return runCommand(dir, name, args...)
 		case "go get -tool github.com/morphtools/morph/cmd/morph@v1.2.3":
+			write(t, dir, "go.sum", "")
 			return runCommand(dir, "go", "mod", "edit", "-require=github.com/morphtools/morph@v0.0.0", "-replace=github.com/morphtools/morph="+sdk, "-tool=github.com/morphtools/morph/cmd/morph")
 		case "npm install @morphtools/core@1.2.3":
+			write(t, dir, "package-lock.json", "{ }")
 			var pkg map[string]any
 			if err := json.Unmarshal([]byte(read(t, dir, "package.json")), &pkg); err != nil {
 				return err
@@ -540,7 +542,10 @@ func TestSetup(t *testing.T) {
 
 	opts.dryRun = false
 	r, err = setupApp(root, opts)
-	if err != nil || !slices.Equal(r.Changes, want) || len(r.Manual) > 0 || !slices.Equal(commands, want[:3]) {
+	files := append(slices.Clone(want), "package-lock.json", "go.mod", "go.sum")
+	slices.Sort(files)
+	got := slices.Sorted(slices.Values(r.Changes))
+	if err != nil || !slices.Equal(got, files) || len(r.Manual) > 0 || !slices.Equal(commands, want[:3]) {
 		t.Fatalf("setup: %v %q %q %q", err, r.Changes, r.Manual, commands)
 	}
 	pkg := read(t, root, "package.json")

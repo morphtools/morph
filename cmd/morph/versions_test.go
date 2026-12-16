@@ -36,6 +36,8 @@ func TestMorphPackageVersions(t *testing.T) {
 	var commands []string
 	opts := setupOptions{workspace: workspace, version: "v0.1.3", noAgentFiles: true, dryRun: true, run: func(dir, name string, args ...string) error {
 		commands = append(commands, name+" "+strings.Join(args, " "))
+		write(t, workspace, "pnpm-lock.yaml", "updated")
+		write(t, workspace, "pnpm-workspace.yaml", "minimumReleaseAgeExclude: []")
 		install(root, "core", "0.1.2")
 		install(root, "tanstack", "0.1.2")
 		return nil
@@ -44,7 +46,7 @@ func TestMorphPackageVersions(t *testing.T) {
 		t.Errorf("dry run: %v %+v", err, r)
 	}
 	opts.dryRun = false
-	if r, err := setupApp(root, opts); err != nil || !slices.Equal(commands, []string{want}) {
+	if r, err := setupApp(root, opts); err != nil || !slices.Equal(commands, []string{want}) || !slices.Contains(r.Changes, "../../pnpm-lock.yaml") || !slices.Contains(r.Changes, "../../pnpm-workspace.yaml") {
 		t.Fatal(err, r, commands)
 	}
 	invoke(t, root, "check")
