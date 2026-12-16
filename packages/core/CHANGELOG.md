@@ -1,5 +1,32 @@
 # @morphtools/core
 
+## 0.1.3
+
+### Patch Changes
+
+- [#21](https://github.com/morphtools/morph/pull/21) [`3024dd1`](https://github.com/morphtools/morph/commit/3024dd10b07a1fd59bce16f61cf603c6200b106e) Thanks [@TheEdoRan](https://github.com/TheEdoRan)! - Preserve whitespace and UTF-8 byte order marks in agent files. Detect active Claude Code imports outside HTML blocks, comments and code, including fenced examples in lists and blockquotes, skip unsafe links and report broken markers with line numbers. Import a complete Morph section even when `AGENTS.md` is read-only or has a hard link. Warn about instructions copied from Morph 0.1.0.
+
+- [#21](https://github.com/morphtools/morph/pull/21) [`b27d546`](https://github.com/morphtools/morph/commit/b27d546f12907d7185f2f7faba09ebfb26ee9bac) Thanks [@TheEdoRan](https://github.com/TheEdoRan)! - - The bundled docs and the `.md` pages of the docs site use the same Markdown, and a package install block lists the pnpm, Yarn and Bun commands too.
+  - The installation example lists the files in the order that `init` reports them. The docs explain config migration, the manual `go mod tidy` hint, Claude imports, URL warnings and failed installs.
+  - The upgrade guide is its own section of Installation, with dependency installation, local commands, regeneration for every upgrade that needs it, and recovery steps for `MORPH502`. It explains when a local Go replacement disables version checks.
+  - The docs fix the `morph dev` output, the stream of warnings, `morph version` with `npx --no`, the `packages` command, enum checks, slice results, `APP_ORIGIN` ports, hidden base paths, the `MORPH312` fix and the root layout paths of the examples.
+
+- [#21](https://github.com/morphtools/morph/pull/21) [`f1ccb23`](https://github.com/morphtools/morph/commit/f1ccb231062a77231c1511174edb2acd0dbb9747) Thanks [@TheEdoRan](https://github.com/TheEdoRan)! - - `morph init` aligns the installed Morph packages with the Go tool and keeps development dependencies in `devDependencies`. It skips listed packages whose installed version it cannot read, as with Yarn Plug'n'Play. `morph check` reports version differences with `MORPH502` and suggests how to update the Go tool when a package is newer.
+  - `morph init` validates `morph.json` before renaming it and preserves its content. It lists successful commands and the files that changed, including files left by a failed install. It omits the `go mod tidy` suggestion. Only `init` warns when a plugin or shared config might set a hidden base path. It recognizes function and async arrow configs.
+  - `add` and `generate` show the same `basePath` and `trailingSlash` warnings as `check`. The watcher prints each warning once.
+  - `morph add` shows the HTTP method and configured URL and distinguishes unsupported catch-all segments from conflicting parameter names.
+  - The CLI keeps related Go errors together, gives the correct migration instructions for `MORPH501` and shows readable markers in JSON reports.
+
+- [#21](https://github.com/morphtools/morph/pull/21) [`91285a2`](https://github.com/morphtools/morph/commit/91285a2774a4b724aff375bdc278a919b56f5408) Thanks [@TheEdoRan](https://github.com/TheEdoRan)! - `morph dev` now stops `next dev` and the Go processes of your routes after a `SIGKILL` of npm, of a shell between npm and the `morph` launcher, of the launcher or of `go tool morph`, not only of the Morph process. For `dev` and `watch`, the launcher stops the CLI when its parent dies, or a process above it while only shells are between them, as in a `package.json` script `morph dev && echo done`. It passes its PID to the CLI in `MORPH_LAUNCHER_PID`, so the CLI stops when the launcher or its own parent dies, also when the launcher dies before `go tool morph` starts the CLI. The CLI removes the variable, so `next dev` and the processes that it starts do not get it. `morph watch` stops the same way. Other commands, such as `check` and `init`, finish when the parent of the launcher dies.
+  
+  `morph watch` now stops with exit code 1 when its first run fails, for example with `MORPH501`, as `morph dev` does and the docs say. Both commands end with a sentence that says why they stopped, instead of `generation failed before next dev`.
+  
+  The watcher prints an unchanged set of errors once, not again after each save that keeps them, and still prints `Errors fixed. Bindings are up to date.` when they go away. It no longer prints an error when a folder or file disappears while it reads it.
+  
+  `morph dev` finds an executable `next` in `node_modules/.bin` of the app or of a parent folder, so `go tool morph dev` and `./node_modules/.bin/morph dev` work without `next` on `PATH`.
+  
+  With `--json`, the launcher now prints the JSON report with the error also when the app does not declare the Morph Go tool.
+
 ## 0.1.2
 
 ### Patch Changes
