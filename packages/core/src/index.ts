@@ -263,7 +263,10 @@ export function operation<I, O, M extends string>(spec: Spec<M>, config?: Server
 		const body: Record<string, unknown> = Object.create(null);
 		const parts = url(data);
 		let path = "/" + parts.join("/");
-		if (parts.length > 0 && spec.path.endsWith("/")) path += "/";
+		// With trailingSlash: true, Next.js redirects a URL whose last segment, as sent, looks like a
+		// file name, such as /api/v1.0/, to the URL without the slash, so the slash stays out.
+		const last = parts.at(-1);
+		if (last !== undefined && spec.path.endsWith("/") && !/^[^/]+\.\w+$/.test(last)) path += "/";
 		for (const { name, source } of fields) {
 			if (!Object.hasOwn(data, name)) continue;
 			const value = data[name];

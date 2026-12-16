@@ -483,6 +483,24 @@ test("a trailing slash in the route path is kept", async (t) => {
 	for (const path of ["api/", "//api/", "/\\api/"]) assert.throws(() => operation({ ...hello, path }), TypeError);
 });
 
+// Next.js 16.5.2 with trailingSlash: true redirects /api/files/v1.0/ to /api/files/v1.0, and it
+// serves the other URLs below with and without the final slash. It reads the URL as sent.
+test("a trailing slash stays out after a last segment that looks like a file name", async (t) => {
+	const fetch = t.mock.method(globalThis, "fetch", async () => Response.json("ok"));
+	const input = struct(field("name", string, "path"), field("q", string, "query", true));
+	const op = operation({ ...base, path: "/api/files/[name]/", input }, config);
+	for (const name of ["v1.0", "a/b.c", "x.y_z", "x.Y1", "a.b.c", "1.2", "x._"]) {
+		assert.equal(op.readKey({ name })[3], `/api/files/${encodeURIComponent(name)}`, name);
+	}
+	for (const name of ["v1", "a.b-c", ".env", "x.", "x.é", "x.(y)", "x.y~", "x.y'"]) {
+		assert.equal(op.readKey({ name })[3], `/api/files/${encodeURIComponent(name)}/`, name);
+	}
+	assert.equal(op.readKey({ name: "v1.0", q: "x" })[3], "/api/files/v1.0?q=x");
+	await op({ name: "v1.0", q: "x" });
+	assert.equal(fetch.mock.calls[0].arguments[0], "https://example.org/api/files/v1.0?q=x");
+	assert.equal(operation({ ...hello, path: "/api/v1.0/" }).readKey()[3], "/api/v1.0");
+});
+
 test("the browser api explains that server code needs createServerApi", async (t) => {
 	const fetch = t.mock.method(globalThis, "fetch", async () => Response.json("ok"));
 	const page = globalThis.location;
