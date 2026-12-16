@@ -176,6 +176,10 @@ func main() {
 		if err == nil {
 			r, err = setupApp(root, opts)
 		}
+		// A refused link has its own fix, as in the other commands.
+		if link, ok := errors.AsType[*output.LinkError](err); ok {
+			err = fmt.Errorf("%w %s Then run morph init again.", err, link.Fix)
+		}
 		if *jsonOut {
 			if err != nil {
 				r.Error = err.Error()
@@ -446,6 +450,11 @@ func run(root string, args []string, w *watchState, r *report) error {
 
 // runRoutes uses the effective config and scan, including those planned by init --dry-run.
 func (r *report) runRoutes(root string, cfg appConfig, args []string, w *watchState, scanned scan.Result) error {
+	// A refused link comes first: the scan does not read linked Go files, and a planned removal of
+	// the output of their operations must not run.
+	if err := output.CheckLinks(root); err != nil {
+		return err
+	}
 	ops, edits, ds := scanned.Operations, scanned.Edits, scanned.Diagnostics
 	configWarnings := r.Warnings
 	r.Warnings = append(configWarnings, scanned.Warnings...)

@@ -195,12 +195,24 @@ func TestLinkedRouteFiles(t *testing.T) {
 	}
 	for name, want := range map[string]LinkError{
 		"app/api/other/route.go": {
-			"app/api/other/route.go is a symbolic link. Morph generates route.go and params.go in app/api and does not write through a link",
-			"Replace the link with a regular copy of its target, or remove it.",
+			"app/api/other/route.go is a symbolic link. Morph reads the Go files in app/api and generates route.go and params.go there, and it does not read or write Go files through a link",
+			"Replace the link with a regular copy of its target.",
 		},
 		"app/api/other/params.go": {
-			"app/api/other/params.go is a symbolic link. Morph generates route.go and params.go in app/api and does not write through a link",
-			"Replace the link with a regular copy of its target, or remove it.",
+			"app/api/other/params.go is a symbolic link. Morph reads the Go files in app/api and generates route.go and params.go there, and it does not read or write Go files through a link",
+			"Replace the link with a regular copy of its target.",
+		},
+		"app/api/probe/probe.go": {
+			"app/api/probe/probe.go is a symbolic link. Morph reads the Go files in app/api and generates route.go and params.go there, and it does not read or write Go files through a link",
+			"Replace the link with a regular copy of its target.",
+		},
+		"app/api/probe/types.go": {
+			"app/api/probe/types.go is a symbolic link. Morph reads the Go files in app/api and generates route.go and params.go there, and it does not read or write Go files through a link",
+			"Replace the link with a regular copy of its target.",
+		},
+		"app/api/probe/probe_test.go": {
+			"app/api/probe/probe_test.go is a symbolic link. Morph reads the Go files in app/api and generates route.go and params.go there, and it does not read or write Go files through a link",
+			"Replace the link with a regular copy of its target.",
 		},
 		"morph/route.ts": {
 			"morph/route.ts is a symbolic link. Morph generates the .ts files in morph and does not write through a link",
@@ -210,13 +222,25 @@ func TestLinkedRouteFiles(t *testing.T) {
 			"app/api/items/alias is a symbolic link to a folder. Morph does not follow links in app/api, so it cannot see the Go routes and the generated files in that folder",
 			"Replace the link with a regular folder, or move the link out of app/api.",
 		},
+		// The target type comes before the name: a folder named like a page or route file hides
+		// the routes in it too.
+		"app/api/page.foo": {
+			"app/api/page.foo is a symbolic link to a folder. Morph does not follow links in app/api, so it cannot see the Go routes and the generated files in that folder",
+			"Replace the link with a regular folder, or move the link out of app/api.",
+		},
+		"app/api/route.ts": {
+			"app/api/route.ts is a symbolic link to a folder. Morph does not follow links in app/api, so it cannot see the Go routes and the generated files in that folder",
+			"Replace the link with a regular folder, or move the link out of app/api.",
+		},
 		"morph/tanstack": {
-			"morph/tanstack is a symbolic link to a folder. Morph does not follow links in morph, so it cannot see the Go routes and the generated files in that folder",
+			"morph/tanstack is a symbolic link to a folder. Morph does not follow links in morph, so it cannot see the generated files in that folder",
 			"Replace the link with a regular folder, or move the link out of morph.",
 		},
 	} {
 		target := "../../../shared.js"
-		if !strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, ".ts") {
+		if strings.HasSuffix(name, "_test.go") {
+			target = "missing.go" // A link without a target is refused too.
+		} else if !strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, ".ts") || strings.HasPrefix(name, "app/api/route.") {
 			target = filepath.Join(root, "real")
 		} else if strings.HasPrefix(name, "morph/") {
 			target = "../shared.js"
@@ -237,7 +261,46 @@ func TestLinkedRouteFiles(t *testing.T) {
 	}
 	link("real", "app")
 	_, err = Plan(root, files)
-	if e, ok := err.(*LinkError); !ok || e.Problem != "app is a symbolic link, and Morph does not write generated files such as app/api/posts/route.go through a link" {
+	want := LinkError{"app is a symbolic link, and Morph does not read or write the Go routes in app/api through a link", "Replace the link with the folder that it points to."}
+	if e, ok := err.(*LinkError); !ok || *e != want {
 		t.Fatal(err)
+	}
+	// Also without operations or generated files, and without app/api.
+	if err := os.Remove(filepath.Join(root, "real/api")); err != nil {
+		t.Fatal(err)
+	}
+	if e, ok := CheckLinks(root).(*LinkError); !ok || *e != want {
+		t.Fatal(e)
+	}
+	if _, err := Plan(root, nil); err == nil {
+		t.Fatal("linked app accepted")
+	}
+}
+
+// The message of a link in place of an API or client folder names what Morph reads or writes there.
+func TestLinkedBaseFolders(t *testing.T) {
+	for name, problem := range map[string]string{
+		"src/app/api": "src/app/api is a symbolic link, and Morph does not read or write the Go routes in src/app/api through a link",
+		"src/morph":   "src/morph is a symbolic link, and Morph does not read or write the generated client in src/morph through a link",
+		"src":         "src is a symbolic link, and Morph does not read or write the Go routes in src/app/api or the generated client in src/morph through a link",
+	} {
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, "real"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if name != "src" {
+			if err := os.MkdirAll(filepath.Join(root, "src/app"), 0755); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := os.MkdirAll(filepath.Join(root, "real/app"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(root, "real"), filepath.Join(root, name)); err != nil {
+			t.Skip(err)
+		}
+		_, err := Plan(root, nil)
+		if e, ok := err.(*LinkError); !ok || e.Problem != problem || e.Fix != "Replace the link with the folder that it points to." {
+			t.Fatal(name, err)
+		}
 	}
 }

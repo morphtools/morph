@@ -796,7 +796,9 @@ func hello(*http.Request)(bool,error){return true,nil}
 	if err := os.Symlink("missing.go", filepath.Join(root, "app/api/route.go")); err != nil {
 		t.Skip(err)
 	}
-	if _, ds := Scan(root); len(ds) != 1 || ds[0].Code != "MORPH103" {
+	// The scan does not read a linked Go file, also not as a handwritten route.go: the commands
+	// refuse it first with a link diagnostic, see output.CheckLinks.
+	if _, ds := Scan(root); len(ds) != 0 {
 		t.Fatal(ds)
 	}
 }
