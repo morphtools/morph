@@ -143,7 +143,9 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		want := strings.TrimPrefix(version, "v")
 		var packages []string
 		for _, name := range pkg.morphPackages() {
-			if !pkg.has(name) || installedVersion(root, name) != want {
+			// Like check, leave listed packages alone when node_modules cannot tell
+			// us their version, for example with Yarn Plug'n'Play.
+			if got := installedVersion(root, name); !pkg.has(name) || got != "" && got != want {
 				packages = append(packages, name+"@"+want)
 			}
 		}

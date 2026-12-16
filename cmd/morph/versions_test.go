@@ -8,6 +8,24 @@ import (
 	"testing"
 )
 
+func TestSetupUnknownInstalledVersions(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "go.mod", "module example.test/app\ngo 1.27\nrequire "+modulePath+" v0.1.2\ntool "+toolPath+"\n")
+	write(t, root, "yarn.lock", "")
+	write(t, root, "package.json", `{"dependencies":{"next":"16.5.1","@morphtools/core":"0.1.1"},"devDependencies":{"@morphtools/swr":"0.1.1"}}`)
+	opts := setupOptions{workspace: root, run: func(dir, name string, args ...string) error {
+		t.Fatalf("unexpected command: %s %v", name, args)
+		return nil
+	}}
+	if r, err := setupApp(root, opts); err != nil || len(r.Manual) != 0 {
+		t.Fatal(err, r)
+	}
+	if r, err := setupApp(root, opts); err != nil || len(r.Changes) != 0 {
+		t.Fatal(err, r)
+	}
+	invoke(t, root, "check")
+}
+
 func TestMorphPackageVersions(t *testing.T) {
 	workspace := t.TempDir()
 	root := filepath.Join(workspace, "apps/web")
