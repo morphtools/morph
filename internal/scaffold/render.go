@@ -52,9 +52,9 @@ func (p plan) render(pkg string) ([]byte, error) {
 	return format.Source([]byte(b.String()))
 }
 
-// example returns a call of the operation. siblings are the routes next to a catch-all, see
-// contract.Siblings.
-func (p plan) example(siblings []string) string {
+// example returns a call of the operation. competitors are the routes that Next.js tries before
+// the route of the operation, see contract.Competitors.
+func (p plan) example(competitors []string) string {
 	var fields []string
 	for _, f := range p.fields {
 		value := "1"
@@ -66,7 +66,7 @@ func (p plan) example(siblings []string) string {
 		case "string":
 			value = `"example"`
 		case "slice":
-			value = exampleItems(siblings)
+			value = p.exampleItems(competitors)
 		}
 		fields = append(fields, f.Name+": "+value)
 	}
@@ -78,12 +78,25 @@ func (p plan) example(siblings []string) string {
 }
 
 // exampleItems returns the shortest list of example catch-all items that Next.js sends to the
-// catch-all and not to one of its siblings, such as two items next to a [name] folder.
-func exampleItems(siblings []string) string {
+// route of the operation and not to a competing route, such as two items next to a [name] folder.
+func (p plan) exampleItems(competitors []string) string {
 	items := []string{"example", "path", "to", "page"}
+	values := map[string][]string{}
+	for _, f := range p.fields {
+		if f.Source == "path" {
+			values[f.Name] = []string{"example"}
+		}
+	}
 	n := 1
-	for n < len(items) && contract.SiblingFor(items[:n], siblings) != "" {
-		n++
+	for ; n < len(items); n++ {
+		for _, f := range p.fields {
+			if f.Source == "path" && f.Type.Kind == "slice" {
+				values[f.Name] = items[:n]
+			}
+		}
+		if contract.Preferred(contract.CallSegments(p.Path, values), competitors) == "" {
+			break
+		}
 	}
 	return `["` + strings.Join(items[:n], `", "`) + `"]`
 }

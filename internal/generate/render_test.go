@@ -326,17 +326,55 @@ func TestCatchAll(t *testing.T) {
 		t.Fatal("ParamValues in a route without a catch-all")
 	}
 
-	// Next.js sends a URL with one item to a [name] folder next to the catch-all, so the list has
-	// two or more items. Other siblings only go to the descriptor, which the client checks.
-	page.Fields[0].Siblings = []string{"[id]", "search"}
-	list.Fields[0].Siblings = []string{"[id]"}
+	// Next.js sends a URL with one item to a [name] route next to the catch-all, so the list has
+	// two or more items. The spec of the operation has the routes that Next.js prefers, which the
+	// client checks.
+	page.Fields[0].MinItems = 2
+	list.Fields[0].MinItems = 2
+	ops[0].Competitors = []string{"/api/docs/search", "/api/docs/[id]"}
 	files = render(t, ops)
 	contains(t, files["src/morph/operations.ts"],
 		`export type DocsPageInput = { "slug": [string, string, ...string[]]; "tags"?: string | undefined; };`,
 		`export type FilesListInput = { "path"?: [] | [string, string, ...string[]] | undefined; };`,
-		`{"name":"slug","source":"path","siblings":["[id]","search"],"type":{"kind":"slice","elem":{"kind":"string"}}}`,
-		`{"name":"path","source":"path","optional":true,"siblings":["[id]"],"type":{"kind":"slice","elem":{"kind":"string"}}}`,
+		`"path":"/api/docs/[...slug]","competitors":["/api/docs/search","/api/docs/[id]"],"input":DocsPageInputDescriptor,`,
+		`"path":"/api/files/[[...path]]","input":FilesListInputDescriptor,`,
 	)
-	page.Fields[0].Siblings = []string{"search", "[id]/edit"}
-	contains(t, render(t, ops)["src/morph/operations.ts"], `export type DocsPageInput = { "slug": Array<string>; "tags"?: string | undefined; };`, `"siblings":["search","[id]/edit"]`)
+}
+
+// Operations at different routes can share an input model, but the path fields follow the route
+// of each operation, whichever operation comes first.
+func TestSharedCatchAllInput(t *testing.T) {
+	segments := contract.Type{Kind: "slice", Elem: &contract.Type{Kind: "string"}}
+	input := func(optional bool, minItems int) *contract.Type {
+		return &contract.Type{Kind: "struct", Name: "In", Identity: "example.com/shared.In", Fields: []contract.Field{
+			{Name: "slug", Source: "path", Optional: optional, MinItems: minItems, Type: segments},
+		}}
+	}
+	op := func(name, path string, in *contract.Type) contract.Operation {
+		return contract.Operation{
+			Location: contract.Location{Source: "src/app/api/" + name + "/" + path + "/get.go"},
+			Name:     name + ".get", Symbol: "get", Package: "route", Method: "GET", Path: "/api/" + name + "/" + path, Input: in, Output: segments,
+		}
+	}
+	const list, pair = `"slug": Array<string>;`, `"slug": [string, string, ...string[]];`
+	// The model In has the path fields of a.get, the first operation by name. Only /api/b or only
+	// /api/a has an [id] route next to the catch-all.
+	for _, mixed := range []string{"b", "a"} {
+		ops := []contract.Operation{op("a", "[...slug]", input(false, 0)), op("b", "[...slug]", input(false, 0)), op("c", "[[...slug]]", input(true, 0))}
+		model, other := list, pair
+		if mixed == "a" {
+			ops[0].Input, model, other = input(false, 2), pair, list
+		} else {
+			ops[1].Input = input(false, 2)
+		}
+		ops[map[string]int{"a": 0, "b": 1}[mixed]].Competitors = []string{"/api/" + mixed + "/[id]"}
+		contains(t, render(t, ops)["src/morph/operations.ts"],
+			"export type In = { "+model+" };",
+			`get: operation<In, Array<string> | null, "GET">({contractVersion,"name":"a.get"`,
+			`get: operation<{ `+other+` }, Array<string> | null, "GET">({contractVersion,"name":"b.get"`,
+			`"path":"/api/a/[...slug]",`+map[string]string{"a": `"competitors":["/api/a/[id]"],`}[mixed]+`"input":InDescriptor,`,
+			`"path":"/api/b/[...slug]",`+map[string]string{"b": `"competitors":["/api/b/[id]"],`}[mixed]+`"input":{"kind":"struct","fields":[{"name":"slug","source":"path","type":`,
+			`get: operation<{ "slug"?: Array<string> | undefined; }, Array<string> | null, "GET">({contractVersion,"name":"c.get","method":"GET","path":"/api/c/[[...slug]]","input":{"kind":"struct","fields":[{"name":"slug","source":"path","optional":true,`,
+		)
+	}
 }

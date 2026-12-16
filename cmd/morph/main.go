@@ -471,6 +471,9 @@ func (r *report) runRoutes(root string, cfg appConfig, args []string, w *watchSt
 	}
 	for i := range ops {
 		ops[i].Path = cfg.routePath(ops[i].Path)
+		for j, competitor := range ops[i].Competitors {
+			ops[i].Competitors[j] = cfg.routePath(competitor)
+		}
 	}
 	if args[0] == "routes" {
 		r.Operations = append(r.Operations, ops...)

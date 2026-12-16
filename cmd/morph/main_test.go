@@ -228,6 +228,17 @@ func TestBasePath(t *testing.T) {
 	if got := invoke(t, root, "routes").Operations[0].Path; got != "/docs/api/books" {
 		t.Fatal(got)
 	}
+	// The client compares the URL that it builds, with the base path, with the competing routes.
+	invoke(t, root, "add", "GET", "/books/[...slug]")
+	invoke(t, root, "add", "GET", "/books/new")
+	for _, op := range invoke(t, root, "routes").Operations {
+		if op.Path == "/docs/api/books/[...slug]" && !slices.Equal(op.Competitors, []string{"/docs/api/books/new"}) {
+			t.Fatal(op.Competitors)
+		}
+	}
+	if !strings.Contains(read(t, root, "src/morph/operations.ts"), `"competitors":["/docs/api/books/new"]`) {
+		t.Fatal("missing base path in competitors")
+	}
 	write(t, root, "morph.config.json", `{"basePath":"//external"}`)
 	if _, err := loadConfig(root); err == nil {
 		t.Fatal("invalid base path accepted")

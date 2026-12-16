@@ -121,7 +121,7 @@ func analyze(root, source string, code []byte, previewMod string) Result {
 	s.unserved(l)
 	s.scanRoutes(l.API, source, code)
 	s.collisions()
-	s.siblings()
+	s.competitors()
 	slices.SortStableFunc(s.diagnostics, func(a, b contract.Diagnostic) int {
 		return cmp.Or(cmp.Compare(a.Source, b.Source), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Column, b.Column), cmp.Compare(a.Message, b.Message), cmp.Compare(a.Code, b.Code))
 	})

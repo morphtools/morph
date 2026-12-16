@@ -56,7 +56,7 @@ func Plan(root string, args []string, ops []contract.Operation) (Result, []contr
 	for i, op := range ops {
 		routes[i] = op.Path
 	}
-	p.Example = p.example(contract.Siblings(p.Path, routes))
+	p.Example = p.example(contract.Competitors(p.Path, routes))
 	for _, op := range ops {
 		if op.Path == p.Path && op.Method == p.Method && op.Name == p.Name && p.matches(op) {
 			p.Existing = true
