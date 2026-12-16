@@ -201,6 +201,9 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	// run.
 	_, trailingSlash := nextTrailingSlash(root)
 	config, base, baseLiteral, warning := nextBasePath(root, cfg.BasePath)
+	if warning == "" {
+		warning = composedBasePath(root, cfg.BasePath)
+	}
 	if warning != "" {
 		r.Warnings = append(r.Warnings, warning)
 	}
@@ -486,10 +489,22 @@ func nextBasePath(root, morphBase string) (name, value string, literal bool, war
 		return name, "", false, unreadableBasePath(name)
 	case morphBase != "":
 		return name, "", false, missingBasePath(name, morphBase)
-	case setup.ComposedConfig(raw):
-		return name, "", false, fmt.Sprintf("Morph cannot tell whether a plugin or shared config in %s sets basePath. If it does, set the same basePath in %s and run morph generate.", name, configFile)
 	}
 	return name, "", false, ""
+}
+
+// composedBasePath returns a warning when next.config wraps or spreads its config, so a plugin or a
+// shared config can set a basePath that Morph cannot see, or "". Only init shows it: many apps wrap
+// their config in a plugin without a basePath, and morph check runs on every build.
+func composedBasePath(root, morphBase string) string {
+	name, raw := readNextConfig(root)
+	if morphBase != "" || !setup.ComposedConfig(raw) {
+		return ""
+	}
+	if _, set, _ := setup.BasePath(raw); set {
+		return ""
+	}
+	return fmt.Sprintf("Morph cannot tell whether a plugin or shared config in %s sets basePath. If it does, set the same basePath in %s and run morph generate.", name, configFile)
 }
 
 func nextConfig(root string, r *setupReport, change func(string, func() error) error) error {

@@ -234,8 +234,9 @@ func TestHiddenBasePath(t *testing.T) {
 		if err != nil || len(r.Manual) != 0 || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "basePath") || !strings.Contains(r.Warnings[0], configFile) {
 			t.Errorf("%s: %v %+v", next, err, r)
 		}
-		if check := invoke(t, root, "check"); !slices.Equal(check.Warnings, r.Warnings) {
-			t.Fatalf("check: %q, init: %q", check.Warnings, r.Warnings)
+		// check runs on every build, and most wrapped configs set no basePath, so only init warns.
+		if check := invoke(t, root, "check"); len(check.Warnings) != 0 {
+			t.Fatalf("check: %q", check.Warnings)
 		}
 	}
 }
