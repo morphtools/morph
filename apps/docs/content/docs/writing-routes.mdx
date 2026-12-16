@@ -201,7 +201,7 @@ Only a `[name]` route in the same folder as the catch-all changes the type. With
 
 ### Routes that Next.js tries first
 
-Next.js serves a URL with the first route that matches it. The first segment where two route paths differ decides the order: a static folder such as `search` comes first, then `[id]`, then `[...slug]`, then `[[...slug]]`. So some URLs of a Morph route can go to another route. This applies to every route, not only to a catch-all:
+Next.js serves a URL with the first route that matches it. A route with only static folders, such as `docs/search`, comes first. For the other routes, the first segment where two route paths differ decides the order: a static folder such as `search` comes first, then `[id]`, then `[...slug]`, then `[[...slug]]`. So some URLs of a Morph route can go to another route. This applies to every route, not only to a catch-all:
 
 - Next to `docs/[...slug]`, the route `docs/search` gets `/api/docs/search`.
 - Next to `docs/[id]`, the route `docs/search` also gets `/api/docs/search`. So `api.docs.byId({ id: "search" })` does not reach `docs/[id]`.
