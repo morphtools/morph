@@ -287,7 +287,7 @@ func TestOptionalBodyFieldError(t *testing.T) {
 }
 
 func TestExistingFiles(t *testing.T) {
-	for name, data := range map[string]string{"route.go": "package route", "route.ts": "export {}", "list.go": "package route", "helpers.go": "package route\ntype ListResult struct{}", "other.go": "package route\nfunc list(){}"} {
+	for name, data := range map[string]string{"route.go": "package route", "list.go": "package route", "helpers.go": "package route\ntype ListResult struct{}", "other.go": "package route\nfunc list(){}"} {
 		root := t.TempDir()
 		file := "src/app/api/posts/" + name
 		write(t, root, file, data)
@@ -296,6 +296,19 @@ func TestExistingFiles(t *testing.T) {
 		if read(t, root, file) != data {
 			t.Fatal("modified " + name)
 		}
+	}
+}
+
+// Next.js serves a route.ts only with a page extension of its config, which the scan knows: Plan
+// rejects it as one of the Next.js routes of the scan, not by its name.
+func TestNextRouteInFolder(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "src/app/api/posts/route.ts", "export {}")
+	if _, ds := Plan(root, strings.Fields("GET /posts --dry-run"), nil, nil); len(ds) > 0 {
+		t.Fatal(ds)
+	}
+	if _, ds := Plan(root, strings.Fields("GET /posts --dry-run"), nil, []string{"/api/posts"}); len(ds) == 0 || !strings.Contains(ds[0].Message, "a Next.js route that Morph does not manage") {
+		t.Fatal(ds)
 	}
 }
 

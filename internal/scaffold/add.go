@@ -210,10 +210,9 @@ func (p plan) inspect(app *os.Root) (string, []contract.Diagnostic) {
 	for _, entry := range entries {
 		name := entry.Name()
 		file := p.dir + "/" + name
-		switch name {
-		case "route.ts", "route.js", "route.tsx", "route.jsx":
-			return "", diagnostic(file, "unmanaged Next route in "+file, fix)
-		}
+		// The scan of the proposed source reports a page or route file in the folder, such as
+		// route.ts, with the page extensions of the Next.js config. Plan only protects a
+		// handwritten route.go here.
 		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 			continue
 		}

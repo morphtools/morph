@@ -179,7 +179,7 @@ npx morph add POST /posts --context --body title:string
 npx morph add DELETE '/posts/[id]' --dry-run
 ```
 
-`add` never overwrites your code. If you run the same command again, it prints `Operation already exists.` and exits with code 0. If another route already uses the same method and URL, it fails with [`MORPH401`](/docs/diagnostics).
+`add` never overwrites your code. If you run the same command again, it prints `Operation already exists.` and exits with code 0. If another route already uses the same method and URL, it fails with [`MORPH401`](/docs/diagnostics). The same is true for a page or route file that Next.js serves at the URL, such as `route.ts`. `add` counts only the files with a [page extension](/docs/writing-routes#page-extensions) of the Next.js config. When Morph cannot read the page extensions, such a file in the folder of the new route gives a warning, not an error.
 
 If an argument is wrong, `add` prints the error and the usage, writes nothing and exits with code 2. With `--json`, the JSON has one diagnostic with the code `MORPH401`.
 
