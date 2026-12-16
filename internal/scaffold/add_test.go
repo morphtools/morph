@@ -272,6 +272,40 @@ func TestCatchAllConflict(t *testing.T) {
 	}
 }
 
+func TestOptionalCatchAllParentConflict(t *testing.T) {
+	op := func(dir string) contract.Operation {
+		return contract.Operation{Location: contract.Location{Source: "app/api/" + dir + "/list.go"}, Path: "/api/" + dir, Method: "GET", Name: "list"}
+	}
+	for existing, requested := range map[string]string{"docs": "/docs/[[...slug]]", "docs/[[...slug]]": "/docs", "(group)/docs": "/(other)/docs/[[...slug]]"} {
+		root := t.TempDir()
+		existing := op(existing)
+		existing.Path = strings.Replace(existing.Path, "/(group)", "", 1)
+		_, ds := Plan(root, []string{"POST", requested}, []contract.Operation{existing})
+		if len(ds) != 1 || ds[0].Code != "MORPH401" || !strings.Contains(ds[0].Message, "also serves") || !strings.Contains(ds[0].Fix, "optional catch-all") {
+			t.Errorf("%s %s: %+v", existing.Path, requested, ds)
+		}
+		empty(t, root)
+	}
+	// A required catch-all does not match the URL without its segment.
+	if _, ds := Plan(t.TempDir(), []string{"POST", "/docs/[...slug]"}, []contract.Operation{op("docs")}); len(ds) != 0 {
+		t.Errorf("%+v", ds)
+	}
+}
+
+func TestRepeatWithIntFields(t *testing.T) {
+	root := t.TempDir()
+	command := "GET /stats --query n:int --query m?:uint"
+	got := add(t, root, command)
+	// The scanner records int as int64 and uint as uint64.
+	op := contract.Operation{Location: contract.Location{Source: got.Source}, Name: got.Name, Method: "GET", Path: got.Path, Input: &contract.Type{Kind: "struct", Fields: []contract.Field{
+		{Name: "n", Source: "query", Type: contract.Type{Kind: "int64", Text: true}},
+		{Name: "m", Source: "query", Optional: true, Type: contract.Type{Kind: "uint64", Text: true}},
+	}}}
+	if again := add(t, root, command, op); !again.Existing {
+		t.Fatalf("%+v", again)
+	}
+}
+
 func TestDynamicSegmentConflict(t *testing.T) {
 	op := contract.Operation{
 		Location: contract.Location{Source: "app/api/posts/[id]/getPost.go"},

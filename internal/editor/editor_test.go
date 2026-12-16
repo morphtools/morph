@@ -268,3 +268,30 @@ func TestInitAndGopls(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// Without a user cache folder, as in a systemd unit without HOME, the stub goes to the temporary
+// folder, so gopls still sees ParamValues.
+func TestStubWithoutUserCache(t *testing.T) {
+	t.Setenv("HOME", "")
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("TMPDIR", t.TempDir())
+	if _, err := os.UserCacheDir(); err == nil {
+		t.Skip("the user cache folder is still available")
+	}
+	app := t.TempDir()
+	route := write(t, app, "src/app/api/docs/[...slug]/route.go", "package docs\n")
+	o := &overlay{Replace: map[string]string{}, dirs: map[string]string{}, stubs: map[string]string{}}
+	if err := o.addStub(app, route); err != nil {
+		t.Fatal(err)
+	}
+	for _, backing := range o.stubs {
+		if !strings.HasPrefix(backing, os.TempDir()) {
+			t.Fatal(backing)
+		}
+		if data, err := os.ReadFile(backing); err != nil || !bytes.Contains(data, []byte("func ParamValues")) {
+			t.Fatal(string(data), err)
+		}
+		return
+	}
+	t.Fatal("no stub")
+}

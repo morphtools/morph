@@ -181,7 +181,9 @@ export function operation<I, O, M extends string>(spec: Spec<M>, config?: Server
 		// Each [name], [...name] or [[...name]] segment takes its encoded values. An optional
 		// catch-all without values leaves out its segment and the slash before it.
 		let path = spec.path.replace(/\/\[{1,2}(?:\.{3})?(\w+)\]{1,2}/g, (_segment, name: string) => {
-			const value = data[name] ?? [];
+			// Own properties only: an absent optional catch-all such as [[...toString]] must not read
+			// a member of Object.prototype.
+			const value = Object.hasOwn(data, name) ? data[name] : [];
 			const values: unknown[] = Array.isArray(value) ? value : [value];
 			return values.map((item) => "/" + encodeURIComponent(String(item))).join("");
 		});

@@ -55,7 +55,7 @@ The first part of a `MORPH201` message is the struct and the field, such as `Pos
 
 | Code | Message | Fix |
 | --- | --- | --- |
-| `MORPH102` | `Path field "slug" of bySlug does not match the segment [...slug].` | `Use a []string field with path:"slug", or embed PathParams.` For a `[id]` folder: `Use a string, int64 or uint64 field.` |
+| `MORPH102` | `Path field "slug" of bySlug does not match the segment [...slug].` | `Use a []string field with path:"slug", or embed PathParams.` For a `[id]` folder: `Use a string, enum, int, int64, uint or uint64 field.` |
 | `MORPH103` | `ParamValues conflicts with the helper that Next.js generates in each route package.` | `Rename the declaration. Call ParamValues to read route parameters.` |
 | `MORPH104` | `catch-all segment "[...slug]" must be the last URL segment` | `Use static kebab-case segments, groups, [param], and [...param] or [[...param]] as the last segment.` |
 | `MORPH105` | `Segment [[...slug]] conflicts with [...slug] in src/app/api/docs/[...slug].` | `Next.js does not allow a catch-all and an optional catch-all at the same level. Keep one of the two folders.` |

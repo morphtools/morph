@@ -70,6 +70,9 @@ func Plan(root string, args []string, ops []contract.Operation) (Result, []contr
 			}
 			return p.Result, diagnostic(op.Source, fmt.Sprintf("%s conflicts with %s in %s. %s", requested, existing, op.Source, why), "Use "+existing+" instead of "+requested+".")
 		}
+		if catchAll, other := optionalParent(op.Path, p.Path); catchAll != "" {
+			return p.Result, diagnostic(op.Source, fmt.Sprintf("%s also serves %s, the URL of the route %s %s in %s.", catchAll, other, op.Method, op.Path, op.Source), "Next.js does not allow a route at the URL of an optional catch-all. Use [...name] for the catch-all, or choose another path.")
+		}
 		if op.Name == p.Name || strings.HasPrefix(op.Name, p.Name+".") || strings.HasPrefix(p.Name, op.Name+".") {
 			return p.Result, diagnostic(op.Source, "name conflicts with "+op.Name+" in "+op.Source, "Choose another --name or path.")
 		}
@@ -98,6 +101,17 @@ func (r Result) Write(root string) error {
 	defer app.Close()
 	p := plan{Result: r, dir: path.Dir(r.Source)}
 	return p.create(app, r.Code)
+}
+
+// optionalParent reports when one of the paths ends in an optional catch-all and the other path is
+// the URL without that segment. It returns the catch-all path first.
+func optionalParent(a, b string) (catchAll, other string) {
+	for _, pair := range [][2]string{{a, b}, {b, a}} {
+		if p, ok := contract.ParseSegment(path.Base(pair[0])); ok && p.Optional && path.Dir(pair[0]) == pair[1] {
+			return pair[0], pair[1]
+		}
+	}
+	return "", ""
 }
 
 // dynamicConflict finds the first level where two route paths differ and returns their dynamic
@@ -139,7 +153,7 @@ func (p plan) matches(op contract.Operation) bool {
 	}
 	for _, f := range p.fields {
 		old := byName[f.Name]
-		if old.Source != f.Source || old.Optional != f.Optional || old.Type.Kind != f.Type.Kind || old.Type.Nullable || old.Type.Codec != "" {
+		if old.Source != f.Source || old.Optional != f.Optional || old.Type.Kind != wireKind(f.Type.Kind) || old.Type.Nullable || old.Type.Codec != "" {
 			return false
 		}
 	}
@@ -233,4 +247,16 @@ func (p plan) create(app *os.Root, src []byte) error {
 	}
 	_, writeErr := f.Write(src)
 	return errors.Join(writeErr, f.Close())
+}
+
+// wireKind gives the kind that the scanner records for a Go scalar. The scanner records int as
+// int64 and uint as uint64.
+func wireKind(kind string) string {
+	switch kind {
+	case "int":
+		return "int64"
+	case "uint":
+		return "uint64"
+	}
+	return kind
 }

@@ -416,4 +416,7 @@ test("an optional catch-all without segments leaves out its segment", async (t) 
 	const root = operation({ ...base, path: "/api/[[...slug]]/", input });
 	assert.equal(root.readKey({})[3], "/api/");
 	assert.equal(root.readKey({ slug: ["a"] })[3], "/api/a/");
+	// An absent optional catch-all never reads a member of Object.prototype.
+	const named = struct(field("toString", segments, "path", true));
+	assert.equal(operation({ ...base, path: "/api/docs/[[...toString]]", input: named }).readKey({})[3], "/api/docs");
 });

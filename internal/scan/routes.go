@@ -266,7 +266,7 @@ func (s *scanState) operation(r *route, pkg *types.Package, fn *ast.FuncDecl, ur
 		}
 		f := &op.Input.Fields[i]
 		if slice := f.Type.Kind == "slice"; slice != param.CatchAll {
-			fix := "Use a string, int64 or uint64 field."
+			fix := "Use a string, enum, int, int64, uint or uint64 field."
 			if param.CatchAll {
 				fix = fmt.Sprintf("Use a []string field with path:%q, or embed PathParams.", param.Name)
 			}

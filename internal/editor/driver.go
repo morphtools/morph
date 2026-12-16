@@ -101,9 +101,11 @@ func (o *overlay) addStub(app, route string) error {
 	if err != nil {
 		return nil // gopls reports the syntax error.
 	}
+	// os.UserCacheDir fails without HOME or with a relative XDG_CACHE_HOME, for example in a
+	// systemd unit. The temporary folder still lets gopls see the stub.
 	cache, err := os.UserCacheDir()
 	if err != nil {
-		return err
+		cache = filepath.Join(os.TempDir(), fmt.Sprintf("morph-cache-%d", os.Getuid()))
 	}
 	dir := filepath.Dir(route)
 	sum := sha256.Sum256([]byte(dir))
