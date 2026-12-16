@@ -539,6 +539,9 @@ func TestSetup(t *testing.T) {
 	if err != nil || !slices.Equal(r.Changes, want) || len(r.Manual) > 0 || len(commands) > 0 {
 		t.Fatalf("dry run: %v %q %q %q", err, r.Changes, r.Manual, commands)
 	}
+	if len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "lockfiles and Go module files") {
+		t.Fatal(r.Warnings)
+	}
 	if _, err := os.Stat(filepath.Join(root, "go.mod")); !os.IsNotExist(err) || strings.Contains(read(t, root, "next.config.ts"), "goRoutes") {
 		t.Fatal("the dry run changed the app")
 	}
@@ -548,7 +551,7 @@ func TestSetup(t *testing.T) {
 	files := append(slices.Clone(want), "package-lock.json", "go.mod", "go.sum")
 	slices.Sort(files)
 	got := slices.Sorted(slices.Values(r.Changes))
-	if err != nil || !slices.Equal(got, files) || len(r.Manual) > 0 || !slices.Equal(commands, want[:3]) {
+	if err != nil || !slices.Equal(got, files) || len(r.Warnings) > 0 || len(r.Manual) > 0 || !slices.Equal(commands, want[:3]) {
 		t.Fatalf("setup: %v %q %q %q", err, r.Changes, r.Manual, commands)
 	}
 	pkg := read(t, root, "package.json")

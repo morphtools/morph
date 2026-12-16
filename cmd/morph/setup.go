@@ -148,6 +148,7 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		return r, fmt.Errorf("this development build of Morph cannot choose a version. Run go get -tool %s@latest first", toolPath)
 	}
 
+	beforeCommands := len(r.Changes)
 	// npm package, at the same version as the Go tool. The package manager runs before the Go
 	// changes, because it is the step that fails most often (a registry, a lockfile, a dependency
 	// that it cannot install). When it fails, init has not changed go.mod yet.
@@ -203,6 +204,10 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		if err := command(goFiles, "go", "get", "-tool", toolPath+"@"+version); err != nil {
 			return r, err
 		}
+	}
+
+	if opts.dryRun && len(r.Changes) > beforeCommands {
+		r.Warnings = append(r.Warnings, "The listed commands can also change package manifests, lockfiles and Go module files. The dry run cannot list those changes.")
 	}
 
 	// next.config and package.json scripts.
