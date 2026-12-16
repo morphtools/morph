@@ -258,20 +258,29 @@ func TestDevStopsNextWhenKilled(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	var pids []int
 	t.Cleanup(func() {
 		cmd.Process.Kill()
 		cmd.Wait()
-		for _, pid := range pids {
-			syscall.Kill(pid, syscall.SIGKILL)
-		}
 	})
-	for until := time.Now().Add(20 * time.Second); len(pids) < 2; time.Sleep(50 * time.Millisecond) {
+	pids := waitPIDs(t, root, "pid", "route")
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Wait()
+	waitStopped(t, pids...)
+}
+
+// waitPIDs waits until the files in root have a PID each, as a fake next writes them, and
+// returns the PIDs. The test kills the processes at the end.
+func waitPIDs(t *testing.T, root string, names ...string) []int {
+	t.Helper()
+	var pids []int
+	for until := time.Now().Add(20 * time.Second); len(pids) < len(names); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(until) {
-			t.Fatal("next did not start")
+			t.Fatalf("processes %v did not start", names)
 		}
 		pids = pids[:0]
-		for _, name := range []string{"pid", "route"} {
+		for _, name := range names {
 			var pid int
 			if b, err := os.ReadFile(filepath.Join(root, name)); err == nil && strings.HasSuffix(string(b), "\n") {
 				if _, err := fmt.Sscan(string(b), &pid); err == nil {
@@ -280,10 +289,17 @@ func TestDevStopsNextWhenKilled(t *testing.T) {
 			}
 		}
 	}
-	if err := cmd.Process.Kill(); err != nil {
-		t.Fatal(err)
-	}
-	cmd.Wait()
+	t.Cleanup(func() {
+		for _, pid := range pids {
+			syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+	return pids
+}
+
+// waitStopped fails the test if a process is still running after a few seconds.
+func waitStopped(t *testing.T, pids ...int) {
+	t.Helper()
 	for _, pid := range pids {
 		for until := time.Now().Add(15 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(50 * time.Millisecond) {
 			if time.Now().After(until) {
@@ -291,6 +307,78 @@ func TestDevStopsNextWhenKilled(t *testing.T) {
 			}
 		}
 	}
+}
+
+// When the process that started morph dev dies without stopping it, as on a SIGKILL of go tool,
+// morph dev gets another parent and stops next dev as on SIGTERM.
+func TestDevStopsWhenParentDies(t *testing.T) {
+	root := app(t)
+	bin := t.TempDir()
+	write(t, bin, "next", "#!/bin/sh\nsleep 60 &\necho $! > route\necho $$ > pid\nwait\n")
+	if err := os.Chmod(filepath.Join(bin, "next"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	parent := exec.Command("sh", "-c", `"$0" dev & echo $! > morph; wait`, os.Args[0])
+	parent.Dir = root
+	parent.Env = append(os.Environ(), "MORPH_TEST_MAIN=1", "PATH="+bin+":"+os.Getenv("PATH"))
+	if err := parent.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		parent.Process.Kill()
+		parent.Wait()
+	})
+	pids := waitPIDs(t, root, "morph", "pid", "route")
+	if err := parent.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	parent.Wait()
+	waitStopped(t, pids...)
+}
+
+// The npm launcher runs go tool, which runs morph dev. When the launcher dies, go tool stays
+// alive, so morph dev also stops when the process in MORPH_LAUNCHER_PID dies.
+func TestDevStopsWhenLauncherDies(t *testing.T) {
+	root := app(t)
+	bin := t.TempDir()
+	write(t, bin, "next", "#!/bin/sh\nsleep 60 &\necho $! > route\necho $$ > pid\nwait\n")
+	if err := os.Chmod(filepath.Join(bin, "next"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	launcher := exec.Command("sleep", "60")
+	if err := launcher.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		launcher.Process.Kill()
+		launcher.Wait()
+	})
+	cmd := exec.Command(os.Args[0], "dev")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "MORPH_TEST_MAIN=1", "PATH="+bin+":"+os.Getenv("PATH"), fmt.Sprintf("%s=%d", launcherEnv, launcher.Process.Pid))
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	t.Cleanup(func() {
+		cmd.Process.Kill()
+		<-exited
+	})
+	pids := waitPIDs(t, root, "pid", "route")
+	// The launcher is reaped at once, as npm reaps it.
+	launcher.Process.Kill()
+	launcher.Wait()
+	select {
+	case err := <-exited:
+		exited <- err
+		if err != nil {
+			t.Fatalf("morph dev: %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("morph dev is still running")
+	}
+	waitStopped(t, pids...)
 }
 
 // The helper of morph dev prints no error when next ends by the signals that stop morph dev.

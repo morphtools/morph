@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -179,7 +180,36 @@ func settle(root string, now []byte, old, packages []string) ([]byte, bool) {
 	return after, true
 }
 
+// launcherEnv names the variable in which the npm launcher passes its PID. go tool runs between
+// the launcher and this process, and it stays alive when the launcher gets SIGKILL.
+const launcherEnv = "MORPH_LAUNCHER_PID"
+
+// parents records the processes that started this one, so that the watcher can stop as on
+// SIGTERM when they die without stopping it, as on SIGKILL.
+type parents struct{ ppid, launcher int }
+
+func currentParents() parents {
+	p := parents{ppid: os.Getppid()}
+	// A launcher that is already gone is not this process's: the variable came from elsewhere.
+	if pid, err := strconv.Atoi(os.Getenv(launcherEnv)); err == nil && pid > 1 && alive(pid) {
+		p.launcher = pid
+	}
+	return p
+}
+
+// gone reports whether the parent died, so that this process now has another parent, or the
+// launcher died.
+func (p parents) gone() bool {
+	return os.Getppid() != p.ppid || p.launcher != 0 && !alive(p.launcher)
+}
+
+func alive(pid int) bool {
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
 func watch(ctx context.Context, root string, args []string) error {
+	started := currentParents()
 	// Before the first run, the imports of the routes are unknown, so the snapshot only walks.
 	before, err := snapshot(root, nil)
 	if err != nil {
@@ -257,6 +287,9 @@ func watch(ctx context.Context, root string, args []string) error {
 			close(done)
 			return err
 		case <-tick.C:
+			if started.gone() {
+				return nil
+			}
 			now, err := snapshot(root, state.packages)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
