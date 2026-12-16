@@ -82,7 +82,7 @@ func legacyConfig(root string) (warning string, err error) {
 	_, err = os.Stat(filepath.Join(root, configFile))
 	switch {
 	case os.IsNotExist(err):
-		return "", diagnosticError{"MORPH501", legacyConfigFile + " is the old name of the Morph config file. Morph reads only " + configFile + ".", "Run npx morph init to rename " + legacyConfigFile + " to " + configFile + "."}
+		return "", diagnosticError{"MORPH501", legacyConfigFile + " is the old name of the Morph config file. Morph reads only " + configFile + ".", "Run " + initCommand(root) + " to rename " + legacyConfigFile + " to " + configFile + "."}
 	case err != nil:
 		return "", err
 	}

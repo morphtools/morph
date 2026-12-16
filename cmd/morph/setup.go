@@ -843,6 +843,21 @@ func packageManager(root string) (manager, dir string) {
 	return "npm", root
 }
 
+// initCommand uses the local Morph binary with the app's package manager.
+func initCommand(root string) string {
+	manager, _ := packageManager(root)
+	switch manager {
+	case "pnpm":
+		return "pnpm exec morph init"
+	case "yarn":
+		return "yarn morph init"
+	case "bun":
+		return "bun run morph init"
+	default:
+		return "npx --no morph init"
+	}
+}
+
 func packageFiles(root, dir, manager string) []string {
 	files := []string{"package.json"}
 	for _, lock := range lockfiles {

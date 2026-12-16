@@ -61,6 +61,7 @@ func TestAddWarnings(t *testing.T) {
 
 // Morph 0.1.0 wrote the client to src/morph in every app.
 func TestRootLayoutMigration(t *testing.T) {
+	t.Setenv("npm_config_user_agent", "")
 	root := rootApp(t)
 	write(t, root, "app/api/posts/list.go", listPosts)
 	owned := func(body string) string {
@@ -77,7 +78,7 @@ func TestRootLayoutMigration(t *testing.T) {
 	if exists(root, "src") || !exists(root, "morph/index.ts") {
 		t.Fatal("generate kept the old client")
 	}
-	const hint = "Morph moved the generated client from src/morph to morph. Run npx morph init to update the linter and formatter ignores."
+	const hint = "Morph moved the generated client from src/morph to morph. Run npx --no morph init to update the linter and formatter ignores."
 	if !slices.Equal(r.Warnings, []string{hint}) {
 		t.Fatalf("%q", r.Warnings)
 	}

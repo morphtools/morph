@@ -517,7 +517,7 @@ func run(root string, args []string, w *watchState, r *report) error {
 	}
 	// The ignores that init wrote for the 0.1.0 client do not cover the new client folder.
 	if l.Legacy != "" && slices.ContainsFunc(changes, func(c output.Change) bool { return c.Data == nil && strings.HasPrefix(c.Path, l.Legacy+"/") }) && ignoresOutdated(root) {
-		r.Warnings = append(r.Warnings, fmt.Sprintf("Morph moved the generated client from %s to %s. Run npx morph init to update the linter and formatter ignores.", l.Legacy, l.Client))
+		r.Warnings = append(r.Warnings, fmt.Sprintf("Morph moved the generated client from %s to %s. Run %s to update the linter and formatter ignores.", l.Legacy, l.Client, initCommand(root)))
 	}
 	return nil
 }
@@ -530,7 +530,7 @@ func (pkg packageJSON) versionDiagnostics(root, version string) []contract.Diagn
 	var ds []contract.Diagnostic
 	for _, name := range pkg.morphPackages() {
 		if got := installedVersion(root, name); got != "" && got != want {
-			fix := fmt.Sprintf("Run npx --no morph init to install %s@%s.", name, want)
+			fix := fmt.Sprintf("Run %s to install %s@%s.", initCommand(root), name, want)
 			if newerRelease(got, want) {
 				fix += fmt.Sprintf(" Or run go get -tool %s@v%s to update the Go tool.", toolPath, got)
 			}

@@ -111,13 +111,14 @@ func TestSetupBothConfigs(t *testing.T) {
 
 // Every other command stops in an app with only morph.json, because Morph must not read it.
 func TestLegacyConfigOnly(t *testing.T) {
+	t.Setenv("npm_config_user_agent", "")
 	for _, root := range []string{app(t), rootApp(t)} {
 		write(t, root, "morph.json", `{"basePath":"/docs"}`)
 		for _, args := range [][]string{{"generate"}, {"check"}, {"routes"}, {"add", "GET", "/books"}} {
 			var r report
 			err := run(root, args, nil, &r)
 			var d diagnosticError
-			if !errors.As(err, &d) || d.code != "MORPH501" || d.message != "morph.json is the old name of the Morph config file. Morph reads only morph.config.json." || d.fix != "Run npx morph init to rename morph.json to morph.config.json." {
+			if !errors.As(err, &d) || d.code != "MORPH501" || d.message != "morph.json is the old name of the Morph config file. Morph reads only morph.config.json." || d.fix != "Run npx --no morph init to rename morph.json to morph.config.json." {
 				t.Fatal(args, err)
 			}
 		}
@@ -126,11 +127,11 @@ func TestLegacyConfigOnly(t *testing.T) {
 		}
 		stdout, stderr, code := cli(t, root, "generate", "--json")
 		var r report
-		if code != 1 || stderr != "" || json.Unmarshal([]byte(stdout), &r) != nil || len(r.Diagnostics) != 1 || r.Diagnostics[0].Code != "MORPH501" || !strings.Contains(r.Diagnostics[0].Fix, "npx morph init") {
+		if code != 1 || stderr != "" || json.Unmarshal([]byte(stdout), &r) != nil || len(r.Diagnostics) != 1 || r.Diagnostics[0].Code != "MORPH501" || !strings.Contains(r.Diagnostics[0].Fix, "npx --no morph init") {
 			t.Fatalf("%d %q %q", code, stdout, stderr)
 		}
 		_, stderr, code = cli(t, root, "check")
-		if code != 1 || !strings.Contains(stderr, "MORPH501 morph.json is the old name") || !strings.HasSuffix(stderr, "Run npx morph init to rename morph.json to morph.config.json.\n") {
+		if code != 1 || !strings.Contains(stderr, "MORPH501 morph.json is the old name") || !strings.HasSuffix(stderr, "Run npx --no morph init to rename morph.json to morph.config.json.\n") {
 			t.Fatalf("%d %q", code, stderr)
 		}
 	}
