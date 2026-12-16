@@ -118,7 +118,7 @@ func TestLegacyConfigOnly(t *testing.T) {
 			t.Fatalf("%d %q %q", code, stdout, stderr)
 		}
 		_, stderr, code = cli(t, root, "check")
-		if code != 1 || !strings.Contains(stderr, "MORPH501 morph.json is the old name") {
+		if code != 1 || !strings.Contains(stderr, "MORPH501 morph.json is the old name") || !strings.HasSuffix(stderr, "Run npx morph init to rename morph.json to morph.config.json.\n") {
 			t.Fatalf("%d %q", code, stderr)
 		}
 	}
@@ -147,6 +147,10 @@ func TestLegacyConfigNextToConfig(t *testing.T) {
 	var d diagnosticError
 	if !errors.As(err, &d) || d.code != "MORPH501" || d.message != `Morph reads morph.config.json and ignores morph.json. Next.js resolves the import "@/morph" to morph.json instead of the generated client in morph, so api is undefined at runtime.` || d.fix != "Move the options that you need from morph.json to morph.config.json, then delete morph.json." {
 		t.Fatal(err)
+	}
+	_, stderr, code := cli(t, root, "generate")
+	if code != 1 || !strings.HasSuffix(stderr, d.fix+"\n") {
+		t.Fatalf("%d %q", code, stderr)
 	}
 	if exists(root, "morph") {
 		t.Fatal("generate wrote the client")

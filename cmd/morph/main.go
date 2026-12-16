@@ -336,10 +336,10 @@ func execute(root string, args []string, w *watchState) bool {
 				fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
 			}
 		}
-		// An add that stops before it writes leaves the bindings as they were.
+		// An add conflict leaves the bindings alone. A legacy config needs its own fix.
 		if w.retries() && len(r.Diagnostics) > 0 {
 			fmt.Fprintln(os.Stderr, "Bindings may be stale. Fix the errors and save to update them.")
-		} else if slices.ContainsFunc(r.Diagnostics, func(d contract.Diagnostic) bool { return d.Code != "MORPH401" }) {
+		} else if slices.ContainsFunc(r.Diagnostics, func(d contract.Diagnostic) bool { return d.Code != "MORPH401" && d.Code != "MORPH501" }) {
 			fmt.Fprintln(os.Stderr, "Bindings may be stale. Fix errors and run morph generate.")
 		}
 	}
