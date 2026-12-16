@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/morphtools/morph/internal/contract"
@@ -99,14 +100,19 @@ func parse(args []string) (plan, error) {
 	var namespace []string
 	catchAll := ""
 	if raw != "/" {
-		for _, part := range strings.Split(raw[1:], "/") {
+		group := func(part string) bool {
+			return strings.HasPrefix(part, "(") && strings.HasSuffix(part, ")") && static.MatchString(part[1:len(part)-1])
+		}
+		parts := strings.Split(raw[1:], "/")
+		for i, part := range parts {
 			p.dir += "/" + part
-			if strings.HasPrefix(part, "(") && strings.HasSuffix(part, ")") && static.MatchString(part[1:len(part)-1]) {
+			if group(part) {
 				continue
 			}
 			if catchAll != "" {
 				problem := fmt.Sprintf("catch-all segment %q must be the last URL segment", catchAll)
-				return p, &FixError{problem, contract.CatchAllLastFix(strings.TrimPrefix(p.Path, "/api"), part)}
+				rest := slices.DeleteFunc(slices.Clone(parts[i:]), group)
+				return p, &FixError{problem, contract.CatchAllLastFix(strings.TrimPrefix(p.Path, "/api"), rest)}
 			}
 			p.Path += "/" + part
 			if param, ok := contract.ParseSegment(part); ok {

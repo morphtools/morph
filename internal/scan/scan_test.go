@@ -395,6 +395,11 @@ func TestNextRouteConflicts(t *testing.T) {
 	if _, _, ds, _ := Plan(root, "", nil); len(ds) != 1 || ds[0].Fix != "Next.js requires a catch-all folder to be the last folder of the URL. Move edit out of [...slug]: before it, as in /api/docs/edit/[...slug], or next to it, as in /api/docs/edit." {
 		t.Fatal(ds)
 	}
+	root = fixture(t)
+	op(root, "docs/[...slug]/edit/(group)/history", "GET", "history")
+	if _, _, ds, _ := Plan(root, "", nil); len(ds) != 1 || ds[0].Fix != "Next.js requires a catch-all folder to be the last folder of the URL. Move edit/history out of [...slug]: before it, as in /api/docs/edit/history/[...slug], or next to it, as in /api/docs/edit/history." {
+		t.Fatal(ds)
+	}
 
 	root = fixture(t)
 	op(root, "docs/[...slug]", "GET", "read")

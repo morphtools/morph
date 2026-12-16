@@ -37,12 +37,17 @@ func derive(rel string) (url, namespace string, params []contract.Param, err err
 		return
 	}
 	catchAll := ""
-	for _, part := range strings.Split(rel, "/") {
-		if strings.HasPrefix(part, "(") && strings.HasSuffix(part, ")") && len(part) > 2 && !strings.ContainsAny(part[1:len(part)-1], "()[]") {
+	group := func(part string) bool {
+		return strings.HasPrefix(part, "(") && strings.HasSuffix(part, ")") && len(part) > 2 && !strings.ContainsAny(part[1:len(part)-1], "()[]")
+	}
+	parts := strings.Split(rel, "/")
+	for i, part := range parts {
+		if group(part) {
 			continue
 		}
 		if catchAll != "" {
-			err = segmentError{fmt.Sprintf("catch-all segment %q must be the last URL segment", catchAll), contract.CatchAllLastFix(url, part)}
+			rest := slices.DeleteFunc(slices.Clone(parts[i:]), group)
+			err = segmentError{fmt.Sprintf("catch-all segment %q must be the last URL segment", catchAll), contract.CatchAllLastFix(url, rest)}
 			return
 		}
 		url += "/" + part

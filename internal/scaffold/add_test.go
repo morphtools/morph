@@ -252,6 +252,8 @@ func TestArgumentFix(t *testing.T) {
 		"POST /x --body opt?:string":    "Use --body opt:string, then make the field a pointer with omitempty in the Go file.",
 		"GET /docs/[...slug]/x":         "Next.js requires a catch-all folder to be the last folder of the URL. Move x out of [...slug]: before it, as in /docs/x/[...slug], or next to it, as in /docs/x.",
 		"GET /[[...rest]]/(g)/edit":     "Next.js requires a catch-all folder to be the last folder of the URL. Move edit out of [[...rest]]: before it, as in /edit/[[...rest]], or next to it, as in /edit.",
+		// Every folder after the catch-all moves, not only the first one.
+		"GET /docs/[[...slug]]/x/(g)/y": "Next.js requires a catch-all folder to be the last folder of the URL. Move x/y out of [[...slug]]: before it, as in /docs/x/y/[[...slug]], or next to it, as in /docs/x/y.",
 	} {
 		problem, got := Explain(Check(strings.Fields(command)))
 		if got != fix || strings.Contains(problem, fix) {
