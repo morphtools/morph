@@ -691,3 +691,60 @@ func TestNextPath(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// A terminal sends Ctrl-C to the whole process group, and go tool and the npm launcher forward
+// their copy too, so morph watch and morph dev get the signal several times, also while they exit.
+// No copy may kill the process: go tool would print "signal: interrupt" and exit with 1.
+func TestStopsCleanlyOnRepeatedSignals(t *testing.T) {
+	bin := t.TempDir()
+	write(t, bin, "next", "#!/bin/sh\nexec sleep 60\n")
+	if err := os.Chmod(filepath.Join(bin, "next"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"watch", "dev"} {
+		for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
+			t.Run(command+"/"+sig.String(), func(t *testing.T) {
+				root := app(t)
+				invoke(t, root, "add", "GET", "/books/[id]")
+				if err := os.RemoveAll(filepath.Join(root, "src/morph")); err != nil {
+					t.Fatal(err)
+				}
+				cmd := exec.Command(os.Args[0], command)
+				cmd.Dir = root
+				cmd.Env = append(os.Environ(), "MORPH_TEST_MAIN=1", "PATH="+bin+":"+os.Getenv("PATH"))
+				if err := cmd.Start(); err != nil {
+					t.Fatal(err)
+				}
+				done := make(chan error, 1)
+				go func() { done <- cmd.Wait() }()
+				t.Cleanup(func() {
+					cmd.Process.Kill()
+					<-done
+				})
+				// The first run of the watcher writes the client again.
+				for until := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+					if _, err := os.Stat(filepath.Join(root, "src/morph/operations.ts")); err == nil {
+						break
+					}
+					if time.Now().After(until) {
+						t.Fatal("the watcher did not start")
+					}
+				}
+				var err error
+			signals:
+				for {
+					select {
+					case err = <-done:
+						done <- err
+						break signals
+					default:
+						cmd.Process.Signal(sig)
+					}
+				}
+				if err != nil {
+					t.Fatalf("morph %s ended with %v", command, err)
+				}
+			})
+		}
+	}
+}

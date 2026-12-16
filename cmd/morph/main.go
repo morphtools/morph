@@ -217,9 +217,13 @@ func main() {
 		if c.name == "watch" && len(args) > 1 {
 			usageError(c, fmt.Errorf("unexpected arguments: %v", args[1:]), nil)
 		}
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+		// The process catches the stop signals until it exits, and it never gives them their default
+		// action again: more copies can come while it shuts down, because a terminal sends Ctrl-C to
+		// the whole process group, and go tool and the npm launcher forward their copies. A late copy
+		// with the default action would kill the process, which go tool reports as "signal:
+		// interrupt" with exit code 1. signal.Ignore has a short window with the default action too.
+		ctx, _ := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 		err = watch(ctx, root, args)
-		stop()
 		// morph dev ends with the exit code of next dev.
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() > 0 {
@@ -464,7 +468,6 @@ func (r *report) runRoutes(root string, cfg appConfig, args []string, w *watchSt
 		result.Path = cfg.routePath(result.Path)
 		r.Add = &result
 		if result.Existing {
-			r.Warnings = append(r.Warnings, result.Warnings...)
 			break
 		}
 		// The new route can change the warnings, for example a Middleware that now has a route.

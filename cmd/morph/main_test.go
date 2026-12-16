@@ -271,8 +271,46 @@ func TestAddExample(t *testing.T) {
 	invoke(t, root, "add", "GET", "/notes/[...path]")
 	write(t, root, "src/app/api/notes/[id]/[[...rest]]/page.tsx", "export default function Page() { return null; }\n")
 	stdout, stderr, code := cli(t, root, "add", "GET", "/notes/[...path]")
-	if code != 0 || !strings.HasPrefix(stdout, "GET /api/notes/[...path] api.notes.byPath  src/app/api/notes/[...path]/byPath.go\nOperation already exists.\n") || !strings.HasPrefix(stderr, "warning: src/app/api/notes/[...path]/byPath.go:16:6 Next.js serves every URL of /api/notes/[...path] with another route, such as /api/notes/[id]/[[...rest]], so the operation is unreachable. Move the operation") {
+	if code != 0 || !strings.HasPrefix(stdout, "GET /api/notes/[...path] api.notes.byPath  src/app/api/notes/[...path]/byPath.go\nOperation already exists.\n") || stderr != "warning: "+unreachableNotes+"\n" {
 		t.Fatalf("%d\n%s\n%s", code, stdout, stderr)
+	}
+}
+
+const unreachableNotes = "src/app/api/notes/[...path]/byPath.go:16:6 Next.js serves every URL of /api/notes/[...path] with another route, such as /api/notes/[id]/[[...rest]], so the operation notes.byPath is unreachable. Move the operation to another path, or move or remove the route /api/notes/[id]/[[...rest]]."
+
+// Every command warns about an operation that a later route makes unreachable, but only when
+// Morph is sure that Next.js serves that route.
+func TestUnreachableWarning(t *testing.T) {
+	root := app(t)
+	invoke(t, root, "add", "GET", "/notes/[...path]")
+	invoke(t, root, "add", "GET", "/books/[...path]")
+	for _, args := range [][]string{{"generate"}, {"check"}, {"routes"}} {
+		if r := invoke(t, root, args...); len(r.Warnings) != 0 {
+			t.Fatalf("%v: %q", args, r.Warnings)
+		}
+	}
+	page := "src/app/api/notes/[id]/[[...rest]]/page.tsx"
+	write(t, root, page, "export default function Page() { return null; }\n")
+	for _, args := range [][]string{{"generate"}, {"check"}, {"routes"}} {
+		if r := invoke(t, root, args...); !slices.Equal(r.Warnings, []string{unreachableNotes}) {
+			t.Errorf("%v: %q", args, r.Warnings)
+		}
+	}
+	for _, args := range [][]string{{"generate"}, {"check"}} {
+		if _, stderr, code := cli(t, root, args...); code != 0 || stderr != "warning: "+unreachableNotes+"\n" {
+			t.Errorf("%v: exit %d: %s", args, code, stderr)
+		}
+	}
+	// A Morph operation can take the URLs too. The warning names the operation whose URLs it takes.
+	invoke(t, root, "add", "POST", "/books/[id]/[[...rest]]")
+	if r := invoke(t, root, "check"); len(r.Warnings) != 2 || !strings.Contains(r.Warnings[0], "/api/books/[...path] with another route, such as /api/books/[id]/[[...rest]], so the operation books.byPath is unreachable.") {
+		t.Errorf("%q", r.Warnings)
+	}
+	// Morph does not know whether Next.js serves the page when it cannot read pageExtensions. The
+	// warning about pageExtensions covers it.
+	write(t, root, "next.config.ts", "export default { pageExtensions: process.env.MDX ? [\"tsx\", \"mdx\"] : [\"tsx\"] };\n")
+	if r := invoke(t, root, "generate"); !slices.ContainsFunc(r.Warnings, func(w string) bool { return strings.Contains(w, "Morph cannot read pageExtensions") }) || slices.ContainsFunc(r.Warnings, func(w string) bool { return strings.Contains(w, "notes.byPath is unreachable") }) {
+		t.Errorf("%q", r.Warnings)
 	}
 }
 

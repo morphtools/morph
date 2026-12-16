@@ -14,7 +14,7 @@ The examples show an app with a `src` folder. If the root of your app has an `ap
 ### Create the GET route
 
 ```bash
-npx morph add GET '/posts/[id]'
+npx --no morph add GET '/posts/[id]'
 ```
 
 ```text title="Output"
@@ -125,7 +125,7 @@ Save the file and call the route again:
 ### Add the PATCH route
 
 ```bash
-npx morph add PATCH '/posts/[id]' --name rename --body title:string
+npx --no morph add PATCH '/posts/[id]' --name rename --body title:string
 ```
 
 ```text title="Output"

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/morphtools/morph/internal/layout"
 	"github.com/morphtools/morph/internal/setup"
@@ -175,8 +176,15 @@ func readConfig(root, file string) (appConfig, error) {
 	return cfg, nil
 }
 
+// fileName matches a last URL segment that looks like a file name, such as v1.0. With
+// trailingSlash: true, Next.js serves such a URL without the final slash and redirects the URL with
+// the slash to it. The client applies the same rule to the URLs that it sends.
+var fileName = regexp.MustCompile(`^[^/]+\.\w+$`)
+
+// routePath returns the URL path of a route as Next.js serves it, with the base path, and with the
+// trailing slash of trailingSlash: true unless the last segment looks like a file name.
 func (cfg appConfig) routePath(path string) string {
-	if cfg.TrailingSlash {
+	if cfg.TrailingSlash && !fileName.MatchString(path[strings.LastIndex(path, "/")+1:]) {
 		path += "/"
 	}
 	return cfg.BasePath + path

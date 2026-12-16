@@ -274,7 +274,9 @@ func operations(n int) string {
 // competitors records on each operation the routes that Next.js serves some of its URLs with, see
 // contract.Competitors. These include the Next.js routes and pages that Morph does not manage. A
 // catch-all path field needs two or more items when a [name] route next to it takes every URL
-// with one item.
+// with one item. An operation whose URLs all go to other routes gets a warning: a route added
+// later, also one that Morph does not manage, can take them. The routes of the page and route
+// files count only when Morph knows the page extensions, see findNextRoutes.
 func (s *scanState) competitors() {
 	var routes []string
 	for _, route := range s.nextRoutes {
@@ -286,6 +288,9 @@ func (s *scanState) competitors() {
 	for i := range s.operations {
 		op := &s.operations[i]
 		op.Competitors = contract.Competitors(op.Path, routes)
+		if _, winner := contract.PathValues(op.Path, op.Competitors); winner != "" {
+			s.warnings = append(s.warnings, fmt.Sprintf("%s:%d:%d Next.js serves every URL of %s with another route, such as %s, so the operation %s is unreachable. Move the operation to another path, or move or remove the route %s.", op.Source, op.Line, op.Column, op.Path, winner, op.Name, winner))
+		}
 		if op.Input == nil || !contract.OneItemTaken(op.Path, op.Competitors) {
 			continue
 		}

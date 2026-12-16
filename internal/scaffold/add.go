@@ -29,9 +29,6 @@ type Result struct {
 	Example  string `json:"example"`
 	Existing bool   `json:"existing"`
 	DryRun   bool   `json:"dryRun"`
-	// Warnings are problems of an existing operation that do not stop add, such as a route that no
-	// URL reaches.
-	Warnings []string `json:"-"`
 }
 
 func diagnostic(source, message, fix string) []contract.Diagnostic {
@@ -86,11 +83,8 @@ func Plan(root string, args []string, ops []contract.Operation, nextRoutes []str
 	for _, op := range ops {
 		if op.Path == p.Path && op.Method == p.Method && op.Name == p.Name && p.matches(op) {
 			p.Existing = true
+			// The scan warns when a route that Next.js tries first takes every URL of the operation.
 			p.Source = op.Source
-			if winner != "" {
-				// A route that Next.js tries first can appear after the operation.
-				p.Warnings = append(p.Warnings, fmt.Sprintf("%s:%d:%d Next.js serves every URL of %s with another route, such as %s, so the operation is unreachable. Move the operation to another path, or move or remove the route %s.", op.Source, op.Line, op.Column, p.Path, winner, winner))
-			}
 			return p.Result, nil
 		}
 		sameRoute := op.Path == p.Path && (op.Method == p.Method || path.Dir(op.Source) != p.dir)
