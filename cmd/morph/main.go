@@ -472,7 +472,7 @@ func (r *report) runRoutes(root string, cfg appConfig, args []string, w *watchSt
 		// The new route can change the warnings, for example a Middleware that now has a route.
 		scanned = scan.Analyze(root, result.Source, result.Code)
 		ops, edits, ds = scanned.Operations, scanned.Edits, scanned.Diagnostics
-		r.Warnings = append(configWarnings, scanned.Warnings...)
+		r.Warnings = append(append(configWarnings, scanned.Warnings...), result.Warnings...)
 		r.packages = scanned.Packages
 		if len(ds) > 0 {
 			r.Diagnostics = append(r.Diagnostics, ds...)

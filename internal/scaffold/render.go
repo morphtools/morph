@@ -27,21 +27,26 @@ func (p plan) render(pkg string) ([]byte, error) {
 	base := upper(p.symbol)
 	if len(p.fields) > 0 {
 		fmt.Fprintf(&b, "\ntype %sInput struct {\n", base)
-		if p.fields[0].Source == "path" {
+		if p.fields[0].Source == "path" && !p.explicitPath {
 			fmt.Fprintln(&b, "PathParams")
 		}
 		for _, f := range p.fields {
-			if f.Source == "path" {
+			if f.Source == "path" && !p.explicitPath {
 				continue
 			}
-			kind, tag := f.Type.Kind, f.Name
-			if kind == "time" {
+			kind, tag := f.Type.Kind, fmt.Sprintf("%s:%q", f.Source, f.Name)
+			switch {
+			case kind == "time":
 				kind = "time.Time"
-			}
-			if f.Optional {
+			case kind == "slice":
+				kind = "[]string" // A catch-all. An optional one is an empty list, not a pointer.
+			case f.Optional:
 				kind = "*" + kind
 			}
-			fmt.Fprintf(&b, "%s %s `%s:%q`\n", contract.FieldName(f.Name), kind, f.Source, tag)
+			if f.Type.Codec == "bigint" {
+				tag += ` morph:"bigint"`
+			}
+			fmt.Fprintf(&b, "%s %s `%s`\n", contract.FieldName(f.Name), kind, tag)
 		}
 		fmt.Fprintln(&b, "}")
 		first += ", in " + base + "Input"
@@ -63,6 +68,10 @@ func (p plan) example(competitors []string) (call, winner string) {
 	var fields []string
 	for _, f := range p.fields {
 		value := "1"
+		if f.Type.Codec == "bigint" {
+			// A bigint literal such as 1n needs an ES2020 target, which create-next-app does not set.
+			value = "BigInt(1)"
+		}
 		switch f.Type.Kind {
 		case "time":
 			value = `"2026-01-01T00:00:00Z"`

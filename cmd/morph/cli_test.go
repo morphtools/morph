@@ -512,6 +512,24 @@ func TestLinksInTheAPIFolder(t *testing.T) {
 	}
 }
 
+// add reuses the integer type of a path parameter and warns when a static route takes a name from
+// a catch-all route. The generated route compiles and check passes.
+func TestAddPathTypesAndCatchAllWarning(t *testing.T) {
+	root := rootApp(t)
+	write(t, root, "app/api/posts/[id]/byId.go", "package route\nimport \"net/http\"\ntype ByIdInput struct{ ID int `path:\"id\"` }\n// morph:GET\nfunc byId(r *http.Request, in ByIdInput)(bool,error){return true,nil}\n")
+	write(t, root, "app/api/files/[[...path]]/byPath.go", "package route\nimport \"net/http\"\ntype ByPathInput struct{ PathParams }\n// morph:GET\nfunc byPath(r *http.Request, in ByPathInput)(bool,error){return true,nil}\n")
+	invoke(t, root, "generate")
+	r := invoke(t, root, "add", "DELETE", "/posts/[id]")
+	if r.Add.Example != "await api.posts.remove({ id: 1 })" || !strings.Contains(read(t, root, "app/api/posts/[id]/remove.go"), "ID int64 `path:\"id\"`") {
+		t.Fatalf("%+v", r.Add)
+	}
+	invoke(t, root, "check")
+	r = invoke(t, root, "add", "GET", "/files/archive", "--name", "list", "--dry-run")
+	if len(r.Warnings) != 1 || !strings.HasPrefix(r.Warnings[0], `/api/files/archive takes the name "archive" from the catch-all /api/files/[[...path]]`) {
+		t.Fatal(r.Warnings)
+	}
+}
+
 func TestInitPackageUpdateMessage(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "go.mod", "module example.test/app\ngo 1.27\nrequire "+modulePath+" v0.1.2\ntool "+toolPath+"\n")

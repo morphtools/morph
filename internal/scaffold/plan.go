@@ -16,6 +16,9 @@ type plan struct {
 	dir, symbol string
 	context     bool
 	fields      []contract.Field
+	// explicitPath writes each path field in the input in place of PathParams, because one of them
+	// reuses the integer type of an existing operation. See reusePathTypes.
+	explicitPath bool
 }
 
 var (

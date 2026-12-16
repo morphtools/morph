@@ -29,6 +29,8 @@ type Result struct {
 	Example  string `json:"example"`
 	Existing bool   `json:"existing"`
 	DryRun   bool   `json:"dryRun"`
+	// Warnings are about routes that the new route changes, such as a catch-all that loses URLs.
+	Warnings []string `json:"-"`
 }
 
 func diagnostic(source, message, fix string) []contract.Diagnostic {
@@ -62,6 +64,7 @@ func Plan(root string, args []string, ops []contract.Operation, nextRoutes []str
 		filename = p.symbol + ".operation.go"
 	}
 	p.Source = p.dir + "/" + filename
+	p.reusePathTypes(ops)
 	routes := slices.Clone(nextRoutes)
 	for _, op := range ops {
 		routes = append(routes, op.Path)
@@ -113,7 +116,73 @@ func Plan(root string, args []string, ops []contract.Operation, nextRoutes []str
 		return p.Result, failure(err.Error(), "Check the operation name and input fields.")
 	}
 	p.Code = src
+	p.Warnings = p.takenFromCatchAlls(ops, nextRoutes)
 	return p.Result, nil
+}
+
+// reusePathTypes gives a path field the integer type of the same field in an existing operation
+// whose URL has the same segments up to that parameter, such as int64 for [id] when posts.byId
+// has ID int `path:"id"`. Without it, the new operation embeds PathParams and gets a string, and
+// the client has two types for one URL. The scanner records int as int64 and uint as uint64.
+func (p *plan) reusePathTypes(ops []contract.Operation) {
+	own := contract.Segments(p.Path)
+	for i := range p.fields {
+		f := &p.fields[i]
+		if f.Source != "path" {
+			continue
+		}
+		at := slices.IndexFunc(own, func(segment string) bool {
+			param, ok := contract.ParseSegment(segment)
+			return ok && param.Name == f.Name
+		})
+	search:
+		for _, op := range ops {
+			other := contract.Segments(op.Path)
+			if op.Input == nil || len(other) <= at || !slices.Equal(other[:at+1], own[:at+1]) {
+				continue
+			}
+			for _, g := range op.Input.Fields {
+				if g.Source == "path" && g.Name == f.Name && (g.Type.Kind == "int64" || g.Type.Kind == "uint64") {
+					f.Type = contract.Type{Kind: g.Type.Kind, Codec: g.Type.Codec}
+					p.explicitPath = true
+					break search
+				}
+			}
+		}
+	}
+}
+
+// takenFromCatchAlls warns when the new static route takes URLs from a catch-all route, such as
+// /api/files/archive from /api/files/[[...path]]: Next.js then sends those URLs to the new route,
+// and the client rejects them for the catch-all. A route with a dynamic segment after the folder
+// of the catch-all is left out, as the docs describe catch-alls next to [id] folders.
+func (p plan) takenFromCatchAlls(ops []contract.Operation, nextRoutes []string) []string {
+	names := map[string][]string{}
+	routes := slices.Clone(nextRoutes)
+	for _, op := range ops {
+		names[op.Path] = append(names[op.Path], op.Name)
+		routes = append(routes, op.Path)
+	}
+	slices.Sort(routes)
+	var warnings []string
+	for _, route := range slices.Compact(routes) {
+		param, ok := contract.ParseSegment(path.Base(route))
+		if !ok || !param.CatchAll || len(contract.Competitors(route, []string{p.Path})) == 0 {
+			continue
+		}
+		rest, ok := strings.CutPrefix(p.Path, strings.TrimSuffix(path.Dir(route), "/")+"/")
+		items := strings.Split(rest, "/")
+		if !ok || slices.ContainsFunc(items, func(item string) bool { _, dynamic := contract.ParseSegment(item); return dynamic }) {
+			continue
+		}
+		name := strings.Join(items, "/")
+		effect := " instead of the catch-all"
+		if owners := names[route]; len(owners) > 0 {
+			effect = fmt.Sprintf(`, and the client rejects %s with %s: ["%s"]`, strings.Join(owners, " and "), param.Name, strings.Join(items, `", "`))
+		}
+		warnings = append(warnings, fmt.Sprintf("%s takes the name %q from the catch-all %s: Next.js now sends %s to the new route%s. If the catch-all needs this name, choose another path.", p.Path, name, route, p.Path, effect))
+	}
+	return warnings
 }
 
 // Write creates the validated source exclusively, after checking generated outputs.
@@ -167,7 +236,7 @@ func (p plan) matches(op contract.Operation) bool {
 	}
 	for _, f := range p.fields {
 		old := byName[f.Name]
-		if old.Source != f.Source || old.Optional != f.Optional || old.Type.Kind != wireKind(f.Type.Kind) || old.Type.Nullable || old.Type.Codec != "" {
+		if old.Source != f.Source || old.Optional != f.Optional || old.Type.Kind != wireKind(f.Type.Kind) || old.Type.Nullable || old.Type.Codec != f.Type.Codec {
 			return false
 		}
 	}
