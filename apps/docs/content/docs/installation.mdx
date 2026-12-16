@@ -128,7 +128,7 @@ After this step, `go.mod` lists Morph as `// indirect`. This is expected. During
 
 ### Change the Next.js config
 
-`init` adds `experimental.goRoutes` and keeps your other options. If the config already has `goRoutes` with a value other than `true`, `init` does not change it and asks you to do it.
+`init` adds `experimental.goRoutes` and keeps your other options. It looks only at the code of the file: text in strings, template literals, regular expressions and comments does not count. If the config already has `goRoutes` with a value other than `true`, or `init` cannot find exactly one place for it, `init` does not change the file and asks you to do it.
 
 `init` changes the config file that Next.js reads: the first of `next.config.js`, `next.config.mjs`, `next.config.ts` and `next.config.mts` in the root folder of the app, next to `package.json`. If the root folder has none of them, Next.js reads the config file of the nearest parent folder that has one. Other apps can share that file, so `init` does not change it. If the file does not set `goRoutes: true` yet, `init` shows the step `Add experimental: { goRoutes: true } to the configuration in ../next.config.js.`, with the path of the file, and you do it by hand. If no folder has a config file, `init` creates `next.config.ts`, or `next.config.mjs` in an app without `tsconfig.json`.
 
