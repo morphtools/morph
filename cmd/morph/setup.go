@@ -223,6 +223,7 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		return r, err
 	}
 	r.Manual = append(r.Manual, manual...)
+	r.Warnings = append(r.Warnings, pkg.webpackWarnings()...)
 	fix := `Make the "dev" script run "morph dev" and the "build" script run "morph check && next build".`
 	if err := writeChange(root, "package.json", raw, scripts, fix, &r, change); err != nil {
 		return r, err
@@ -662,7 +663,22 @@ func relative(root, path string) string {
 
 type packageJSON struct {
 	Name                          string
+	Scripts                       map[string]string
 	Dependencies, DevDependencies map[string]string
+}
+
+// morph dev forwards its flags to next dev. Stop at shell command separators so that
+// flags on a different command do not trigger this warning.
+var webpackFlag = regexp.MustCompile(`(?:^|[\s;&|])(?:next\s+(?:dev|build)|morph\s+dev)\s+(?:[^;&|\n]*\s)?--webpack(?:$|[\s;&|])`)
+
+func (p packageJSON) webpackWarnings() []string {
+	var warnings []string
+	for _, name := range []string{"dev", "build"} {
+		if webpackFlag.MatchString(p.Scripts[name]) {
+			warnings = append(warnings, fmt.Sprintf(`Go routes require Turbopack. Remove --webpack from the %q script in package.json.`, name))
+		}
+	}
+	return warnings
 }
 
 func (p packageJSON) has(name string) bool {

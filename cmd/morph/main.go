@@ -398,6 +398,7 @@ func run(root string, args []string, w *watchState, r *report) error {
 		return err
 	}
 	if args[0] == "check" {
+		r.Warnings = append(r.Warnings, cfg.pkg.webpackWarnings()...)
 		mod, err := readModule(root)
 		if err != nil {
 			return err

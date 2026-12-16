@@ -438,3 +438,26 @@ func TestInitPackageUpdateMessage(t *testing.T) {
 		t.Fatalf("exit %d %q %q", code, out, stderr)
 	}
 }
+
+func TestWebpackWarnings(t *testing.T) {
+	root := readyApp(t, rootApp(t))
+	write(t, root, "package.json", `{"scripts":{"dev":"next dev --port 3001 --webpack","build":"next build --webpack --debug"},"dependencies":{"next":"16.5.1","@morphtools/core":"0.1.0"}}`)
+	want := []string{
+		`Go routes require Turbopack. Remove --webpack from the "dev" script in package.json.`,
+		`Go routes require Turbopack. Remove --webpack from the "build" script in package.json.`,
+	}
+	for _, args := range [][]string{{"init", "--dry-run"}, {"init"}, {"init"}, {"check"}} {
+		out, stderr, code := cli(t, root, append(args, "--json")...)
+		var r report
+		if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &r) != nil || !slices.Equal(r.Warnings, want) {
+			t.Fatalf("%v: exit %d %q %q", args, code, out, stderr)
+		}
+	}
+	if pkg := read(t, root, "package.json"); !strings.Contains(pkg, "morph dev --port 3001 --webpack") || !strings.Contains(pkg, "morph check && next build --webpack --debug") {
+		t.Fatal(pkg)
+	}
+	write(t, root, "package.json", `{"scripts":{"dev":"morph dev --webpack-test","build":"next build && other --webpack","test":"next dev --webpack"}}`)
+	if r := invoke(t, root, "check"); len(r.Warnings) != 0 {
+		t.Fatal(r.Warnings)
+	}
+}
