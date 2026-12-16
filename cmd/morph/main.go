@@ -378,7 +378,8 @@ func run(root string, args []string, w *watchState, r *report) error {
 	}
 	scanned := scan.Analyze(root, "", nil)
 	ops, edits, ds := scanned.Operations, scanned.Edits, scanned.Diagnostics
-	r.Warnings = append(r.Warnings, scanned.Warnings...)
+	configWarnings := r.Warnings
+	r.Warnings = append(configWarnings, scanned.Warnings...)
 	r.packages = scanned.Packages
 	if len(ds) > 0 {
 		r.Diagnostics = ds
@@ -391,23 +392,23 @@ func run(root string, args []string, w *watchState, r *report) error {
 			r.Diagnostics = ds
 			return nil
 		}
+		result.Path = cfg.routePath(result.Path)
 		r.Add = &result
 		if result.Existing {
 			break
 		}
 		// The new route can change the warnings, for example a Middleware that now has a route.
 		scanned = scan.Analyze(root, result.Source, result.Code)
-		ops, edits, ds, r.Warnings, r.packages = scanned.Operations, scanned.Edits, scanned.Diagnostics, scanned.Warnings, scanned.Packages
+		ops, edits, ds = scanned.Operations, scanned.Edits, scanned.Diagnostics
+		r.Warnings = append(configWarnings, scanned.Warnings...)
+		r.packages = scanned.Packages
 		if len(ds) > 0 {
 			r.Diagnostics = ds
 			return nil
 		}
 	}
 	for i := range ops {
-		ops[i].Path = cfg.BasePath + ops[i].Path
-		if cfg.TrailingSlash {
-			ops[i].Path += "/"
-		}
+		ops[i].Path = cfg.routePath(ops[i].Path)
 	}
 	if args[0] == "check" {
 		if name, on := nextTrailingSlash(root); on && !cfg.TrailingSlash {

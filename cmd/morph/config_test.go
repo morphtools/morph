@@ -197,3 +197,24 @@ func TestInitManualOnly(t *testing.T) {
 		t.Fatalf("%d %q %q", code, stdout, stderr)
 	}
 }
+
+func TestAddConfigReport(t *testing.T) {
+	root := app(t)
+	write(t, root, legacyConfigFile, "{}")
+	write(t, root, configFile, `{"basePath":"/docs","trailingSlash":true}`)
+	for _, args := range [][]string{{"--dry-run", "--json"}, {"--json"}, {"--json"}, nil} {
+		stdout, stderr, code := cli(t, root, append([]string{"add", "GET", "/books/[id]"}, args...)...)
+		const path = "/docs/api/books/[id]/"
+		const warning = "ignores morph.json"
+		if args == nil {
+			if code != 0 || !strings.HasPrefix(stdout, path+" ") || !strings.Contains(stderr, warning) {
+				t.Fatalf("%d %q %q", code, stdout, stderr)
+			}
+			continue
+		}
+		var r report
+		if code != 0 || json.Unmarshal([]byte(stdout), &r) != nil || r.Add == nil || r.Add.Path != path || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], warning) {
+			t.Errorf("%d %q %q", code, stdout, stderr)
+		}
+	}
+}

@@ -170,3 +170,10 @@ func readConfig(root, file string) (appConfig, error) {
 	}
 	return cfg, nil
 }
+
+func (cfg appConfig) routePath(path string) string {
+	if cfg.TrailingSlash {
+		path += "/"
+	}
+	return cfg.BasePath + path
+}
