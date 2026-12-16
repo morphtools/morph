@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path"
@@ -701,6 +702,28 @@ func TestUnservedParentLinks(t *testing.T) {
 		if !strings.HasPrefix(read(t, root, "app/api/old/route.go"), output.Marker) {
 			t.Fatalf("%s -> %s: removed the generated route", tc.link, tc.target)
 		}
+	}
+}
+
+// A repeat of add for an operation with an integer parameter is the existing operation after the
+// operation that gave it the type changes to morph:"bigint" or to uint64.
+func TestAddRepeatAfterSiblingTypeChange(t *testing.T) {
+	root := rootApp(t)
+	const get = "package route\nimport \"net/http\"\ntype ByIdInput struct{ ID %s }\n// morph:GET\nfunc byId(r *http.Request, in ByIdInput)(bool,error){return true,nil}\n"
+	write(t, root, "app/api/groups/[id]/byId.go", fmt.Sprintf(get, "int64 `path:\"id\"`"))
+	invoke(t, root, "generate")
+	first := invoke(t, root, "add", "DELETE", "/groups/[id]")
+	if r := invoke(t, root, "add", "DELETE", "/groups/[id]"); !r.Add.Existing {
+		t.Fatalf("%+v", r.Add)
+	}
+	for _, field := range []string{"int64 `path:\"id\" morph:\"bigint\"`", "uint64 `path:\"id\"`"} {
+		write(t, root, "app/api/groups/[id]/byId.go", fmt.Sprintf(get, field))
+		invoke(t, root, "generate")
+		r := invoke(t, root, "add", "DELETE", "/groups/[id]")
+		if !r.Add.Existing || r.Add.Source != first.Add.Source || r.Add.Example != "await api.groups.remove({ id: 1 })" {
+			t.Fatalf("%s: %+v", field, r.Add)
+		}
+		invoke(t, root, "check")
 	}
 }
 

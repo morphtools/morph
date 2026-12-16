@@ -519,6 +519,20 @@ func TestReusePathTypes(t *testing.T) {
 	if again := add(t, root, "DELETE /posts/[id]", op("/api/posts/[id]", "posts.byId", id), removed); !again.Existing {
 		t.Fatalf("%+v", again)
 	}
+	// The repeat keeps its own type when the other operation later changes to another integer type
+	// or adds morph:"bigint": it matches the operation with the same method and path first.
+	bigInt := contract.Field{Name: "id", Source: "path", Type: contract.Type{Kind: "int64", Codec: "bigint", Text: true}}
+	unsigned := contract.Field{Name: "id", Source: "path", Type: contract.Type{Kind: "uint64"}}
+	for _, changed := range []contract.Field{bigInt, unsigned, big} {
+		again := add(t, root, "DELETE /posts/[id]", op("/api/posts/[id]", "posts.byId", changed), removed)
+		if !again.Existing || again.Source != first.Source || again.Example != "await api.posts.remove({ id: 1 })" {
+			t.Errorf("%+v: %+v", changed.Type, again)
+		}
+	}
+	// Another method at the path still takes the changed type.
+	if got := add(t, root, "PUT /posts/[id]", op("/api/posts/[id]", "posts.byId", bigInt), removed); !strings.Contains(read(t, root, got.Source), "ID int64 `path:\"id\" morph:\"bigint\"`") {
+		t.Errorf("%+v\n%s", got, read(t, root, got.Source))
+	}
 	// A repeat of an operation with a string parameter stays the existing operation after another
 	// operation changes the parameter to an integer, in a parent folder or in the same folder.
 	str := contract.Field{Name: "id", Source: "path", Type: contract.Type{Kind: "string"}}
