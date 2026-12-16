@@ -36,5 +36,6 @@ CLI:
 - Ctrl-C on `morph watch` and `morph dev` now always exits cleanly. Before, a late copy of the signal could end the command with exit 1.
 - Every command warns about an operation that no URL reaches, because a route that Next.js prefers takes all its URLs.
 - The editor driver works when its cache folder is read-only.
-- Clearer messages for MORPH002, MORPH104, MORPH105, MORPH203, MORPH401, MORPH501 and MORPH502.
+- Clearer messages for MORPH002, MORPH104, MORPH105, MORPH203, MORPH401 and MORPH502.
+- Morph no longer has migration support for apps from 0.1.0 and 0.1.1: no `morph.json` rename (MORPH501 is gone), no move of the client out of `src/morph`, and no warning about the copied 0.1.0 agent section.
 - Agent file fixes for `CLAUDE.md` links and raw HTML in lists and quotes.
