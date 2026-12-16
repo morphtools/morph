@@ -8,6 +8,8 @@ export interface ServerConfig {
 }
 
 // Bump with internal/generate/typescript.go when the descriptor format changes incompatibly.
+// Version 1 is the first published format: 0.1.4 and earlier releases have no contractVersion, so
+// the format changes before the first release with it, such as competitors, need no bump.
 const contractVersion = 1;
 
 interface Spec<M extends string> {
@@ -167,16 +169,31 @@ function rank(segment: string): number {
 	return segment.startsWith("[...") ? 2 : 1;
 }
 
+// The interception markers in the order in which Next.js looks for them.
+const markers = ["(..)(..)", "(.)", "(..)", "(...)"];
+
+// The marker of an intercepting segment: a marker followed by a dynamic segment, such as (.)[id].
+// Next.js matches it with one URL segment that starts with the marker and has more after it.
+function intercepting(segment: string): string | undefined {
+	const marker = markers.find((prefix) => segment.startsWith(prefix));
+	return marker !== undefined && rank(segment.slice(marker.length)) > 0 ? marker : undefined;
+}
+
 const segments = (route: string) => route.split("/").filter(Boolean);
 
 // Whether the route matches the segments of a URL path. A static segment matches an equal segment,
-// [name] any segment, [...name] one or more and [[...name]] any number.
+// an intercepting segment such as (.)[id] one segment that starts with its marker and has more
+// after it, [name] any segment, [...name] one or more and [[...name]] any number.
 function matches(route: string[], url: string[]): boolean {
 	for (const [index, part] of route.entries()) {
 		const kind = rank(part);
 		if (kind === 3) return true;
 		if (kind === 2) return url.length > index;
-		if (index >= url.length || (kind === 0 && part !== url[index])) return false;
+		const item = url[index];
+		if (item === undefined) return false;
+		const marker = intercepting(part);
+		if (marker !== undefined ? item.length <= marker.length || !item.startsWith(marker) : kind === 0 && part !== item)
+			return false;
 	}
 	return url.length === route.length;
 }
@@ -225,14 +242,17 @@ export function operation<I, O, M extends string>(spec: Spec<M>, config?: Server
 		const data = convert(spec.input, value, "encode", issues) as Record<string, unknown>;
 		if (issues.length || !spec.competitors) return data;
 		// Next.js serves the URL with the first competing route that matches it. The issue is at the
-		// field of the first segment where that route is more specific.
+		// field of the first segment where that route is more specific. A route that Next.js tries
+		// first by the name of an intercepting segment, such as (.)[id] before (.)photo, takes every
+		// URL, and the issue is at the input.
 		const path = url(data);
 		const other = spec.competitors.find((competitor) => matches(segments(competitor), path));
 		if (other !== undefined) {
 			const parts = segments(other);
 			const at = route.findIndex((part, index) => rank(part) !== rank(parts[index] ?? ""));
-			const field = route[at]?.replace(/[[\].]/g, "") ?? "";
-			issues.push({ path: [field], code: "invalid_path", message: `Next.js sends this URL to the route ${other}` });
+			const part = route[at];
+			const field = part !== undefined && rank(part) > 0 ? [part.replace(/[[\].]/g, "")] : [];
+			issues.push({ path: field, code: "invalid_path", message: `Next.js sends this URL to the route ${other}` });
 		}
 		return data;
 	}
@@ -245,7 +265,10 @@ export function operation<I, O, M extends string>(spec: Spec<M>, config?: Server
 		const body: Record<string, unknown> = Object.create(null);
 		const parts = url(data);
 		let path = "/" + parts.join("/");
-		if (parts.length > 0 && spec.path.endsWith("/")) path += "/";
+		// With trailingSlash: true, Next.js redirects a URL whose last segment, as sent, looks like a
+		// file name, such as /api/v1.0/, to the URL without the slash, so the slash stays out.
+		const last = parts.at(-1);
+		if (last !== undefined && spec.path.endsWith("/") && !/^[^/]+\.\w+$/.test(last)) path += "/";
 		for (const { name, source } of fields) {
 			if (!Object.hasOwn(data, name)) continue;
 			const value = data[name];

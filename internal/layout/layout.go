@@ -28,3 +28,11 @@ func Detect(root string) Layout {
 	}
 	return Layout{App: "src/app", API: "src/app/api", Client: "src/morph"}
 }
+
+// Private reports whether a folder of the app folder with this name is private, such as _lib:
+// Next.js serves no page or route in it or in its subfolders. Next.js serves the pages and routes
+// in every other folder, also in dot folders such as .well-known and in vendor and node_modules.
+// The scan and the watcher look for the Next.js routes of the app with this rule.
+func Private(name string) bool {
+	return len(name) > 0 && name[0] == '_'
+}

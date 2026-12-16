@@ -30,6 +30,8 @@ export function createServerApi(config: ServerConfig) {
 func operations(ops []contract.Operation, all models) []byte {
 	var b bytes.Buffer
 	b.WriteString("import { operation, type ServerConfig } from \"@morphtools/core\";\n\n")
+	// Bump with contractVersion in packages/core/src/index.ts when the descriptor format changes
+	// incompatibly. Version 1 is the first published format: 0.1.4 and earlier have none.
 	b.WriteString("const contractVersion = 1;\n\n")
 	ids := slices.Sorted(maps.Keys(all))
 	for _, id := range ids {

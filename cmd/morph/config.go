@@ -38,6 +38,8 @@ type appConfig struct {
 	Adapters []string
 	// TrailingSlash makes generated client paths end with a slash, for trailingSlash: true in
 	// next.config. Next.js redirects requests without it, and the client does not follow redirects.
+	// At call time the client leaves the slash out after a last segment that looks like a file
+	// name, such as v1.0, because Next.js redirects that URL the other way.
 	TrailingSlash bool
 	// NoAgentFiles is "agentFiles": false. Then init and dev do not change AGENTS.md or CLAUDE.md.
 	NoAgentFiles bool

@@ -253,6 +253,17 @@ func TestArgumentFix(t *testing.T) {
 	if len(ds) != 1 || ds[0].Message != "invalid parameter [then]: then is a reserved JavaScript name" || ds[0].Fix != "Use an ASCII identifier that is not a reserved JavaScript name, such as [id]." {
 		t.Errorf("%+v", ds)
 	}
+	// Next.js does not build a route with the URL of another one, such as one in a route group.
+	for path, message := range map[string]string{
+		"/docs/[...slug]":   "route conflicts with /api/docs/[...path], a Next.js route that Morph does not manage.",
+		"/blog":             "/api/blog/[[...rest]] also serves /api/blog, the URL of a Next.js route that Morph does not manage.",
+		"/news/[[...slug]]": "/api/news/[[...slug]] also serves /api/news, the URL of a Next.js route that Morph does not manage.",
+	} {
+		_, ds = Plan(t.TempDir(), []string{"GET", path, "--dry-run"}, nil, []string{"/api/docs/[...path]", "/api/blog/[[...rest]]", "/api/news"})
+		if len(ds) != 1 || ds[0].Message != message {
+			t.Errorf("%s: %+v", path, ds)
+		}
+	}
 }
 
 func TestOptionalBodyFieldError(t *testing.T) {

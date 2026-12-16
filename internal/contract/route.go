@@ -13,10 +13,46 @@ import (
 // the URL path of a route folder, such as /api/docs/[...slug]. Its static segments are compared
 // with the URL as the client sends it, with each item encoded as by EncodeSegment. The TypeScript
 // client in packages/core/src/index.ts has the same rules.
+//
+// An intercepting segment is a marker such as (.) followed by a dynamic segment, such as (.)[id].
+// Next.js matches it with one URL segment that starts with the marker and has more after it:
+// (.)photo, with id "photo". It sorts it like a static segment, but it tries a route without
+// dynamic or intercepting segments before all other routes.
 
 // Segments splits a URL path pattern into its segments, without empty ones.
 func Segments(pattern string) []string {
 	return strings.FieldsFunc(pattern, func(r rune) bool { return r == '/' })
+}
+
+// markers are the interception markers in the order in which Next.js looks for them.
+var markers = []string{"(..)(..)", "(.)", "(..)", "(...)"}
+
+// intercepting returns the marker of an intercepting segment, such as (.) for (.)[id] or (..) for
+// (..)[...slug].
+func intercepting(segment string) (string, bool) {
+	for _, marker := range markers {
+		if rest, ok := strings.CutPrefix(segment, marker); ok {
+			_, ok = ParseSegment(rest)
+			return marker, ok
+		}
+	}
+	return "", false
+}
+
+// matchesStatic reports whether a static or intercepting segment matches a segment of a URL.
+func matchesStatic(segment, url string) bool {
+	if marker, ok := intercepting(segment); ok {
+		return len(url) > len(marker) && strings.HasPrefix(url, marker)
+	}
+	return segment == url
+}
+
+// static reports whether a route has only static segments, so that Next.js tries it first.
+func static(route []string) bool {
+	return !slices.ContainsFunc(route, func(segment string) bool {
+		_, ok := intercepting(segment)
+		return ok || rank(segment) > 0
+	})
 }
 
 // rank is the position of the kind of a segment in the order of Next.js.
@@ -33,6 +69,17 @@ func rank(segment string) int {
 	return 1
 }
 
+// Shape returns a URL path pattern with the kind of each dynamic segment in place of its name:
+// [], [...] or [[...]]. Next.js stops the build on two routes with the same shape, such as
+// /api/docs/[id] and /api/docs/[slug] in another route group.
+func Shape(pattern string) string {
+	parts := strings.Split(pattern, "/")
+	for i, part := range parts {
+		parts[i] = [...]string{part, "[]", "[...]", "[[...]]"}[rank(part)]
+	}
+	return strings.Join(parts, "/")
+}
+
 // CompareRoutes orders the segments of two route patterns as Next.js tries them.
 func CompareRoutes(a, b []string) int {
 	for i := 0; i < len(a) && i < len(b); i++ {
@@ -40,6 +87,16 @@ func CompareRoutes(a, b []string) int {
 			return c
 		}
 		if rank(a[i]) == 0 && a[i] != b[i] {
+			// Only with an intercepting segment can a static route and another one that differ at a
+			// static segment both match a URL.
+			_, ia := intercepting(a[i])
+			_, ib := intercepting(b[i])
+			if sa := static(a); (ia || ib) && sa != static(b) {
+				if sa {
+					return -1
+				}
+				return 1
+			}
 			return strings.Compare(a[i], b[i])
 		}
 	}
@@ -56,10 +113,26 @@ func overlap(a, b []string) bool {
 		if rank(a[i]) >= 2 || rank(b[i]) >= 2 {
 			return true
 		}
-		if rank(a[i]) == 0 && rank(b[i]) == 0 && a[i] != b[i] {
+		if rank(a[i]) == 0 && rank(b[i]) == 0 && !staticOverlap(a[i], b[i]) {
 			return false
 		}
 	}
+}
+
+// staticOverlap reports whether a URL segment matches both static or intercepting segments.
+func staticOverlap(a, b string) bool {
+	ma, ia := intercepting(a)
+	mb, ib := intercepting(b)
+	switch {
+	case ia && ib:
+		// One marker starts with the other, as (..) and (..)(..), or they are equal.
+		return strings.HasPrefix(ma, mb) || strings.HasPrefix(mb, ma)
+	case ia:
+		return matchesStatic(a, b)
+	case ib:
+		return matchesStatic(b, a)
+	}
+	return a == b
 }
 
 // Competitors returns the routes that Next.js tries before the route at pattern and that match
@@ -81,7 +154,9 @@ func Competitors(pattern string, routes []string) []string {
 }
 
 // Match reports whether the segments of a URL path match a route pattern. A static segment
-// matches an equal segment, [name] any segment, [...name] one or more and [[...name]] any number.
+// matches an equal segment, an intercepting segment such as (.)[id] one segment that starts with
+// its marker and has more after it, [name] any segment, [...name] one or more and [[...name]] any
+// number.
 func Match(route, url []string) bool {
 	for i, part := range route {
 		switch rank(part) {
@@ -90,7 +165,7 @@ func Match(route, url []string) bool {
 		case 2:
 			return len(url) > i
 		}
-		if i >= len(url) || rank(part) == 0 && part != url[i] {
+		if i >= len(url) || rank(part) == 0 && !matchesStatic(part, url[i]) {
 			return false
 		}
 	}

@@ -62,6 +62,15 @@ func Plan(root string, args []string, ops []contract.Operation, nextRoutes []str
 	}
 	example, winner := p.example(contract.Competitors(p.Path, routes))
 	p.Example = example
+	// Next.js does not build a route with the URL of another one, also in another route group.
+	for _, route := range nextRoutes {
+		if contract.Shape(route) == contract.Shape(p.Path) {
+			return p.Result, diagnostic(p.Source, fmt.Sprintf("route conflicts with %s, a Next.js route that Morph does not manage.", route), "Choose another path, or move the other route.")
+		}
+		if catchAll, other := optionalParent(route, p.Path); catchAll != "" {
+			return p.Result, diagnostic(p.Source, fmt.Sprintf("%s also serves %s, the URL of a Next.js route that Morph does not manage.", catchAll, other), "Next.js does not allow a route at the URL of an optional catch-all. Use [...name] for the catch-all, or choose another path.")
+		}
+	}
 	for _, op := range ops {
 		if op.Path == p.Path && op.Method == p.Method && op.Name == p.Name && p.matches(op) {
 			p.Existing = true

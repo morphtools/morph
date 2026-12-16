@@ -44,12 +44,18 @@ type scanState struct {
 	models      map[modelProblem]int // Index in diagnostics.
 	warnings    []string
 	packages    []string // See Result.Packages.
-	// nextRoutes are the URL path patterns of the routes and pages in the app folder that Morph does
-	// not manage, such as a handwritten route.go or a route.ts.
-	nextRoutes []string
+	// nextRoutes are the routes and pages in the app folder that Morph does not manage, such as a
+	// handwritten route.go or a route.ts.
+	nextRoutes []nextRoute
 	// pageExtensions are the extensions of the page and route files that Next.js serves, such as
-	// tsx. See setup.PageExtensions.
+	// tsx, or nil when Morph cannot read them. See setup.PageExtensions.
 	pageExtensions []string
+}
+
+// nextRoute is a route or page in the app folder that Next.js serves and Morph does not manage.
+type nextRoute struct {
+	path   string // The URL path pattern, such as /api/docs/search. See servedPath.
+	source string // The file, relative to the app root, such as app/api/docs/search/route.ts.
 }
 
 // modelProblem identifies a problem of a model field independently of the path that reached it.
@@ -126,18 +132,10 @@ func analyze(root, source string, code []byte, previewMod string) Result {
 		}
 	}
 	l := layout.Detect(root)
-	config, raw := setup.ReadNextConfig(root)
-	exts, known := setup.PageExtensions(raw)
-	s.pageExtensions = exts
-	if !known {
-		// A page or route file next to an operation still conflicts with it: these are the
-		// extensions of almost every app.
-		s.pageExtensions = setup.DefaultPageExtensions
-		s.warnings = append(s.warnings, fmt.Sprintf("Morph cannot read pageExtensions in %s, so it does not check client calls against the page and route files of the app. Next.js can serve some of those calls with one of these routes. Set pageExtensions to an array of string literals.", config))
-	}
+	s.readNextConfig()
 	s.unserved(l)
 	s.scanRoutes(l.API, source, code)
-	s.findNextRoutes(l, known)
+	s.findNextRoutes(l)
 	s.collisions()
 	s.competitors()
 	slices.SortStableFunc(s.diagnostics, func(a, b contract.Diagnostic) int {
@@ -151,7 +149,34 @@ func analyze(root, source string, code []byte, previewMod string) Result {
 		return Result{Diagnostics: s.diagnostics, Warnings: s.warnings, Packages: s.packages}
 	}
 	slices.SortFunc(s.operations, func(a, b contract.Operation) int { return strings.Compare(a.Name, b.Name) })
-	return Result{Operations: s.operations, Edits: s.edits, Warnings: s.warnings, Packages: s.packages, NextRoutes: s.nextRoutes}
+	var nextRoutes []string
+	for _, route := range s.nextRoutes {
+		nextRoutes = append(nextRoutes, route.path)
+	}
+	return Result{Operations: s.operations, Edits: s.edits, Warnings: s.warnings, Packages: s.packages, NextRoutes: nextRoutes}
+}
+
+// readNextConfig sets the page extensions from the Next.js config. It warns when Morph cannot read
+// them.
+func (s *scanState) readNextConfig() {
+	config := setup.FindNextConfig(s.root)
+	if len(config.Ignored) > 0 {
+		s.warnings = append(s.warnings, fmt.Sprintf("Next.js reads %s and ignores %s. Morph reads the same file. Remove the config files that Next.js ignores.", config.Name, strings.Join(config.Ignored, ", ")))
+	}
+	if config.Err != nil {
+		err := config.Err
+		if e, ok := err.(*fs.PathError); ok {
+			err = e.Err
+		}
+		s.warnings = append(s.warnings, fmt.Sprintf("Morph cannot read %s: %v. It does not check client calls against the page and route files of the app, and it cannot check basePath and trailingSlash. Next.js can serve some of those calls with one of these routes.", config.Name, err))
+		return
+	}
+	exts, known := setup.PageExtensions(config.Source)
+	if !known {
+		s.warnings = append(s.warnings, fmt.Sprintf("Morph cannot read pageExtensions in %s, so it does not check client calls against the page and route files of the app. Next.js can serve some of those calls with one of these routes. Set pageExtensions to an array of string literals in the config object that the file exports.", config.Name))
+		return
+	}
+	s.pageExtensions = exts
 }
 
 // scanRoutes reads the API folder that Next.js serves, with the proposed source of morph add.
@@ -177,7 +202,9 @@ func (s *scanState) scanRoutes(base, source string, code []byte) {
 			routes[parent] = r
 		}
 		if !strings.HasSuffix(path, ".go") {
-			if nextFile(d.Name(), s.pageExtensions) {
+			// With unknown page extensions, any page or route file can be one that Next.js serves.
+			stem, _, _ := strings.Cut(d.Name(), ".")
+			if nextFile(d.Name(), s.pageExtensions) || s.pageExtensions == nil && (stem == "page" || stem == "route") {
 				r.nextFile = d.Name()
 			}
 			return nil
@@ -212,51 +239,44 @@ func (s *scanState) scanRoutes(base, source string, code []byte) {
 }
 
 // nextFile reports whether Next.js serves a file with this name as a page or a route, such as
-// page.tsx when tsx is one of the page extensions. An extension can have dots, such as page.tsx in
-// page.page.tsx.
+// page.tsx when tsx is one of the page extensions exts. An extension can have dots, such as
+// page.tsx in page.page.tsx.
 func nextFile(name string, exts []string) bool {
 	stem, ext, _ := strings.Cut(name, ".")
 	return (stem == "page" || stem == "route") && slices.Contains(exts, ext)
 }
 
 // findNextRoutes records the routes in the app folder that Next.js serves and Morph does not
-// manage: a handwritten route.go, and a page or route file with a page extension when the page
-// extensions are known. Some of these routes take URLs of an operation, see contract.Competitors.
+// manage: a handwritten route.go, and a page or route file with a page extension when Morph knows
+// the page extensions. Some of these routes take URLs of an operation, see contract.Competitors.
 //
-// Like the watcher, the walk skips dot folders and node_modules outside the API folder, such as a Go
-// module cache in app/.gopath. Their routes rarely start with /api, so they rarely compete.
-func (s *scanState) findNextRoutes(l layout.Layout, pages bool) {
+// Like Next.js, the walk skips only private folders, see layout.Private: Next.js also serves the
+// routes in dot folders such as .well-known, and in vendor and node_modules.
+func (s *scanState) findNextRoutes(l layout.Layout) {
 	dir := filepath.Join(s.root, l.App)
-	api := filepath.Join(s.root, l.API) + string(filepath.Separator)
 	filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
 			return nil
-		case d.IsDir() && path == dir:
-			return nil
+		case d.IsDir() && path != dir && layout.Private(d.Name()):
+			return filepath.SkipDir
 		case d.IsDir():
-			// Next.js serves nothing in a private folder such as _lib.
-			name := d.Name()
-			if strings.HasPrefix(name, "_") || (strings.HasPrefix(name, ".") || name == "node_modules") && !strings.HasPrefix(path, api) {
-				return filepath.SkipDir
-			}
 			return nil
 		}
 		rel, _ := filepath.Rel(dir, filepath.Dir(path))
 		rel = filepath.ToSlash(rel)
-		served := pages && nextFile(d.Name(), s.pageExtensions)
+		served := nextFile(d.Name(), s.pageExtensions)
 		if d.Name() == "route.go" {
-			// Next.js runs a route.go that is a regular file outside folders that start with a
-			// dot. Morph generates the route.go of its operations.
-			hidden := rel != "." && (strings.HasPrefix(rel, ".") || strings.Contains(rel, "/."))
+			// Next.js runs a route.go that is a regular file. Morph generates the route.go of its
+			// operations.
 			served = false
-			if d.Type().IsRegular() && !hidden {
+			if d.Type().IsRegular() {
 				data, err := os.ReadFile(path)
 				served = err == nil && !generatedRoute(d.Name(), data)
 			}
 		}
 		if served {
-			s.nextRoutes = append(s.nextRoutes, servedPath(rel))
+			s.nextRoutes = append(s.nextRoutes, nextRoute{servedPath(rel), s.location(path, 0, 0).Source})
 		}
 		return nil
 	})
@@ -459,9 +479,14 @@ func (s *scanState) checkRoutes(base string, routes map[string]*route) {
 			s.report(s.at(r.handlers[0].Name.Pos()), "MORPH103", "Handwritten route.go in the same directory.", "Move the operation to a separate route directory.")
 			continue
 		}
-		if r.nextFile != "" {
+		if r.nextFile != "" && s.pageExtensions != nil {
 			s.report(s.at(r.handlers[0].Name.Pos()), "MORPH103", r.nextFile+" in the same directory conflicts with the generated route.go.", "Move the operation or "+r.nextFile+" to a separate route directory.")
 			continue
+		}
+		if r.nextFile != "" {
+			// Morph does not stop for a conflict that it cannot prove.
+			loc := s.at(r.handlers[0].Name.Pos())
+			s.warnings = append(s.warnings, fmt.Sprintf("%s:%d:%d %s in the same directory conflicts with the generated route.go if Next.js serves it. Morph cannot read pageExtensions, so it cannot tell. If it does, move the operation or %s to a separate route directory.", loc.Source, loc.Line, loc.Column, r.nextFile, r.nextFile))
 		}
 		dirs = append(dirs, dir)
 		if slices.ContainsFunc(r.handlers, func(fn *ast.FuncDecl) bool { return operationName(s.at(fn.Name.Pos()).Source) != fn.Name.Name }) {

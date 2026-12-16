@@ -59,13 +59,15 @@ const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
 // when their parent dies, as in a build script.
 const runsUntilStopped = args[0] === "dev" || args[0] === "watch";
 const shells = new Set(["sh", "bash", "dash", "zsh", "ksh", "ash"]);
+// A ps that does not answer in time counts as no usable ps.
+const psTimeout = 2000;
 
 // watchedParents returns the PID of the parent of this process and, while that process is a shell,
 // the PIDs of the processes above it, up to the first one that is not a shell. A package manager
 // can run `sh -c 'morph watch; echo done'`, and that shell stays alive when the package manager dies.
 function watchedParents() {
 	const parents = [process.ppid];
-	const ps = spawnSync("ps", ["-A", "-o", "pid=,ppid=,comm="], { encoding: "utf8" });
+	const ps = spawnSync("ps", ["-A", "-o", "pid=,ppid=,comm="], { encoding: "utf8", timeout: psTimeout });
 	if (ps.status !== 0) return parents;
 	const table = new Map();
 	for (const line of ps.stdout.split("\n")) {
@@ -97,7 +99,7 @@ function alive(pid) {
 // parent has not collected yet. kill(pid, 0) still succeeds for it. Without a usable ps, it
 // reports false.
 function anyZombie(pids) {
-	const ps = spawnSync("ps", ["-o", "stat=", "-p", pids.join(",")], { encoding: "utf8" });
+	const ps = spawnSync("ps", ["-o", "stat=", "-p", pids.join(",")], { encoding: "utf8", timeout: psTimeout });
 	return ps.stdout?.split("\n").some((stat) => stat.trim().startsWith("Z")) ?? false;
 }
 
@@ -106,14 +108,18 @@ function anyZombie(pids) {
 // "exit", when a piped standard error has no more data.
 //
 // A SIGKILL cannot be forwarded. For dev and watch, when a watched parent of this launcher dies, as
-// after a SIGKILL of npm, the launcher stops the child as on SIGTERM. The child gets the PID of
-// the launcher in MORPH_LAUNCHER_PID, so `morph dev` and `morph watch` stop when the launcher dies:
-// `go tool` runs between them and stays alive. Other commands never get the variable.
+// after a SIGKILL of npm, the launcher stops the child as on SIGTERM. The child also gets a pipe on
+// file descriptor 3, named in MORPH_LAUNCHER_FD, whose other end only this process holds: `morph
+// dev` and `morph watch` stop when it reaches EOF, so when the launcher dies, even as a zombie.
+// `go tool` runs between them, passes the pipe on, and stays alive. Other commands never get it.
 function start(program, command, options, done) {
 	const env = { ...(options.env ?? process.env) };
-	delete env.MORPH_LAUNCHER_PID;
-	if (runsUntilStopped) env.MORPH_LAUNCHER_PID = String(process.pid);
-	const child = spawn(program, command, { stdio: "inherit", ...options, env });
+	delete env.MORPH_LAUNCHER_FD;
+	if (runsUntilStopped) env.MORPH_LAUNCHER_FD = "3";
+	const stdio = runsUntilStopped ? ["inherit", "inherit", "inherit", "pipe"] : "inherit";
+	const child = spawn(program, command, { stdio, ...options, env });
+	// A process that the child started and that kept the pipe must not keep this process waiting.
+	child.on("exit", () => child.stdio[3]?.destroy());
 	const forward = (signal) => child.kill(signal);
 	for (const signal of signals) process.on(signal, forward);
 	let orphaned;

@@ -1,5 +1,5 @@
 {
-	"about": "Route matching cases for internal/contract and packages/core. Each call result is what Next.js 16.5.2 served for that URL in development and production, with Turbopack. routes are the URL path patterns that Next.js serves. competitors are the routes that Next.js tries before path, in its order. route is the route that Next.js serves the URL of the call with, or empty for path itself. field is the input field that the client reports.",
+	"about": "Route matching cases for internal/contract and packages/core. Each call result is what Next.js 16.5.2 served for that URL in development and production, with Turbopack. routes are the URL path patterns that Next.js serves. competitors are the routes that Next.js tries before path, in its order. route is the route that Next.js serves the URL of the call with, or empty for path itself. field is the input field that the client reports, or absent when the issue is at the input.",
 	"cases": [
 		{
 			"path": "/api/mixed/[...slug]",
@@ -229,6 +229,81 @@
 				{ "input": { "slug": ["sub"] }, "route": "" },
 				{ "input": { "slug": ["sub", "(..)(..)two"] }, "route": "/api/icp/sub/(..)(..)two", "field": "slug" }
 			]
+		},
+		{
+			"path": "/api/i1/[...slug]",
+			"routes": ["/api/i1/[...slug]", "/api/i1/(.)[id]"],
+			"competitors": ["/api/i1/(.)[id]"],
+			"calls": [
+				{ "input": { "slug": ["(.)foo"] }, "route": "/api/i1/(.)[id]", "field": "slug" },
+				{ "input": { "slug": ["foo"] }, "route": "" },
+				{ "input": { "slug": ["(.)"] }, "route": "" },
+				{ "input": { "slug": ["(.)foo", "x"] }, "route": "" }
+			]
+		},
+		{
+			"path": "/api/i7/[...slug]",
+			"routes": ["/api/i7/[...slug]", "/api/i7/(.)[id]/inspect"],
+			"competitors": ["/api/i7/(.)[id]/inspect"],
+			"calls": [
+				{ "input": { "slug": ["(.)foo", "inspect"] }, "route": "/api/i7/(.)[id]/inspect", "field": "slug" },
+				{ "input": { "slug": ["(.)foo"] }, "route": "" },
+				{ "input": { "slug": ["foo", "inspect"] }, "route": "" }
+			]
+		},
+		{
+			"path": "/api/i14/x/[...slug]",
+			"routes": ["/api/i14/x/[...slug]", "/api/i14/x/(..)[a]", "/api/i14/x/(..)(..)[b]", "/api/i14/x/(...)[c]"],
+			"competitors": ["/api/i14/x/(..)(..)[b]", "/api/i14/x/(..)[a]", "/api/i14/x/(...)[c]"],
+			"calls": [
+				{ "input": { "slug": ["(..)(..)foo"] }, "route": "/api/i14/x/(..)(..)[b]", "field": "slug" },
+				{ "input": { "slug": ["(..)foo"] }, "route": "/api/i14/x/(..)[a]", "field": "slug" },
+				{ "input": { "slug": ["(...)foo"] }, "route": "/api/i14/x/(...)[c]", "field": "slug" },
+				{ "input": { "slug": ["(..)"] }, "route": "" },
+				{ "input": { "slug": ["(..)(..)"] }, "route": "/api/i14/x/(..)[a]", "field": "slug" },
+				{ "input": { "slug": ["(.)(..)foo"] }, "route": "" },
+				{ "input": { "slug": ["(..)foo", "y"] }, "route": "" }
+			]
+		},
+		{
+			"path": "/api/i15/[...rest]",
+			"routes": ["/api/i15/[...rest]", "/api/i15/(.)[...slug]", "/api/i15/(..)[[...opt]]"],
+			"competitors": ["/api/i15/(.)[...slug]", "/api/i15/(..)[[...opt]]"],
+			"calls": [
+				{ "input": { "rest": ["(.)a"] }, "route": "/api/i15/(.)[...slug]", "field": "rest" },
+				{ "input": { "rest": ["(.)a", "b"] }, "route": "" },
+				{ "input": { "rest": ["(..)a"] }, "route": "/api/i15/(..)[[...opt]]", "field": "rest" },
+				{ "input": { "rest": ["(..)a", "b"] }, "route": "" },
+				{ "input": { "rest": ["(..)"] }, "route": "" }
+			]
+		},
+		{
+			"path": "/api/i8/[id]",
+			"routes": ["/api/i8/[id]", "/api/i8/(.)[id]"],
+			"competitors": ["/api/i8/(.)[id]"],
+			"calls": [
+				{ "input": { "id": "(.)foo" }, "route": "/api/i8/(.)[id]", "field": "id" },
+				{ "input": { "id": "foo" }, "route": "" },
+				{ "input": { "id": "(.)" }, "route": "" }
+			]
+		},
+		{
+			"path": "/api/i10/(.)foo",
+			"routes": ["/api/i10/(.)foo", "/api/i10/(.)[id]"],
+			"competitors": [],
+			"calls": [{ "input": {}, "route": "" }]
+		},
+		{
+			"path": "/api/i11/(.)foo/[x]",
+			"routes": ["/api/i11/(.)foo/[x]", "/api/i11/(.)[id]/[x]"],
+			"competitors": ["/api/i11/(.)[id]/[x]"],
+			"calls": [{ "input": { "x": "z" }, "route": "/api/i11/(.)[id]/[x]" }]
+		},
+		{
+			"path": "/api/i12/(.)Foo/[x]",
+			"routes": ["/api/i12/(.)Foo/[x]", "/api/i12/(.)[id]/[x]"],
+			"competitors": [],
+			"calls": [{ "input": { "x": "z" }, "route": "" }]
 		},
 		{
 			"path": "/api/hello",

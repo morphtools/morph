@@ -377,6 +377,13 @@ func TestNextRouteConflicts(t *testing.T) {
 	}
 	write(t, root, "next.config.mjs", "export default { pageExtensions: [\"mdx\"] };\n")
 	check(root, "app/api/x/[id]/read.go", "MORPH103", "page.mdx in the same directory")
+	// When Morph cannot read the page extensions, it cannot prove the conflict: it warns, and
+	// generates the operation.
+	write(t, root, "next.config.mjs", "export default { ...(process.env.MDX ? { pageExtensions: [\"mdx\"] } : {}) };\n")
+	ops, _, ds, warnings := Plan(root, "", nil)
+	if len(ds) != 0 || len(ops) != 1 || len(warnings) != 2 || !strings.HasPrefix(warnings[1], "app/api/x/[id]/read.go:5:6 route.mjs in the same directory conflicts with the generated route.go if Next.js serves it.") {
+		t.Fatal(ds, ops, warnings)
+	}
 
 	root = fixture(t)
 	op(root, "docs/[...slug]/(group)/edit", "PATCH", "edit")
@@ -401,6 +408,41 @@ func TestNextRouteConflicts(t *testing.T) {
 		if len(ds) != 1 || ds[0].Code != "MORPH105" || !strings.Contains(ds[0].Message, "Directory app/api/"+dir+" also serves /api/docs, the URL of app/api/docs.") {
 			t.Fatalf("%s: %+v", dir, ds)
 		}
+	}
+
+	// Next.js stops the build on a route that Morph does not manage with the URL of an operation
+	// folder, in another route group or a parallel route slot, or at the URL of an optional
+	// catch-all.
+	list := "package route\nimport \"net/http\"\n// morph:GET\nfunc list(*http.Request)(bool,error){panic(0)}"
+	for _, tc := range []struct{ dir, file, message string }{
+		{"go/[...slug]", "app/(archive)/api/go/[...slug]/route.js", "Directory app/api/go/[...slug] resolves to /api/go/[...slug] like app/(archive)/api/go/[...slug]/route.js."},
+		{"go/[...slug]", "app/(archive)/api/go/[...path]/route.go", "Directory app/api/go/[...slug] resolves to /api/go/[...slug] like app/(archive)/api/go/[...path]/route.go."},
+		{"go/[id]", "app/api/@modal/go/[slug]/page.tsx", "Directory app/api/go/[id] resolves to /api/go/[id] like app/api/@modal/go/[slug]/page.tsx."},
+		{"go/[[...slug]]", "app/(a)/api/go/route.ts", "Directory app/api/go/[[...slug]] also serves /api/go, the URL of app/(a)/api/go/route.ts."},
+		{"go", "app/(a)/api/go/[[...rest]]/route.ts", "app/(a)/api/go/[[...rest]]/route.ts also serves /api/go, the URL of app/api/go."},
+	} {
+		root = fixture(t)
+		if tc.dir == "go" {
+			write(t, root, "app/api/go/list.go", list)
+		} else {
+			op(root, tc.dir, "GET", "list")
+		}
+		write(t, root, tc.file, "export {}\n")
+		check(root, "app/api/"+tc.dir+"/list.go", "MORPH105", tc.message)
+	}
+	// Next.js builds a catch-all next to an optional catch-all in another group. A page with
+	// another extension is no route. With unknown page extensions, Morph reports no conflict with a
+	// page or route file that it cannot prove.
+	root = fixture(t)
+	op(root, "go/[[...slug]]", "GET", "list")
+	write(t, root, "app/(a)/api/go/[...rest]/route.ts", "export {}\n")
+	write(t, root, "app/(b)/api/go/[[...slug]]/page.mdx", "notes\n")
+	if ops := valid(t, root); len(ops) != 1 || !slices.Equal(ops[0].Competitors, []string{"/api/go/[...rest]"}) {
+		t.Fatal(ops)
+	}
+	write(t, root, "next.config.mjs", "export default withMDX({ pageExtensions: [\"tsx\", \"ts\", \"mdx\"] });\n")
+	if ops, _, ds, _ := Plan(root, "", nil); len(ds) != 0 || len(ops) != 1 || ops[0].Competitors != nil {
+		t.Fatal(ds, ops)
 	}
 
 	// Next.js allows [name] and a catch-all at one level, and a route at the URL of a catch-all.
@@ -513,11 +555,16 @@ func TestNextRoutes(t *testing.T) {
 		}
 		write(t, root, "app/(shop)/api/items/search/page.jsx", "export {}\n")
 		write(t, root, "app/api/items/go/route.go", "package route\n")
-		// Next.js serves nothing in a private folder, and no route.go in a folder that starts
-		// with a dot.
+		// Next.js serves the routes in dot folders, vendor and node_modules, also outside the
+		// API folder.
+		write(t, root, "app/api/items/.hidden/route.go", "package route\n")
+		write(t, root, "app/(shop)/api/items/.well-known/route.js", "export {}\n")
+		write(t, root, "app/(shop)/api/items/vendor/page.tsx", "export {}\n")
+		write(t, root, "app/(shop)/api/items/node_modules/x/route.go", "package route\n")
+		// Next.js serves nothing in a private folder.
 		write(t, root, "app/api/items/_private/route.ts", "export {}\n")
 		write(t, root, "app/api/items/_lib/deep/route.go", "package route\n")
-		write(t, root, "app/api/items/.hidden/route.go", "package route\n")
+		write(t, root, "app/(shop)/_lib/api/items/x/route.ts", "export {}\n")
 		return root
 	}
 	competitors := func(root string) []string {
@@ -531,21 +578,29 @@ func TestNextRoutes(t *testing.T) {
 		}
 		return ops[0].Competitors
 	}
-	served := []string{"/api/items/(.)photo", "/api/items/.dot", "/api/items/2026", "/api/items/_secret", "/api/items/foo_bar", "/api/items/go", "/api/items/preview", "/api/items/search", "/api/items/then", "/api/items/v1.0", "/api/items/[post-id]/edit"}
+	served := []string{"/api/items/(.)photo", "/api/items/.dot", "/api/items/.hidden", "/api/items/.well-known", "/api/items/2026", "/api/items/_secret", "/api/items/foo_bar", "/api/items/go", "/api/items/node_modules/x", "/api/items/preview", "/api/items/search", "/api/items/then", "/api/items/v1.0", "/api/items/vendor", "/api/items/[post-id]/edit"}
 	if got := competitors(setup("")); !slices.Equal(got, served) {
 		t.Fatalf("%q", got)
 	}
 	// Next.js serves only the page and route files with a page extension of the config.
 	got := competitors(setup("export default { pageExtensions: [\"tsx\", \"ts\", \"jsx\", \"js\", \"mdx\", \"mjs\"] };\n"))
-	if want := []string{"/api/items/(.)photo", "/api/items/.dot", "/api/items/2026", "/api/items/_secret", "/api/items/foo_bar", "/api/items/go", "/api/items/note", "/api/items/old", "/api/items/preview", "/api/items/search", "/api/items/then", "/api/items/v1.0", "/api/items/[post-id]/edit"}; !slices.Equal(got, want) {
+	if want := []string{"/api/items/(.)photo", "/api/items/.dot", "/api/items/.hidden", "/api/items/.well-known", "/api/items/2026", "/api/items/_secret", "/api/items/foo_bar", "/api/items/go", "/api/items/node_modules/x", "/api/items/note", "/api/items/old", "/api/items/preview", "/api/items/search", "/api/items/then", "/api/items/v1.0", "/api/items/vendor", "/api/items/[post-id]/edit"}; !slices.Equal(got, want) {
 		t.Fatalf("%q", got)
 	}
-	if got := competitors(setup("export default { pageExtensions: [\"page.tsx\"] };\n")); !slices.Equal(got, []string{"/api/items/go"}) {
+	if got := competitors(setup("export default { pageExtensions: [\"page.tsx\"] };\n")); !slices.Equal(got, []string{"/api/items/.hidden", "/api/items/go", "/api/items/node_modules/x"}) {
 		t.Fatalf("%q", got)
 	}
 	// When Morph cannot read the page extensions, it warns and does not check calls against the
 	// page and route files.
-	if got := competitors(setup("export default { pageExtensions: extensions };\n")); !slices.Equal(got, []string{"warning", "/api/items/go"}) {
+	if got := competitors(setup("export default { pageExtensions: extensions };\n")); !slices.Equal(got, []string{"warning", "/api/items/.hidden", "/api/items/go", "/api/items/node_modules/x"}) {
+		t.Fatalf("%q", got)
+	}
+	// The same for a config file that Morph cannot read.
+	root := setup("export default {};\n")
+	if err := os.Chmod(filepath.Join(root, "next.config.ts"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := competitors(root); os.Getuid() != 0 && !slices.Equal(got, []string{"warning", "/api/items/.hidden", "/api/items/go", "/api/items/node_modules/x"}) {
 		t.Fatalf("%q", got)
 	}
 }
