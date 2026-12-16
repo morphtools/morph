@@ -61,6 +61,30 @@ func read(r *http.Request, in ReadInput) ([]string, error) { return in.Slug, nil
 	}
 }
 
+func TestSetupPreviewsExistingModuleWithoutTool(t *testing.T) {
+	root := rootApp(t)
+	// Keep the local replacement so the preview works with an empty module cache.
+	mod := strings.Replace(read(t, root, "go.mod"), "require "+modulePath+" v0.0.0\n", "", 1)
+	write(t, root, "go.mod", mod)
+	write(t, root, "package.json", `{"dependencies":{"next":"16.5.1","@morphtools/core":"0.1.4"}}`)
+	write(t, root, "app/api/posts/list.go", `package route
+import (
+	"net/http"
+	"github.com/morphtools/morph"
+)
+// morph:GET
+func list(*http.Request) (bool, error) { return false, morph.Fail(400, "X", "x") }
+`)
+	opts := setupOptions{workspace: root, dryRun: true, version: "v0.1.4", noAgentFiles: true}
+	r, err := setupApp(root, opts)
+	if err != nil || len(r.Manual)+len(r.Diagnostics) > 0 || !slices.Contains(r.Changes, "morph/operations.ts") {
+		t.Fatal(err, r)
+	}
+	if read(t, root, "go.mod") != mod || exists(root, "go.sum") || exists(root, "morph") || exists(root, "app/api/posts/route.go") {
+		t.Fatal("dry run changed the app")
+	}
+}
+
 func TestInitRegeneratesOnUpgrade(t *testing.T) {
 	root := readyApp(t, rootApp(t))
 	write(t, root, "app/api/posts/list.go", listPosts)

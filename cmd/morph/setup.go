@@ -207,6 +207,15 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		if err := command(goFiles, "go", "mod", "init", name); err != nil {
 			return r, err
 		}
+	} else if opts.dryRun && !declared {
+		// Keep the app's module path, dependencies and replacements without writing go.mod.
+		cmd := exec.Command("go", "mod", "edit", "-print", "-require="+modulePath+"@"+version)
+		cmd.Dir = root
+		data, err := cmd.Output()
+		if err != nil {
+			return r, fmt.Errorf("preview go.mod: %w", err)
+		}
+		previewMod = string(data)
 	}
 	if !declared {
 		if err := command(goFiles, "go", "get", "-tool", toolPath+"@"+version); err != nil {
