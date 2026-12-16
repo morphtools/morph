@@ -15,6 +15,9 @@ next.config:
 - `goRoutes` in a regular expression or an array no longer hides the step by hand, also after an import without a semicolon, `if (...)`, `break` or a function declaration. A `/` right after a `}` makes the file unreadable, because Morph does not tell a division from a regular expression there.
 - A trailing comma after the only argument of a plugin call, as in `withPlugin(nextConfig,)`, no longer gives the step by hand.
 - `init` warns when the app folder, or the folder of the config file that Next.js reads, has `next.config.cjs` or `next.config.cts`, which Next.js does not read.
+- A `/` right after `of`, `await` or `yield` that is not a property name now makes the file unreadable, as after a `}`. These words can be the names of variables, so the `/` can be a division, and Morph read it as the start of a regular expression that could hide an early `return`.
+- A name in the braces of an import or an export, as in `import { goRoutes } from "./flags.mjs"`, a block label, braces that can be a block and a TypeScript type no longer count as a `goRoutes` property, so they no longer turn the step by hand into a warning.
+- `import type` with the braces on the next line is now read like the other multi-line imports.
 - When `next.config.mts` and a parent config set different `basePath` values, `init`, `generate` and `check` now give one warning, which names the real reason: Next.js reads `next.config.mts` only when Node.js supports TypeScript. When Morph cannot read the value in the parent config, the warning says so and does not say that the files differ.
 
 CLI:

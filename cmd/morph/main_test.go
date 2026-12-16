@@ -829,6 +829,15 @@ func TestInitConfigStatements(t *testing.T) {
 		{"split import", "next.config.ts", "import type { NextConfig } from\n  \"next\";\nconst config = {} satisfies NextConfig;\nexport default config;\n", "import type { NextConfig } from\n  \"next\";\nconst config = { experimental: { goRoutes: true } } satisfies NextConfig;\nexport default config;\n"},
 		{"interface body on the next line", "next.config.ts", "import type { NextConfig } from \"next\";\ninterface Extra\n{\n  a: string;\n}\nconst config: NextConfig = {};\nexport default config;\n", "import type { NextConfig } from \"next\";\ninterface Extra\n{\n  a: string;\n}\nconst config: NextConfig = { experimental: { goRoutes: true } };\nexport default config;\n"},
 		{"property default before the export", "next.config.js", "const sep = require(\"node:path\").default\nmodule.exports = {};\n", "const sep = require(\"node:path\").default\nmodule.exports = { experimental: { goRoutes: true } };\n"},
+		// The repros of round 4: a division after a variable named of hides an early return, a
+		// name in import or export braces or in a block label is not a property, and import type
+		// can end its line before the braces.
+		{"division after a variable named of", "next.config.js", "const of = 1;\nconst value = of / 2; if (process.env.NODE_ENV === \"production\") return; // skip production\nmodule.exports = {};\n", ""},
+		{"division after a variable named await", "next.config.js", "const { await, g } = { await: 4, g: 2 }\nconst half = (await / g); if (process.env.NODE_ENV === \"production\") { return } void (0 / 1)\nmodule.exports = {}\n", ""},
+		{"named import", "next.config.mjs", "import { goRoutes } from \"./flags.mjs\";\nexport default () => ({});\n", ""},
+		{"named export", "next.config.mjs", "const goRoutes = false;\nexport { goRoutes };\nexport default () => ({});\n", ""},
+		{"block label", "next.config.mjs", "import \"node:path\"\nif (process.env.X) { goRoutes: for (;;) break goRoutes }\nexport default () => ({})\n", ""},
+		{"import type before a line break", "next.config.ts", "import type\n{ NextConfig } from \"next\";\nconst config = {} satisfies NextConfig;\nexport default config;\n", "import type\n{ NextConfig } from \"next\";\nconst config = { experimental: { goRoutes: true } } satisfies NextConfig;\nexport default config;\n"},
 	} {
 		root := readyApp(t, app(t))
 		if err := os.Remove(filepath.Join(root, "next.config.mjs")); err != nil {

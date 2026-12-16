@@ -222,24 +222,21 @@ func codeTokens(src []byte) ([]token, bool) {
 	return tokenize(ascii)
 }
 
-// NamesProperty reports whether the code of the config, or of its Fallback, names the property
-// name: as the key of an object literal, as in { name: x }, { "name": x } or the shorthand
-// { name }, or after a dot, as in config.name or config?.name. A bare identifier, as in
-// const x = a / name, and a string in square brackets, as in config["name"] or ["name"].map(f),
-// do not count, and neither does any name in a file with a slash that Morph reads as a division:
-// Morph does not tell a division from a regular expression for sure, and the text of a regular
-// expression read as code, as in /a.name/, could count. A file that Morph cannot split into
-// tokens names nothing.
+// NamesProperty reports whether the code of the config names the property name: as the key of
+// an object literal, as in { name: x }, { "name": x } or the shorthand { name }, or after a dot, as
+// in config.name or config?.name. Only the braces of an object literal count, see objectBrace, not
+// a block with a label, as in if (x) { name: for (;;) break name }, or the braces of an import or
+// an export, as in import { name } from "./flags.mjs". A bare identifier, as in const x = a / name,
+// and a string in square brackets, as in config["name"] or ["name"].map(f), do not count, and
+// neither does any name in a file with a slash that Morph reads as a division: Morph does not tell
+// a division from a regular expression for sure, and the text of a regular expression read as
+// code, as in /a.name/, could count. A file that Morph cannot split into tokens names nothing.
 //
 // init uses it for goRoutes: a file that names it can enable it in code that Morph cannot follow,
 // so init warns instead of asking for a step by hand. A name that NamesProperty misses only gives
 // that step.
 func (f NextConfigFile) NamesProperty(name string) bool {
-	return namesProperty(f.Source, name) || f.Fallback != nil && f.Fallback.NamesProperty(name)
-}
-
-func namesProperty(src []byte, name string) bool {
-	tokens, ok := codeTokens(src)
+	tokens, ok := codeTokens(f.Source)
 	if !ok || slices.ContainsFunc(tokens, func(t token) bool { return t.is("/") || t.is("/=") }) {
 		return false
 	}
@@ -262,10 +259,54 @@ func namesProperty(src []byte, name string) bool {
 		if t.kind == identToken && member(tokens, i) {
 			return true
 		}
-		// A key or a shorthand property, directly in braces.
+		// A key or a shorthand property, directly in the braces of an object literal.
 		next := at(i + 1)
 		shorthand := t.kind == identToken && (next.is(",") || next.is("}"))
-		if (at(i-1).is("{") || at(i-1).is(",")) && (next.is(":") || shorthand) && at(enclosing(tokens, i)).is("{") {
+		if (at(i-1).is("{") || at(i-1).is(",")) && (next.is(":") || shorthand) && objectBrace(tokens, enclosing(tokens, i)) {
+			return true
+		}
+	}
+	return false
+}
+
+// objectBrace reports whether the brace at tokens[open] starts an object literal for sure: it comes
+// where only an expression can, after =, (, [, ?, ||, &&, ??, ..., after return on the same line or
+// after export default, after the colon of a conditional expression, or after a comma or a colon
+// in parentheses, in square brackets or in another object literal. A brace after =>, ), a semicolon or another brace, or after a colon or a
+// comma at the top level or in a block, can be a block, as in () => { name: 1 } or label: { }, and
+// the braces of an import or an export and the body of a type are not an object. Such a brace does
+// not count.
+func objectBrace(tokens []token, open int) bool {
+	if open < 1 || !tokens[open].is("{") {
+		return false
+	}
+	switch prev := tokens[open-1]; {
+	case prev.is("=") && open >= 3 && tokens[open-3].kind == identToken && tokens[open-3].text == "type" && !member(tokens, open-3):
+		return false // The body of a TypeScript type, as in type Flags = { name: boolean }.
+	case prev.kind == punctToken && slices.Contains([]string{"=", "(", "[", "?", "||", "&&", "??", "..."}, prev.text):
+		return true
+	case prev.kind == identToken && prev.text == "return":
+		return !tokens[open].nl && !member(tokens, open-1)
+	case prev.kind == identToken && prev.text == "default":
+		return open >= 2 && tokens[open-2].kind == identToken && tokens[open-2].text == "export"
+	case prev.is(":") && conditional(tokens, open-1):
+		return true
+	case prev.is(","), prev.is(":"):
+		outer := enclosing(tokens, open-1)
+		return outer >= 0 && (!tokens[outer].is("{") || objectBrace(tokens, outer))
+	}
+	return false
+}
+
+// conditional reports whether the colon at tokens[colon] is the colon of a conditional expression,
+// as in a ? b : { name: 1 }: the statement has a ? before it, in the same brackets.
+func conditional(tokens []token, colon int) bool {
+	for j := colon - 1; j >= 0 && tokens[j].depth >= tokens[colon].depth; j-- {
+		switch {
+		case tokens[j].depth > tokens[colon].depth:
+		case tokens[j].is(";"):
+			return false
+		case tokens[j].is("?"):
 			return true
 		}
 	}
