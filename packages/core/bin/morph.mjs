@@ -6,9 +6,9 @@
 // then declares that same version in go.mod. `go run` would print "exit status 1" after every failing
 // init and change every exit code to 1.
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 const goDownload = "https://go.dev/dl/";
 const modulePath = "github.com/morphtools/morph";
@@ -25,7 +25,7 @@ const wantsJSON = args.includes("--json") || args.includes("-json");
 
 // printReport prints the JSON report of the command with an error on standard output for --json,
 // so scripts can always parse it.
-function printReport(error, fix) {
+function printReport(error, fix, code = "MORPH500") {
 	if (!wantsJSON) return;
 	let report = { version: 1, error };
 	if (args[0] === "init") {
@@ -40,7 +40,7 @@ function printReport(error, fix) {
 		};
 	} else if (["add", "generate", "routes", "check"].includes(args[0])) {
 		// The same fields as a diagnostic of the Go CLI. An error without a location has empty ones.
-		const diagnostic = { source: "", line: 0, column: 0, code: "MORPH500", message: error, fix };
+		const diagnostic = { source: "", line: 0, column: 0, code, message: error, fix };
 		report = { version: 1, operations: [], diagnostics: [diagnostic] };
 	}
 	console.log(JSON.stringify(report));
@@ -168,6 +168,7 @@ function exit({ code, signal }) {
 }
 
 const declared = () => spawnSync("go", ["tool", "-n", "morph"], { stdio: "ignore" }).status === 0;
+const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 // The package manager that started the launcher, or undefined for npm and for none.
 const agent = ["pnpm", "yarn", "bun"].find((name) => process.env.npm_config_user_agent?.startsWith(`${name}/`));
 
@@ -223,10 +224,81 @@ function explainWorkspace(work) {
 	process.exit(2);
 }
 
+// The lockfiles of the package managers, in the order of the Go CLI.
+const lockfiles = [
+	["pnpm-lock.yaml", "pnpm"],
+	["yarn.lock", "yarn"],
+	["bun.lock", "bun"],
+	["bun.lockb", "bun"],
+	["package-lock.json", "npm"],
+];
+
+// initCommand runs the installed morph init with the package manager of the app, as the Go CLI
+// chooses it: the nearest lockfile, then the package manager that started the launcher, then npm.
+function initCommand() {
+	let manager;
+	for (let dir = process.cwd(); !manager; dir = dirname(dir)) {
+		manager = lockfiles.find(([file]) => existsSync(join(dir, file)))?.[1];
+		if (dirname(dir) === dir) break;
+	}
+	manager ??= agent;
+	const commands = { pnpm: "pnpm exec morph init", yarn: "yarn morph init", bun: "bun run morph init" };
+	return commands[manager] ?? "npx --no morph init";
+}
+
+// newer reports whether release a comes after release b. Both are X.Y.Z with an optional prerelease,
+// compared as semantic versions.
+function newer(a, b) {
+	const [mainA, preA] = a.split(/-(.*)/s);
+	const [mainB, preB] = b.split(/-(.*)/s);
+	const numbersA = mainA.split(".").map(Number);
+	const numbersB = mainB.split(".").map(Number);
+	for (let i = 0; i < 3; i++) if (numbersA[i] !== numbersB[i]) return numbersA[i] > numbersB[i];
+	if (!preA || !preB) return Boolean(preB);
+	const idsA = preA.split(".");
+	const idsB = preB.split(".");
+	for (let i = 0; i < Math.min(idsA.length, idsB.length); i++) {
+		const [x, y] = [idsA[i], idsB[i]];
+		if (x === y) continue;
+		const [numericX, numericY] = [/^\d+$/.test(x), /^\d+$/.test(y)];
+		// Numeric identifiers sort before text and compare as numbers.
+		if (numericX && numericY && x.length !== y.length) return x.length > y.length;
+		if (numericX !== numericY) return numericY;
+		return x > y;
+	}
+	return idsA.length > idsB.length;
+}
+
+const releaseVersion = /^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
+const pseudoVersion = /\d{14}-[0-9a-f]{12}$/;
+
+// checkVersions stops with MORPH502 when this package is newer than the Morph release that go.mod
+// requires. The Go tool of an older release may not compare the versions in every command, and the
+// launcher runs it without a check of its own. When go.mod is newer, the Go tool reports MORPH502
+// itself, for every Morph package, so the launcher leaves that case to it. A local replacement, a
+// pseudo version or a missing require skip the check, as in the Go CLI. The version 0.0.0 inside the
+// Morph repository is never newer.
+function checkVersions() {
+	const mod = directives();
+	if (mod.some(([verb, path]) => verb === "replace" && path === modulePath)) return;
+	const required = mod.find(([verb, path]) => verb === "require" && path === modulePath)?.[2] ?? "";
+	if (!releaseVersion.test(required) || pseudoVersion.test(required) || !newer(version, required.slice(1))) return;
+	const message = `@morphtools/core ${version} is installed, but go.mod requires Morph ${required}.`;
+	const fix = `Run ${initCommand()} to install @morphtools/core@${required.slice(1)}. Or run go get -tool ${toolPath}@v${version} to update the Go tool.`;
+	console.error(`MORPH502 ${message}\n${fix}`);
+	printReport(message, fix, "MORPH502");
+	process.exit(1);
+}
+
+// Help, version and init do not need matching versions: init is the fix. The editor runs `go tool
+// morph packages` without the launcher. Arguments after -- belong to next dev.
+const own = args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
+const wantsHelp = own.some((arg) => ["-h", "-help", "--help"].includes(arg));
+if (["add", "generate", "routes", "check", "watch", "dev"].includes(args[0]) && !wantsHelp) checkVersions();
+
 if (args[0] === "init" && !declared()) {
 	const work = hidingWorkspace();
 	if (work) explainWorkspace(work);
-	const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 	// 0.0.0 is the version inside the Morph repository, which has no matching release.
 	const release = version === "0.0.0" ? "latest" : `v${version}`;
 	const bin = mkdtempSync(join(tmpdir(), "morph-"));
