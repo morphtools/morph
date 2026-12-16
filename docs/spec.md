@@ -1,6 +1,6 @@
 # Morph | Go routes for Next.js
 
-Draft RFC 001 · Proposed API · No implementation yet
+RFC 001 · Design and reference of Morph 0.1
 
 ## Goal
 
@@ -390,7 +390,7 @@ Derive read keys from the same normalized request used by the transport, for exa
 
 ## Generation and development
 
-Next.js 16.5.1 is the reference installation. Its [Go convention](https://nextjs.org/docs/app/api-reference/file-conventions/route-go) requires Turbopack (`next build --webpack` fails, and `init` warns when a `dev` or `build` script passes `--webpack`), `experimental.goRoutes` and top-level HTTP functions in `route.go`. The current app already opts in. Next owns compilation, routing and process lifecycle. Application Go code defines the contract. Morph generates the HTTP entrypoints and TypeScript bindings.
+Next.js 16.5.2 is the reference installation. Its [Go convention](https://nextjs.org/docs/app/api-reference/file-conventions/route-go) requires Turbopack (`next build --webpack` fails, and `init` warns when a `dev` or `build` script passes `--webpack`), `experimental.goRoutes` and top-level HTTP functions in `route.go`. The current app already opts in. Next owns compilation, routing and process lifecycle. Application Go code defines the contract. Morph generates the HTTP entrypoints and TypeScript bindings.
 
 1. Locate the Go module, also inside a `go.work` workspace, and scan active Go source files even in directories without a route.go yet. Exclude Morph-generated entrypoints from type analysis so deleted or renamed callbacks cannot block regeneration. Parse package files with Go syntax and type information, respecting file selection and local imports. Collect dependencies including shared DTOs. Do not execute user packages or depend on a running HTTP endpoint.
 2. Build one internal model of operations, fields, documentation, paths and source locations. Use it for TypeScript, diagnostics and the CLI. Keep this model private until its format stabilizes.
@@ -398,7 +398,7 @@ Next.js 16.5.1 is the reference installation. Its [Go convention](https://nextjs
 4. Commit generated files by default for immediate editor support. Generate deterministically with relative paths, stable ordering and no timestamps. Write changed files atomically, prune only owned files. Remove a generated entrypoint when its last operation disappears. Verify the generated marker and content checksum before replacement or removal. Report manual edits as conflicts. A logic-only edit should produce zero TypeScript writes. The runtime rejects a missing or incompatible descriptor format version. It tells the user to run `morph check` with the package manager of the app, match the package and tool versions and run `morph generate`.
 5. On invalid input preserve the last valid output, flag it as stale in the terminal and fail checks. Recover after the next valid edit. Never publish a partial contract as valid.
 
-### Proposed commands
+### Commands
 
 - `morph add METHOD PATH` scaffolds an operation and generates both outputs.
 - `morph generate` synchronizes Go identifiers with filenames and generates bindings without Next.js. It stops before writing if installed Morph package versions differ from the Go tool (`MORPH502`). It prints written paths first, then `Removed` before each deleted path. The JSON fields are `changes` and `removed`.
@@ -408,7 +408,7 @@ Next.js 16.5.1 is the reference installation. Its [Go convention](https://nextjs
 - `morph check` compares a fresh in-memory result with disk without writing. Run before type checking and production build. Include planned deletions in `changes`. Return nonzero on stale output, invalid contracts or mismatched installed Morph package versions.
 - `morph routes --json` returns the current inventory directly from source without starting a server. `morph check --json` provides the same diagnostics as text with stable codes, source ranges and suggested fixes.
 
-Proposed app scripts are `morph dev` and `morph check && next build`. The monorepo's existing root commands remain unchanged. No second terminal or app provider required.
+The app scripts are `morph dev` and `morph check && next build`. The monorepo's existing root commands remain unchanged. No second terminal or app provider required.
 
 Example agent workflow: locate `posts.rename`, edit the Go source, run generation, inspect the diff and typecheck. The inventory includes enough information for an agent to discover the call without reading framework code.
 
