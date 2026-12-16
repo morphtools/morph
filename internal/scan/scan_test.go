@@ -513,11 +513,16 @@ func TestNextRoutes(t *testing.T) {
 		}
 		write(t, root, "app/(shop)/api/items/search/page.jsx", "export {}\n")
 		write(t, root, "app/api/items/go/route.go", "package route\n")
-		// Next.js serves nothing in a private folder, and no route.go in a folder that starts
-		// with a dot.
+		// Next.js serves the routes in dot folders, vendor and node_modules, also outside the
+		// API folder.
+		write(t, root, "app/api/items/.hidden/route.go", "package route\n")
+		write(t, root, "app/(shop)/api/items/.well-known/route.js", "export {}\n")
+		write(t, root, "app/(shop)/api/items/vendor/page.tsx", "export {}\n")
+		write(t, root, "app/(shop)/api/items/node_modules/x/route.go", "package route\n")
+		// Next.js serves nothing in a private folder.
 		write(t, root, "app/api/items/_private/route.ts", "export {}\n")
 		write(t, root, "app/api/items/_lib/deep/route.go", "package route\n")
-		write(t, root, "app/api/items/.hidden/route.go", "package route\n")
+		write(t, root, "app/(shop)/_lib/api/items/x/route.ts", "export {}\n")
 		return root
 	}
 	competitors := func(root string) []string {
@@ -531,21 +536,21 @@ func TestNextRoutes(t *testing.T) {
 		}
 		return ops[0].Competitors
 	}
-	served := []string{"/api/items/(.)photo", "/api/items/.dot", "/api/items/2026", "/api/items/_secret", "/api/items/foo_bar", "/api/items/go", "/api/items/preview", "/api/items/search", "/api/items/then", "/api/items/v1.0", "/api/items/[post-id]/edit"}
+	served := []string{"/api/items/(.)photo", "/api/items/.dot", "/api/items/.hidden", "/api/items/.well-known", "/api/items/2026", "/api/items/_secret", "/api/items/foo_bar", "/api/items/go", "/api/items/node_modules/x", "/api/items/preview", "/api/items/search", "/api/items/then", "/api/items/v1.0", "/api/items/vendor", "/api/items/[post-id]/edit"}
 	if got := competitors(setup("")); !slices.Equal(got, served) {
 		t.Fatalf("%q", got)
 	}
 	// Next.js serves only the page and route files with a page extension of the config.
 	got := competitors(setup("export default { pageExtensions: [\"tsx\", \"ts\", \"jsx\", \"js\", \"mdx\", \"mjs\"] };\n"))
-	if want := []string{"/api/items/(.)photo", "/api/items/.dot", "/api/items/2026", "/api/items/_secret", "/api/items/foo_bar", "/api/items/go", "/api/items/note", "/api/items/old", "/api/items/preview", "/api/items/search", "/api/items/then", "/api/items/v1.0", "/api/items/[post-id]/edit"}; !slices.Equal(got, want) {
+	if want := []string{"/api/items/(.)photo", "/api/items/.dot", "/api/items/.hidden", "/api/items/.well-known", "/api/items/2026", "/api/items/_secret", "/api/items/foo_bar", "/api/items/go", "/api/items/node_modules/x", "/api/items/note", "/api/items/old", "/api/items/preview", "/api/items/search", "/api/items/then", "/api/items/v1.0", "/api/items/vendor", "/api/items/[post-id]/edit"}; !slices.Equal(got, want) {
 		t.Fatalf("%q", got)
 	}
-	if got := competitors(setup("export default { pageExtensions: [\"page.tsx\"] };\n")); !slices.Equal(got, []string{"/api/items/go"}) {
+	if got := competitors(setup("export default { pageExtensions: [\"page.tsx\"] };\n")); !slices.Equal(got, []string{"/api/items/.hidden", "/api/items/go", "/api/items/node_modules/x"}) {
 		t.Fatalf("%q", got)
 	}
 	// When Morph cannot read the page extensions, it warns and does not check calls against the
 	// page and route files.
-	if got := competitors(setup("export default { pageExtensions: extensions };\n")); !slices.Equal(got, []string{"warning", "/api/items/go"}) {
+	if got := competitors(setup("export default { pageExtensions: extensions };\n")); !slices.Equal(got, []string{"warning", "/api/items/.hidden", "/api/items/go", "/api/items/node_modules/x"}) {
 		t.Fatalf("%q", got)
 	}
 	// The same for a config file that Morph cannot read.
@@ -553,7 +558,7 @@ func TestNextRoutes(t *testing.T) {
 	if err := os.Chmod(filepath.Join(root, "next.config.ts"), 0); err != nil {
 		t.Fatal(err)
 	}
-	if got := competitors(root); os.Getuid() != 0 && !slices.Equal(got, []string{"warning", "/api/items/go"}) {
+	if got := competitors(root); os.Getuid() != 0 && !slices.Equal(got, []string{"warning", "/api/items/.hidden", "/api/items/go", "/api/items/node_modules/x"}) {
 		t.Fatalf("%q", got)
 	}
 }

@@ -32,8 +32,9 @@ import (
 //
 // The walk skips node_modules, vendor and dot folders, such as .git or a copy of the app in
 // .claude/worktrees, except in the route trees and the client folder: they can be large, and a
-// change there is rarely a change of the routes. packages adds the folders of imported packages
-// that the walk skips, from skippedDirs, without their subfolders.
+// change there is rarely a change of the routes. In the app folder it enters them only for the page
+// and route files, because Next.js serves these, see nextRoute. packages adds the folders of
+// imported packages that the walk skips, from skippedDirs, without their subfolders.
 func snapshot(root string, packages []string) ([]byte, error) {
 	sources, generated := sha256.New(), sha256.New()
 	l := layout.Detect(root)
@@ -51,7 +52,7 @@ func snapshot(root string, packages []string) ([]byte, error) {
 			fmt.Fprintf(generated, "%s\x00", path)
 			return nil
 		}
-		if (strings.HasPrefix(name, "page.") || strings.HasPrefix(name, "route.")) && !strings.HasSuffix(name, ".go") && inTree([]string{app}, path) {
+		if !strings.HasSuffix(name, ".go") && nextRoute(app, path, name) {
 			fmt.Fprintf(sources, "%s\x00", path)
 			return nil
 		}
@@ -89,12 +90,12 @@ func snapshot(root string, packages []string) ([]byte, error) {
 			return err
 		}
 		if d.IsDir() {
-			if path != root && skipName(d.Name()) && !inTree(trees, path) {
+			if path != root && skipName(d.Name()) && !inTree(trees, path) && !inTree([]string{app}, path) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() {
+		if !d.Type().IsRegular() || routesOnly(root, path, trees) && !nextRoute(app, path, d.Name()) {
 			return nil
 		}
 		return file(path, d.Name())
@@ -122,6 +123,27 @@ func snapshot(root string, packages []string) ([]byte, error) {
 // skipName reports whether the snapshot walk skips a folder with this name.
 func skipName(name string) bool {
 	return strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor"
+}
+
+// nextRoute reports whether Next.js can serve the file at path as a page or a route, such as
+// page.tsx or route.go, by its name and its folder: a folder of the app folder that is not private,
+// see layout.Private. The scan finds the routes with the same rule.
+func nextRoute(app, path, name string) bool {
+	if !strings.HasPrefix(name, "page.") && !strings.HasPrefix(name, "route.") || !inTree([]string{app}, path) {
+		return false
+	}
+	rel, _ := filepath.Rel(app, filepath.Dir(path))
+	return !slices.ContainsFunc(strings.Split(rel, string(filepath.Separator)), layout.Private)
+}
+
+// routesOnly reports whether the walk enters the folder of the file at path only for the page and
+// route files: a folder that skipName skips outside the app folder, or one of its subfolders.
+func routesOnly(root, path string, trees []string) bool {
+	if inTree(trees, path) {
+		return false
+	}
+	rel, _ := filepath.Rel(root, filepath.Dir(path))
+	return rel != "." && slices.ContainsFunc(strings.Split(rel, string(filepath.Separator)), skipName)
 }
 
 // routeTrees returns the folders where the walk skips nothing: generate reads every folder of the

@@ -23,17 +23,23 @@ func TestSnapshotSkips(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, seen := range map[string]bool{
-		"app/api/dist/list.go":                      true,
-		"app/api/vendor/list.go":                    true,
-		"app/api/.hidden/list.go":                   true,
-		"src/app/api/.hidden/list.go":               true,
-		"dist/main.go":                              true,
-		"internal/dist/info.go":                     true,
-		"lib/_shared/info.go":                       true,
-		"vendor/example.com/x/x.go":                 false,
-		"internal/vendor/x/info.go":                 false,
-		"lib/.shared/info.go":                       false,
-		"app/.gopath/pkg/mod/example.com/x/x.go":    false,
+		"app/api/dist/list.go":                   true,
+		"app/api/vendor/list.go":                 true,
+		"app/api/.hidden/list.go":                true,
+		"src/app/api/.hidden/list.go":            true,
+		"dist/main.go":                           true,
+		"internal/dist/info.go":                  true,
+		"lib/_shared/info.go":                    true,
+		"vendor/example.com/x/x.go":              false,
+		"internal/vendor/x/info.go":              false,
+		"lib/.shared/info.go":                    false,
+		"app/.gopath/pkg/mod/example.com/x/x.go": false,
+		"app/vendor/x/info.go":                   false,
+		// Next.js serves the pages and routes in these folders of the app folder.
+		"app/(g)/api/b/vendor/page.tsx":             true,
+		"app/(g)/api/false/.well-known/route.js":    true,
+		"app/node_modules/x/route.go":               true,
+		"app/_lib/page.tsx":                         false,
 		".claude/worktrees/x/app/api/posts/list.go": false,
 		"node_modules/pkg/main.go":                  false,
 		"lib/node_modules/x/main.go":                false,
@@ -123,6 +129,8 @@ func TestSnapshotNextRoutes(t *testing.T) {
 	step("move", func() { move("app/api/docs/search", "app/(shop)/api/docs/find") }, true)
 	step("delete", func() { os.RemoveAll(filepath.Join(root, "app/(shop)")) }, true)
 	step("other file", func() { write(t, root, "app/api/docs/notes.md", "notes\n") }, false)
+	step("vendor", func() { write(t, root, "app/(g)/api/docs/vendor/page.tsx", "export {}\n") }, true)
+	step("delete vendor", func() { os.RemoveAll(filepath.Join(root, "app/(g)")) }, true)
 	step("config", func() { write(t, root, "next.config.ts", "export default { pageExtensions: [\"tsx\", \"mdx\"] };\n") }, true)
 	step("config edit", func() { write(t, root, "next.config.ts", "export default { pageExtensions: [\"tsx\"] };\n") }, true)
 

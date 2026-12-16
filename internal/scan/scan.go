@@ -241,34 +241,27 @@ func nextFile(name string, exts []string) bool {
 // manage: a handwritten route.go, and a page or route file with a page extension when the page
 // extensions are known. Some of these routes take URLs of an operation, see contract.Competitors.
 //
-// Like the watcher, the walk skips dot folders and node_modules outside the API folder, such as a Go
-// module cache in app/.gopath. Their routes rarely start with /api, so they rarely compete.
+// Like Next.js, the walk skips only private folders, see layout.Private: Next.js also serves the
+// routes in dot folders such as .well-known, and in vendor and node_modules.
 func (s *scanState) findNextRoutes(l layout.Layout, pages bool) {
 	dir := filepath.Join(s.root, l.App)
-	api := filepath.Join(s.root, l.API) + string(filepath.Separator)
 	filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
 			return nil
-		case d.IsDir() && path == dir:
-			return nil
+		case d.IsDir() && path != dir && layout.Private(d.Name()):
+			return filepath.SkipDir
 		case d.IsDir():
-			// Next.js serves nothing in a private folder such as _lib.
-			name := d.Name()
-			if strings.HasPrefix(name, "_") || (strings.HasPrefix(name, ".") || name == "node_modules") && !strings.HasPrefix(path, api) {
-				return filepath.SkipDir
-			}
 			return nil
 		}
 		rel, _ := filepath.Rel(dir, filepath.Dir(path))
 		rel = filepath.ToSlash(rel)
 		served := pages && nextFile(d.Name(), s.pageExtensions)
 		if d.Name() == "route.go" {
-			// Next.js runs a route.go that is a regular file outside folders that start with a
-			// dot. Morph generates the route.go of its operations.
-			hidden := rel != "." && (strings.HasPrefix(rel, ".") || strings.Contains(rel, "/."))
+			// Next.js runs a route.go that is a regular file. Morph generates the route.go of its
+			// operations.
 			served = false
-			if d.Type().IsRegular() && !hidden {
+			if d.Type().IsRegular() {
 				data, err := os.ReadFile(path)
 				served = err == nil && !generatedRoute(d.Name(), data)
 			}
