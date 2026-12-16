@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -116,26 +115,46 @@ var (
 	ErrHardLink = errors.New("hard link")
 	// ErrReadOnly reports a file without write permission.
 	ErrReadOnly = errors.New("read-only file")
-
-	beginLine = regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(Begin) + `\r?$`)
-	endLine   = regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(End) + `\r?$`)
 )
 
 // find returns where the Morph section of src starts and ends, and whether src has one. Each
 // marker must appear once, on a line of its own, BEGIN before END. A marker inside a sentence
 // makes the section broken.
 func find(src []byte) (begin, end int, found bool, err error) {
-	begins, ends := bytes.Count(src, []byte(Begin)), bytes.Count(src, []byte(End))
-	if begins == 0 && ends == 0 {
-		return 0, 0, false, nil
-	}
 	text := bytes.TrimPrefix(src, bom)
 	offset := len(src) - len(text)
-	b, e := beginLine.FindAllIndex(text, -1), endLine.FindAllIndex(text, -1)
-	if begins != 1 || ends != 1 || len(b) != 1 || len(e) != 1 || e[0][0] < b[0][0] {
-		return 0, 0, true, ErrBroken
+	var line, beginLine int
+	for raw := range bytes.Lines(text) {
+		line++
+		value := strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
+		switch value {
+		case Begin:
+			if found {
+				return 0, 0, false, fmt.Errorf("%w at line %d: duplicate BEGIN", ErrBroken, line)
+			}
+			begin, beginLine, found = offset, line, true
+		case End:
+			if !found {
+				if bytes.Contains(src, []byte(Begin)) {
+					return 0, 0, false, fmt.Errorf("%w at line %d: END before BEGIN", ErrBroken, line)
+				}
+				return 0, 0, false, fmt.Errorf("%w at line %d: missing BEGIN", ErrBroken, line)
+			}
+			if end != 0 {
+				return 0, 0, false, fmt.Errorf("%w at line %d: duplicate END", ErrBroken, line)
+			}
+			end = offset + len(End)
+		default:
+			if strings.Contains(value, Begin) || strings.Contains(value, End) {
+				return 0, 0, false, fmt.Errorf("%w at line %d: each marker must be on its own line", ErrBroken, line)
+			}
+		}
+		offset += len(raw)
 	}
-	return offset + b[0][0], offset + e[0][0] + len(End), true, nil
+	if found && end == 0 {
+		return 0, 0, false, fmt.Errorf("%w starting at line %d: missing END", ErrBroken, beginLine)
+	}
+	return begin, end, found, nil
 }
 
 // Apply returns src with block in place of its Morph section, or with block added at the end when
@@ -184,6 +203,19 @@ func separator(src []byte) string {
 func HasBlock(src []byte) bool {
 	_, _, found, err := find(src)
 	return found && err == nil
+}
+
+// ApplyClaude leaves a private Morph section intact and rejects broken markers
+// before adding an import to CLAUDE.md.
+func ApplyClaude(src []byte) ([]byte, error) {
+	if !utf8.Valid(src) || bytes.IndexByte(src, 0) >= 0 {
+		return src, ErrEncoding
+	}
+	_, _, found, err := find(src)
+	if err != nil || found {
+		return src, err
+	}
+	return AddImport(src), nil
 }
 
 // AddImport returns src with a line that imports AGENTS.md, unless src already imports it, as in

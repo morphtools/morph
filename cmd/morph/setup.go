@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/morphtools/morph/internal/agents"
 	"github.com/morphtools/morph/internal/editor"
@@ -314,16 +313,7 @@ func agentFiles(root, workspace string, r *setupReport, change func(string, func
 			return nil
 		}
 	}
-	return updateAgentFile(root, claudePath, r, change, func(raw []byte) ([]byte, error) {
-		if !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0 {
-			return raw, agents.ErrEncoding
-		}
-		// A CLAUDE.md with its own copy of the section needs no import.
-		if agents.HasBlock(raw) {
-			return raw, nil
-		}
-		return agents.AddImport(raw), nil
-	})
+	return updateAgentFile(root, claudePath, r, change, agents.ApplyClaude)
 }
 
 // updateAgentFile changes the existing instruction file at path with update. When update fails or
@@ -340,7 +330,7 @@ func updateAgentFile(root, path string, r *setupReport, change func(string, func
 	}
 	switch {
 	case errors.Is(err, agents.ErrBroken):
-		r.Manual = append(r.Manual, fmt.Sprintf("%s has a broken Morph section: the lines %s and %s must each appear once, on a line of their own, in this order. Fix or remove them, then run morph init again.", name, agents.Begin, agents.End))
+		r.Manual = append(r.Manual, fmt.Sprintf("%s has a %v. Fix or remove the markers %s and %s, then run morph init again.", name, err, agents.Begin, agents.End))
 	case errors.Is(err, agents.ErrEncoding):
 		r.Manual = append(r.Manual, fmt.Sprintf("%s is not UTF-8 text, so morph init did not change it. Save it as UTF-8, then run morph init again.", name))
 	case errors.Is(err, agents.ErrHardLink):

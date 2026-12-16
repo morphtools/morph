@@ -2,6 +2,7 @@ package agents
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -65,11 +66,30 @@ func TestApply(t *testing.T) {
 		"Morph owns the text between `" + Begin + "` and `" + End + "`.\n",
 		"See " + Begin + "\nold\n" + End + "\n",
 	} {
-		if got, err := Apply([]byte(broken), block); err != ErrBroken || string(got) != broken {
+		if got, err := Apply([]byte(broken), block); !errors.Is(err, ErrBroken) || string(got) != broken {
 			t.Errorf("broken markers %q: %v %q", broken, err, got)
 		}
 		if HasBlock([]byte(broken)) {
 			t.Errorf("HasBlock(%q)", broken)
+		}
+		if got, err := ApplyClaude([]byte(broken)); !errors.Is(err, ErrBroken) || string(got) != broken {
+			t.Errorf("broken CLAUDE.md markers %q: %v %q", broken, err, got)
+		}
+	}
+}
+
+func TestBrokenMarkerDetails(t *testing.T) {
+	for _, tc := range []struct{ in, line, reason string }{
+		{"# Notes\r\n" + Begin, "line 2", "missing END"},
+		{End, "line 1", "missing BEGIN"},
+		{"# Notes\n\nSee " + Begin, "line 3", "own line"},
+		{Begin + "\n" + End + "\n" + Begin, "line 3", "duplicate BEGIN"},
+		{Begin + "\n" + End + "\n" + End, "line 3", "duplicate END"},
+		{End + "\n" + Begin, "line 1", "END before BEGIN"},
+	} {
+		got, err := Apply([]byte(tc.in), "new")
+		if string(got) != tc.in || !errors.Is(err, ErrBroken) || !strings.Contains(err.Error(), tc.line) || !strings.Contains(err.Error(), tc.reason) {
+			t.Errorf("%q: got %q, %v", tc.in, got, err)
 		}
 	}
 }
@@ -100,6 +120,9 @@ func TestBOMSection(t *testing.T) {
 	old := "\ufeff" + Begin + "\r\nold\r\n" + End + "\r\n# Mine"
 	if !HasBlock([]byte(old)) {
 		t.Error("BOM hides the first marker")
+	}
+	if got, err := ApplyClaude([]byte(old)); err != nil || string(got) != old {
+		t.Errorf("init changed a private section: %q, %v", got, err)
 	}
 	write(t, dir, "CLAUDE.md", old)
 	if changed, err := Refresh(dir, src); err != nil || !slices.Equal(changed, []string{"CLAUDE.md"}) {
