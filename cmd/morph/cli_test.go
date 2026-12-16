@@ -469,6 +469,16 @@ func TestGenerateReportsRemovals(t *testing.T) {
 	}
 }
 
+// The text output of check names each stale file only in its diagnostic, never on a bare line.
+func TestCheckTextNamesStaleFilesInDiagnostics(t *testing.T) {
+	root := rootApp(t)
+	write(t, root, "app/api/posts/list.go", listPosts)
+	stdout, stderr, code := cli(t, root, "check")
+	if code != 1 || stdout != "" || !strings.Contains(stderr, "morph/operations.ts:1:1 MORPH301 Generated output is stale.\n") {
+		t.Fatalf("exit %d %q %q", code, stdout, stderr)
+	}
+}
+
 func TestInitPackageUpdateMessage(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "go.mod", "module example.test/app\ngo 1.27\nrequire "+modulePath+" v0.1.2\ntool "+toolPath+"\n")

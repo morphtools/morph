@@ -337,8 +337,12 @@ func execute(root string, args []string, w *watchState) bool {
 		for _, op := range r.Operations {
 			fmt.Printf("%-6s %s  api.%s  %s:%d\n", op.Method, op.Path, op.Name, op.Source, op.Line)
 		}
-		for _, path := range r.Changes {
-			fmt.Println(path)
+		// check lists each stale file in its MORPH301 or MORPH302 diagnostic, so it prints no
+		// unlabeled path. The other commands print the files that they write.
+		if args[0] != "check" {
+			for _, path := range r.Changes {
+				fmt.Println(path)
+			}
 		}
 		for _, path := range r.Removed {
 			fmt.Println("Removed", path)
