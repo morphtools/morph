@@ -487,6 +487,35 @@ func TestClaudeRawHTML(t *testing.T) {
 	}
 }
 
+func TestClaudeRawHTMLInContainers(t *testing.T) {
+	for _, in := range []string{
+		"- <style> tags are ignored here\n- other item\n",
+		"> <pre>\n> sample\n",
+		"> <pre>\n>@AGENTS.md",
+		"- <style>\n\n  @AGENTS.md",
+		"> 1. <pre>\n>    @AGENTS.md",
+		"- > <!DOCTYPE foo\n  > hidden\n  > @AGENTS.md",
+	} {
+		got, err := ApplyClaude([]byte(in))
+		if err != nil || string(got) != strings.TrimSuffix(in, "\n")+"\n\n"+Import+"\n" {
+			t.Errorf("missing active import after %q: %q, %v", in, got, err)
+		}
+		if again, err := ApplyClaude(got); err != nil || string(again) != string(got) {
+			t.Errorf("second run after %q: %q, %v", in, again, err)
+		}
+	}
+	for _, in := range []string{
+		"- <style>\n- @AGENTS.md",
+		"> <pre>\n@AGENTS.md",
+		"> 1. <pre>\n> 2. @AGENTS.md",
+		"- > <textarea>\n  @AGENTS.md",
+	} {
+		if got, err := ApplyClaude([]byte(in)); err != nil || string(got) != in {
+			t.Errorf("redundant import after %q: %q, %v", in, got, err)
+		}
+	}
+}
+
 func TestLegacySection(t *testing.T) {
 	const heading = "## API routes with Morph"
 	const old = heading + "\n\nThe API routes in `src/app/api` are Go functions. Morph generates the Next.js\nroute files and the typed TypeScript client in `src/morph`.\nDocs: https://morphtools.dev/llms.txt"

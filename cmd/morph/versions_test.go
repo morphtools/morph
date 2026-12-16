@@ -47,6 +47,27 @@ func TestVersionFix(t *testing.T) {
 	}
 }
 
+func TestGenerateStopsOnVersionMismatch(t *testing.T) {
+	root := readyApp(t, rootApp(t))
+	write(t, root, "go.mod", "module web\ngo 1.27\nrequire "+modulePath+" v0.1.2\ntool "+toolPath+"\n")
+	write(t, root, "app/api/posts/list.go", listPosts)
+	for _, version := range []string{"0.1.1", "0.1.3"} {
+		write(t, root, "node_modules/"+corePkg+"/package.json", `{"version":"`+version+`"}`)
+		stdout, stderr, code := cli(t, root, "generate", "--json")
+		var r report
+		if code != 1 || stderr != "" || json.Unmarshal([]byte(stdout), &r) != nil || len(r.Diagnostics) != 1 {
+			t.Fatalf("exit %d %q %q", code, stdout, stderr)
+		}
+		d := r.Diagnostics[0]
+		if d.Code != "MORPH502" || !strings.Contains(d.Message, version) || !strings.Contains(d.Fix, "morph init") {
+			t.Fatal(d)
+		}
+		if len(r.Changes) > 0 || exists(root, "morph") || exists(root, "app/api/posts/route.go") {
+			t.Fatal("generated with mismatched versions")
+		}
+	}
+}
+
 func TestMorphPackageVersions(t *testing.T) {
 	workspace := t.TempDir()
 	root := filepath.Join(workspace, "apps/web")

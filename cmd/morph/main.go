@@ -414,12 +414,17 @@ func run(root string, args []string, w *watchState, r *report) error {
 	}
 	if args[0] == "check" {
 		r.Warnings = append(r.Warnings, cfg.pkg.webpackWarnings()...)
+	}
+	if args[0] == "check" || args[0] == "generate" && w == nil {
 		mod, err := readModule(root)
 		if err != nil {
 			return err
 		}
 		if mod != nil && mod.declares(toolPath) {
 			r.Diagnostics = cfg.pkg.versionDiagnostics(root, mod.version())
+			if args[0] == "generate" && len(r.Diagnostics) > 0 {
+				return nil
+			}
 		}
 	}
 	if args[0] != "routes" {

@@ -27,7 +27,10 @@ test("stale generated clients fail when creating operations", () => {
 		output: string,
 	};
 	for (const spec of [old, { ...old, contractVersion: 2 }]) {
-		assert.throws(() => operation(spec), /incompatible version of Morph.*npx --no morph generate/);
+		assert.throws(
+			() => operation(spec),
+			/out of date.*@morphtools\/core.*Go tool.*different versions.*npx --no morph check.*npx --no morph generate/
+		);
 	}
 });
 
@@ -299,6 +302,17 @@ test("numeric issues show the applicable range or rounding rule", async (t) => {
 		assert.match(error.issues[1].message, /0 and 9007199254740991 .*uint64/);
 		assert.equal(error.issues[2].message, messages[2]);
 		assert.match(error.issues[3].message, /decimal string between 0 and 18446744073709551615/);
+		return true;
+	});
+});
+
+test("unsafe integer elements suggest a tagged Go struct field", async (t) => {
+	const op = operation({ ...hello, output: { kind: "slice", elem: { kind: "int64" } } });
+	t.mock.method(globalThis, "fetch", async () => Response.json([2 ** 53]));
+	await assert.rejects(op(), (error) => {
+		assert.equal(error.kind, "decode");
+		assert.deepEqual(error.issues[0].path, [0]);
+		assert.match(error.issues[0].message, /Go struct field.*json:"id,string".*morph:"bigint"/);
 		return true;
 	});
 });

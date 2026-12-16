@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -58,6 +60,30 @@ func read(r *http.Request, in ReadInput) ([]string, error) { return in.Slug, nil
 	invoke(t, root, "check")
 	if r := invoke(t, root, "generate"); len(r.Changes)+len(r.Removed) > 0 {
 		t.Fatal(r)
+	}
+}
+
+func TestSetupPreviewsExistingModuleWithoutTool(t *testing.T) {
+	root := rootApp(t)
+	// Keep the local replacement so the preview works with an empty module cache.
+	mod := strings.Replace(read(t, root, "go.mod"), "require "+modulePath+" v0.0.0\n", "", 1)
+	write(t, root, "go.mod", mod)
+	write(t, root, "package.json", `{"dependencies":{"next":"16.5.1","@morphtools/core":"0.1.4"}}`)
+	write(t, root, "app/api/posts/list.go", `package route
+import (
+	"net/http"
+	"github.com/morphtools/morph"
+)
+// morph:GET
+func list(*http.Request) (bool, error) { return false, morph.Fail(400, "X", "x") }
+`)
+	opts := setupOptions{workspace: root, dryRun: true, version: "v0.1.4", noAgentFiles: true}
+	r, err := setupApp(root, opts)
+	if err != nil || len(r.Manual)+len(r.Diagnostics) > 0 || !slices.Contains(r.Changes, "morph/operations.ts") {
+		t.Fatal(err, r)
+	}
+	if read(t, root, "go.mod") != mod || exists(root, "go.sum") || exists(root, "morph") || exists(root, "app/api/posts/route.go") {
+		t.Fatal("dry run changed the app")
 	}
 }
 
@@ -128,5 +154,65 @@ func TestInitSkipsGenerationWithManualSteps(t *testing.T) {
 	r, err := setupApp(root, setupOptions{workspace: root})
 	if err != nil || len(r.Manual) == 0 || exists(root, "morph") || exists(root, "app/api/posts/route.go") {
 		t.Fatal(err, r)
+	}
+}
+
+func TestInitSharedClaudeFile(t *testing.T) {
+	root := readyApp(t, rootApp(t))
+	write(t, root, "app/api/posts/list.go", listPosts)
+	shared := t.TempDir()
+	const name = "CLAUDE.md"
+	if err := os.Symlink(filepath.Join(shared, name), filepath.Join(root, name)); err != nil {
+		t.Fatal(err)
+	}
+	for _, imported := range []bool{false, true, true} {
+		data := "# Shared\n\n`@AGENTS.md`\n"
+		if imported {
+			data += "\n@AGENTS.md\n"
+		}
+		write(t, shared, name, data)
+		out, stderr, code := cli(t, root, "init", "--json")
+		var r setupReport
+		if stderr != "" || json.Unmarshal([]byte(out), &r) != nil || len(r.Diagnostics) > 0 {
+			t.Fatalf("exit %d %q %q", code, out, stderr)
+		}
+		if imported {
+			if code != 0 || len(r.Manual)+len(r.Changes) != 0 {
+				t.Fatal(code, r)
+			}
+		} else if code != 1 || len(r.Manual) != 1 || !strings.Contains(r.Manual[0], "@AGENTS.md") || !strings.Contains(r.Manual[0], `"agentFiles": false`) {
+			t.Fatal(code, r)
+		}
+		if !exists(root, "morph/operations.ts") || !exists(root, "app/api/posts/route.go") || read(t, shared, name) != data {
+			t.Fatal("missing bindings or changed shared file")
+		}
+	}
+}
+
+func TestInitWarnsWhenClientURLsStayStale(t *testing.T) {
+	for _, failure := range []string{"manual", "diagnostic", "no routes"} {
+		t.Run(failure, func(t *testing.T) {
+			root := readyApp(t, rootApp(t))
+			const route = "app/api/posts/list.go"
+			write(t, root, route, listPosts)
+			invoke(t, root, "generate")
+			const client = "morph/operations.ts"
+			before := read(t, root, client)
+			switch failure {
+			case "manual":
+				write(t, root, "next.config.mjs", `export default { basePath: "/docs", experimental: { goRoutes: false } };`)
+			case "diagnostic":
+				write(t, root, configFile, "{}")
+				write(t, root, "next.config.mjs", `export default { trailingSlash: true, experimental: { goRoutes: true } };`)
+				write(t, root, route, strings.Replace(listPosts, "return true", "return 1", 1))
+			case "no routes":
+				write(t, root, "next.config.mjs", `export default { basePath: "/docs", experimental: { goRoutes: true } };`)
+				write(t, root, route, "package route\n")
+			}
+			r, err := setupApp(root, setupOptions{workspace: root})
+			if err != nil || read(t, root, client) != before || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "stale") || !strings.Contains(r.Warnings[0], "morph generate") {
+				t.Fatal(err, r)
+			}
+		})
 	}
 }
