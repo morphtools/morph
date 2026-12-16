@@ -197,7 +197,7 @@ All options go to `next dev`:
 - Next.js watches your files too, and it can react to a save before Morph does. So a short error can show in dev and go away without action. After you change a Go type that a route returns, an open page can get one `MorphError` of kind `decode`, because the Go process of the route still sends the old type. Reload the page. After you delete a route file, Next.js can show one `Go compiler error` for the old `route.go`, until Morph writes the new one.
 - When `next dev` stops, `dev` stops with the same exit code.
 - After each change, it prints only the warnings that the run before did not have. A warning that stays is not printed again. A warning that goes away and comes back later is printed again.
-- Stop it with Ctrl+C, `SIGTERM` or `SIGKILL`. In all cases, `next dev` and the Go processes of your routes stop too.
+- Stop it with Ctrl+C or `SIGTERM`. Then `next dev` and the Go processes of your routes stop too. They also stop after a `SIGKILL` of the Morph process itself, the `morph dev` program that `go tool morph` starts. A `SIGKILL` of a process above it, such as `npm`, the `node` process of the `morph` command or `go tool morph`, does not reach them, and they keep the port. To stop `npm run dev` from a script or a process manager, send `SIGTERM`, or a signal to the whole process group.
 
 ## watch
 
