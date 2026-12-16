@@ -50,6 +50,7 @@ type setupReport struct {
 	// Warnings are problems that init cannot check, so they do not fail init.
 	Warnings []string `json:"warnings"`
 	Error    string   `json:"error,omitempty"`
+	updating bool     // The app already declared both the Go tool and the npm package.
 }
 
 // setupApp brings a Next.js app to a working Morph setup. Every step checks the current state first,
@@ -139,6 +140,7 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		return r, err
 	}
 	declared := mod != nil && mod.declares(toolPath)
+	r.updating = declared && pkg.has(corePkg)
 	version := opts.version
 	if declared {
 		version = mod.version()
@@ -918,6 +920,8 @@ func printSetup(r setupReport, failed bool) {
 		fmt.Printf("Morph is already set up in %s.\n", r.App)
 	case r.DryRun:
 		fmt.Printf("Dry run. morph init would make these changes in %s:\n", r.App)
+	case r.updating:
+		fmt.Printf("Updated Morph in %s:\n", r.App)
 	default:
 		fmt.Printf("Set up Morph in %s:\n", r.App)
 	}

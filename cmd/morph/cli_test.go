@@ -418,3 +418,23 @@ func TestGenerateReportsRemovals(t *testing.T) {
 		}
 	}
 }
+
+func TestInitPackageUpdateMessage(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "go.mod", "module example.test/app\ngo 1.27\nrequire "+modulePath+" v0.1.2\ntool "+toolPath+"\n")
+	write(t, root, "package.json", `{"dependencies":{"next":"16.5.1","@morphtools/core":"0.1.1"}}`)
+	write(t, root, "package-lock.json", "{}")
+	if r, err := setupApp(root, setupOptions{workspace: root}); err != nil || len(r.Manual) != 0 {
+		t.Fatal(err, r)
+	}
+	write(t, root, "node_modules/"+corePkg+"/package.json", `{"version":"0.1.1"}`)
+	write(t, root, "npm", "#!/bin/sh\nexit 0\n")
+	if err := os.Chmod(filepath.Join(root, "npm"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, stderr, code := cli(t, root, "init", "--workspace", ".")
+	if code != 0 || stderr != "" || !strings.HasPrefix(out, "Updated Morph in ") || !strings.Contains(out, "npm install @morphtools/core@0.1.2") {
+		t.Fatalf("exit %d %q %q", code, out, stderr)
+	}
+}
