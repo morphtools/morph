@@ -69,6 +69,11 @@ func TestReadNextSettings(t *testing.T) {
 		{"export default { basePath: '/docs }\n", settings{}},
 		{"module.exports = { __proto__: { basePath: \"/docs\" } };\n", settings{}},
 		{"const config = { basePath: \"/docs\" };\nconst x = a.in / config / 1;\nmodule.exports = config;\n", settings{}},
+		// Next.js 16 reads exportTrailingSlash, the old name of trailingSlash, when trailingSlash is
+		// not set.
+		{"module.exports = { exportTrailingSlash: true };\n", known(def, "", true)},
+		{"module.exports = { exportTrailingSlash: true, trailingSlash: false };\n", known(def, "", false)},
+		{"module.exports = { exportTrailingSlash: process.env.SLASH === \"1\" };\n", settings{PageExtensions: def, BasePathKnown: true}},
 		// Strings, templates without substitutions, regular expressions and comments can have
 		// anything.
 		{"module.exports = {\n  /* } ] */ basePath: \"/docs\",\n  env: { KEY: \"{ pageExtensions: [invalid] ${x}\" },\n};\n", known(def, "/docs", false)},
@@ -196,6 +201,24 @@ func TestFindNextConfig(t *testing.T) {
 	if os.Getuid() != 0 {
 		if c := FindNextConfig(root); c.Name != "next.config.ts" || c.Err == nil {
 			t.Fatalf("%+v", c)
+		}
+	}
+}
+
+func TestMentions(t *testing.T) {
+	for _, tc := range []struct {
+		src, setting string
+		want         bool
+	}{
+		{"export default withPlugin({ basePath: base });\n", "basePath", true},
+		{"export default withPlugin({});\n// basePath: \"/docs\"\n", "basePath", false},
+		{"export default withPlugin({ trailingSlash: slash });\n", "trailingSlash", true},
+		// Next.js 16 reads exportTrailingSlash, the old name of trailingSlash.
+		{"export default withPlugin({ exportTrailingSlash: slash });\n", "trailingSlash", true},
+		{"export default withPlugin({ exportTrailingSlash: slash });\n", "basePath", false},
+	} {
+		if got := (NextConfigFile{Name: "next.config.mjs", Source: []byte(tc.src)}).Mentions(tc.setting); got != tc.want {
+			t.Errorf("Mentions(%q) in %q = %v, want %v", tc.setting, tc.src, got, tc.want)
 		}
 	}
 }
