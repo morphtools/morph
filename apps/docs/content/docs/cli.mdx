@@ -122,14 +122,14 @@ await api.docs.bySlug({ slug: ["example"] })
 
 The example call reaches the new route. It accounts for every route that [Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first): Morph routes, `route` and `page` files such as `route.ts` and `page.tsx`, and your own `route.go` files. A path value is `example`, or `example2` when another route has a folder named `example` at that place. A catch-all gets the fewest items that reach the route. For example, with a route in `/docs/[id]`, the example uses two items, `["example", "path"]`, because Next.js sends a URL with one item to `[id]`. An optional catch-all gets `[]` only when no list with items reaches it.
 
-If Next.js sends every URL of the new route to other routes, `add` fails with [`MORPH401`](/docs/diagnostics#commands) and writes nothing. For example, with routes in `/docs/[id]` and `/docs/[id]/[[...rest]]`, `npx morph add GET '/docs/[...slug]'` gives this message and fix:
+If Next.js sends every URL of the new route to other routes, `add` fails with [`MORPH401`](/docs/diagnostics#commands) and writes nothing. For example, with a route in `/docs/[id]/[[...rest]]`, `npx morph add GET '/docs/[...slug]'` gives this message and fix, because Next.js tries `[id]` before `[...slug]` and `[[...rest]]` takes the other items:
 
 ```text
 Next.js serves every URL of /api/docs/[...slug] with another route, such as /api/docs/[id]/[[...rest]], so the operation is unreachable.
 Choose another path, or move or remove the route /api/docs/[id]/[[...rest]].
 ```
 
-A route that you add later can take every URL of an existing operation. Then `add` for that operation prints no example line, and `add`, `generate`, `routes`, `check`, `dev` and `watch` print a warning with the file and line of the operation, its name, and the route that takes its URLs. The command exits with code 0:
+A route that you add later can take every URL of an existing operation, as when you create `/docs/[...slug]` first and `/docs/[id]/[[...rest]]` after it. Then `add` for that operation prints no example line, and `add`, `generate`, `routes`, `check`, `dev` and `watch` print a warning with the file and line of the operation, its name, and the route that takes its URLs. The command exits with code 0:
 
 ```text
 warning: src/app/api/docs/[...slug]/bySlug.go:16:6 Next.js serves every URL of /api/docs/[...slug] with another route, such as /api/docs/[id]/[[...rest]], so the operation docs.bySlug is unreachable. Move the operation to another path, or move or remove the route /api/docs/[id]/[[...rest]].
@@ -226,7 +226,7 @@ All options go to `next dev`:
 - It runs `next` from `node_modules/.bin` in the app folder or in the nearest parent folder that has it, so `npm run dev`, `npx morph dev` and `go tool morph dev` all work. Without one, it runs `next` from your `PATH`.
 - It watches `.go` files, `go.mod` and `go.sum` in the app folder, and `package.json` and `morph.config.json` in its root. It skips `node_modules`, `vendor` and folders whose name starts with a dot, such as `.git` or `.claude`, at any depth, except in `app/api` and in the client folder. In the `app` or `src/app` folder of Next.js, it still looks for `page` and `route` files in these folders, because Next.js serves them, for example in `.well-known`. It also watches the folders of the Go packages that your routes import, directly or through other packages, even in a folder that it skips, such as `vendor/example.com/pkg` or a module in `.shared` that `go.mod` replaces. It learns these folders from the last run that loaded the imports of your routes, so a new import is watched after the run that it starts. If you change Go code in another folder of a monorepo, run `npx morph generate`.
 - If you delete a generated file or the client folder, it creates it again.
-- It also runs when you add, move or remove a `page` or `route` file in the `app` or `src/app` folder, such as `page.tsx` or `route.ts`, except in a private folder such as `_lib`, where Next.js serves nothing, or change `next.config.js`, `next.config.mjs`, `next.config.ts` or `next.config.mts` in the root of the app. If the config file is a symbolic link, a change of its target starts a run too. A symbolic link counts as a `page` or `route` file while it points to a regular file, so a run also starts when its target appears or disappears. If the app has no config file, or only `next.config.mts`, it watches the config file of the parent folder that Next.js reads, see [Page extensions](/docs/writing-routes#page-extensions) and [Values from next.config](#values-from-nextconfig). These files change the [routes that Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first). A change inside a `page` or `route` file does not start a run.
+- It also runs when you add, move or remove a `page` or `route` file in the `app` or `src/app` folder, such as `page.tsx` or `route.ts`, except in a private folder such as `_lib`, where Next.js serves nothing, or change `next.config.js`, `next.config.mjs`, `next.config.ts` or `next.config.mts` in the root of the app. If the config file is a symbolic link, a change of its target starts a run too. Next.js does not see that change and does not restart, so restart `next dev` yourself. A symbolic link counts as a `page` or `route` file while it points to a regular file, so a run also starts when its target appears or disappears. If the app has no config file, or only `next.config.mts`, it watches the config file of the parent folder that Next.js reads, see [Page extensions](/docs/writing-routes#page-extensions) and [Values from next.config](#values-from-nextconfig). These files change the [routes that Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first). A change inside a `page` or `route` file does not start a run.
 - When it starts, it updates the Morph section of `AGENTS.md` or `CLAUDE.md` to the installed version, and prints `morph: updated the Morph section in AGENTS.md`, with the name of the file, on standard error. It only replaces a section that is there. It never adds one. `init` does not update a Morph section in `CLAUDE.md`, so only `dev` keeps that one current. `"agentFiles": false` in `morph.config.json` turns this off.
 - It skips folders that it cannot read, such as the data folder of a database container.
 - After an error, it prints `Errors fixed. Bindings are up to date.` when your next save fixes the error.
@@ -287,7 +287,7 @@ Correct the issue and run morph generate.
 Bindings may be stale. Fix errors and run morph generate.
 ```
 
-Delete the file and run `generate` again. If a formatter caused this, [exclude the client folder](/docs/installation#ignore-the-generated-code) from it.
+Morph cannot tell if a tool changed the file or if it is your own code. Do not delete it. Move the file aside, for example to a folder outside the app, check it for your own code, then run `generate` again. If a formatter caused this, [exclude the client folder](/docs/installation#ignore-the-generated-code) from it.
 
 ## check
 
@@ -429,7 +429,7 @@ This is one entry of `operations` from `routes --json`:
 }
 ```
 
-For an operation that shares URLs with other routes, `competitors` lists the [routes that Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first), in the order in which Next.js tries them. Each entry is a full URL path pattern with the base path, such as `/blog/api/docs/search` with `"basePath": "/blog"`, and with a slash at the end when `trailingSlash` is `true`, like `path`. A route whose last segment looks like a file name, such as `/api/docs/v1.0`, gets no slash, because Next.js serves it without one. For example, the operation of `docs/[...slug]` can have `"competitors": ["/api/docs/deep/[q]", "/api/docs/search", "/api/docs/[id]"]`. The field is absent if there are no such routes. The client rejects a call whose URL matches one of them.
+For an operation that shares URLs with other routes, `competitors` lists the [routes that Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first), in the order in which Next.js tries them. Each entry is a full URL path pattern with the base path, such as `/blog/api/docs/search` with `"basePath": "/blog"`, and with a slash at the end when `trailingSlash` is `true`, like `path`. A route whose last segment looks like a file name, such as `/api/docs/v1.0`, gets no slash, because Next.js serves it without one. For example, the operation of `docs/[...slug]` can have `"competitors": ["/api/docs/search", "/api/docs/deep/[q]", "/api/docs/[id]"]`. The field is absent if there are no such routes. The client rejects a call whose URL matches one of them.
 
 ## Exit codes
 
@@ -476,7 +476,7 @@ Morph reads `pageExtensions`, `basePath` and `trailingSlash` in the config file 
 - The object has no spread such as `...base` or `...(isDocs ? { basePath: "/docs" } : {})`, no computed key, no getter and no `__proto__`.
 - Nothing changes the object: no plugin call such as `withMDX(nextConfig)`, no exported function, no `Object.assign` and no assignment such as `nextConfig.basePath = "/docs"`.
 - The file has no template literal with a substitution, such as `` `${origin}/api` ``, also in a part of the file that does not set a value: the code in a substitution can change the object.
-- Outside strings and comments, the code has only ASCII characters and no backslash. A Unicode space such as U+00A0, a line separator such as U+2028 or an escaped name such as `c\u006fnfig` makes the values unknown. Strings and comments can contain any text.
+- Outside strings, template literals, regular expression literals and comments, the code has only ASCII characters and no backslash. A Unicode space such as U+00A0 or an escaped name such as `c\u006fnfig` makes the values unknown. Strings, template literals, regular expressions such as `/\.svg$/` and comments can contain any other text. The line separators U+2028 and U+2029 are allowed only in strings and template literals: anywhere else, also in a comment or a regular expression, they make the values unknown.
 
 When Morph can read the whole object and the object does not set a value, Morph uses the default of Next.js. In all other cases, also for any code that is not in this list, Morph does not know the value. Then it does not copy the value to `morph.config.json` or to the generated client, and it does not reject client calls or stop a command because of it. It shows a warning:
 

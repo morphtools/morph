@@ -306,6 +306,7 @@ func TestRefresh(t *testing.T) {
 		"counts, sizes and limits, including in path and query fields", "safe integers only",
 		"`json:\"id,string\" morph:\"bigint\"`", "For such an ID in a path or query field, use `morph:\"bigint\"` (TypeScript `bigint`) or a Go `string`",
 		"each route folder has its own copy of in-memory Go data",
+		"If the items of a catch-all are user data, such as file names, put other routes in a different folder",
 	} {
 		if !strings.Contains(got, rule) {
 			t.Errorf("refreshed section is missing %q", rule)

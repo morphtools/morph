@@ -197,15 +197,35 @@ await api.docs.byId({ id: "intro" }); // GET /api/docs/intro
 await api.docs.bySlug({ slug: ["guides", "setup"] }); // GET /api/docs/guides/setup
 ```
 
+A list that you build at run time, such as `path.split("/")`, has the type `string[]`. TypeScript does not accept it for this field, also when it has two items or more. Check the length first. A type guard gives the list the type of the field:
+
+```ts
+function isSlug(parts: string[]): parts is [string, string, ...string[]] {
+  return parts.length >= 2;
+}
+
+const parts = path.split("/");
+if (isSlug(parts)) {
+  await api.docs.bySlug({ slug: parts });
+} else {
+  await api.docs.byId({ id: parts[0] }); // One item goes to [id]
+}
+```
+
+For `[[...slug]]`, use `parts is [] | [string, string, ...string[]]` and `parts.length !== 1`.
+
 Only a `[name]` route in the same folder as the catch-all changes the type. With other routes, such as `docs/search` or `docs/[id]/edit`, the field stays `Array<string>`, and the client checks the list when you call the route. For example, with only `[id]` next to the catch-all, `{ slug: ["intro"] }` gives the message `Next.js sends this URL to the route /api/docs/[id]`.
+
+Each static route next to a catch-all takes its name from the catch-all for good. This matters when the items of the catch-all are user data, such as file names in `files/[...path]`. With a route in `files/search`, a file named `search` can never be loaded. Put other routes in a different folder, such as `files-search` or `search/files`, not next to a catch-all for user data.
 
 ### Routes that Next.js tries first
 
-Next.js serves a URL with the first route that matches it. The first segment where two route paths differ decides the order: a static folder such as `search` comes first, then `[id]`, then `[...slug]`, then `[[...slug]]`. So some URLs of a Morph route can go to another route. This applies to every route, not only to a catch-all:
+Next.js serves a URL with the first route that matches it. A route with only static folders, such as `docs/search`, comes first. For the other routes, the first segment where two route paths differ decides the order: a static folder such as `search` comes first, then `[id]`, then `[...slug]`, then `[[...slug]]`. So some URLs of a Morph route can go to another route. This applies to every route, not only to a catch-all:
 
 - Next to `docs/[...slug]`, the route `docs/search` gets `/api/docs/search`.
 - Next to `docs/[id]`, the route `docs/search` also gets `/api/docs/search`. So `api.docs.byId({ id: "search" })` does not reach `docs/[id]`.
 - Next to `teams/[team]/[...slug]`, the route `teams/root/stats` gets `/api/teams/root/stats`. A static route under another dynamic parent folder also counts.
+- A static folder without a route file of its own does not compete. Next to `docs/[id]`, a `docs/search` folder with only `docs/search/[q]` does not get `/api/docs/search`.
 
 The HTTP method does not matter: Next.js chooses the route by the URL only. For example, if `docs/search` has only a `POST` route, a `GET` request to `/api/docs/search` gets status 405 from Next.js. It does not reach `docs/[...slug]`.
 
@@ -214,6 +234,8 @@ Morph finds these routes in the whole app folder:
 - Morph routes.
 - `route` and `page` files with an active [page extension](#page-extensions), such as `route.ts` or `page.tsx`.
 - A `route.go` that you wrote yourself.
+
+Morph supports only the App Router. It does not see routes in the `pages` folder, also in `pages/api`, so the client does not reject a call that Next.js sends to such a route. Do not put `pages` routes under the paths that your Morph routes use. See [Limits](/docs/limits#routes).
 
 Next.js also serves these routes in folders whose name starts with a dot, such as `.well-known`, and in folders named `vendor` or `node_modules`, so Morph counts them too. Do not put routes in a `node_modules` folder: Morph counts them only because Next.js serves them. Turbopack serves a `route.js` there, but a `route.ts` makes it fail with a panic, and that URL gets status 500. Only a private folder such as `_lib` holds no routes: Next.js serves nothing in it, so Morph skips it.
 
