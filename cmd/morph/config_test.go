@@ -186,3 +186,14 @@ func TestSetupSecondApp(t *testing.T) {
 	}
 }
 
+// When Morph cannot tell whether Next.js receives goRoutes: true, init warns and exits with 0, and
+// its headline does not say that Morph is set up.
+func TestInitUnprovenGoRoutes(t *testing.T) {
+	root := readyApp(t, app(t))
+	write(t, root, "next.config.mjs", "import shared from \"./shared.mjs\";\nexport default { experimental: { goRoutes: true }, ...shared };\n")
+	cli(t, root, "init", "--no-agent-files")
+	stdout, stderr, code := cli(t, root, "init", "--no-agent-files")
+	if code != 0 || strings.Contains(stdout, "already set up") || !strings.Contains(stdout, "morph init changed nothing in") || !strings.Contains(stdout, "but it cannot tell whether Next.js receives experimental: { goRoutes: true }. See the warning below.") || !strings.Contains(stderr, "warning: Morph cannot prove which settings Next.js receives from next.config.mjs: the spread on line 2 comes after experimental and can override it.") {
+		t.Fatalf("%d %q %q", code, stdout, stderr)
+	}
+}

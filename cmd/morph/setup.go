@@ -56,6 +56,9 @@ type setupReport struct {
 	Warnings []string `json:"warnings"`
 	Error    string   `json:"error,omitempty"`
 	updating bool     // The app already declared both the Go tool and the npm package.
+	// unproven is true when a warning says that Morph cannot tell whether Next.js receives
+	// experimental: { goRoutes: true }.
+	unproven bool
 }
 
 // setupApp brings a Next.js app to a working Morph setup. Every step checks the current state first,
@@ -635,6 +638,7 @@ func nextConfig(root string, r *setupReport, change func(string, func() error) e
 	// to change a correct config.
 	case goRoutes == setup.GoRoutesUnknown && config.NamesProperty("goRoutes"):
 		r.Warnings = append(r.Warnings, problem+" So morph init cannot tell whether the file sets experimental: { goRoutes: true }, and does not change it. If it does not, add it by hand.")
+		r.unproven = true
 		return nil
 	case goRoutes == setup.GoRoutesUnknown && setup.Readable(config.Source):
 		r.Manual = append(r.Manual, fix+" "+problem+" "+unknownGoRoutes)
@@ -663,6 +667,7 @@ func fallbackGoRoutes(fallback setup.NextConfigFile, name string, r *setupReport
 	when := fmt.Sprintf("Next.js reads it in place of %s when Node.js runs without TypeScript support, for example on Node.js 20 or with --no-strip-types.", name)
 	if fallback.Err == nil && goRoutes == setup.GoRoutesUnknown && fallback.NamesProperty("goRoutes") {
 		r.Warnings = append(r.Warnings, fmt.Sprintf("Morph cannot tell whether %s sets experimental: { goRoutes: true }, and does not change it. %s If it does not set it, add it by hand.", fallback.Name, when))
+		r.unproven = true
 		return
 	}
 	r.Manual = append(r.Manual, fmt.Sprintf("Add experimental: { goRoutes: true } to the configuration in %s. %s", fallback.Name, when))
@@ -1058,6 +1063,9 @@ func printSetup(r setupReport, failed bool) {
 		fmt.Printf("morph init stopped after these changes in %s:\n", r.App)
 	case unchanged && len(r.Manual) > 0:
 		fmt.Printf("morph init cannot finish the setup of Morph in %s by itself.\n", r.App)
+	case unchanged && r.unproven:
+		// Not "already set up": next build fails when Next.js does not receive the setting.
+		fmt.Printf("morph init changed nothing in %s, but it cannot tell whether Next.js receives experimental: { goRoutes: true }. See the warning below.\n", r.App)
 	case unchanged:
 		fmt.Printf("Morph is already set up in %s.\n", r.App)
 	case r.DryRun:
