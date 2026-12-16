@@ -59,8 +59,8 @@ type setupReport struct {
 
 // setupApp brings a Next.js app to a working Morph setup. Every step checks the current state first,
 // so a second run changes nothing. With dryRun, it only reports the changes.
-func setupApp(root string, opts setupOptions) (setupReport, error) {
-	r := setupReport{Version: 1, App: root, DryRun: opts.dryRun, Changes: []string{}, Manual: []string{}, Warnings: []string{}}
+func setupApp(root string, opts setupOptions) (r setupReport, err error) {
+	r = setupReport{Version: 1, App: root, DryRun: opts.dryRun, Changes: []string{}, Manual: []string{}, Warnings: []string{}}
 	pkg, err := readPackage(root)
 	if err != nil {
 		return r, err
@@ -258,6 +258,7 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	if warning != "" {
 		r.Warnings = append(r.Warnings, warning)
 	}
+	previous := cfg
 	morphJSON, err := os.ReadFile(filepath.Join(root, source))
 	switch {
 	case os.IsNotExist(err):
@@ -304,9 +305,22 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 			r.Manual = append(r.Manual, fix)
 		} else if err := writeChange(root, configFile, morphJSON, updated, fix, &r, change); err != nil {
 			return r, err
-		} else {
+		} else if slices.Contains(r.Changes, configFile) {
 			cfg.TrailingSlash = true
 		}
+	}
+	// Setup can stop after changing the route URLs but before refreshing the client.
+	generatedClient := false
+	if cfg.BasePath != previous.BasePath || cfg.TrailingSlash != previous.TrailingSlash {
+		defer func() {
+			if generatedClient {
+				return
+			}
+			client := layout.Detect(root).Client
+			if _, err := os.Stat(filepath.Join(root, client, "operations.ts")); err == nil {
+				r.Warnings = append(r.Warnings, fmt.Sprintf("The URL settings in %s changed. The generated client in %s may be stale. Run npx --no morph generate to update it.", configFile, client))
+			}
+		}()
 	}
 	if declared || !opts.dryRun {
 		files, err := editor.Init(root, opts.workspace, !opts.dryRun)
@@ -327,12 +341,14 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	if err := ignores(root, pkg, &r, change); err != nil {
 		return r, err
 	}
+	// Agent instructions do not affect the generated bindings.
+	skipGeneration := len(r.Manual) > 0
 	if !opts.noAgentFiles && !cfg.NoAgentFiles {
 		if err := agentFiles(root, opts.workspace, &r, change); err != nil {
 			return r, err
 		}
 	}
-	if len(r.Manual) > 0 {
+	if skipGeneration {
 		return r, nil
 	}
 
@@ -347,10 +363,12 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		args = append(args, "--dry-run")
 	}
 	var generated report
-	err = generated.runRoutes(root, cfg, args, nil, scan.PreviewModule(root, previewMod))
+	scanned := scan.PreviewModule(root, previewMod)
+	err = generated.runRoutes(root, cfg, args, nil, scanned)
 	r.Warnings = append(r.Warnings, generated.Warnings...)
 	r.Diagnostics = generated.Diagnostics
 	if err == nil {
+		generatedClient = len(scanned.Operations) > 0 && len(generated.Diagnostics) == 0
 		r.Changes = append(r.Changes, generated.Changes...)
 		r.Removed = generated.Removed
 	}
@@ -389,9 +407,10 @@ func agentFiles(root, workspace string, r *setupReport, change func(string, func
 	switch {
 	case errors.Is(err, agents.ErrLink):
 		// In a dry run, a link to the planned AGENTS.md still looks broken.
-		if !agents.LinksTo(root, "CLAUDE.md", "AGENTS.md") {
-			r.Manual = append(r.Manual, "CLAUDE.md is not a regular file or is a symbolic link that does not resolve to a file in this folder. Fix the file or link, then run morph init again.")
+		if agents.LinksTo(root, "CLAUDE.md", "AGENTS.md") || sharedClaudeReady(claudePath) {
+			return nil
 		}
+		r.Manual = append(r.Manual, `Morph cannot change CLAUDE.md through this link or special file. Fix the file or link, add @AGENTS.md to the linked file, or set "agentFiles": false in `+configFile+".")
 		return nil
 	case errors.Is(err, os.ErrNotExist):
 		if !agents.UsesClaude(root, workspace) {
@@ -408,6 +427,20 @@ func agentFiles(root, workspace string, r *setupReport, change func(string, func
 	}
 	_, err = updateAgentFile(root, claudePath, r, change, agents.ApplyClaude)
 	return err
+}
+
+// A shared file outside the app can already import AGENTS.md or have its own section.
+func sharedClaudeReady(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	updated, err := agents.ApplyClaude(raw)
+	return err == nil && bytes.Equal(raw, updated)
 }
 
 // updateAgentFile changes the existing instruction file at path with update. When update fails or

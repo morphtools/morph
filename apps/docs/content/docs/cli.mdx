@@ -51,7 +51,7 @@ It needs Next.js 16.5.0 or later. With an older version, it stops with exit code
 
 It does only the steps that are not done yet, so you can run it again safely. It keeps your other settings, comments and formatting.
 
-If the app has Go routes and no manual steps remain, `init` runs [generation](#generate) last, even after an upgrade. It lists changed files and marks each deleted file with `Removed`. If generation fails, `init` exits with code 1 and keeps the setup changes. Fix the error and run `init` again.
+If the app has Go routes, `init` runs [generation](#generate) last, even after an upgrade. Manual steps for files other than `AGENTS.md` and `CLAUDE.md` prevent generation. It lists changed files and marks each deleted file with `Removed`. If generation fails, `init` exits with code 1 and keeps the setup changes. Fix the error and run `init` again.
 
 With `--dry-run`, `init` lists the commands that it would run and the files that it would change, including the files that generation would write or remove. It marks deletions with `Would remove` and writes nothing. The package manager and Go change their own files too, such as `package-lock.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `go.mod` and `go.sum`. The dry run lists their commands, but not these files, because `init` knows them only after the commands run.
 
@@ -77,7 +77,7 @@ To find the editor folder, Morph looks for `.vscode`, `.git` or `pnpm-workspace.
 ```
 
 - `changes` lists successful commands and the files that changed, even if a later step failed. `removed` lists any generated files that Morph deleted.
-- `manual` lists the steps that you must do by hand. For example, `init` can leave a custom `dev` script unchanged. If this list is not empty, `init` skips generation and exits with code 1. Do the steps and run `init` again.
+- `manual` lists the steps that you must do by hand. For example, `init` can leave a custom `dev` script unchanged. If this list is not empty, `init` exits with code 1. It still generates bindings if all the steps concern `AGENTS.md` or `CLAUDE.md`. Do the steps and run `init` again.
 - `diagnostics` lists route errors from generation. A failed setup command appears in `error`. Both give exit code 1. Wrong arguments give exit code 2.
 - `warnings` lists problems that do not change the exit code, such as a `basePath` that Morph cannot read or `--webpack` in a script. Without `--json`, each warning starts with `warning:`.
 
