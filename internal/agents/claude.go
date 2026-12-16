@@ -34,6 +34,7 @@ var (
 	rawTag          = regexp.MustCompile(`(?i)^<(pre|script|style|textarea)(?:[ \t\r>]|$)`)
 	declaration     = regexp.MustCompile(`^<![a-zA-Z]`)
 	codeFence       = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})")
+	headingOrBreak  = regexp.MustCompile(`^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:=+|-+|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})\s*$)`)
 	inlineDelimiter = regexp.MustCompile("<!--|-->|`+")
 )
 
@@ -58,12 +59,13 @@ func rawHTMLEnd(line string) string {
 	return ""
 }
 
-// claudeImport checks whole words outside Markdown examples. Claude Code
-// also resolves an import before a sentence-ending period or a comma.
+// claudeImport checks whole words outside Markdown examples.
 func claudeImport(text string) (bool, error) {
 	var fence, span, fencePrefix, rawEnd string
-	var comment, html bool
+	var comment, html, paragraph bool
 	for line := range strings.SplitSeq(text, "\n") {
+		continuation := paragraph
+		paragraph = false
 		// Check before stripping a quote prefix: ">" can end a declaration.
 		if rawEnd != "" {
 			if strings.Contains(strings.ToLower(line), rawEnd) {
@@ -112,14 +114,22 @@ func claudeImport(text string) (bool, error) {
 				continue
 			}
 		}
-		if strings.TrimSpace(line) == "" {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
 			span = ""
-		} else if !comment && span == "" && (strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "\t")) {
 			continue
 		}
+		if !comment && span == "" && (strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "\t")) {
+			// Four spaces cannot start a code block in the middle of prose.
+			if !continuation || prefix != "" || !strings.HasPrefix(line, "    @") {
+				continue
+			}
+		}
+		paragraph = prefix == "" && !comment && !strings.HasPrefix(trimmed, "<!--") && !headingOrBreak.MatchString(line)
 		for word := range strings.FieldsSeq(line) {
 			if !comment && span == "" {
-				if strings.HasSuffix(word, ".") || strings.HasSuffix(word, ",") {
+				switch word[len(word)-1] {
+				case '.', ',', ';', '!':
 					word = word[:len(word)-1]
 				}
 				if word == Import || word == "@./AGENTS.md" {

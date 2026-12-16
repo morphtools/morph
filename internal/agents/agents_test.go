@@ -374,7 +374,9 @@ func TestClaudeImports(t *testing.T) {
 		"````md\n```\n@AGENTS.md\n```\n````",
 		"\ufeff```md\r\n@AGENTS.md\r\n```",
 		"@AGENTS.md.bak", "name@AGENTS.md", "@AGENTS.md/other", "@AGENTS.md.,",
-		"<!-- example\n    -->", "    @AGENTS.md", "See @AGENTS.md;", "See\n    @AGENTS.md",
+		"<!-- example\n    -->", "    @AGENTS.md", "See\n\n    @AGENTS.md",
+		"# See\n    @AGENTS.md", "See\n---\n    @AGENTS.md", "See\n```\n```\n    @AGENTS.md",
+		"See @AGENTS.md?", "See @AGENTS.md!!", "See @AGENTS.md:",
 		"<instructions>\n@AGENTS.md\n</instructions>",
 		"<rules>\nRead the project rules in @AGENTS.md before you work.\n</rules>",
 		"<details>\n@AGENTS.md\n</details>", "<div>\n@AGENTS.md\n</div>", "   <div>\n@AGENTS.md\n</div>",
@@ -396,6 +398,7 @@ func TestClaudeImports(t *testing.T) {
 	}
 	for _, in := range []string{
 		"See @AGENTS.md.", "See @AGENTS.md, please", "- @./AGENTS.md",
+		"See @AGENTS.md;", "See @AGENTS.md!", "See\n    @AGENTS.md", "See\r\n    @AGENTS.md\r\n",
 		"<!-- @AGENTS.md --> See @AGENTS.md", "Use ` @AGENTS.md ` or @./AGENTS.md.",
 		"```\n<!--\n```\n@AGENTS.md", "`<!--` See @AGENTS.md",
 		"See @AGENTS.md for rules", "@AGENTS.md", "See @./AGENTS.md.",
