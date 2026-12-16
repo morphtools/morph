@@ -129,7 +129,13 @@ Next.js serves every URL of /api/docs/[...slug] with another route, such as /api
 Choose another path, or move or remove the route /api/docs/[id]/[[...rest]].
 ```
 
-When you repeat `add` for an existing route that no URL reaches, it prints no example line. It prints the same message as a warning, after the file and line of the operation, and exits with code 0.
+A route that you add later can take every URL of an existing operation. Then `add` for that operation prints no example line, and `add`, `generate`, `routes`, `check`, `dev` and `watch` print a warning with the file and line of the operation, its name, and the route that takes its URLs. The command exits with code 0:
+
+```text
+warning: src/app/api/docs/[...slug]/bySlug.go:16:6 Next.js serves every URL of /api/docs/[...slug] with another route, such as /api/docs/[id]/[[...rest]], so the operation docs.bySlug is unreachable. Move the operation to another path, or move or remove the route /api/docs/[id]/[[...rest]].
+```
+
+Morph warns only about the routes that it knows Next.js serves, see [Routes that Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first).
 
 The new Go file contains the input struct and a function that returns status 501 until you write the code:
 
@@ -318,6 +324,7 @@ Use it in CI and before the production build:
 - Morph cannot read `basePath` in `next.config`, and `morph.config.json` sets `basePath` or `next.config` has the name `basePath`, for example in a spread or a plugin option. Make sure that both values are the same. See [Values from next.config](/docs/cli#values-from-nextconfig).
 - Morph cannot read `trailingSlash` in `next.config`, and `next.config` has the name `trailingSlash`. Make sure that both values are the same.
 - A `middleware.go` is in a folder that has no routes, so it runs for no route.
+- Next.js serves every URL of an operation with another route, so no call reaches the operation. See [add](#add).
 
 `check` and `init` also warn if the `dev` or `build` script uses `--webpack`. Go routes require Turbopack.
 

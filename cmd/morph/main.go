@@ -468,7 +468,6 @@ func (r *report) runRoutes(root string, cfg appConfig, args []string, w *watchSt
 		result.Path = cfg.routePath(result.Path)
 		r.Add = &result
 		if result.Existing {
-			r.Warnings = append(r.Warnings, result.Warnings...)
 			break
 		}
 		// The new route can change the warnings, for example a Middleware that now has a route.

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -213,6 +214,73 @@ func Preferred(url, competitors []string) string {
 		}
 	}
 	return ""
+}
+
+// PathValues returns example values of the path fields for a URL that Next.js serves with the
+// route at pattern and not with a competitor. Each value is a word that no competitor has as a
+// static segment at its place in the URL, such as example2 next to a folder named example. A
+// catch-all gets the fewest items that reach the route, and an optional catch-all no items only
+// when no list of items reaches it. When no URL reaches the route, winner is the competitor that
+// serves the longest URL tried. A word that a competitor has as a static segment only adds
+// matches, so when none of the URLs tried reaches the route, no URL does.
+func PathValues(pattern string, competitors []string) (values map[string][]string, winner string) {
+	own := Segments(pattern)
+	longest := 0
+	for _, route := range competitors {
+		longest = max(longest, len(Segments(route)))
+	}
+	// word returns base, or base with a number when a competitor has that static segment at index i
+	// of the URL.
+	word := func(i int, base string) string {
+		w := base
+		for n := 2; slices.ContainsFunc(competitors, func(route string) bool {
+			s := Segments(route)
+			return i < len(s) && s[i] == w
+		}); n++ {
+			w = base + strconv.Itoa(n)
+		}
+		return w
+	}
+	items := []string{"example", "path", "to", "page"}
+	counts := []int{1}
+	if last, ok := ParseSegment(own[len(own)-1]); ok && last.CatchAll {
+		// A competitor with more segments than the URL does not match it, unless it ends in a
+		// catch-all. Such a competitor also matches every longer URL.
+		for n := 2; len(own)-1+n <= longest+1; n++ {
+			counts = append(counts, n)
+		}
+		if last.Optional {
+			counts = append(counts, 0)
+		}
+	}
+	for _, n := range counts {
+		values = map[string][]string{}
+		i := 0
+		for _, part := range own {
+			param, ok := ParseSegment(part)
+			switch {
+			case !ok:
+				i++
+			case !param.CatchAll:
+				values[param.Name] = []string{word(i, "example")}
+				i++
+			default:
+				values[param.Name] = []string{}
+				for k := range n {
+					base := "page" + strconv.Itoa(k+1)
+					if k < len(items) {
+						base = items[k]
+					}
+					values[param.Name] = append(values[param.Name], word(i, base))
+					i++
+				}
+			}
+		}
+		if winner = Preferred(CallSegments(pattern, values), competitors); winner == "" {
+			return values, ""
+		}
+	}
+	return nil, winner
 }
 
 // OneItemTaken reports whether a [name] route next to the catch-all at the end of pattern takes
