@@ -239,7 +239,24 @@ func Target(root, name string) (string, error) {
 // when other does not exist yet.
 func LinksTo(root, name, other string) bool {
 	target, err := os.Readlink(filepath.Join(root, name))
-	return err == nil && filepath.Clean(target) == other
+	if err != nil {
+		return false
+	}
+	dir, base := filepath.Split(target)
+	if base != other {
+		return false
+	}
+	// Compare the parents because a dry run has not created the target.
+	// Keep any ".." components so the filesystem resolves them through links.
+	if !filepath.IsAbs(target) {
+		dir = root + string(filepath.Separator) + dir
+	}
+	parent, err := os.Stat(dir)
+	if err != nil {
+		return false
+	}
+	app, err := os.Stat(root)
+	return err == nil && os.SameFile(parent, app)
 }
 
 // Writable checks that Morph can replace the existing file at path without a side effect.

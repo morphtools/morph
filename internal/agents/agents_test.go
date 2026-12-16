@@ -197,6 +197,29 @@ func TestTarget(t *testing.T) {
 	}
 }
 
+func TestLinksToMissingFile(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(dir, "CLAUDE.md")
+	for target, want := range map[string]bool{
+		"AGENTS.md":                             true,
+		"./AGENTS.md":                           true,
+		filepath.Join(dir, "AGENTS.md"):         true,
+		filepath.Join(t.TempDir(), "AGENTS.md"): false,
+		"other.md":                              false,
+		"missing/../AGENTS.md":                  false,
+	} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		if got := LinksTo(dir, "CLAUDE.md", "AGENTS.md"); got != want {
+			t.Errorf("link to %q: got %v, want %v", target, got, want)
+		}
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestRefresh(t *testing.T) {
 	dir := t.TempDir()
 	// No section: Refresh adds nothing, and creates no file.

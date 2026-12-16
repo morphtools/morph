@@ -267,10 +267,11 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 // step to manual and changes nothing.
 func agentFiles(root, workspace string, r *setupReport, change func(string, func() error) error) error {
 	const copySection = "Copy the Morph section from https://morphtools.dev/docs/ai-agents.md into it yourself, or set \"agentFiles\": false in " + configFile + "."
+	manual := len(r.Manual)
 	agentsPath, err := agents.Target(root, "AGENTS.md")
 	switch {
 	case errors.Is(err, agents.ErrLink):
-		r.Manual = append(r.Manual, "AGENTS.md is a symbolic link to a file in another folder, or not a regular file, so morph init did not change it. "+copySection)
+		r.Manual = append(r.Manual, "AGENTS.md is not a regular file or is a symbolic link that does not resolve to a file in this folder. Fix the file or link, then run morph init again. "+copySection)
 	case errors.Is(err, os.ErrNotExist):
 		data := agents.Block(layout.Detect(root)) + "\n"
 		if err := change("AGENTS.md", func() error { return writeNew(agentsPath, data) }); err != nil {
@@ -284,6 +285,11 @@ func agentFiles(root, workspace string, r *setupReport, change func(string, func
 		}); err != nil {
 			return err
 		}
+	}
+
+	// Do not import an unusable AGENTS.md. It could even be a dangling link to CLAUDE.md.
+	if len(r.Manual) != manual {
+		return nil
 	}
 
 	// Claude Code reads AGENTS.md only when there is no CLAUDE.md, so an existing CLAUDE.md must
