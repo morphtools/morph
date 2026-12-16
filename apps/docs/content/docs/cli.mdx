@@ -353,7 +353,7 @@ Your editor runs this command to load Go packages from folders such as `[id]`. Y
 npx morph packages [--workspace DIR] [--cwd DIR] [patterns...]
 ```
 
-It is the Go packages driver that `init` sets up: `GOPACKAGESDRIVER` in `.vscode/settings.json` points to `.vscode/morph-packages`, and that script runs `go tool morph packages`. The command reads the request of the Go tools as JSON on standard input and writes the packages as JSON on standard output. It runs `go list`, so it needs a writable Go build cache: if the default cache is read-only, set `GOCACHE` to a writable folder.
+It is the Go packages driver that `init` sets up: `GOPACKAGESDRIVER` in `.vscode/settings.json` points to `.vscode/morph-packages`, and that script runs `go tool morph packages`. The command reads the request of the Go tools as JSON on standard input and writes the packages as JSON on standard output. The script and `go list`, which the command runs, need a writable Go build cache: if the default cache is read-only, `go tool` fails with `failed to initialize build cache`. Set `GOCACHE` to a writable folder.
 
 | Option | Meaning |
 | --- | --- |

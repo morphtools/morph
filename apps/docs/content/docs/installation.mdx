@@ -42,7 +42,7 @@ Set up Morph in /path/to/app:
 In VS Code, run "Go: Restart Language Server".
 ```
 
-The output lists each successful command and the files that changed. A file appears only once. If a command fails, `init` reports the error and lists any files that changed before it stopped. It shows `CLAUDE.md` only when `init` creates or changes that file. See [Write the instructions for coding agents](#write-the-instructions-for-coding-agents).
+Before this summary, the commands that `init` runs print their own lines on standard error, such as the output of `npm install` and Go lines like `go: downloading github.com/morphtools/morph vX.Y.Z`, `go: creating new go.mod: module my-app` and `go: added github.com/morphtools/morph vX.Y.Z`. The summary lists each successful command and the files that changed. A file appears only once. If a command fails, `init` reports the error and lists any files that changed before it stopped. It shows `CLAUDE.md` only when `init` creates or changes that file. See [Write the instructions for coding agents](#write-the-instructions-for-coding-agents).
 
 If the app has Go routes, `init` generates the handlers and client after setup. It skips generation if you have steps to do by hand, except when all those steps concern `AGENTS.md` or `CLAUDE.md`. If `init` changes `basePath` or `trailingSlash` and cannot update an existing client, it warns that the client may still use the old URLs. If generation fails, `init` exits with code 1. It keeps earlier changes. Fix the errors and run `npx --no morph init` again.
 
@@ -182,7 +182,7 @@ When `init` sets `basePath` or `trailingSlash` and setup succeeds, it updates th
 
 Morph 0.1.0 and 0.1.1 named this file `morph.json`. If the app has a `morph.json` and no `morph.config.json`, `init` checks its options and adapter dependencies before it renames the file. The content stays the same. If validation fails, fix `morph.json` and run `init` again. If the app has both files, `init` changes neither of them and shows a step that you do by hand: copy your settings from `morph.json` to `morph.config.json` and delete `morph.json`. The commands that read the configuration, such as `add`, `generate`, `check`, `routes` and `dev`, stop with the error [`MORPH501`](/docs/diagnostics#commands) while the app has only a `morph.json`, and tell you to run `init` with the package manager of the app, for example `npx --no morph init` or `pnpm exec morph init`.
 
-In VS Code, run **Go: Restart Language Server** once. The driver of the editor setup runs `go list`, which needs a Go build cache that it can write. If the default cache is read-only, for example in a sandbox, `go list` fails: set `GOCACHE` to a writable folder in the environment of the editor.
+In VS Code, run **Go: Restart Language Server** once. The driver of the editor setup runs `go tool morph`, which runs `go list`. Both need a Go build cache that they can write. If the default cache is read-only, for example in a sandbox, the driver fails at once with `failed to initialize build cache`: set `GOCACHE` to a writable folder in the environment of the editor.
 
 </Step>
 

@@ -215,7 +215,7 @@ Morph finds these routes in the whole app folder:
 - `route` and `page` files with an active [page extension](#page-extensions), such as `route.ts` or `page.tsx`.
 - A `route.go` that you wrote yourself.
 
-Next.js also serves these routes in folders whose name starts with a dot, such as `.well-known`, and in folders named `vendor` or `node_modules`, so Morph counts them too. Only a private folder such as `_lib` holds no routes: Next.js serves nothing in it, so Morph skips it.
+Next.js also serves these routes in folders whose name starts with a dot, such as `.well-known`, and in folders named `vendor` or `node_modules`, so Morph counts them too. Do not put routes in a `node_modules` folder: Morph counts them only because Next.js serves them. Turbopack serves a `route.js` there, but a `route.ts` makes it fail with a panic, and that URL gets status 500. Only a private folder such as `_lib` holds no routes: Next.js serves nothing in it, so Morph skips it.
 
 A route group such as `(shop)` and a parallel route slot such as `@modal` are not URL segments. An intercepting route folder with a static name, such as `(.)photo`, is a static segment with that name. An intercepting route folder with a dynamic name, such as `(.)[id]`, matches one URL segment that starts with its marker and has more after it, such as `(.)photo`. Next.js looks for the markers in this order: `(..)(..)`, `(.)`, `(..)`, `(...)`. It first tries the routes with only static segments, such as `/api/check/(.)z/inspect`. It then tries the other routes segment by segment, and it orders an intercepting segment by its text, like a static segment: `(.)Foo` comes before `(.)[id]`, and `(.)[id]` before `(.)foo`.
 
