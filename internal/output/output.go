@@ -132,8 +132,11 @@ func (e *LinkError) Error() string { return e.Problem + "." }
 func CheckLinks(root string) error {
 	l := layout.Detect(root)
 	bases := []string{l.API, l.Client}
-	if l.Unserved != "" && exists(root, l.Unserved) {
-		bases = append(bases, l.Unserved) // Plan removes the generated files there.
+	if l.Unserved != "" {
+		// Plan removes the generated files there. A link in place of a parent folder, as in
+		// src/app -> elsewhere, also hides that the folder exists, so the parents count also when
+		// the folder does not exist.
+		bases = append(bases, l.Unserved)
 	}
 	for _, base := range bases {
 		for p := base; p != "."; p = path.Dir(p) {
