@@ -15,6 +15,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -526,7 +527,7 @@ func (s *scanState) checkRoutes(base string, routes map[string]*route) {
 		pkg, err := loader.check(loader.identity(dir), r.files)
 		if err != nil {
 			if generated {
-				s.pathParamsHint(s.diagnostics[reported:], dir, params)
+				s.pathParamsHint(s.diagnostics[reported:], r, params)
 			}
 			continue
 		}
@@ -548,18 +549,40 @@ func (s *scanState) checkRoutes(base string, routes map[string]*route) {
 
 // pathParamsHint explains a missing field in a route folder with a generated PathParams. A renamed
 // dynamic folder renames its field, such as Slug to Path for [...slug] to [...path].
-func (s *scanState) pathParamsHint(ds []contract.Diagnostic, dir string, params []contract.Param) {
+//
+// The hint is only for a missing member of PathParams or of a struct type of the route that embeds
+// it, not of other types such as r.Methdo of *http.Request.
+func (s *scanState) pathParamsHint(ds []contract.Diagnostic, r *route, params []contract.Param) {
 	fields := make([]string, len(params))
 	for i, p := range params {
 		fields[i] = contract.FieldName(p.Name) + " from " + p.Segment()
 	}
-	rel := s.location(dir, 0, 0).Source + "/"
+	types := map[string]bool{"PathParams": true}
+	for _, f := range r.files {
+		for _, decl := range f.Decls {
+			if gen, ok := decl.(*ast.GenDecl); ok && gen.Tok == token.TYPE {
+				for _, spec := range gen.Specs {
+					ts := spec.(*ast.TypeSpec)
+					if st, ok := ts.Type.(*ast.StructType); ok && embeds(st) {
+						types[ts.Name.Name] = true
+					}
+				}
+			}
+		}
+	}
+	rel := s.location(r.dir, 0, 0).Source + "/"
 	for i, d := range ds {
-		if d.Code == "MORPH002" && strings.HasPrefix(d.Source, rel) && !strings.Contains(d.Source[len(rel):], "/") && strings.Contains(d.Message, "has no field or method") {
+		m := missingMember.FindStringSubmatch(d.Message)
+		if d.Code == "MORPH002" && strings.HasPrefix(d.Source, rel) && !strings.Contains(d.Source[len(rel):], "/") && m != nil && types[m[1]] {
 			ds[i].Fix = fmt.Sprintf("The dynamic folder names set the fields of PathParams: %s. Use these field names, or rename the folder.", strings.Join(fields, ", "))
 		}
 	}
 }
+
+// missingMember matches the type error of a selector of a missing field or method, such as
+// "in.Slug undefined (type In has no field or method Slug)", with the name of a type of the
+// package.
+var missingMember = regexp.MustCompile(`\(type \*?(\w+) has no field or method `)
 
 // paramValues adds the ParamValues stub to a route package. It reports a declaration of that name,
 // because the Next.js build would fail on it.
@@ -619,19 +642,22 @@ func (s *scanState) idleMiddleware(r *route) {
 	}
 }
 
+// embedsParams reports whether a struct type in one of the files embeds PathParams.
 func embedsParams(files []*ast.File) bool {
 	for _, file := range files {
 		for node := range ast.Preorder(file) {
-			st, ok := node.(*ast.StructType)
-			if !ok {
-				continue
-			}
-			for _, f := range st.Fields.List {
-				if id, ok := f.Type.(*ast.Ident); ok && len(f.Names) == 0 && id.Name == "PathParams" {
-					return true
-				}
+			if st, ok := node.(*ast.StructType); ok && embeds(st) {
+				return true
 			}
 		}
 	}
 	return false
+}
+
+// embeds reports whether a struct type embeds PathParams.
+func embeds(st *ast.StructType) bool {
+	return slices.ContainsFunc(st.Fields.List, func(f *ast.Field) bool {
+		id, ok := f.Type.(*ast.Ident)
+		return ok && len(f.Names) == 0 && id.Name == "PathParams"
+	})
 }

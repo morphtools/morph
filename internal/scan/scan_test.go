@@ -587,6 +587,30 @@ func bySlug(r *http.Request, in In) (string, error) { return strings.Join(in.Slu
 			t.Fatalf("%+v", d)
 		}
 	}
+
+	// The hint is only for PathParams and the types that embed it, not for a typo in a selector
+	// of another type.
+	root = fixture(t)
+	write(t, root, "app/api/docs/[...path]/bySlug.go", `package route
+import "net/http"
+type In struct{ PathParams }
+type Other struct{ Name string }
+// morph:GET
+func bySlug(r *http.Request, in In) (string, error) { return r.Methdo + Other{}.Title + in.PathParams.Slug[0], nil }
+`)
+	_, ds = Scan(root)
+	hints := map[string]bool{}
+	for _, d := range ds {
+		hints[d.Message] = strings.HasPrefix(d.Fix, "The dynamic folder names")
+	}
+	want := map[string]bool{
+		"r.Methdo undefined (type *http.Request has no field or method Methdo)":      false,
+		"Other{}.Title undefined (type Other has no field or method Title)":          false,
+		"in.PathParams.Slug undefined (type PathParams has no field or method Slug)": true,
+	}
+	if !reflect.DeepEqual(hints, want) {
+		t.Fatalf("%v", hints)
+	}
 }
 
 func TestCatchAllDiagnostics(t *testing.T) {
