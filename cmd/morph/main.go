@@ -269,6 +269,7 @@ type report struct {
 	Operations  []contract.Operation  `json:"operations"`
 	Diagnostics []contract.Diagnostic `json:"diagnostics"`
 	Changes     []string              `json:"changes,omitempty"`
+	Removed     []string              `json:"removed,omitempty"`
 	Add         *scaffold.Result      `json:"add,omitempty"`
 	Warnings    []string              `json:"warnings,omitempty"`
 	packages    []string              // See scan.Result.Packages.
@@ -331,6 +332,9 @@ func execute(root string, args []string, w *watchState) bool {
 		}
 		for _, path := range r.Changes {
 			fmt.Println(path)
+		}
+		for _, path := range r.Removed {
+			fmt.Println("Removed", path)
 		}
 		// The watcher prints the same errors once, not again after each save that keeps them.
 		errs := r.Diagnostics
@@ -478,7 +482,11 @@ func run(root string, args []string, w *watchState, r *report) error {
 		}
 	}
 	for _, c := range changes {
-		r.Changes = append(r.Changes, c.Path)
+		if args[0] == "generate" && c.Data == nil {
+			r.Removed = append(r.Removed, c.Path)
+		} else {
+			r.Changes = append(r.Changes, c.Path)
+		}
 	}
 	if args[0] == "check" {
 		for _, c := range changes {

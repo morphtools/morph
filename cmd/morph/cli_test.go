@@ -389,3 +389,32 @@ func TestStaleBindingsHint(t *testing.T) {
 		}
 	}
 }
+
+func TestGenerateReportsRemovals(t *testing.T) {
+	const removed = "app/api/posts/route.go"
+	for _, jsonOut := range []bool{true, false} {
+		root := rootApp(t)
+		write(t, root, "app/api/posts/list.go", listPosts)
+		invoke(t, root, "generate")
+		if err := os.Remove(filepath.Join(root, "app/api/posts/list.go")); err != nil {
+			t.Fatal(err)
+		}
+		write(t, root, "app/api/items/list.go", listPosts)
+		args := []string{"generate"}
+		if jsonOut {
+			args = append(args, "--json")
+		}
+		out, stderr, code := cli(t, root, args...)
+		if code != 0 || stderr != "" || exists(root, removed) {
+			t.Fatalf("%v: exit %d %q %q", args, code, out, stderr)
+		}
+		if jsonOut {
+			var r report
+			if json.Unmarshal([]byte(out), &r) != nil || !slices.Equal(r.Removed, []string{removed}) || slices.Contains(r.Changes, removed) || !slices.Contains(r.Changes, "morph/operations.ts") {
+				t.Fatal(out)
+			}
+		} else if !strings.Contains(out, "Removed "+removed+"\n") || !strings.Contains(out, "morph/operations.ts\n") || strings.Count(out, removed) != 1 {
+			t.Fatal(out)
+		}
+	}
+}
