@@ -48,7 +48,7 @@ You can run `init` again at any time. It does only the steps that are not done y
 
 `init` also writes instructions for coding agents to `AGENTS.md`, so they read the Morph docs before they write code. See [Write the instructions for coding agents](#write-the-instructions-for-coding-agents).
 
-If `init` finds a file that it cannot change safely, it does not change that file. It shows the step that you must do by hand and stops with exit code 1. Do the step, then run the command again. `init` also does not change a file that is a symbolic link, because the change would affect the linked file too.
+If `init` finds a file that it cannot change safely, it does not change that file. It shows the step that you must do by hand and stops with exit code 1. Do the step, then run the command again. `init` skips symbolic links except for [agent files that link to a file in the same folder](#write-the-instructions-for-coding-agents).
 
 | Option | Meaning |
 | --- | --- |
@@ -191,7 +191,7 @@ Morph is new, so coding agents do not know it from their training data. The `@mo
 - If it exists, `init` adds the section at the end. Next.js writes its own section to the same file, and both stay.
 - If `init` finds the original heading and opening paragraph from the Morph 0.1.0 instructions in either file, it warns you to review and remove the old copy. It leaves that text in place.
 - The section is between the lines `<!-- BEGIN:morph-agent-rules -->` and `<!-- END:morph-agent-rules -->`. A new run of `init`, and each start of `morph dev`, replaces only the text between these lines. So the section stays the same as the installed version of Morph.
-- If one of these lines is missing, appears twice or is not on a line of its own, `init` changes nothing and adds a step to `manual`. It does the same if the file is not UTF-8 text, is read-only, or has a second name (a hard link).
+- If a marker is missing, repeated, out of order or on a line with other text in either file, `init` leaves that file unchanged. It gives the reason and line number in `manual`. It also skips files that are not UTF-8 text, are read-only or have a second name (a hard link). If `init` cannot set up `AGENTS.md`, it leaves `CLAUDE.md` unchanged.
 
 Claude Code reads `AGENTS.md` only when the folder has no `CLAUDE.md`:
 
@@ -199,7 +199,7 @@ Claude Code reads `AGENTS.md` only when the folder has no `CLAUDE.md`:
 - An import is the separate word `@AGENTS.md` or `@./AGENTS.md`, as in `See @AGENTS.md for rules`. A period or comma can follow the word. Examples in code blocks, inline code and HTML comments do not count. If a code fence or comment is still open at the end of the file, `init` asks you to close it before it adds the line.
 - If `CLAUDE.md` does not exist, `init` creates it with only this line when Claude Code is in use: when Claude Code runs `init`, or when the app or the editor folder has a `.claude` folder, or the editor folder has a `CLAUDE.md`.
 
-If `AGENTS.md` or `CLAUDE.md` is a symbolic link to a file in the same folder, for example `AGENTS.md` to `CLAUDE.md`, `init` changes the file that the link points to. If the link points to a file in another folder, `init` does not change it and shows a step that you do by hand.
+If `AGENTS.md` or `CLAUDE.md` is a symbolic link to a file in the same folder, for example `AGENTS.md` to `CLAUDE.md`, `init` changes the file that the link points to. If both names refer to the same file, `init` writes one section and adds no import. A link from `CLAUDE.md` to a missing `AGENTS.md` works because `init` creates `AGENTS.md` first. For other broken links and links to files in another folder, `init` leaves the link unchanged and shows a step that you do by hand.
 
 To skip this step once, run `init` with `--no-agent-files`. To turn it off for good, set `"agentFiles": false` in `morph.config.json`: then neither `init` nor `morph dev` changes these files. If you delete the section, `morph dev` does not add it again, but the next `init` does, unless `agentFiles` is `false`.
 
