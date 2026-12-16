@@ -479,7 +479,7 @@ Morph reads `pageExtensions`, `basePath` and `trailingSlash` in the config file 
 - The value is a literal: a string for `basePath`, `true` or `false` for `trailingSlash`, an array of strings for `pageExtensions`. If the object does not set `trailingSlash`, Morph reads the old name `exportTrailingSlash`, because Next.js still uses it.
 - The object has no spread such as `...base` or `...(isDocs ? { basePath: "/docs" } : {})`, no computed key, no getter and no `__proto__`.
 - Nothing changes the object: no plugin call such as `withMDX(nextConfig)`, no exported function, no `Object.assign` and no assignment such as `nextConfig.basePath = "/docs"`.
-- The file has no template literal with a substitution, such as `` `${origin}/api` ``, also in a part of the file that does not set a value: the code in a substitution can change the object.
+- The file has no template literal with a substitution, such as `` `${origin}/api` ``, and no call of `eval`, also in a part of the file that does not set a value: the code in a substitution or in `eval` can change the object.
 - Outside strings, template literals, regular expression literals and comments, the code has only ASCII characters and no backslash. A Unicode space such as U+00A0 or an escaped name such as `c\u006fnfig` makes the values unknown. Strings, template literals, regular expressions such as `/\.svg$/` and comments can contain any other text. The line separators U+2028 and U+2029 are allowed only in strings and template literals: anywhere else, also in a comment or a regular expression, they make the values unknown.
 
 When Morph can read the whole object and the object does not set a value, Morph uses the default of Next.js. In all other cases, also for any code that is not in this list, Morph does not know the value. Then it does not copy the value to `morph.config.json` or to the generated client, and it does not reject client calls or stop a command because of it. It shows a warning:
@@ -488,7 +488,7 @@ When Morph can read the whole object and the object does not set a value, Morph 
 - `add`, `generate` and `check` warn as described in [check](#check). Keep the two values equal yourself.
 - For `pageExtensions`, see [Page extensions](/docs/writing-routes#page-extensions).
 
-Next.js reads `next.config.mts` only when Node.js supports TypeScript. Without this support, it reads the config file of the nearest parent folder. If the two files give different values, Morph cannot tell which values the app has. Then `generate` prints this warning and Morph does not use the values:
+Next.js reads `next.config.mts` only when Node.js supports TypeScript. Without this support, it reads the config file of the nearest parent folder. If the two files give different values, Morph cannot tell which values the app has. Then `init`, `generate` and `check` print this warning and Morph does not use the values:
 
 ```text
 warning: Next.js reads next.config.mts only when Node.js supports TypeScript, and ../next.config.mjs otherwise. The two files set pageExtensions, basePath or trailingSlash differently, so Morph cannot tell which values the app has and does not use them. Keep one of the files, or set the same values in both.
