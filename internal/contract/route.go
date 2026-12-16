@@ -16,8 +16,13 @@ import (
 //
 // An intercepting segment is a marker such as (.) followed by a dynamic segment, such as (.)[id].
 // Next.js matches it with one URL segment that starts with the marker and has more after it:
-// (.)photo, with id "photo". It sorts it like a static segment, but it tries a route without
-// dynamic or intercepting segments before all other routes.
+// (.)photo, with id "photo". A marker before a static name, as in (.)photo, is part of a static
+// segment.
+//
+// Next.js first looks up the URL in the routes without dynamic or intercepting segments, and then
+// tries the other routes in the order of getSortedRoutes in next/dist/shared/lib/router/utils/
+// sorted-routes.js. That order sorts static segments as text, even one with an intercepting
+// segment such as (.)[id], so (.)Foo comes before (.)[id] and (.)[id] before (.)foo.
 
 // Segments splits a URL path pattern into its segments, without empty ones.
 func Segments(pattern string) []string {
@@ -101,27 +106,33 @@ func DynamicConflict(a, b string) (sa, sb string) {
 	return "", ""
 }
 
-// CompareRoutes orders the segments of two route patterns as Next.js tries them.
+// CompareRoutes orders the segments of two route patterns as Next.js tries them: a route with only
+// static segments first, then segment by segment, with a static segment before [name], [name]
+// before [...name] and [...name] before [[...name]], static segments in the order of their text,
+// and a route before the longer routes that it starts. The order is transitive. Go compares text
+// by bytes and JavaScript by UTF-16 code units, which differ only between characters above U+FFFF
+// and characters from U+E000 to U+FFFF.
 func CompareRoutes(a, b []string) int {
+	if sa, sb := static(a), static(b); sa != sb {
+		if sa {
+			return -1
+		}
+		return 1
+	}
 	for i := 0; i < len(a) && i < len(b); i++ {
 		if c := cmp.Compare(rank(a[i]), rank(b[i])); c != 0 {
 			return c
 		}
 		if rank(a[i]) == 0 && a[i] != b[i] {
-			// Only with an intercepting segment can a static route and another one that differ at a
-			// static segment both match a URL.
-			_, ia := intercepting(a[i])
-			_, ib := intercepting(b[i])
-			if sa := static(a); (ia || ib) && sa != static(b) {
-				if sa {
-					return -1
-				}
-				return 1
-			}
 			return strings.Compare(a[i], b[i])
 		}
 	}
 	return cmp.Compare(len(a), len(b))
+}
+
+// Overlap reports whether a URL matches both URL path patterns.
+func Overlap(a, b string) bool {
+	return overlap(Segments(a), Segments(b))
 }
 
 // overlap reports whether a URL matches both route patterns.

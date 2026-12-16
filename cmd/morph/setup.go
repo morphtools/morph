@@ -247,17 +247,19 @@ func setupApp(root string, opts setupOptions) (r setupReport, err error) {
 	}
 
 	// morph.config.json, with the base path and the trailing slash of next.config, and editor
-	// support. A basePath that is not a plain string, or none that init can find, is a warning on
-	// every run, as in morph check: next.config can be right, so a step by hand would fail every
+	// support. init copies only values that it can prove. A value that it cannot read is a warning
+	// on every run, as in morph check: next.config can be right, so a step by hand would fail every
 	// run.
-	_, trailingSlash := nextTrailingSlash(root)
-	config, base, baseLiteral, warning := nextBasePath(root, cfg.BasePath)
-	if warning == "" {
-		warning = composedBasePath(root, cfg.BasePath)
+	next := setup.FindNextConfig(root)
+	name, settings := cmp.Or(next.Name, "next.config"), next.Settings()
+	if next.Err != nil {
+		settings = setup.NextSettings{BasePathKnown: true, TrailingSlashKnown: true} // The scan warns.
 	}
-	if warning != "" {
+	if warning := unknownInitSettings(name, settings); warning != "" {
 		r.Warnings = append(r.Warnings, warning)
 	}
+	trailingSlash := settings.TrailingSlashKnown && settings.TrailingSlash
+	base, baseKnown := settings.BasePath, settings.BasePathKnown
 	previous := cfg
 	morphJSON, err := os.ReadFile(filepath.Join(root, source))
 	switch {
@@ -268,10 +270,10 @@ func setupApp(root string, opts setupOptions) (r setupReport, err error) {
 		}
 		basePath := ""
 		switch {
-		case baseLiteral && basePathPattern.MatchString(base):
+		case baseKnown && basePathPattern.MatchString(base):
 			basePath = base
-		case baseLiteral:
-			r.Manual = append(r.Manual, unsupportedBasePath(config, base))
+		case baseKnown:
+			r.Manual = append(r.Manual, unsupportedBasePath(name, base))
 		}
 		data := "{\n" + unit + "\"basePath\": \"" + basePath + "\",\n"
 		if trailingSlash {
@@ -288,10 +290,12 @@ func setupApp(root string, opts setupOptions) (r setupReport, err error) {
 	default:
 		// An existing config does not change its base path, but it must match next.config.
 		switch {
-		case baseLiteral && !basePathPattern.MatchString(base):
-			r.Manual = append(r.Manual, unsupportedBasePath(config, base))
-		case baseLiteral && base != cfg.BasePath:
-			r.Manual = append(r.Manual, fmt.Sprintf(`Set "basePath": %q in %s, because %s sets basePath: %q.`, base, configFile, config, base))
+		case baseKnown && !basePathPattern.MatchString(base):
+			r.Manual = append(r.Manual, unsupportedBasePath(name, base))
+		case baseKnown && base == "" && cfg.BasePath != "":
+			r.Manual = append(r.Manual, fmt.Sprintf(`Remove "basePath" from %s, because %s sets no basePath.`, configFile, name))
+		case baseKnown && base != cfg.BasePath:
+			r.Manual = append(r.Manual, fmt.Sprintf(`Set "basePath": %q in %s, because %s sets basePath: %q.`, base, configFile, name, base))
 		}
 		if !trailingSlash || cfg.TrailingSlash {
 			break
@@ -564,45 +568,23 @@ func lowestVersion(version string) (numbers []int, prerelease, ok bool) {
 	return numbers, m[4] != "", true
 }
 
-// nextTrailingSlash returns the name of the Next.js config and whether it clearly sets
-// trailingSlash: true.
-func nextTrailingSlash(root string) (string, bool) {
-	config := setup.FindNextConfig(root)
-	return config.Name, setup.TrailingSlash(config.Source)
-}
-
-// nextBasePath returns a literal base path or a warning when Morph cannot verify the prefix. The
-// scan warns about a config file that Morph cannot read.
-func nextBasePath(root, morphBase string) (name, value string, literal bool, warning string) {
-	config := setup.FindNextConfig(root)
-	name = config.Name
-	if config.Err != nil {
-		return name, "", false, ""
+// unknownInitSettings returns a warning when Morph cannot read basePath or trailingSlash in
+// next.config, so init does not copy them to morph.config.json, or "".
+func unknownInitSettings(config string, s setup.NextSettings) string {
+	var unknown []string
+	if !s.BasePathKnown {
+		unknown = append(unknown, "basePath")
 	}
-	value, set, literal := setup.BasePath(config.Source)
-	switch {
-	case literal:
-		return name, value, true, ""
-	case set:
-		return name, "", false, unreadableBasePath(name)
-	case morphBase != "":
-		return name, "", false, missingBasePath(name, morphBase)
+	if !s.TrailingSlashKnown {
+		unknown = append(unknown, "trailingSlash")
 	}
-	return name, "", false, ""
-}
-
-// composedBasePath returns a warning when next.config wraps or spreads its config, so a plugin or a
-// shared config can set a basePath that Morph cannot see, or "". Only init shows it: many apps wrap
-// their config in a plugin without a basePath, and morph check runs on every build.
-func composedBasePath(root, morphBase string) string {
-	config := setup.FindNextConfig(root)
-	if morphBase != "" || !setup.ComposedConfig(config.Source) {
+	switch len(unknown) {
+	case 0:
 		return ""
+	case 1:
+		return fmt.Sprintf(`Morph cannot read %s in %s, so init does not copy it to %s. If Next.js uses %s, set the same "%s" in %s by hand and run morph generate. %s`, unknown[0], config, configFile, map[string]string{"basePath": "a basePath", "trailingSlash": "trailingSlash: true"}[unknown[0]], unknown[0], configFile, setup.ReadableSettings)
 	}
-	if _, set, _ := setup.BasePath(config.Source); set {
-		return ""
-	}
-	return fmt.Sprintf("Morph cannot tell whether a plugin or shared config in %s sets basePath. If it does, set the same basePath in %s and run morph generate.", config.Name, configFile)
+	return fmt.Sprintf(`Morph cannot read basePath and trailingSlash in %s, so init does not copy them to %s. If Next.js uses a basePath or trailingSlash: true, set the same "basePath" and "trailingSlash" in %s by hand and run morph generate. %s`, config, configFile, configFile, setup.ReadableSettings)
 }
 
 func nextConfig(root string, r *setupReport, change func(string, func() error) error) error {

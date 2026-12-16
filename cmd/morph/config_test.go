@@ -210,7 +210,7 @@ func TestInitManualOnly(t *testing.T) {
 	// A warning does not fail init.
 	write(t, root, "next.config.mjs", "export default {\n  basePath: process.env.BASE_PATH,\n  experimental: { goRoutes: true },\n};\n")
 	stdout, stderr, code := cli(t, root, "init", "--no-agent-files")
-	if code != 0 || !strings.Contains(stdout, "Morph is already set up in") || !strings.Contains(stderr, "warning: next.config.mjs sets basePath to a value that is not a plain string") {
+	if code != 0 || !strings.Contains(stdout, "Morph is already set up in") || !strings.Contains(stderr, "warning: Morph cannot read basePath in next.config.mjs, so init does not copy it to morph.config.json.") {
 		t.Fatalf("%d %q %q", code, stdout, stderr)
 	}
 }

@@ -229,17 +229,30 @@ func TestCheckBasePath(t *testing.T) {
 	// A value that check cannot read cannot be compared.
 	write(t, root, "next.config.ts", "export default { basePath: process.env.BASE_PATH };\n")
 	write(t, root, "morph.config.json", `{}`)
-	if r := invoke(t, root, "check"); len(r.Warnings) != 1 || r.Warnings[0] != `next.config.ts sets basePath to a value that is not a plain string, so Morph cannot compare it with "basePath" in morph.config.json. Keep both equal: if they differ, the generated client calls the wrong URLs and they fail with 404.` {
+	if r := invoke(t, root, "check"); len(r.Warnings) != 1 || r.Warnings[0] != `Morph cannot read basePath in next.config.ts, so it cannot compare it with "basePath" in morph.config.json. Keep both equal: if they differ, the generated client calls the wrong URLs and they fail with 404. Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call or other change of the object.` {
 		t.Fatal(r.Warnings)
 	}
 	// A base path in morph.config.json only.
 	write(t, root, "next.config.ts", "export default {};\n")
 	write(t, root, "morph.config.json", `{"basePath":"/docs"}`)
-	if r := invoke(t, root, "check"); len(r.Warnings) != 1 || r.Warnings[0] != `morph.config.json sets "basePath": "/docs", but Morph found no basePath in next.config.ts. If next.config.ts gets basePath from elsewhere, such as a shared config or a plugin, keep both equal. If it sets no basePath, the generated client calls the wrong URLs and they fail with 404: remove "basePath" from morph.config.json and run morph generate.` {
+	if r := invoke(t, root, "check"); len(r.Warnings) != 1 || r.Warnings[0] != `morph.config.json sets "basePath": "/docs", but next.config.ts sets no basePath. The generated client calls the wrong URLs and they fail with 404. Remove "basePath" from morph.config.json and run morph generate.` {
 		t.Fatal(r.Warnings)
 	}
-	if r := invoke(t, root, "generate"); len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "found no basePath") {
+	if r := invoke(t, root, "generate"); len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "sets no basePath") {
 		t.Fatal(r.Warnings)
+	}
+	// A config that can get basePath from elsewhere cannot be compared, in a spread or a plugin.
+	for _, next := range []string{"export default { ...shared };\n", "export default withPlugin({});\n"} {
+		write(t, root, "next.config.ts", next)
+		if r := invoke(t, root, "check"); len(r.Warnings) != 1 || !strings.HasPrefix(r.Warnings[0], `Morph cannot read basePath in next.config.ts`) {
+			t.Fatal(next, r.Warnings)
+		}
+	}
+	// A conditional spread, which the value can come from, is only a warning, for both settings.
+	write(t, root, "next.config.ts", "export default {\n  ...(process.env.USE_DOCS === \"true\" ? { basePath: \"/docs\", trailingSlash: true } : {}),\n};\n")
+	write(t, root, "morph.config.json", `{}`)
+	if r := invoke(t, root, "check"); len(r.Diagnostics) != 0 || len(r.Warnings) != 2 || !strings.HasPrefix(r.Warnings[0], `Morph cannot read trailingSlash in next.config.ts`) || !strings.HasPrefix(r.Warnings[1], `Morph cannot read basePath in next.config.ts`) {
+		t.Fatal(r.Diagnostics, r.Warnings)
 	}
 }
 

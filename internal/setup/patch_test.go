@@ -128,20 +128,7 @@ func TestScripts(t *testing.T) {
 	}
 }
 
-func TestTrailingSlash(t *testing.T) {
-	for in, want := range map[string]bool{
-		"export default { trailingSlash: true };\n":            true,
-		"const nextConfig = {\n  trailingSlash:true,\n};\n":    true,
-		"export default { trailingSlash: false };\n":           false,
-		"export default {\n  // trailingSlash: true,\n};\n":    false,
-		"export default { /* trailingSlash: true */ };\n":      false,
-		"export default { trailingSlash: process.env.X };\n":   false,
-		"export default { experimental: { goRoutes: true } };": false,
-	} {
-		if got := TrailingSlash([]byte(in)); got != want {
-			t.Errorf("TrailingSlash(%q) = %v", in, got)
-		}
-	}
+func TestMorphTrailingSlash(t *testing.T) {
 	for in, want := range map[string]string{
 		"{\n\t\"basePath\": \"\",\n\t\"adapters\": []\n}\n": "{\n\t\"trailingSlash\": true,\n\t\"basePath\": \"\",\n\t\"adapters\": []\n}\n",
 		"{}":                       "{ \"trailingSlash\": true }",

@@ -18,7 +18,6 @@ var (
 	configObject       = regexp.MustCompile(`(?m)^[ \t]*(?:export\s+)?(?:const|let|var)\s+nextConfig\b[^=\n]*=\s*\{|\bexport\s+default\s+\{|\bmodule\.exports\s*=\s*\{`)
 	goRoutes           = regexp.MustCompile(`\bgoRoutes\b`)
 	goRoutesOn         = regexp.MustCompile(`\bgoRoutes\s*:\s*true\b`)
-	trailingSlashOn    = regexp.MustCompile(`\btrailingSlash\s*:\s*true\b`)
 	globalIgnores      = regexp.MustCompile(`\bglobalIgnores\(\s*\[`)
 	ignorePatterns     = regexp.MustCompile(`"ignorePatterns"\s*:\s*\[`)
 	// Strings, comments and commas of JSONC and JavaScript. Strings come first, so a // in a URL
@@ -71,11 +70,6 @@ func NextConfig(src []byte) ([]byte, bool) {
 		return insert(src, at[0][1], "experimental: { goRoutes: true }"), true
 	}
 	return src, false
-}
-
-// TrailingSlash reports whether a Next.js config clearly sets trailingSlash to true.
-func TrailingSlash(src []byte) bool {
-	return trailingSlashOn.Match(Clean(src))
 }
 
 // MorphTrailingSlash sets trailingSlash to true in morph.config.json. It returns false when the file

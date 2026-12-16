@@ -59,6 +59,28 @@ func TestAddWarnings(t *testing.T) {
 	}
 }
 
+// morph add rejects a page or route file in the folder of the new operation only when Next.js
+// serves it, with the page extensions of next.config, and warns when Morph cannot read them.
+func TestAddNextRouteInFolder(t *testing.T) {
+	root := rootApp(t)
+	write(t, root, "app/api/posts/route.js", "export {}\n")
+	var r report
+	if err := run(root, []string{"add", "GET", "/posts"}, nil, &r); err != nil || len(r.Diagnostics) != 1 || r.Diagnostics[0].Code != "MORPH401" || !strings.Contains(r.Diagnostics[0].Message, "a Next.js route that Morph does not manage") || exists(root, "app/api/posts/list.go") {
+		t.Fatal(err, r.Diagnostics)
+	}
+	// Next.js does not serve route.js with these page extensions.
+	write(t, root, "next.config.mjs", "export default { pageExtensions: [\"tsx\", \"jsx\"] };\n")
+	if r := invoke(t, root, "add", "GET", "/posts", "--dry-run"); len(r.Warnings) != 0 {
+		t.Fatalf("%q", r.Warnings)
+	}
+	// Next.js can serve it with page extensions that Morph cannot read.
+	write(t, root, "next.config.mjs", "export default withPlugin({ pageExtensions: [\"tsx\", \"jsx\"] });\n")
+	r = invoke(t, root, "add", "GET", "/posts")
+	if len(r.Warnings) != 2 || !strings.Contains(r.Warnings[0], "route.js in the same directory conflicts with the generated route.go if Next.js serves it.") || !strings.HasPrefix(r.Warnings[1], "Morph cannot read pageExtensions in next.config.mjs") || !exists(root, "app/api/posts/list.go") {
+		t.Fatalf("%q", r.Warnings)
+	}
+}
+
 func ownedFile(body string) string {
 	return fmt.Sprintf("%s\n// SHA256: %x\n%s", output.Marker, sha256.Sum256([]byte(body)), body)
 }

@@ -48,8 +48,12 @@ type scanState struct {
 	// handwritten route.go or a route.ts.
 	nextRoutes []nextRoute
 	// pageExtensions are the extensions of the page and route files that Next.js serves, such as
-	// tsx, or nil when Morph cannot read them. See setup.PageExtensions.
+	// tsx, or nil when Morph cannot read them. See setup.NextSettings.
 	pageExtensions []string
+	// unknownExtensions is the config file whose pageExtensions Morph cannot read, and maybeRoutes
+	// are the page and route files that Next.js then may serve, such as app/api/x/route.mdx.
+	unknownExtensions string
+	maybeRoutes       []nextRoute
 }
 
 // nextRoute is a route or page in the app folder that Next.js serves and Morph does not manage.
@@ -138,6 +142,7 @@ func analyze(root, source string, code []byte, previewMod string) Result {
 	s.findNextRoutes(l)
 	s.collisions()
 	s.competitors()
+	s.maybeServed()
 	slices.SortStableFunc(s.diagnostics, func(a, b contract.Diagnostic) int {
 		return cmp.Or(cmp.Compare(a.Source, b.Source), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Column, b.Column), cmp.Compare(a.Message, b.Message), cmp.Compare(a.Code, b.Code))
 	})
@@ -171,12 +176,31 @@ func (s *scanState) readNextConfig() {
 		s.warnings = append(s.warnings, fmt.Sprintf("Morph cannot read %s: %v. It does not check client calls against the page and route files of the app, and it cannot check basePath and trailingSlash. Next.js can serve some of those calls with one of these routes.", config.Name, err))
 		return
 	}
-	exts, known := setup.PageExtensions(config.Source)
-	if !known {
-		s.warnings = append(s.warnings, fmt.Sprintf("Morph cannot read pageExtensions in %s, so it does not check client calls against the page and route files of the app. Next.js can serve some of those calls with one of these routes. Set pageExtensions to an array of string literals in the config object that the file exports.", config.Name))
+	if config.Undecided() {
+		s.warnings = append(s.warnings, fmt.Sprintf("Next.js reads %s only when Node.js supports TypeScript, and %s otherwise. The two files set pageExtensions, basePath or trailingSlash differently, so Morph cannot tell which values the app has and does not use them. Keep one of the files, or set the same values in both.", config.Name, config.Fallback.Name))
+	}
+	s.pageExtensions = config.Settings().PageExtensions
+	if s.pageExtensions == nil {
+		s.unknownExtensions = config.Name // See maybeServed.
+	}
+}
+
+// maybeServed warns when Morph cannot read the page extensions and Next.js may serve a page or
+// route file that can take URLs of an operation. Morph then does not count the file, so the client
+// does not reject the calls that the file may take. Without such a file, as in most apps whose
+// config a plugin wraps, the page extensions change nothing.
+func (s *scanState) maybeServed() {
+	if s.unknownExtensions == "" {
 		return
 	}
-	s.pageExtensions = exts
+	for _, route := range s.maybeRoutes {
+		for _, op := range s.operations {
+			if contract.Overlap(route.path, op.Path) {
+				s.warnings = append(s.warnings, fmt.Sprintf("Morph cannot read pageExtensions in %s, so it cannot tell whether Next.js serves %s, which can take URLs of %s. The client does not reject calls because of such files. %s", s.unknownExtensions, route.source, op.Name, setup.ReadableSettings))
+				return
+			}
+		}
+	}
 }
 
 // scanRoutes reads the API folder that Next.js serves, with the proposed source of morph add.
@@ -204,7 +228,7 @@ func (s *scanState) scanRoutes(base, source string, code []byte) {
 		if !strings.HasSuffix(path, ".go") {
 			// With unknown page extensions, any page or route file can be one that Next.js serves.
 			stem, _, _ := strings.Cut(d.Name(), ".")
-			if nextFile(d.Name(), s.pageExtensions) || s.pageExtensions == nil && (stem == "page" || stem == "route") {
+			if (nextFile(d.Name(), s.pageExtensions) || s.pageExtensions == nil && (stem == "page" || stem == "route")) && layout.RouteFile(path, d) {
 				r.nextFile = d.Name()
 			}
 			return nil
@@ -248,7 +272,7 @@ func nextFile(name string, exts []string) bool {
 
 // findNextRoutes records the routes in the app folder that Next.js serves and Morph does not
 // manage: a handwritten route.go, and a page or route file with a page extension when Morph knows
-// the page extensions. Some of these routes take URLs of an operation, see contract.Competitors.
+// the page extensions, see layout.RouteFile. Some of these routes take URLs of an operation, see contract.Competitors.
 //
 // Like Next.js, the walk skips only private folders, see layout.Private: Next.js also serves the
 // routes in dot folders such as .well-known, and in vendor and node_modules.
@@ -265,7 +289,11 @@ func (s *scanState) findNextRoutes(l layout.Layout) {
 		}
 		rel, _ := filepath.Rel(dir, filepath.Dir(path))
 		rel = filepath.ToSlash(rel)
-		served := nextFile(d.Name(), s.pageExtensions)
+		file := layout.RouteFile(path, d)
+		served := nextFile(d.Name(), s.pageExtensions) && file
+		if stem, _, _ := strings.Cut(d.Name(), "."); s.pageExtensions == nil && (stem == "page" || stem == "route") && !strings.HasSuffix(d.Name(), ".go") && file {
+			s.maybeRoutes = append(s.maybeRoutes, nextRoute{servedPath(rel), s.location(path, 0, 0).Source})
+		}
 		if d.Name() == "route.go" {
 			// Next.js runs a route.go that is a regular file. Morph generates the route.go of its
 			// operations.

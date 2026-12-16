@@ -1,18 +1,17 @@
 package setup
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
+	"slices"
 )
 
 // NextConfigNames are the names of the config file that Next.js 16 reads, in the order in which it
 // looks for them in a folder. It reads the first one that it finds, in the app folder or else in the
-// nearest parent folder that has one. It reads next.config.mts only in a Node.js with TypeScript
-// support, and it stops with an error on next.config.cjs or next.config.cts when it finds none of
-// these.
+// nearest parent folder that has one. It reads next.config.mts only when Node.js supports
+// TypeScript (process.features.typescript), and it stops with an error on next.config.cjs or
+// next.config.cts when it finds none of these.
 var NextConfigNames = []string{"next.config.js", "next.config.mjs", "next.config.ts", "next.config.mts"}
 
 // NextConfigFile is the config file that Next.js reads for an app.
@@ -26,14 +25,27 @@ type NextConfigFile struct {
 	Err error
 	// Ignored are the other config files in the folder of Name, which Next.js does not read.
 	Ignored []string
+	// Fallback is the file that Next.js reads instead of Name, a next.config.mts, when Node.js does
+	// not support TypeScript, or nil when Next.js then finds no config file and stops.
+	Fallback *NextConfigFile
 }
 
 // FindNextConfig returns the config file that Next.js reads for the app in root, as Next.js finds
 // it: the first of NextConfigNames that is a file, in root or else in the nearest parent folder.
 func FindNextConfig(root string) NextConfigFile {
+	found := findConfig(root, NextConfigNames)
+	if filepath.Base(found.Name) == "next.config.mts" {
+		if fallback := findConfig(root, NextConfigNames[:3]); fallback.Name != "" {
+			found.Fallback = &fallback
+		}
+	}
+	return found
+}
+
+func findConfig(root string, names []string) NextConfigFile {
 	for dir := filepath.Clean(root); ; {
 		var found NextConfigFile
-		for _, name := range NextConfigNames {
+		for _, name := range names {
 			path := filepath.Join(dir, name)
 			if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
 				continue
@@ -60,153 +72,90 @@ func FindNextConfig(root string) NextConfigFile {
 // its config does not set pageExtensions.
 var DefaultPageExtensions = []string{"tsx", "ts", "jsx", "js"}
 
-var (
-	pageExtensionsKey = regexp.MustCompile(`\bpageExtensions\b`)
-	// The value of a property: one array literal that nothing follows but the end of the property.
-	arrayValue    = regexp.MustCompile(`^\s*:\s*\[([^\[\]]*)\]\s*[,}]`)
-	stringLiteral = regexp.MustCompile(`^\s*(?:"([^"\\\n]*)"|'([^'\\\n]*)')\s*$`)
-	// The start of the exported config: export default or module.exports =, but not ==.
-	configExport = regexp.MustCompile(`\bexport\s+default\b|\bmodule\.exports\s*=`)
-	jsIdentifier = regexp.MustCompile(`^[A-Za-z_$][\w$]*`)
-)
+// NextSettings are the settings of a Next.js config that Morph uses, with the defaults of Next.js
+// for the settings that the config leaves out. A setting that Morph cannot prove is unknown, and
+// Morph then neither rejects calls nor copies a value because of it.
+type NextSettings struct {
+	// PageExtensions are the extensions of the page and route files that Next.js serves, such as
+	// "tsx" for page.tsx, or nil when unknown.
+	PageExtensions []string
+	BasePath       string
+	BasePathKnown  bool
+	TrailingSlash  bool
+	// TrailingSlashKnown is false when Morph cannot prove trailingSlash.
+	TrailingSlashKnown bool
+}
 
-// PageExtensions returns the extensions of the page and route files that Next.js serves, such as
-// "tsx" for page.tsx, from the source of a Next.js config. It returns DefaultPageExtensions when the
-// config does not mention pageExtensions, also when a plugin wraps the config.
-//
-// known is false when Morph cannot prove the value: it reads pageExtensions only as a property of
-// the exported config object, set to an array of plain strings, with no spread after it that can
-// replace it. The object is the one after export default or module.exports =, or the one that a
-// const, let or var that these export is set to. A config that a function returns or that a
-// plugin call wraps, a property in a conditional spread or a nested object, and a value that is
-// a variable or an expression are unknown.
-func PageExtensions(src []byte) (exts []string, known bool) {
-	clean := Clean(src)
-	keys := pageExtensionsKey.FindAllIndex(clean, -1)
-	if len(keys) == 0 {
-		return DefaultPageExtensions, true
-	}
-	if len(keys) != 1 {
-		return nil, false
-	}
-	value, ok := exportedProperty(clean, keys[0][0], keys[0][1])
+// ReadableSettings explains, for a warning, which settings of a Next.js config Morph can read.
+const ReadableSettings = "Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call or other change of the object."
+
+// ReadNextSettings returns the settings of the source of a Next.js config. Morph knows a setting
+// only when it knows the whole exported config object, see readConfig, and the object leaves the
+// setting out or sets it to a literal: pageExtensions to an array of strings, basePath to a string
+// and trailingSlash to true or false.
+func ReadNextSettings(src []byte) NextSettings {
+	props, ok := readConfig(src)
 	if !ok {
-		return nil, false
+		return NextSettings{}
 	}
-	m := arrayValue.FindSubmatch(clean[value:])
-	if m == nil {
-		return nil, false
-	}
-	exts = []string{}
-	for _, item := range strings.Split(string(m[1]), ",") {
-		if strings.TrimSpace(item) == "" {
-			continue // Clean replaces a trailing comma with a space.
+	s := NextSettings{PageExtensions: DefaultPageExtensions, BasePathKnown: true, TrailingSlashKnown: true}
+	if v, set := props["pageExtensions"]; set {
+		s.PageExtensions = v.list
+		if v.kind != '[' {
+			s.PageExtensions = nil
 		}
-		s := stringLiteral.FindStringSubmatch(item)
-		if s == nil {
-			return nil, false
-		}
-		exts = append(exts, s[1]+s[2])
 	}
-	return exts, true
+	if v, set := props["basePath"]; set {
+		s.BasePath, s.BasePathKnown = v.text, v.kind == stringToken
+	}
+	if v, set := props["trailingSlash"]; set {
+		s.TrailingSlash, s.TrailingSlashKnown = v.text == "true", v.kind == identToken
+	}
+	return s
 }
 
-// exportedProperty reports whether the property name at clean[start:end], in a config source that
-// Clean returned, is a property of the exported config object with no spread after it in that
-// object. It returns the offset after the name, where the colon of the property must follow.
-func exportedProperty(clean []byte, start, end int) (int, bool) {
-	code := codeOnly(clean)
-	exports := configExport.FindAllIndex(code, -1)
-	if len(exports) != 1 || depth(code, exports[0][0]) != 0 {
-		return 0, false
+// Settings returns the settings of the app. They are unknown when Morph cannot read the file, and
+// a setting is unknown when Fallback gives it another value: Morph cannot tell which file Next.js
+// reads.
+func (f NextConfigFile) Settings() NextSettings {
+	switch {
+	case f.Err != nil:
+		return NextSettings{}
+	case f.Name == "":
+		return NextSettings{PageExtensions: DefaultPageExtensions, BasePathKnown: true, TrailingSlashKnown: true}
 	}
-	at := skipSpace(code, exports[0][1])
-	if at < len(code) && code[at] == '=' {
-		return 0, false // module.exports == x
+	s := ReadNextSettings(f.Source)
+	if f.Fallback == nil {
+		return s
 	}
-	if name := jsIdentifier.Find(code[at:]); name != nil {
-		// export default nextConfig, with a declaration such as const nextConfig = {. A call such as
-		// withMDX(nextConfig), a member such as configs.app and a reassignment are unknown.
-		next := skipSpace(code, at+len(name))
-		if next < len(code) && strings.IndexByte("(.[`", code[next]) >= 0 {
-			return 0, false
-		}
-		decl := regexp.MustCompile(`(?:^|[\s;])(?:const|let|var)\s+`+regexp.QuoteMeta(string(name))+`\s*(?::[^=;\n]*)?=\s*\{`).FindAllIndex(code, -1)
-		if len(decl) != 1 || depth(code, decl[0][0]) != 0 {
-			return 0, false
-		}
-		for _, a := range regexp.MustCompile(`(?:^|[^.\w$])`+regexp.QuoteMeta(string(name))+`\s*=[^=>]`).FindAllIndex(code, -1) {
-			if a[0] < decl[0][0] || a[0] >= decl[0][1] {
-				return 0, false
-			}
-		}
-		at = decl[0][1] - 1
+	other := f.Fallback.Settings()
+	if other.PageExtensions == nil || !slices.Equal(s.PageExtensions, other.PageExtensions) {
+		s.PageExtensions = nil
 	}
-	if at >= len(code) || code[at] != '{' {
-		return 0, false
+	if !other.BasePathKnown || other.BasePath != s.BasePath {
+		s.BasePath, s.BasePathKnown = "", false
 	}
-	// A quoted name, such as "pageExtensions", starts at its quote.
-	if start > 0 && (clean[start-1] == '"' || clean[start-1] == '\'') && end < len(clean) && clean[end] == clean[start-1] {
-		start, end = start-1, end+1
+	if !other.TrailingSlashKnown || other.TrailingSlash != s.TrailingSlash {
+		s.TrailingSlash, s.TrailingSlashKnown = false, false
 	}
-	before := bytes.TrimRight(code[:start], " \t\r\n")
-	if len(before) == 0 || before[len(before)-1] != '{' && before[len(before)-1] != ',' {
-		return 0, false
-	}
-	level, found := 0, false
-	for i := at; i < len(code); i++ {
-		switch code[i] {
-		case '{', '[', '(':
-			level++
-		case '}', ']', ')':
-			level--
-			if level == 0 {
-				return end, found
-			}
-		case '.':
-			if level == 1 && found && bytes.HasPrefix(code[i:], []byte("...")) {
-				return 0, false // A spread after the property can replace it.
-			}
-		}
-		if i == start {
-			found = level == 1
-		}
-	}
-	return 0, false
+	return s
 }
 
-// codeOnly returns a copy of a config source that Clean returned, with the text of string and
-// template literals replaced by spaces, so that brackets in them do not count. Offsets stay the
-// same.
-func codeOnly(clean []byte) []byte {
-	code := bytes.Clone(clean)
-	for _, span := range tokens.FindAllIndex(clean, -1) {
-		if c := clean[span[0]]; c == '"' || c == '\'' || c == '`' {
-			for i := span[0] + 1; i < span[1]-1; i++ {
-				code[i] = ' '
-			}
-		}
+// Undecided reports whether Morph cannot prove a setting only because Next.js can read Name or
+// Fallback, which set it differently.
+func (f NextConfigFile) Undecided() bool {
+	if f.Fallback == nil {
+		return false
 	}
-	return code
+	own, both := ReadNextSettings(f.Source), f.Settings()
+	return own.PageExtensions != nil && both.PageExtensions == nil || own.BasePathKnown && !both.BasePathKnown || own.TrailingSlashKnown && !both.TrailingSlashKnown
 }
 
-// depth returns the number of brackets that are open at offset at of code.
-func depth(code []byte, at int) int {
-	n := 0
-	for _, c := range code[:at] {
-		switch c {
-		case '{', '[', '(':
-			n++
-		case '}', ']', ')':
-			n--
-		}
+// Mentions reports whether the config, or its Fallback, has the name of a setting outside comments,
+// such as basePath in a spread or in a plugin option.
+func (f NextConfigFile) Mentions(setting string) bool {
+	if regexp.MustCompile(`\b` + regexp.QuoteMeta(setting) + `\b`).Match(Clean(f.Source)) {
+		return true
 	}
-	return n
-}
-
-func skipSpace(code []byte, at int) int {
-	for at < len(code) && strings.IndexByte(" \t\r\n", code[at]) >= 0 {
-		at++
-	}
-	return at
+	return f.Fallback != nil && f.Fallback.Mentions(setting)
 }
