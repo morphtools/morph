@@ -252,6 +252,8 @@ func TestArgumentFix(t *testing.T) {
 		"POST /x --body opt?:string":    "Use --body opt:string, then make the field a pointer with omitempty in the Go file.",
 		"GET /docs/[...slug]/x":         "Next.js requires a catch-all folder to be the last folder of the URL. Move x out of [...slug]: before it, as in /docs/x/[...slug], or next to it, as in /docs/x.",
 		"GET /[[...rest]]/(g)/edit":     "Next.js requires a catch-all folder to be the last folder of the URL. Move edit out of [[...rest]]: before it, as in /edit/[[...rest]], or next to it, as in /edit.",
+		// Every folder after the catch-all moves, not only the first one.
+		"GET /docs/[[...slug]]/x/(g)/y": "Next.js requires a catch-all folder to be the last folder of the URL. Move x/y out of [[...slug]]: before it, as in /docs/x/y/[[...slug]], or next to it, as in /docs/x/y.",
 	} {
 		problem, got := Explain(Check(strings.Fields(command)))
 		if got != fix || strings.Contains(problem, fix) {
@@ -516,6 +518,9 @@ func TestReusePathTypes(t *testing.T) {
 
 // A static route that takes a name from a catch-all route gets a warning that names both.
 func TestStaticRouteNextToCatchAll(t *testing.T) {
+	docs := func(folder, method, name string) contract.Operation {
+		return contract.Operation{Location: contract.Location{Source: "src/app/api/docs/" + folder + "/" + name + ".go"}, Name: "docs." + name, Method: method, Path: "/api/docs/" + folder}
+	}
 	byPath := contract.Operation{Location: contract.Location{Source: "src/app/api/files/[[...path]]/byPath.go"}, Name: "files.byPath", Method: "GET", Path: "/api/files/[[...path]]"}
 	for _, tc := range []struct {
 		command string
@@ -528,10 +533,43 @@ func TestStaticRouteNextToCatchAll(t *testing.T) {
 		// A [name] route next to the catch-all and a route elsewhere get no warning.
 		{"GET /files/[id]", []contract.Operation{byPath}, nil, nil},
 		{"GET /other", []contract.Operation{byPath}, nil, nil},
+		// The catch-all does not get the name now: an [id] folder next to it takes one-item URLs,
+		// or a route of another method has the path.
+		{"GET /docs/archive --dry-run", []contract.Operation{docs("[id]", "GET", "byId"), docs("[...slug]", "GET", "bySlug")}, nil, nil},
+		{"POST /docs/archive --dry-run", []contract.Operation{docs("archive", "GET", "list"), docs("[...slug]", "GET", "bySlug")}, nil, nil},
+		// A catch-all page outside the API folder, as in a CMS, does not need the names of API
+		// routes. One in the API folder does.
+		{"GET /items", nil, []string{"/[...slug]"}, nil},
+		{"GET /items", nil, []string{"/[[...slug]]", "/docs/[...slug]"}, nil},
+		{"GET /items", nil, []string{"/[...slug]", "/api/[...all]"}, []string{`/api/items takes the name "items" from the catch-all /api/[...all]: Next.js now sends /api/items to the new route instead of the catch-all. If the catch-all needs this name, choose another path.`}},
 	} {
 		r, ds := Plan(t.TempDir(), strings.Fields(tc.command), tc.ops, tc.routes)
 		if len(ds) != 0 || !slices.Equal(r.Warnings, tc.want) {
 			t.Errorf("%s: %q %+v", tc.command, r.Warnings, ds)
+		}
+	}
+}
+
+// The example of an integer path field uses a number that reaches the route, such as 2 when a
+// static route takes /api/posts/1.
+func TestIntegerExampleReachesRoute(t *testing.T) {
+	op := func(kind, codec string) contract.Operation {
+		id := contract.Field{Name: "id", Source: "path", Type: contract.Type{Kind: kind, Codec: codec}}
+		return contract.Operation{Location: contract.Location{Source: "src/app/api/posts/[id]/byId.go"}, Name: "posts.byId", Method: "GET", Path: "/api/posts/[id]", Input: &contract.Type{Kind: "struct", Fields: []contract.Field{id}}}
+	}
+	for _, tc := range []struct {
+		op     contract.Operation
+		routes []string
+		want   string
+	}{
+		{op("int64", ""), nil, "await api.posts.remove({ id: 1 })"},
+		{op("int64", ""), []string{"/api/posts/1"}, "await api.posts.remove({ id: 2 })"},
+		{op("uint64", "bigint"), []string{"/api/posts/1", "/api/posts/2"}, "await api.posts.remove({ id: BigInt(3) })"},
+		{op("int64", ""), []string{"/api/posts/search"}, "await api.posts.remove({ id: 1 })"},
+	} {
+		r, ds := Plan(t.TempDir(), strings.Fields("DELETE /posts/[id] --name remove --dry-run"), []contract.Operation{tc.op}, tc.routes)
+		if len(ds) != 0 || r.Example != tc.want {
+			t.Errorf("%v: %q %+v", tc.routes, r.Example, ds)
 		}
 	}
 }

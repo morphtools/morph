@@ -234,9 +234,8 @@ func (s *scanState) scanRoutes(base, source string, code []byte) {
 			return nil
 		}
 		if !d.Type().IsRegular() {
-			if d.Name() == "route.go" {
-				r.handwritten = true
-			}
+			// The commands refuse a linked Go file with MORPH500 before they use the scan, see
+			// output.CheckLinks, so the scan never reads one.
 			return nil
 		}
 		if strings.HasSuffix(path, "_test.go") {
