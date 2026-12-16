@@ -218,6 +218,26 @@ func operations(n int) string {
 	return fmt.Sprintf("%d operations", n)
 }
 
+// siblings records on each catch-all path field the routes next to the catch-all that Next.js
+// prefers for some lists of items, see contract.Siblings. These include the Next.js routes and
+// pages in the API folder that Morph does not manage.
+func (s *scanState) siblings() {
+	routes := slices.Clone(s.nextRoutes)
+	for _, op := range s.operations {
+		routes = append(routes, op.Path)
+	}
+	for _, op := range s.operations {
+		if op.Input == nil {
+			continue
+		}
+		for i, f := range op.Input.Fields {
+			if f.Source == "path" && f.Type.Kind == "slice" {
+				op.Input.Fields[i].Siblings = contract.Siblings(op.Path, routes)
+			}
+		}
+	}
+}
+
 func exact(t types.Type, path, name string) bool {
 	n, ok := types.Unalias(t).(*types.Named)
 	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == path && n.Obj().Name() == name

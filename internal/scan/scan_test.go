@@ -426,6 +426,44 @@ func list(r *http.Request, in ListInput) ([]string, error) { return in.Path, nil
 	}
 }
 
+func TestCatchAllSiblings(t *testing.T) {
+	root := fixture(t)
+	op := func(dir, name string) {
+		write(t, root, "app/api/"+dir+"/"+name+".go", fmt.Sprintf("package route\nimport \"net/http\"\ntype In struct{ PathParams }\n// morph:GET\nfunc %s(*http.Request,In)(bool,error){panic(0)}", name))
+	}
+	op("docs/[...slug]", "bySlug")
+	op("docs/[id]", "byId")
+	op("docs/[id]/edit", "edit")
+	op("guides/[[...slug]]", "list")
+	write(t, root, "app/api/docs/search/search.go", "package route\nimport \"net/http\"\n// morph:POST\nfunc search(*http.Request)(bool,error){panic(0)}")
+	// Next.js also serves routes and pages that Morph does not manage.
+	write(t, root, "app/api/docs/(group)/handwritten/route.go", "package route\n")
+	write(t, root, "app/api/docs/write/route.ts", "export {}\n")
+	write(t, root, "app/api/guides/[topic]/page.tsx", "export {}\n")
+	// Next.js serves no URL for a private folder or a folder without a route.
+	write(t, root, "app/api/docs/_private/route.ts", "export {}\n")
+	write(t, root, "app/api/docs/notes/readme.md", "notes\n")
+	ops := valid(t, root)
+	siblings := map[string][]string{}
+	for _, op := range ops {
+		if op.Input == nil {
+			continue
+		}
+		for _, f := range op.Input.Fields {
+			if f.Siblings != nil {
+				siblings[op.Name] = f.Siblings
+			}
+		}
+	}
+	want := map[string][]string{
+		"docs.bySlug": {"[id]", "[id]/edit", "handwritten", "search", "write"},
+		"guides.list": {"[topic]"},
+	}
+	if !reflect.DeepEqual(siblings, want) {
+		t.Fatalf("%v", siblings)
+	}
+}
+
 func TestNameDiagnostics(t *testing.T) {
 	root := fixture(t)
 	tests := []struct{ dir, file, code, message, fix string }{

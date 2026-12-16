@@ -56,6 +56,21 @@ test("catch-all segments reach Go one by one, including an encoded slash", async
 	assert.deepEqual(await api.docs.bySlug({ slug: ["é", "%2F"] }), { slug: ["é", "%2F"], joined: "é/%2F", lang: null });
 	for (const slug of [undefined, []]) assert.deepEqual(await api.guides.bySlug({ slug }), { slug: null });
 	assert.deepEqual(await api.guides.bySlug({ slug: ["x", "y/z"] }), { slug: ["x", "y/z"] });
+	// Next.js sends a guides URL with one segment to the sibling [topic] route, so the client
+	// rejects one item for the catch-all before it sends a request.
+	assert.deepEqual(await api.guides.byTopic({ topic: "x" }), { topic: "x" });
+	assert.deepEqual(await (await request("/api/guides/x")).json(), { topic: "x" });
+	await assert.rejects(api.guides.bySlug({ slug: ["x"] }), (error) => {
+		assert.equal(error.kind, "input");
+		assert.deepEqual(error.issues, [
+			{
+				path: ["slug"],
+				code: "invalid_path",
+				message: "Next.js sends a URL with one item to the sibling route [topic]",
+			},
+		]);
+		return true;
+	});
 	// [...slug] needs a segment. Next.js redirects an empty segment and a trailing slash.
 	assert.equal((await request("/api/docs")).status, 404);
 	for (const [url, location] of [

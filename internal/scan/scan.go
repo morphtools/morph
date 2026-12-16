@@ -41,6 +41,9 @@ type scanState struct {
 	models      map[modelProblem]int // Index in diagnostics.
 	warnings    []string
 	packages    []string // See Result.Packages.
+	// nextRoutes are the URL paths of the folders in the API folder with a route or page that Morph
+	// does not manage, such as a handwritten route.go or a route.ts.
+	nextRoutes []string
 }
 
 // modelProblem identifies a problem of a model field independently of the path that reached it.
@@ -107,6 +110,7 @@ func Analyze(root, source string, code []byte) Result {
 	s.unserved(l)
 	s.scanRoutes(l.API, source, code)
 	s.collisions()
+	s.siblings()
 	slices.SortStableFunc(s.diagnostics, func(a, b contract.Diagnostic) int {
 		return cmp.Or(cmp.Compare(a.Source, b.Source), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Column, b.Column), cmp.Compare(a.Message, b.Message), cmp.Compare(a.Code, b.Code))
 	})
@@ -356,6 +360,12 @@ func (s *scanState) checkRoutes(base string, routes map[string]*route) {
 		r := routes[dir]
 		if len(r.handlers) == 0 {
 			s.idleMiddleware(r)
+			rel, _ := filepath.Rel(base, dir)
+			// Next.js also serves these folders. A folder that Morph cannot name, such as _private
+			// or @slot, is not a URL segment, or it gives a URL that no client of Morph builds.
+			if url, _, _, err := derive(filepath.ToSlash(rel)); err == nil && (r.handwritten || r.nextFile != "") {
+				s.nextRoutes = append(s.nextRoutes, url)
+			}
 			continue
 		}
 		if r.handwritten {

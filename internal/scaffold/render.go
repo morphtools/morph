@@ -52,7 +52,9 @@ func (p plan) render(pkg string) ([]byte, error) {
 	return format.Source([]byte(b.String()))
 }
 
-func (p plan) example() string {
+// example returns a call of the operation. siblings are the routes next to a catch-all, see
+// contract.Siblings.
+func (p plan) example(siblings []string) string {
 	var fields []string
 	for _, f := range p.fields {
 		value := "1"
@@ -69,7 +71,7 @@ func (p plan) example() string {
 		case "string":
 			value = `"example"`
 		case "slice":
-			value = `["example"]`
+			value = exampleItems(siblings)
 		}
 		fields = append(fields, f.Name+": "+value)
 	}
@@ -78,4 +80,15 @@ func (p plan) example() string {
 		arg = "{ " + strings.Join(fields, ", ") + " }"
 	}
 	return "await api." + p.Name + "(" + arg + ")"
+}
+
+// exampleItems returns the shortest list of example catch-all items that Next.js sends to the
+// catch-all and not to one of its siblings, such as two items next to a [name] folder.
+func exampleItems(siblings []string) string {
+	items := []string{"example", "path", "to", "page"}
+	n := 1
+	for n < len(items) && contract.SiblingFor(items[:n], siblings) != "" {
+		n++
+	}
+	return `["` + strings.Join(items[:n], `", "`) + `"]`
 }

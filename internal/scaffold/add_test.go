@@ -179,6 +179,31 @@ func TestNameErrors(t *testing.T) {
 	}
 }
 
+func TestCatchAllExample(t *testing.T) {
+	op := func(path string) contract.Operation {
+		return contract.Operation{Location: contract.Location{Source: "app/api" + path + "/get.go"}, Name: "other." + path, Method: "GET", Path: "/api" + path}
+	}
+	for paths, want := range map[string]string{
+		"":                           `{ slug: ["example"] }`,
+		"/docs/[id]":                 `{ slug: ["example", "path"] }`,
+		"/docs/example":              `{ slug: ["example", "path"] }`,
+		"/docs/search /docs/example": `{ slug: ["example", "path"] }`,
+		"/docs/[id] /docs/[id]/path": `{ slug: ["example", "path", "to"] }`,
+		"/other/[id]":                `{ slug: ["example"] }`,
+	} {
+		var ops []contract.Operation
+		for _, path := range strings.Fields(paths) {
+			ops = append(ops, op(path))
+		}
+		for _, segment := range []string{"[...slug]", "[[...slug]]"} {
+			r, ds := Plan(t.TempDir(), []string{"GET", "/docs/" + segment, "--dry-run"}, ops)
+			if len(ds) != 0 || r.Example != "await api.docs.bySlug("+want+")" {
+				t.Errorf("%s %s: %+v %+v", paths, segment, r, ds)
+			}
+		}
+	}
+}
+
 func TestOptionalBodyFieldError(t *testing.T) {
 	err := Check(strings.Fields("POST /types --body opt?:string"))
 	if err == nil || !strings.Contains(err.Error(), "--query") || !strings.Contains(err.Error(), "omitempty") {

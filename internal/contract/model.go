@@ -50,6 +50,9 @@ type Field struct {
 	Source   string `json:"source"`             // path, query or json
 	Optional bool   `json:"optional,omitempty"` // Optional pointers are not nullable.
 	Type     Type   `json:"type"`
+	// Siblings are the routes next to a catch-all path field that Next.js prefers for some lists
+	// of items, see Siblings. The client rejects those lists.
+	Siblings []string `json:"siblings,omitempty"`
 }
 
 // SourceEdit is an identifier-only edit to an existing application source.

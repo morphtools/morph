@@ -3,6 +3,7 @@ package contract
 import (
 	"go/parser"
 	"go/token"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -149,6 +150,42 @@ func TestNameProblem(t *testing.T) {
 		t.Error(got)
 	}
 	if got := (Param{Name: "x", CatchAll: true, Optional: true}).Suggestion(); got != "[[...slug]]" {
+		t.Error(got)
+	}
+}
+
+func TestSiblings(t *testing.T) {
+	routes := []string{
+		"/api/docs/[...slug]", "/api/docs", "/api/docs/[id]", "/api/docs/[id]/edit", "/api/docs/search", "/api/docs/search",
+		"/api/docs/deep/[q]", "/api/docs/[[...slug]]", "/api/other/x", "/api/docsx/y",
+	}
+	if got := Siblings("/api/docs/[...slug]", routes); !slices.Equal(got, []string{"[id]", "[id]/edit", "deep/[q]", "search"}) {
+		t.Fatal(got)
+	}
+	if got := Siblings("/api/[...all]", []string{"/api", "/api/hello", "/api/[...all]"}); !slices.Equal(got, []string{"hello"}) {
+		t.Fatal(got)
+	}
+	if !OneItemSibling([]string{"search", "[id]"}) || OneItemSibling([]string{"search", "[id]/edit"}) {
+		t.Fatal("OneItemSibling")
+	}
+}
+
+// The cases follow what Next.js 16.5.2 does with these folders next to docs/[...slug].
+func TestSiblingFor(t *testing.T) {
+	siblings := []string{"[id]/edit", "deep/[...rest]", "deep/[q]", "opt/[[...rest]]", "search", "write"}
+	for items, want := range map[string]string{
+		"search": "search", "write": "write", "a/edit": "[id]/edit", "deep/x": "deep/[...rest]", "deep/x/y": "deep/[...rest]",
+		"opt": "opt/[[...rest]]", "opt/x/y": "opt/[[...rest]]",
+		"Search": "", "search/x": "", "deep": "", "a": "", "a/edit/x": "", "other": "",
+	} {
+		if got := SiblingFor(strings.Split(items, "/"), siblings); got != want {
+			t.Errorf("SiblingFor(%s) = %q, want %q", items, got, want)
+		}
+	}
+	if got := SiblingFor([]string{"a"}, []string{"[id]"}); got != "[id]" {
+		t.Error(got)
+	}
+	if got := SiblingFor(nil, []string{"[id]", "search"}); got != "" {
 		t.Error(got)
 	}
 }

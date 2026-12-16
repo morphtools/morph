@@ -408,6 +408,69 @@ test("a catch-all encodes each segment and joins the segments with slashes", asy
 	assert.equal(fetch.mock.calls[0].arguments[0], "https://example.org/api/docs/a%2Fb/c");
 });
 
+async function rejectList(op, input, message) {
+	const issues = [{ path: ["slug"], code: "invalid_path", message }];
+	assert.deepEqual(op.inputSchema.safeParse(input).issues, issues, JSON.stringify(input));
+	assert.equal(op.readKey(input)[3].startsWith("invalid:"), true);
+	await assert.rejects(op(input), (error) => error.kind === "input" && error.issues[0].message === message);
+}
+
+function acceptList(op, input, path) {
+	assert.equal(op.inputSchema.safeParse(input).success, true, JSON.stringify(input));
+	assert.equal(op.readKey(input)[3], path);
+}
+
+// The cases follow what Next.js 16.5.2 does with these folders next to docs/[...slug].
+test("a catch-all rejects the lists that Next.js sends to a sibling route", async (t) => {
+	const fetch = t.mock.method(globalThis, "fetch", async () => Response.json("ok"));
+	const segments = { kind: "slice", elem: string };
+	const catchAll = (siblings, optional = false) => {
+		const slug = { ...field("slug", segments, "path", optional), siblings };
+		return operation({ ...base, path: `/api/docs/${optional ? "[[...slug]]" : "[...slug]"}`, input: struct(slug) });
+	};
+	// A [name] folder takes every URL with one item, and its subfolders the URLs that they match.
+	const mixed = catchAll(["[id]", "[id]/edit", "deep/[q]", "search", "write"]);
+	await rejectList(mixed, { slug: ["a"] }, "Next.js sends a URL with one item to the sibling route [id]");
+	await rejectList(mixed, { slug: ["search"] }, "Next.js sends a URL with one item to the sibling route [id]");
+	await rejectList(mixed, { slug: ["a", "edit"] }, "Next.js sends this URL to the sibling route [id]/edit");
+	await rejectList(mixed, { slug: ["deep", "x"] }, "Next.js sends this URL to the sibling route deep/[q]");
+	acceptList(mixed, { slug: ["a", "b"] }, "/api/docs/a/b");
+	acceptList(mixed, { slug: ["a", "edit", "x"] }, "/api/docs/a/edit/x");
+	acceptList(mixed, { slug: ["deep", "x", "y"] }, "/api/docs/deep/x/y");
+
+	// A static folder takes only its own name, for every method, and the match is exact.
+	const statics = catchAll(["deep/[q]", "search", "write"]);
+	await rejectList(statics, { slug: ["search"] }, "Next.js sends this URL to the sibling route search");
+	await rejectList(statics, { slug: ["write"] }, "Next.js sends this URL to the sibling route write");
+	for (const slug of [["Search"], ["search", "x"], ["search/x"], ["deep"], ["other"]]) {
+		acceptList(statics, { slug }, "/api/docs/" + slug.map(encodeURIComponent).join("/"));
+	}
+
+	// An optional catch-all still takes the URL without items.
+	const optional = catchAll(["[id]"], true);
+	acceptList(optional, {}, "/api/docs");
+	acceptList(optional, { slug: [] }, "/api/docs");
+	acceptList(optional, { slug: ["a", "b"] }, "/api/docs/a/b");
+	await rejectList(optional, { slug: ["a"] }, "Next.js sends a URL with one item to the sibling route [id]");
+	// An invalid item has its own issue only.
+	assert.deepEqual(
+		optional.inputSchema.safeParse({ slug: [1] }).issues.map((issue) => issue.code),
+		["invalid_type"]
+	);
+	assert.deepEqual(
+		optional.inputSchema.safeParse({ slug: ["."] }).issues.map((issue) => issue.path),
+		[["slug", 0]]
+	);
+
+	// A catch-all in a sibling folder takes one or more items, an optional one also none.
+	const nested = catchAll(["deep/[...rest]", "opt/[[...rest]]"]);
+	acceptList(nested, { slug: ["deep"] }, "/api/docs/deep");
+	await rejectList(nested, { slug: ["deep", "x", "y"] }, "Next.js sends this URL to the sibling route deep/[...rest]");
+	await rejectList(nested, { slug: ["opt"] }, "Next.js sends this URL to the sibling route opt/[[...rest]]");
+	await rejectList(nested, { slug: ["opt", "x"] }, "Next.js sends this URL to the sibling route opt/[[...rest]]");
+	assert.equal(fetch.mock.callCount(), 0);
+});
+
 test("an optional catch-all without segments leaves out its segment", async (t) => {
 	const fetch = t.mock.method(globalThis, "fetch", async () => Response.json("ok"));
 	const segments = { kind: "slice", elem: string };

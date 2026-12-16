@@ -65,6 +65,27 @@ const files = operation<Files, string, "GET">({
 	input: { kind: "struct", fields: [{ name: "path", source: "path", optional: true, type: segments }] },
 	output: { kind: "string" },
 });
+// Next.js sends a URL with one item to a [name] folder next to the catch-all, so the generator
+// writes a list of two or more items, or none for [[...slug]].
+type Mixed = { slug: [string, string, ...string[]] };
+type MixedFiles = { path?: [] | [string, string, ...string[]] | undefined };
+const mixed = operation<Mixed, string, "GET">({
+	name: "mixed.bySlug",
+	method: "GET",
+	path: "/api/mixed/[...slug]",
+	input: { kind: "struct", fields: [{ name: "slug", source: "path", siblings: ["[id]"], type: segments }] },
+	output: { kind: "string" },
+});
+const mixedFiles = operation<MixedFiles, string, "GET">({
+	name: "mixed.files",
+	method: "GET",
+	path: "/api/mixed/[[...path]]",
+	input: {
+		kind: "struct",
+		fields: [{ name: "path", source: "path", optional: true, siblings: ["[id]"], type: segments }],
+	},
+	output: { kind: "string" },
+});
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 type Assert<T extends true> = T;
 update.inputSchema satisfies StandardSchemaV1<Input>;
@@ -132,6 +153,17 @@ export function check(value: unknown, signal: AbortSignal) {
 	page({ lang: "en" });
 	// @ts-expect-error not nullable
 	page({ slug: null });
+	mixed({ slug: ["a", "b"] });
+	mixed({ slug: ["a", "b", "c"] });
+	// @ts-expect-error one item goes to the sibling [id]
+	mixed({ slug: ["a"] });
+	// @ts-expect-error the catch-all of [...slug] is required
+	mixed({ slug: [] });
+	mixedFiles({});
+	mixedFiles({ path: [] });
+	mixedFiles({ path: ["a", "b"] });
+	// @ts-expect-error one item goes to the sibling [id]
+	mixedFiles({ path: ["a"] });
 	files({});
 	files({ path: undefined });
 	files({ path: [] });

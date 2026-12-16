@@ -209,6 +209,21 @@ func (all models) ref(t contract.Type, input bool) string {
 	return value
 }
 
+// catchAll writes the type of a catch-all path field. It is a list in the URL, never null. When a
+// [name] folder next to the catch-all takes every URL with one item, the list has two or more
+// items, or none when the catch-all is optional.
+func (all models) catchAll(f contract.Field, input bool) string {
+	if !contract.OneItemSibling(f.Siblings) {
+		return all.definition(f.Type, input)
+	}
+	item := all.ref(*f.Type.Elem, input)
+	list := fmt.Sprintf("[%s, %s, ...%s[]]", item, item, item)
+	if f.Optional {
+		return "[] | " + list
+	}
+	return list
+}
+
 func (all models) definition(t contract.Type, input bool) string {
 	switch t.Kind {
 	case "string", "time":
@@ -243,8 +258,7 @@ func (all models) definition(t contract.Type, input bool) string {
 				b.WriteString("?")
 			}
 			if f.Source == "path" && f.Type.Kind == "slice" {
-				// A catch-all segment is a list in the URL, never null.
-				b.WriteString(": " + all.definition(f.Type, input))
+				b.WriteString(": " + all.catchAll(f, input))
 			} else {
 				b.WriteString(": " + all.ref(f.Type, input))
 			}
