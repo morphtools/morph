@@ -516,6 +516,9 @@ func TestReusePathTypes(t *testing.T) {
 
 // A static route that takes a name from a catch-all route gets a warning that names both.
 func TestStaticRouteNextToCatchAll(t *testing.T) {
+	docs := func(folder, method, name string) contract.Operation {
+		return contract.Operation{Location: contract.Location{Source: "src/app/api/docs/" + folder + "/" + name + ".go"}, Name: "docs." + name, Method: method, Path: "/api/docs/" + folder}
+	}
 	byPath := contract.Operation{Location: contract.Location{Source: "src/app/api/files/[[...path]]/byPath.go"}, Name: "files.byPath", Method: "GET", Path: "/api/files/[[...path]]"}
 	for _, tc := range []struct {
 		command string
@@ -528,6 +531,15 @@ func TestStaticRouteNextToCatchAll(t *testing.T) {
 		// A [name] route next to the catch-all and a route elsewhere get no warning.
 		{"GET /files/[id]", []contract.Operation{byPath}, nil, nil},
 		{"GET /other", []contract.Operation{byPath}, nil, nil},
+		// The catch-all does not get the name now: an [id] folder next to it takes one-item URLs,
+		// or a route of another method has the path.
+		{"GET /docs/archive --dry-run", []contract.Operation{docs("[id]", "GET", "byId"), docs("[...slug]", "GET", "bySlug")}, nil, nil},
+		{"POST /docs/archive --dry-run", []contract.Operation{docs("archive", "GET", "list"), docs("[...slug]", "GET", "bySlug")}, nil, nil},
+		// A catch-all page outside the API folder, as in a CMS, does not need the names of API
+		// routes. One in the API folder does.
+		{"GET /items", nil, []string{"/[...slug]"}, nil},
+		{"GET /items", nil, []string{"/[[...slug]]", "/docs/[...slug]"}, nil},
+		{"GET /items", nil, []string{"/[...slug]", "/api/[...all]"}, []string{`/api/items takes the name "items" from the catch-all /api/[...all]: Next.js now sends /api/items to the new route instead of the catch-all. If the catch-all needs this name, choose another path.`}},
 	} {
 		r, ds := Plan(t.TempDir(), strings.Fields(tc.command), tc.ops, tc.routes)
 		if len(ds) != 0 || !slices.Equal(r.Warnings, tc.want) {
