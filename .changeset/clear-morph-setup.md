@@ -1,0 +1,8 @@
+---
+"@morphtools/core": patch
+---
+
+- `morph init` aligns the installed Morph packages with the Go tool. `morph check` reports version differences with `MORPH502`.
+- `morph init` preserves the config files during migration, lists files changed by Go and the package manager, and omits the `go mod tidy` suggestion. Both `init` and `check` warn when a plugin or shared config can hide a base path.
+- `morph add` shows the configured URL, keeps config warnings and identifies conflicting dynamic segment names.
+- The CLI keeps related Go errors together, gives the correct migration instructions for `MORPH501` and shows readable markers in JSON reports.

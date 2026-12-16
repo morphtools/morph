@@ -774,3 +774,17 @@ replace example.test/shared => ./.shared
 		t.Fatalf("invalid import: %q %v", r.Packages, r.Diagnostics)
 	}
 }
+
+func TestTypeErrorContinuation(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "app/api/get.go", `package route
+import "net/http"
+import "example.test/app/internal/dist"
+// morph:GET
+func get(*http.Request)(dist.Info,error){panic(0)}`)
+	write(t, root, "internal/dist/info.go", "package dist\ntype Info struct {\n Size int\n Size string\n}\n")
+	_, ds := Scan(root)
+	if len(ds) != 2 || ds[1].Code != "MORPH002" || ds[1].Line != 4 || !strings.Contains(ds[1].Message, "Size redeclared") || !strings.Contains(ds[1].Message, "internal/dist/info.go:3:2: other declaration of Size") || strings.Contains(ds[1].Message, "\t") {
+		t.Fatalf("%+v", ds)
+	}
+}

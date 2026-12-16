@@ -33,6 +33,7 @@ func unsupportedBasePath(config, base string) string {
 }
 
 type appConfig struct {
+	pkg      packageJSON
 	BasePath string
 	Adapters []string
 	// TrailingSlash makes generated client paths end with a slash, for trailingSlash: true in
@@ -103,14 +104,15 @@ func loadConfig(root string) (appConfig, error) {
 func readConfig(root, file string) (appConfig, error) {
 	var cfg appConfig
 	var pkg struct {
-		Dependencies, DevDependencies map[string]string
-		Morph                         json.RawMessage
+		packageJSON
+		Morph json.RawMessage
 	}
 	data, err := os.ReadFile(filepath.Join(root, "package.json"))
 	if err == nil {
 		if err := json.Unmarshal(stripBOM(data), &pkg); err != nil {
 			return cfg, fmt.Errorf("package.json: %w", err)
 		}
+		cfg.pkg = pkg.packageJSON
 		if pkg.Morph != nil {
 			return cfg, fmt.Errorf("move the contents of the morph object from package.json to %s and remove the old key", configFile)
 		}
@@ -164,9 +166,16 @@ func readConfig(root, file string) (appConfig, error) {
 			return cfg, fmt.Errorf("%s: duplicate adapter %q", file, name)
 		}
 		dep := "@morphtools/" + name
-		if pkg.Dependencies[dep] == "" && pkg.DevDependencies[dep] == "" {
+		if !pkg.has(dep) {
 			return cfg, fmt.Errorf("%s: adapter %q requires %s, install it in the app or remove %q from adapters", file, name, dep, name)
 		}
 	}
 	return cfg, nil
+}
+
+func (cfg appConfig) routePath(path string) string {
+	if cfg.TrailingSlash {
+		path += "/"
+	}
+	return cfg.BasePath + path
 }

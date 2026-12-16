@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -66,7 +67,9 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		return r, err
 	}
 	change := func(text string, apply func() error) error {
-		r.Changes = append(r.Changes, text)
+		if !slices.Contains(r.Changes, text) {
+			r.Changes = append(r.Changes, text)
+		}
 		if opts.dryRun {
 			return nil
 		}
@@ -75,7 +78,9 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	// Up to Morph 0.1.1 the config file was morph.json. A rename keeps its content byte for byte.
 	// A dry run does not rename it, so it reads the old file.
 	source := configFile
+	preserveConfig := false
 	if _, err := os.Stat(filepath.Join(root, legacyConfigFile)); err == nil {
+		preserveConfig = true
 		_, err := os.Stat(filepath.Join(root, configFile))
 		switch {
 		case os.IsNotExist(err):
@@ -100,9 +105,19 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	if err != nil {
 		return r, err
 	}
-	command := func(name string, args ...string) error {
+	command := func(files []string, name string, args ...string) error {
 		return change(strings.Join(append([]string{name}, args...), " "), func() error {
-			return opts.run(root, name, args...)
+			before := make(map[string][sha256.Size]byte)
+			for _, file := range files {
+				before[file] = fileDigest(filepath.Join(root, file))
+			}
+			err := opts.run(root, name, args...)
+			for _, file := range files {
+				if !slices.Contains(r.Changes, file) && before[file] != fileDigest(filepath.Join(root, file)) {
+					r.Changes = append(r.Changes, file)
+				}
+			}
+			return err
 		})
 	}
 
@@ -122,33 +137,43 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	// npm package, at the same version as the Go tool. The package manager runs before the Go
 	// changes, because it is the step that fails most often (a registry, a lockfile, a dependency
 	// that it cannot install). When it fails, init has not changed go.mod yet.
-	if !pkg.has(corePkg) {
-		if version == "" {
-			r.Manual = append(r.Manual, fmt.Sprintf("Install %s at the same version as %s in go.mod.", corePkg, modulePath))
-		} else {
-			manager := packageManager(root)
+	if version == "" && !pkg.has(corePkg) {
+		r.Manual = append(r.Manual, fmt.Sprintf("Install %s at the same version as %s in go.mod.", corePkg, modulePath))
+	}
+	if version != "" {
+		want := strings.TrimPrefix(version, "v")
+		var packages []string
+		for _, name := range pkg.morphPackages() {
+			if !pkg.has(name) || installedVersion(root, name) != want {
+				packages = append(packages, name+"@"+want)
+			}
+		}
+		if len(packages) > 0 {
+			manager, dir := packageManager(root)
 			verb := "add"
 			if manager == "npm" {
 				verb = "install"
 			}
-			if err := command(manager, verb, corePkg+"@"+strings.TrimPrefix(version, "v")); err != nil {
+			files := packageFiles(root, dir, manager)
+			if err := command(files, manager, append([]string{verb}, packages...)...); err != nil {
 				return r, err
 			}
 		}
 	}
 
 	// Go module and tool.
+	goFiles := []string{"go.mod", "go.sum"}
 	if mod == nil {
 		name := opts.module
 		if name == "" {
 			name = moduleName(pkg.Name, root)
 		}
-		if err := command("go", "mod", "init", name); err != nil {
+		if err := command(goFiles, "go", "mod", "init", name); err != nil {
 			return r, err
 		}
 	}
 	if !declared {
-		if err := command("go", "get", "-tool", toolPath+"@"+version); err != nil {
+		if err := command(goFiles, "go", "get", "-tool", toolPath+"@"+version); err != nil {
 			return r, err
 		}
 	}
@@ -176,9 +201,9 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	// every run, as in morph check: next.config can be right, so a step by hand would fail every
 	// run.
 	_, trailingSlash := nextTrailingSlash(root)
-	config, base, baseSet, baseLiteral := nextBasePath(root)
-	if baseSet && !baseLiteral {
-		r.Warnings = append(r.Warnings, unreadableBasePath(config))
+	config, base, baseLiteral, warning := nextBasePath(root, cfg.BasePath)
+	if warning != "" {
+		r.Warnings = append(r.Warnings, warning)
 	}
 	morphJSON, err := os.ReadFile(filepath.Join(root, source))
 	switch {
@@ -219,13 +244,15 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 			r.Manual = append(r.Manual, unsupportedBasePath(config, base))
 		case baseLiteral && base != cfg.BasePath:
 			r.Manual = append(r.Manual, fmt.Sprintf(`Set "basePath": %q in %s, because %s sets basePath: %q.`, base, configFile, config, base))
-		case !baseSet && cfg.BasePath != "":
-			r.Warnings = append(r.Warnings, missingBasePath(config, cfg.BasePath))
 		}
-		if !trailingSlash {
+		if !trailingSlash || cfg.TrailingSlash {
 			break
 		}
 		fix := fmt.Sprintf(`Set "trailingSlash": true in %s, because next.config sets trailingSlash: true.`, configFile)
+		if preserveConfig {
+			r.Manual = append(r.Manual, fix)
+			break
+		}
 		changes := len(r.Changes)
 		if updated, ok := setup.MorphTrailingSlash(morphJSON); !ok {
 			r.Manual = append(r.Manual, fix)
@@ -375,7 +402,7 @@ const minNext = "16.5.0"
 // package.json allows decides. When this check cannot read that range, such as "latest", "*",
 // "catalog:" or a git URL, init stops too and asks to install the dependencies first.
 func checkNext(root string, pkg packageJSON) error {
-	version := installedNext(root)
+	version := installedVersion(root, "next")
 	found := "Next.js " + version + " is installed"
 	if version == "" {
 		version = pkg.Dependencies["next"]
@@ -383,7 +410,8 @@ func checkNext(root string, pkg packageJSON) error {
 			version = pkg.DevDependencies["next"]
 		}
 		if _, _, ok := lowestVersion(version); !ok {
-			return fmt.Errorf("Next.js is not installed, and morph init cannot tell which version package.json allows with next %q. Morph needs Next.js %s or later. morph init made no changes. Run %s install to install the dependencies, then run morph init again", version, minNext, packageManager(root))
+			manager, _ := packageManager(root)
+			return fmt.Errorf("Next.js is not installed, and morph init cannot tell which version package.json allows with next %q. Morph needs Next.js %s or later. morph init made no changes. Run %s install to install the dependencies, then run morph init again", version, minNext, manager)
 		}
 		found = fmt.Sprintf("package.json allows next %q", version)
 	}
@@ -399,10 +427,10 @@ func checkNext(root string, pkg packageJSON) error {
 	return fmt.Errorf("%s, but Morph needs Next.js %s or later, the first version with experimental Go routes (experimental.goRoutes).%s morph init made no changes. Upgrade Next.js to %s or later, then run morph init again", found, minNext, note, minNext)
 }
 
-// installedNext returns the version of the next package that Node.js resolves from root, or "".
-func installedNext(root string) string {
+// installedVersion looks in the app first, then in parent folders for hoisted packages.
+func installedVersion(root, name string) string {
 	for dir := root; ; dir = filepath.Dir(dir) {
-		data, err := os.ReadFile(filepath.Join(dir, "node_modules", "next", "package.json"))
+		data, err := os.ReadFile(filepath.Join(dir, "node_modules", name, "package.json"))
 		if err == nil {
 			var pkg struct{ Version string }
 			json.Unmarshal(stripBOM(data), &pkg)
@@ -448,27 +476,37 @@ func lowestVersion(version string) (numbers []int, prerelease, ok bool) {
 
 var nextConfigNames = []string{"next.config.ts", "next.config.mts", "next.config.mjs", "next.config.js", "next.config.cjs"}
 
+func readNextConfig(root string) (string, []byte) {
+	for _, name := range nextConfigNames {
+		if raw, err := os.ReadFile(filepath.Join(root, name)); err == nil {
+			return name, raw
+		}
+	}
+	return "", nil
+}
+
 // nextTrailingSlash returns the name of the Next.js config and whether it clearly sets
 // trailingSlash: true.
 func nextTrailingSlash(root string) (string, bool) {
-	for _, name := range nextConfigNames {
-		if raw, err := os.ReadFile(filepath.Join(root, name)); err == nil {
-			return name, setup.TrailingSlash(raw)
-		}
-	}
-	return "", false
+	name, raw := readNextConfig(root)
+	return name, setup.TrailingSlash(raw)
 }
 
-// nextBasePath returns the name of the Next.js config and the basePath that it sets, as
-// setup.BasePath reads it.
-func nextBasePath(root string) (name, value string, set, literal bool) {
-	for _, name := range nextConfigNames {
-		if raw, err := os.ReadFile(filepath.Join(root, name)); err == nil {
-			value, set, literal = setup.BasePath(raw)
-			return name, value, set, literal
-		}
+// nextBasePath returns a literal base path or a warning when Morph cannot verify the prefix.
+func nextBasePath(root, morphBase string) (name, value string, literal bool, warning string) {
+	name, raw := readNextConfig(root)
+	value, set, literal := setup.BasePath(raw)
+	switch {
+	case literal:
+		return name, value, true, ""
+	case set:
+		return name, "", false, unreadableBasePath(name)
+	case morphBase != "":
+		return name, "", false, missingBasePath(name, morphBase)
+	case setup.ComposedConfig(raw):
+		return name, "", false, fmt.Sprintf("Morph cannot tell whether a plugin or shared config in %s sets basePath. If it does, set the same basePath in %s and run morph generate.", name, configFile)
 	}
-	return "", "", false, false
+	return name, "", false, ""
 }
 
 func nextConfig(root string, r *setupReport, change func(string, func() error) error) error {
@@ -596,6 +634,18 @@ func (p packageJSON) has(name string) bool {
 	return p.Dependencies[name] != "" || p.DevDependencies[name] != ""
 }
 
+// Morph always needs core. Only manage adapters that the app itself declares.
+func (p packageJSON) morphPackages() []string {
+	names := []string{corePkg}
+	for _, adapter := range supportedAdapters {
+		name := "@morphtools/" + adapter
+		if p.has(name) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 func readPackage(root string) (packageJSON, error) {
 	var pkg packageJSON
 	data, err := os.ReadFile(filepath.Join(root, "package.json"))
@@ -714,16 +764,17 @@ func moduleName(pkgName, root string) string {
 	return "app"
 }
 
+var lockfiles = []struct{ file, manager string }{
+	{"pnpm-lock.yaml", "pnpm"}, {"yarn.lock", "yarn"}, {"bun.lock", "bun"}, {"bun.lockb", "bun"}, {"package-lock.json", "npm"},
+}
+
 // packageManager chooses the package manager from the nearest lockfile, then from the command that
-// started morph, then npm.
-func packageManager(root string) string {
-	locks := []struct{ file, manager string }{
-		{"pnpm-lock.yaml", "pnpm"}, {"yarn.lock", "yarn"}, {"bun.lock", "bun"}, {"bun.lockb", "bun"}, {"package-lock.json", "npm"},
-	}
+// started morph, then npm. The directory is where the package manager keeps its lockfile.
+func packageManager(root string) (manager, dir string) {
 	for dir := root; ; dir = filepath.Dir(dir) {
-		for _, lock := range locks {
+		for _, lock := range lockfiles {
 			if _, err := os.Stat(filepath.Join(dir, lock.file)); err == nil {
-				return lock.manager
+				return lock.manager, dir
 			}
 		}
 		if filepath.Dir(dir) == dir {
@@ -733,10 +784,39 @@ func packageManager(root string) string {
 	agent := os.Getenv("npm_config_user_agent")
 	for _, manager := range []string{"pnpm", "yarn", "bun"} {
 		if strings.HasPrefix(agent, manager+"/") {
-			return manager
+			return manager, root
 		}
 	}
-	return "npm"
+	return "npm", root
+}
+
+func packageFiles(root, dir, manager string) []string {
+	files := []string{"package.json"}
+	for _, lock := range lockfiles {
+		if lock.manager == manager {
+			files = append(files, lock.file)
+		}
+	}
+	if manager == "pnpm" {
+		files = append(files, "pnpm-workspace.yaml")
+	}
+	if dir != root {
+		for _, file := range files {
+			files = append(files, relative(root, filepath.Join(dir, file)))
+		}
+	}
+	return files
+}
+
+// Compare contents so that rewriting an unchanged lockfile does not count as a change.
+// A missing file and a newly created empty file have different digests.
+func fileDigest(path string) [sha256.Size]byte {
+	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+		if data, err := os.ReadFile(path); err == nil {
+			return sha256.Sum256(data)
+		}
+	}
+	return [sha256.Size]byte{}
 }
 
 // runCommand runs a setup command. Its output goes to standard error, so --json output stays clean.
@@ -745,6 +825,13 @@ func runCommand(dir, name string, args ...string) error {
 	cmd.Dir = dir
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
+	if name == "go" && len(args) >= 2 && args[0] == "mod" && args[1] == "init" {
+		// go mod tidy rejects route folders such as [id]. Keep all other Go messages.
+		const hint = "go: to add module requirements and sums:\n\tgo mod tidy\n"
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		defer func() { os.Stderr.Write(bytes.ReplaceAll(stderr.Bytes(), []byte(hint), nil)) }()
+	}
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
 	}

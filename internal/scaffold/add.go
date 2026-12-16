@@ -60,8 +60,11 @@ func Plan(root string, args []string, ops []contract.Operation) (Result, []contr
 			return p.Result, nil
 		}
 		sameRoute := op.Path == p.Path && (op.Method == p.Method || path.Dir(op.Source) != p.dir)
-		if sameRoute || dynamicConflict(op.Path, p.Path) {
+		if sameRoute {
 			return p.Result, diagnostic(op.Source, fmt.Sprintf("route conflicts with %s %s in %s", op.Method, op.Path, op.Source), "Use the existing route directory and parameter names, or choose another method or path.")
+		}
+		if existing, requested := dynamicConflict(op.Path, p.Path); existing != "" {
+			return p.Result, diagnostic(op.Source, fmt.Sprintf("%s conflicts with %s in %s. Next.js requires the same name for a dynamic segment at this level.", requested, existing, op.Source), "Use "+existing+" instead of "+requested+".")
 		}
 		if op.Name == p.Name || strings.HasPrefix(op.Name, p.Name+".") || strings.HasPrefix(p.Name, op.Name+".") {
 			return p.Result, diagnostic(op.Source, "name conflicts with "+op.Name+" in "+op.Source, "Choose another --name or path.")
@@ -94,17 +97,20 @@ func (r Result) Write(root string) error {
 }
 
 // Next requires the same slug name for shared dynamic directory segments.
-func dynamicConflict(a, b string) bool {
+func dynamicConflict(a, b string) (existing, requested string) {
 	parts := strings.Split(b, "/")
 	for i, s := range strings.Split(a, "/") {
 		if i >= len(parts) {
 			break
 		}
 		if parts[i] != s {
-			return strings.HasPrefix(s, "[") && strings.HasPrefix(parts[i], "[")
+			if strings.HasPrefix(s, "[") && strings.HasPrefix(parts[i], "[") {
+				return s, parts[i]
+			}
+			break
 		}
 	}
-	return false
+	return "", ""
 }
 
 // Ignore implementation, result, input declaration order and source filename.

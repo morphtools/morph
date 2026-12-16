@@ -345,3 +345,26 @@ func TestFirstRunFailureWording(t *testing.T) {
 		t.Fatalf("watch: alive %v: %s", alive, log.String())
 	}
 }
+
+func TestGoModInitOutput(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "app/api/list.go", "package route\n")
+	log, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	old := os.Stderr
+	os.Stderr = log
+	defer func() { os.Stderr = old }()
+	if err := runCommand(root, "go", "mod", "init", "example.test/app"); err != nil {
+		t.Fatal(err)
+	}
+	if err := runCommand(root, "go", "mod", "init", "example.test/app"); err == nil {
+		t.Fatal("expected an error on the second init")
+	}
+	data, err := os.ReadFile(log.Name())
+	if err != nil || !bytes.Contains(data, []byte("creating new go.mod")) || !bytes.Contains(data, []byte("already exists")) || bytes.Contains(data, []byte("to add module")) || bytes.Contains(data, []byte("go mod tidy")) {
+		t.Fatalf("%v %q", err, data)
+	}
+}

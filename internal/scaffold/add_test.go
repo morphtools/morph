@@ -205,3 +205,14 @@ func TestGeneratedRouteAndExclusiveCreation(t *testing.T) {
 		t.Fatal("modified existing source")
 	}
 }
+
+func TestDynamicSegmentConflict(t *testing.T) {
+	op := contract.Operation{
+		Location: contract.Location{Source: "app/api/posts/[id]/getPost.go"},
+		Path:     "/api/posts/[id]", Method: "GET", Name: "posts.getPost",
+	}
+	_, ds := Plan(t.TempDir(), []string{"GET", "/posts/[postId]/comments"}, []contract.Operation{op})
+	if len(ds) != 1 || ds[0].Code != "MORPH401" || ds[0].Source != op.Source || !strings.Contains(ds[0].Message, "[postId]") || !strings.Contains(ds[0].Message, "dynamic segment") || !strings.Contains(ds[0].Fix, "Use [id]") {
+		t.Fatalf("%+v", ds)
+	}
+}

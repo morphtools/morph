@@ -56,19 +56,30 @@ func TestSetupRenamesLegacyConfig(t *testing.T) {
 		t.Fatal("second run", err, r.Changes, r.Manual)
 	}
 	invoke(t, root, "generate")
+}
 
-	// The rename keeps the options: the trailing slash goes into the renamed file.
-	write(t, root, "next.config.mjs", "export default {\n  trailingSlash: true,\n  experimental: { goRoutes: true },\n};\n")
-	write(t, root, "morph.json", `{"adapters":[]}`)
-	if err := os.Remove(filepath.Join(root, "morph.config.json")); err != nil {
-		t.Fatal(err)
-	}
-	r, err = setupApp(root, opts)
-	if err != nil || !slices.Equal(r.Changes, []string{"rename morph.json to morph.config.json", "morph.config.json"}) {
-		t.Fatal(err, r.Changes)
-	}
-	if got := read(t, root, "morph.config.json"); got != `{"trailingSlash": true, "adapters":[]}` {
-		t.Fatalf("%q", got)
+func TestSetupLegacyTrailingSlash(t *testing.T) {
+	for _, both := range []bool{false, true} {
+		root := readyApp(t, app(t))
+		const legacy = "\xEF\xBB\xBF{ \"adapters\": [] }\r\n"
+		write(t, root, "morph.json", legacy)
+		write(t, root, "next.config.mjs", "export default { trailingSlash: true, experimental: { goRoutes: true } };")
+		if both {
+			write(t, root, "morph.config.json", "{}")
+		}
+		for _, dry := range []bool{true, false} {
+			r, err := setupApp(root, setupOptions{workspace: root, noAgentFiles: true, dryRun: dry})
+			if err != nil || slices.Contains(r.Changes, configFile) || !strings.Contains(strings.Join(r.Manual, " "), `"trailingSlash": true`) {
+				t.Fatalf("both=%v dry=%v: %v %+v", both, dry, err, r)
+			}
+			if both || dry {
+				if read(t, root, legacyConfigFile) != legacy || exists(root, configFile) != both || both && read(t, root, configFile) != "{}" {
+					t.Fatal("changed a config during a dry run or conflict")
+				}
+			} else if read(t, root, configFile) != legacy || exists(root, legacyConfigFile) {
+				t.Fatal("rename did not preserve the file")
+			}
+		}
 	}
 }
 
@@ -107,7 +118,7 @@ func TestLegacyConfigOnly(t *testing.T) {
 			t.Fatalf("%d %q %q", code, stdout, stderr)
 		}
 		_, stderr, code = cli(t, root, "check")
-		if code != 1 || !strings.Contains(stderr, "MORPH501 morph.json is the old name") {
+		if code != 1 || !strings.Contains(stderr, "MORPH501 morph.json is the old name") || !strings.HasSuffix(stderr, "Run npx morph init to rename morph.json to morph.config.json.\n") {
 			t.Fatalf("%d %q", code, stderr)
 		}
 	}
@@ -136,6 +147,10 @@ func TestLegacyConfigNextToConfig(t *testing.T) {
 	var d diagnosticError
 	if !errors.As(err, &d) || d.code != "MORPH501" || d.message != `Morph reads morph.config.json and ignores morph.json. Next.js resolves the import "@/morph" to morph.json instead of the generated client in morph, so api is undefined at runtime.` || d.fix != "Move the options that you need from morph.json to morph.config.json, then delete morph.json." {
 		t.Fatal(err)
+	}
+	_, stderr, code := cli(t, root, "generate")
+	if code != 1 || !strings.HasSuffix(stderr, d.fix+"\n") {
+		t.Fatalf("%d %q", code, stderr)
 	}
 	if exists(root, "morph") {
 		t.Fatal("generate wrote the client")
@@ -184,5 +199,57 @@ func TestInitManualOnly(t *testing.T) {
 	stdout, stderr, code := cli(t, root, "init", "--no-agent-files")
 	if code != 0 || !strings.Contains(stdout, "Morph is already set up in") || !strings.Contains(stderr, "warning: next.config.mjs sets basePath to a value that is not a plain string") {
 		t.Fatalf("%d %q %q", code, stdout, stderr)
+	}
+}
+
+func TestAddConfigReport(t *testing.T) {
+	root := app(t)
+	write(t, root, legacyConfigFile, "{}")
+	write(t, root, configFile, `{"basePath":"/docs","trailingSlash":true}`)
+	for _, args := range [][]string{{"--dry-run", "--json"}, {"--json"}, {"--json"}, nil} {
+		stdout, stderr, code := cli(t, root, append([]string{"add", "GET", "/books/[id]"}, args...)...)
+		const path = "/docs/api/books/[id]/"
+		const warning = "ignores morph.json"
+		if args == nil {
+			if code != 0 || !strings.HasPrefix(stdout, path+" ") || !strings.Contains(stderr, warning) {
+				t.Fatalf("%d %q %q", code, stdout, stderr)
+			}
+			continue
+		}
+		var r report
+		if code != 0 || json.Unmarshal([]byte(stdout), &r) != nil || r.Add == nil || r.Add.Path != path || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], warning) {
+			t.Errorf("%d %q %q", code, stdout, stderr)
+		}
+	}
+}
+
+func TestHiddenBasePath(t *testing.T) {
+	for _, next := range []string{
+		"export default { experimental: { goRoutes: true }, ...base };",
+		"const config = { experimental: { goRoutes: true } }; export default withX(config);",
+	} {
+		root := readyApp(t, app(t))
+		write(t, root, "next.config.mjs", "import { base, withX } from './shared.mjs';\n"+next)
+		r, err := setupApp(root, setupOptions{workspace: root, noAgentFiles: true})
+		if err != nil || len(r.Manual) != 0 || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "basePath") || !strings.Contains(r.Warnings[0], configFile) {
+			t.Errorf("%s: %v %+v", next, err, r)
+		}
+		if check := invoke(t, root, "check"); !slices.Equal(check.Warnings, r.Warnings) {
+			t.Fatalf("check: %q, init: %q", check.Warnings, r.Warnings)
+		}
+	}
+}
+
+func TestJSONPreservesMarkers(t *testing.T) {
+	root := readyApp(t, app(t))
+	const marker = "<!-- BEGIN:morph-agent-rules -->"
+	write(t, root, "AGENTS.md", marker+"\n")
+	stdout, _, code := cli(t, root, "init", "--json")
+	if code != 1 || !json.Valid([]byte(stdout)) || !strings.Contains(stdout, marker) {
+		t.Fatalf("%d %q", code, stdout)
+	}
+	stdout, _, code = cli(t, root, "check", "--json", "<a&b>")
+	if code != 2 || !json.Valid([]byte(stdout)) || !strings.Contains(stdout, "<a&b>") {
+		t.Fatalf("%d %q", code, stdout)
 	}
 }
