@@ -74,6 +74,7 @@ const files = operation<Files, string, "GET">({
 type Mixed = { slug: [string, string, ...string[]] };
 type MixedFiles = { path?: [] | [string, string, ...string[]] | undefined };
 const mixed = operation<Mixed, string, "GET">({
+	contractVersion: 1,
 	name: "mixed.bySlug",
 	method: "GET",
 	path: "/api/mixed/[...slug]",
@@ -81,6 +82,7 @@ const mixed = operation<Mixed, string, "GET">({
 	output: { kind: "string" },
 });
 const mixedFiles = operation<MixedFiles, string, "GET">({
+	contractVersion: 1,
 	name: "mixed.files",
 	method: "GET",
 	path: "/api/mixed/[[...path]]",
