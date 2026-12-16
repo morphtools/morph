@@ -46,102 +46,165 @@ func Clean(src []byte) []byte {
 	return clean
 }
 
-// NextConfig enables experimental.goRoutes. It reads the file with the tokens of ReadNextSettings,
-// so text in a string, a template, a regular expression or a comment never counts. It returns false
-// when it cannot read the file, when it cannot find exactly one place for the setting, or when the
-// file names goRoutes other than as goRoutes: true.
-func NextConfig(src []byte) ([]byte, bool) {
+// GoRoutes is what NextConfig finds about experimental.goRoutes in a Next.js config.
+type GoRoutes int
+
+const (
+	// GoRoutesUnknown means that Morph cannot prove which object the file exports, or that code
+	// after the setting can override it, as a spread can. NextConfig then does not change the file.
+	GoRoutesUnknown GoRoutes = iota
+	// GoRoutesOff means that the exported object sets goRoutes to false.
+	GoRoutesOff
+	// GoRoutesOn means that the exported object sets goRoutes: true, after the change if any.
+	GoRoutesOn
+)
+
+// NextConfig enables experimental.goRoutes in the source of a Next.js config. It changes only the
+// object that the file provably exports, see exportedObject, and only when nothing in that object
+// can override the setting: no spread after experimental or goRoutes, and no computed key, getter
+// or setter. A new setting goes first in its object, so the object must have no spread at all.
+// Text in a string, a template, a regular expression or a comment never counts.
+func NextConfig(src []byte) ([]byte, GoRoutes) {
 	tokens, ok := tokenize(src)
 	if !ok {
-		return src, false
+		return src, GoRoutesUnknown
 	}
-	var goRoutes, experimental, objects []int
-	for i, t := range tokens {
-		switch {
-		case named(t, "goRoutes") && reference(tokens, i):
-			goRoutes = append(goRoutes, i)
-		case named(t, "experimental") && reference(tokens, i):
-			experimental = append(experimental, i)
-		}
-		if open := configObject(tokens, i); open > 0 {
-			objects = append(objects, open)
-		}
+	open, ok := exportedObject(tokens)
+	if !ok {
+		return src, GoRoutesUnknown
 	}
-	enabled := func(i int) bool {
-		if !key(tokens, i) || i+3 >= len(tokens) || tokens[i+2].kind != identToken || tokens[i+2].text != "true" {
-			return false
-		}
-		end := i + 3
-		// TypeScript allows goRoutes: true as const.
-		if end+2 < len(tokens) && tokens[end].kind == identToken && tokens[end].text == "as" && tokens[end+1].kind == identToken && tokens[end+1].text == "const" {
-			end += 2
-		}
-		return tokens[end].is(",") || tokens[end].is("}")
+	props, _, spread, ok := objectLiteral(tokens, open)
+	if !ok {
+		return src, GoRoutesUnknown
+	}
+	// With a repeated key, the last one counts, as in JavaScript. A spread after the key can
+	// override it, and a new key at the start would not override the spread.
+	experimental, set := props["experimental"]
+	switch {
+	case spread > experimental.start:
+		return src, GoRoutesUnknown
+	case !set:
+		return insert(src, tokens[open].pos+1, "experimental: { goRoutes: true }"), GoRoutesOn
+	case experimental.start == 0 || !tokens[experimental.start].is("{"):
+		return src, GoRoutesUnknown
+	}
+	inner, end, spread, ok := objectLiteral(tokens, experimental.start)
+	if !ok || end != experimental.end {
+		return src, GoRoutesUnknown
+	}
+	goRoutes, set := inner["goRoutes"]
+	switch {
+	case spread > goRoutes.start:
+		return src, GoRoutesUnknown
+	case !set:
+		return insert(src, tokens[experimental.start].pos+1, "goRoutes: true"), GoRoutesOn
+	}
+	value := tokens[goRoutes.start:goRoutes.end]
+	if goRoutes.start == 0 {
+		value = nil
+	}
+	// TypeScript allows goRoutes: true as const.
+	if len(value) == 3 && value[1].kind == identToken && value[1].text == "as" && value[2].kind == identToken && value[2].text == "const" {
+		value = value[:1]
 	}
 	switch {
-	case len(goRoutes) > 0:
-		return src, !slices.ContainsFunc(goRoutes, func(i int) bool { return !enabled(i) })
-	case len(experimental) == 1 && key(tokens, experimental[0]) && experimental[0]+2 < len(tokens) && tokens[experimental[0]+2].is("{"):
-		return insert(src, tokens[experimental[0]+2].pos+1, "goRoutes: true"), true
-	case len(experimental) == 0 && len(objects) == 1:
-		return insert(src, tokens[objects[0]].pos+1, "experimental: { goRoutes: true }"), true
+	case len(value) == 1 && value[0].kind == identToken && value[0].text == "true":
+		return src, GoRoutesOn
+	case len(value) == 1 && value[0].kind == identToken && value[0].text == "false":
+		return src, GoRoutesOff
 	}
-	return src, false
+	return src, GoRoutesUnknown
 }
 
-// reference reports whether the name at tokens[i] can refer to the setting: an identifier, or a
-// string that is a property key or an index, as in "goRoutes": true or config["goRoutes"]. Any
-// other string, such as the value in { mode: "goRoutes" }, is only text.
-func reference(tokens []token, i int) bool {
-	if tokens[i].kind == identToken {
-		return true
+// exportedObject returns the index of the brace of the object literal that the config exports,
+// with export default or module.exports = at the start of a top-level statement that always runs,
+// see exportedValue. The value is the object itself, a const set to it, or a plugin call that takes
+// such a const, as in withMDX(nextConfig), see wrappedConfig. A const must have no use other
+// than its declaration and the export, see constObject. ok is false for any other shape, such as a
+// condition, a second export or a CommonJS file that can return before its export.
+func exportedObject(tokens []token) (int, bool) {
+	for _, t := range tokens {
+		if t.kind == identToken && t.text == "return" && t.depth == 0 {
+			return 0, false
+		}
 	}
-	return key(tokens, i) || (i > 0 && tokens[i-1].is("["))
+	at, ok := exportedValue(tokens)
+	if !ok {
+		return 0, false
+	}
+	open := at
+	switch t := tokens[at]; {
+	case t.is("{"):
+	case t.kind == identToken && statementEnd(tokens, at+1):
+		open, ok = constObject(tokens, t.text)
+	default:
+		open, ok = wrappedConfig(tokens, at)
+	}
+	if !ok {
+		return 0, false
+	}
+	// The object must be the whole value, as in = {...}; and not {...}.experimental or {...} || x.
+	_, end, _, ok := objectLiteral(tokens, open)
+	return open, ok && statementEnd(tokens, end)
+}
+
+// wrappedConfig returns the brace of the config object when the exported value at tokens[at] is a
+// plugin call that takes a const set to it as an argument, as in withMDX(nextConfig) or
+// withSentryConfig(withNextIntl(config), options). The plugin keeps the settings of the object, as
+// the plugins of Next.js do. When more than one argument is such a const, the config is the one
+// named nextConfig. ok is false when the value can pass another object, as with a condition or a
+// logical operator around the argument.
+func wrappedConfig(tokens []token, at int) (int, bool) {
+	if tokens[at].kind != identToken {
+		return 0, false
+	}
+	end := at + 1
+	for end < len(tokens) && !(tokens[end].depth == 0 && (tokens[end].is(";") || statementStart(tokens, end))) {
+		end++
+	}
+	ref, open := -1, 0
+	for i := at + 1; i+1 < end; i++ {
+		t := tokens[i]
+		if t.kind != identToken || !tokens[i-1].is("(") && !tokens[i-1].is(",") || !tokens[i+1].is(")") && !tokens[i+1].is(",") {
+			continue
+		}
+		object, ok := constObject(tokens, t.text)
+		switch {
+		case !ok:
+		case ref < 0 || t.text == "nextConfig" && tokens[ref].text != "nextConfig":
+			ref, open = i, object
+		case tokens[ref].text != "nextConfig" || t.text == "nextConfig":
+			return 0, false // Two arguments can be the config.
+		}
+	}
+	if ref < 0 {
+		return 0, false
+	}
+	for i := at; i < end; i++ {
+		if t := tokens[i]; t.kind == punctToken && (t.text == "?" || t.text == "&&" || t.text == "||" || t.text == "??" || t.text == "=") && encloses(tokens, i, ref) {
+			return 0, false
+		}
+	}
+	return open, true
+}
+
+// encloses reports whether the token at i is in a bracket group that also holds the token at ref,
+// or at the top level, as the ? of a ? nextConfig : b is. An operator in an argument next to ref,
+// as in f(nextConfig, { a: b ? c : d }), does not enclose it.
+func encloses(tokens []token, i, ref int) bool {
+	depth := tokens[i].depth
+	for j := min(i, ref); j <= max(i, ref); j++ {
+		if tokens[j].depth < depth {
+			return false
+		}
+	}
+	return true
 }
 
 // Readable reports whether Morph can split the source of a config into tokens, see tokenize.
-// NextConfig changes only a file that it can read.
 func Readable(src []byte) bool {
 	_, ok := tokenize(src)
 	return ok
-}
-
-// named reports whether a token is the identifier name, or a string with it, as in "name": 1 or
-// config["name"].
-func named(t token, name string) bool {
-	if t.kind == identToken {
-		return t.text == name
-	}
-	value, ok := stringValue(t)
-	return ok && value == name
-}
-
-// configObject returns the index of the brace of the object that a top-level statement at
-// tokens[i] exports or names as the config, as in export default {, module.exports = { or const
-// nextConfig: NextConfig = {, or -1.
-func configObject(tokens []token, i int) int {
-	t := tokens[i]
-	if t.kind != identToken || t.depth != 0 || member(tokens, i) || key(tokens, i) {
-		return -1
-	}
-	at := func(j int, text string) bool { return j < len(tokens) && tokens[j].text == text }
-	switch {
-	case t.text == "export" && at(i+1, "default") && tokens[i+1].kind == identToken && at(i+2, "{"):
-		return i + 2
-	case t.text == "module" && at(i+1, ".") && at(i+2, "exports") && at(i+3, "=") && at(i+4, "{"):
-		return i + 4
-	case (t.text == "const" || t.text == "let" || t.text == "var") && at(i+1, "nextConfig"):
-		j := i + 2
-		if at(j, ":") {
-			// A type, such as NextConfig.
-			for j++; j < len(tokens) && !(tokens[j].is("=") && tokens[j].depth == 0); j++ {
-			}
-		}
-		if at(j, "=") && at(j+1, "{") {
-			return j + 1
-		}
-	}
-	return -1
 }
 
 // MorphTrailingSlash sets trailingSlash to true in morph.config.json. It returns false when the file

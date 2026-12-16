@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -156,16 +157,37 @@ func (f NextConfigFile) Undecided() bool {
 	return own.PageExtensions != nil && both.PageExtensions == nil || own.BasePathKnown && !both.BasePathKnown || own.TrailingSlashKnown && !both.TrailingSlashKnown
 }
 
-// Mentions reports whether the config, or its Fallback, has the name of a setting outside comments,
+// Mentions reports whether the code of the config, or of its Fallback, has the name of a setting,
 // such as basePath in a spread or in a plugin option. For trailingSlash, exportTrailingSlash counts
-// too, see ReadNextSettings.
+// too, see ReadNextSettings. Comments and strings do not count, except a string that is a property
+// key or an index, as in "basePath": "/docs" or config["basePath"].
 func (f NextConfigFile) Mentions(setting string) bool {
 	name := regexp.QuoteMeta(setting)
 	if setting == "trailingSlash" {
 		name = `(?:exportTrailingSlash|trailingSlash)`
 	}
-	if regexp.MustCompile(`\b` + name + `\b`).Match(Clean(f.Source)) {
+	if regexp.MustCompile(`\b` + name + `\b`).Match(code(f.Source)) {
 		return true
 	}
 	return f.Fallback != nil && f.Fallback.Mentions(setting)
+}
+
+// code returns a copy of JavaScript source without comments and without the strings that are not
+// a property key or an index. It works on any source, also one that tokenize rejects.
+func code(src []byte) []byte {
+	clean := Clean(src)
+	for _, span := range tokens.FindAllIndex(clean, -1) {
+		if c := clean[span[0]]; c != '"' && c != '\'' {
+			continue
+		}
+		before := bytes.TrimRight(clean[:span[0]], " \t\r\n")
+		after := bytes.TrimLeft(clean[span[1]:], " \t\r\n")
+		if bytes.HasPrefix(after, []byte(":")) || bytes.HasSuffix(before, []byte("[")) {
+			continue
+		}
+		for i := span[0]; i < span[1]; i++ {
+			clean[i] = ' '
+		}
+	}
+	return clean
 }

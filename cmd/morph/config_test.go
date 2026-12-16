@@ -94,7 +94,7 @@ func TestAddConfigReport(t *testing.T) {
 
 func TestHiddenBasePath(t *testing.T) {
 	for _, next := range []string{
-		"export default { experimental: { goRoutes: true }, ...base };",
+		"export default { ...base, experimental: { goRoutes: true } };",
 		"const config = { experimental: { goRoutes: true } }; export default withX(config);",
 	} {
 		root := readyApp(t, app(t))

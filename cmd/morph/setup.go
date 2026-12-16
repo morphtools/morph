@@ -226,9 +226,7 @@ func setupApp(root string, opts setupOptions) (r setupReport, err error) {
 	if next.Err != nil {
 		settings = setup.NextSettings{BasePathKnown: true, TrailingSlashKnown: true} // The scan warns.
 	}
-	if warning := unknownInitSettings(name, settings); warning != "" {
-		r.Warnings = append(r.Warnings, warning)
-	}
+	r.Warnings = append(r.Warnings, unknownInitSettings(next, settings)...)
 	trailingSlash := settings.TrailingSlashKnown && settings.TrailingSlash
 	base, baseKnown := settings.BasePath, settings.BasePathKnown
 	previous := cfg
@@ -532,47 +530,86 @@ func lowestVersion(version string) (numbers []int, prerelease, ok bool) {
 	return numbers, m[4] != "", true
 }
 
-// unknownInitSettings returns a warning when Morph cannot read basePath or trailingSlash in
-// next.config, so init does not copy them to morph.config.json, or "".
-func unknownInitSettings(config string, s setup.NextSettings) string {
-	var unknown []string
-	if !s.BasePathKnown {
-		unknown = append(unknown, "basePath")
+// unknownInitSettings returns warnings when Morph cannot read basePath or trailingSlash in
+// next.config, so init does not copy them to morph.config.json. s are the settings of next. A
+// setting that next sets as a literal is unknown only because its Fallback sets it differently:
+// then the warning names that reason, not the shape of the file.
+func unknownInitSettings(next setup.NextConfigFile, s setup.NextSettings) []string {
+	config := cmp.Or(next.Name, "next.config")
+	own := setup.ReadNextSettings(next.Source)
+	var unknown, undecided []string
+	for _, setting := range []struct {
+		name         string
+		known, plain bool
+	}{
+		{"basePath", s.BasePathKnown, own.BasePathKnown},
+		{"trailingSlash", s.TrailingSlashKnown, own.TrailingSlashKnown},
+	} {
+		switch {
+		case setting.known:
+		case next.Fallback != nil && setting.plain:
+			undecided = append(undecided, setting.name)
+		default:
+			unknown = append(unknown, setting.name)
+		}
 	}
-	if !s.TrailingSlashKnown {
-		unknown = append(unknown, "trailingSlash")
-	}
+	var warnings []string
 	switch len(unknown) {
-	case 0:
-		return ""
 	case 1:
-		return fmt.Sprintf(`Morph cannot read %s in %s, so init does not copy it to %s. If Next.js uses %s, set the same "%s" in %s by hand and run morph generate. %s`, unknown[0], config, configFile, map[string]string{"basePath": "a basePath", "trailingSlash": "trailingSlash: true"}[unknown[0]], unknown[0], configFile, setup.ReadableSettings)
+		warnings = append(warnings, fmt.Sprintf(`Morph cannot read %s in %s, so init does not copy it to %s. If Next.js uses %s, set the same "%s" in %s by hand and run morph generate. %s`, unknown[0], config, configFile, map[string]string{"basePath": "a basePath", "trailingSlash": "trailingSlash: true"}[unknown[0]], unknown[0], configFile, setup.ReadableSettings))
+	case 2:
+		warnings = append(warnings, fmt.Sprintf(`Morph cannot read basePath and trailingSlash in %s, so init does not copy them to %s. If Next.js uses a basePath or trailingSlash: true, set the same "basePath" and "trailingSlash" in %s by hand and run morph generate. %s`, config, configFile, configFile, setup.ReadableSettings))
 	}
-	return fmt.Sprintf(`Morph cannot read basePath and trailingSlash in %s, so init does not copy them to %s. If Next.js uses a basePath or trailingSlash: true, set the same "basePath" and "trailingSlash" in %s by hand and run morph generate. %s`, config, configFile, configFile, setup.ReadableSettings)
+	if len(undecided) > 0 {
+		names := strings.Join(undecided, " and ")
+		warnings = append(warnings, fmt.Sprintf("Next.js reads %s only when Node.js supports TypeScript, and %s otherwise. The two files set %s differently, so init does not copy %s to %s. Set the same values in both files, or keep one of the files, then run morph init again.", config, next.Fallback.Name, names, names, configFile))
+	}
+	return warnings
 }
 
+// unknownGoRoutes explains a manual goRoutes step when Morph cannot prove the exported object.
+const unknownGoRoutes = "morph init adds it only to a plain object literal that the file exports directly, through a const, or through a const passed to a plugin, as in withPlugin(nextConfig). In this file it cannot tell which object Next.js receives, for example because of an object written inside a plugin call, a spread, a condition or a second export. Add it to the object that Next.js receives yourself: for withPlugin({ ... }), inside that object. After a spread, keep the spread options, as in { ...shared, experimental: { ...shared.experimental, goRoutes: true } }."
+
 func nextConfig(root string, r *setupReport, change func(string, func() error) error) error {
-	if config := setup.FindNextConfig(root); config.Err != nil {
+	config := setup.FindNextConfig(root)
+	switch {
+	case config.Err != nil:
 		return config.Err
-	} else if config.Name != "" {
-		fix := fmt.Sprintf("Add experimental: { goRoutes: true } to the configuration in %s.", config.Name)
-		updated, ok := setup.NextConfig(config.Source)
-		switch {
-		case !ok && !setup.Readable(config.Source) && config.Mentions("goRoutes"):
-			// The file can enable goRoutes in code that Morph cannot read, so a step by hand
-			// could ask to change a correct config.
-			r.Warnings = append(r.Warnings, fmt.Sprintf("Morph cannot read %s, so init cannot tell whether it sets experimental: { goRoutes: true }, and does not change it. If it does not, add it by hand.", config.Name))
-			return nil
-		// Other apps can share a config file in a parent folder, so init does not change it.
-		case !ok || strings.HasPrefix(config.Name, "../") && !bytes.Equal(updated, config.Source):
-			r.Manual = append(r.Manual, fix)
-			return nil
+	case config.Name == "":
+		_, err := os.Stat(filepath.Join(root, "tsconfig.json"))
+		name, data := setup.NewNextConfig(err == nil)
+		// Next.js reads none of these names, so their settings do nothing.
+		for _, ignored := range []string{"next.config.cjs", "next.config.cts"} {
+			if info, err := os.Stat(filepath.Join(root, ignored)); err == nil && info.Mode().IsRegular() {
+				r.Warnings = append(r.Warnings, fmt.Sprintf("Next.js does not read %s, so its settings have no effect. morph init creates %s for Next.js to read. Move your settings from %s to %s, then remove %s.", ignored, name, ignored, name, ignored))
+			}
 		}
-		return writeChange(root, config.Name, config.Source, updated, fix, r, change)
+		return change(name, func() error { return writeNew(filepath.Join(root, name), string(data)) })
 	}
-	_, err := os.Stat(filepath.Join(root, "tsconfig.json"))
-	name, data := setup.NewNextConfig(err == nil)
-	return change(name, func() error { return writeNew(filepath.Join(root, name), string(data)) })
+	fix := fmt.Sprintf("Add experimental: { goRoutes: true } to the configuration in %s.", config.Name)
+	updated, goRoutes := setup.NextConfig(config.Source)
+	switch {
+	// The file can enable goRoutes in code that Morph cannot follow, so a step by hand could ask
+	// to change a correct config.
+	case goRoutes == setup.GoRoutesUnknown && config.Mentions("goRoutes"):
+		reason := fmt.Sprintf("Morph cannot tell which object %s exports", config.Name)
+		if !setup.Readable(config.Source) {
+			reason = "Morph cannot read " + config.Name
+		}
+		r.Warnings = append(r.Warnings, fmt.Sprintf("%s, so init cannot tell whether it sets experimental: { goRoutes: true }, and does not change it. If it does not, add it by hand.", reason))
+		return nil
+	case goRoutes == setup.GoRoutesUnknown && setup.Readable(config.Source):
+		r.Manual = append(r.Manual, fix+" "+unknownGoRoutes)
+		return nil
+	case goRoutes == setup.GoRoutesUnknown:
+		r.Manual = append(r.Manual, fix)
+		return nil
+	// Other apps can share a config file in a parent folder, so init does not change it.
+	case goRoutes == setup.GoRoutesOff || strings.HasPrefix(config.Name, "../") && !bytes.Equal(updated, config.Source):
+		r.Manual = append(r.Manual, fix)
+		return nil
+	}
+	return writeChange(root, config.Name, config.Source, updated, fix, r, change)
 }
 
 func ignores(root string, pkg packageJSON, r *setupReport, change func(string, func() error) error) error {

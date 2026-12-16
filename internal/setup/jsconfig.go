@@ -247,6 +247,9 @@ type literal struct {
 	kind byte     // stringToken, identToken for true and false, '[' for a list of strings, or 0 for any other value.
 	text string   // The string, or true or false.
 	list []string // The strings of a list.
+	// start and end are the indexes of the first token of the value and of the comma or brace
+	// after it. start is 0 for a shorthand property or a method.
+	start, end int
 }
 
 // readConfig reads the top-level properties of the object that the source of a Next.js config
@@ -277,8 +280,8 @@ func readConfig(src []byte) (props map[string]literal, ok bool) {
 	if !tokens[at].is("{") {
 		return nil, false
 	}
-	props, end, ok := objectLiteral(tokens, at)
-	if !ok || !statementEnd(tokens, end) {
+	props, end, spread, ok := objectLiteral(tokens, at)
+	if !ok || spread > 0 || !statementEnd(tokens, end) {
 		return nil, false
 	}
 	return props, true
@@ -453,20 +456,31 @@ func constObject(tokens []token, name string) (at int, ok bool) {
 }
 
 // objectLiteral reads the properties of the object literal whose brace is tokens[open]. It returns
-// the index after the closing brace. ok is false for a spread, a computed key, a getter, a setter
-// or __proto__, which can set any key.
-func objectLiteral(tokens []token, open int) (props map[string]literal, end int, ok bool) {
+// the index after the closing brace, and the index of the last spread, as in ...shared, or 0 when
+// the object has none. A spread can set any key, so a property counts only when it comes after the
+// last spread. ok is false for a computed key, a getter, a setter or __proto__, which can set any
+// key too.
+func objectLiteral(tokens []token, open int) (props map[string]literal, end, spread int, ok bool) {
 	props = map[string]literal{}
 	inner := tokens[open].depth + 1
 	for i := open + 1; i < len(tokens); {
 		t := tokens[i]
 		if t.is("}") {
-			return props, i + 1, true
+			return props, i + 1, spread, true
+		}
+		if t.is("...") {
+			spread = i
+			for i++; i < len(tokens) && !(tokens[i].depth == inner && (tokens[i].is(",") || tokens[i].is("}"))); i++ {
+			}
+			if i < len(tokens) && tokens[i].is(",") {
+				i++
+			}
+			continue
 		}
 		if i+1 < len(tokens) && startsKey(tokens[i+1]) {
 			switch {
 			case t.kind == identToken && (t.text == "get" || t.text == "set"):
-				return nil, 0, false
+				return nil, 0, 0, false
 			case t.kind == identToken && t.text == "async", t.is("*"):
 				i++ // An async or generator method.
 			}
@@ -474,7 +488,7 @@ func objectLiteral(tokens []token, open int) (props map[string]literal, end int,
 		name, ok := propertyName(tokens[i])
 		// A __proto__ property sets the prototype, which can have any key.
 		if !ok || name == "__proto__" || i+1 >= len(tokens) {
-			return nil, 0, false
+			return nil, 0, 0, false
 		}
 		i++
 		value := literal{}
@@ -484,6 +498,7 @@ func objectLiteral(tokens []token, open int) (props map[string]literal, end int,
 			for i = start; i < len(tokens) && !(tokens[i].depth == inner && (tokens[i].is(",") || tokens[i].is("}"))); i++ {
 			}
 			value = literalValue(tokens[start:i])
+			value.start, value.end = start, i
 		case next.is("("), next.is("<"):
 			// A method, with its parameters, return type and body.
 			for ; i < len(tokens) && !(tokens[i].depth == inner && (tokens[i].is(",") || tokens[i].is("}"))); i++ {
@@ -491,14 +506,14 @@ func objectLiteral(tokens []token, open int) (props map[string]literal, end int,
 		case next.is(","), next.is("}"):
 			// A shorthand property, set to a variable.
 		default:
-			return nil, 0, false
+			return nil, 0, 0, false
 		}
 		props[name] = value
 		if i < len(tokens) && tokens[i].is(",") {
 			i++
 		}
 	}
-	return nil, 0, false
+	return nil, 0, 0, false
 }
 
 // startsKey reports whether a token can start the key of a property, as after get or async.
