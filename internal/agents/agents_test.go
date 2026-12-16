@@ -328,3 +328,34 @@ func read(t *testing.T, dir, name string) string {
 	}
 	return string(data)
 }
+
+func TestUsesClaude(t *testing.T) {
+	t.Setenv("CLAUDECODE", "")
+	t.Setenv("AI_AGENT", "")
+	for _, inApp := range []bool{true, false} {
+		dir, workspace := t.TempDir(), t.TempDir()
+		base := workspace
+		if inApp {
+			base = dir
+		}
+		write(t, base, ".claude", "")
+		if UsesClaude(dir, workspace) {
+			t.Error("regular .claude file counted as a folder")
+		}
+		path := filepath.Join(base, ".claude")
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(path, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if !UsesClaude(dir, workspace) {
+			t.Error("missed .claude folder")
+		}
+	}
+	dir, workspace := t.TempDir(), t.TempDir()
+	write(t, workspace, "CLAUDE.md", "")
+	if !UsesClaude(dir, workspace) {
+		t.Error("missed workspace CLAUDE.md")
+	}
+}

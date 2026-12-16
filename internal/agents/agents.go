@@ -238,6 +238,21 @@ func newline(src []byte) string {
 	return "\n"
 }
 
+// UsesClaude reports whether Claude Code works on the app: it runs this command, or the app or
+// the editor workspace has Claude Code files.
+func UsesClaude(root, workspace string) bool {
+	if os.Getenv("CLAUDECODE") == "1" || strings.HasPrefix(os.Getenv("AI_AGENT"), "claude") {
+		return true
+	}
+	for _, dir := range []string{root, workspace} {
+		if info, err := os.Stat(filepath.Join(dir, ".claude")); err == nil && info.IsDir() {
+			return true
+		}
+	}
+	info, err := os.Stat(filepath.Join(workspace, "CLAUDE.md"))
+	return err == nil && info.Mode().IsRegular()
+}
+
 // Target returns the file that Morph changes for the instruction file root/name. That is the file
 // itself, or the file that it links to when the link stays in the same folder, as with an AGENTS.md
 // that links to CLAUDE.md. A missing file returns its own path and fs.ErrNotExist.

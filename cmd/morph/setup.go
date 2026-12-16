@@ -301,7 +301,7 @@ func agentFiles(root, workspace string, r *setupReport, change func(string, func
 		}
 		return nil
 	case errors.Is(err, os.ErrNotExist):
-		if !usesClaude(root, workspace) {
+		if !agents.UsesClaude(root, workspace) {
 			return nil
 		}
 		return change("CLAUDE.md", func() error { return writeNew(claudePath, agents.Import+"\n") })
@@ -343,24 +343,6 @@ func updateAgentFile(root, path string, r *setupReport, change func(string, func
 		return writeChange(root, name, raw, updated, "", r, change)
 	}
 	return nil
-}
-
-// usesClaude reports whether Claude Code works on the app: it runs this command, or the app or
-// the editor workspace has Claude Code files.
-func usesClaude(root, workspace string) bool {
-	if os.Getenv("CLAUDECODE") == "1" || strings.HasPrefix(os.Getenv("AI_AGENT"), "claude") {
-		return true
-	}
-	for _, path := range []string{
-		filepath.Join(root, ".claude"),
-		filepath.Join(workspace, ".claude"),
-		filepath.Join(workspace, "CLAUDE.md"),
-	} {
-		if _, err := os.Stat(path); err == nil {
-			return true
-		}
-	}
-	return false
 }
 
 // minNext is the first Next.js release with experimental Go routes (experimental.goRoutes).
