@@ -111,6 +111,8 @@ Title *string `json:"title,omitempty"`
 
 Return a struct, a slice, an array or a single value such as a `string`. Do not return a pointer. Each exported struct field needs a `json` tag. See [Types](/docs/types) for the types that you can use.
 
+A slice result such as `[]posts.Post` is `Array<Post> | null` in TypeScript, because Go sends a `nil` slice as `null`. Return an empty slice such as `[]posts.Post{}` in place of `nil` to send `[]`. The TypeScript type still has `null`, so in the caller write `posts ?? []` or check for `null`.
+
 To return an error, use `morph.Fail`:
 
 ```go
