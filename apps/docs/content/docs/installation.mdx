@@ -282,6 +282,8 @@ Use the package manager of your lockfile. The examples use npm. With pnpm, Yarn 
 
 4. Run `npx --no morph check --json`. Fix any errors and repeat the check until it exits with code 0.
 
+5. Run `npx --no -- tsc --noEmit`, or your build script. A new version can change the generated types, and `check` does not type-check your code. TypeScript shows each call that no longer matches its route. Fix these calls.
+
 The client checks the generated `contractVersion` when it creates the operations. This happens when you import `api` in the browser or call `createServerApi` on the server, before any request. If the version is missing or differs from the one that `@morphtools/core` expects, you get this error.
 
 ```text
