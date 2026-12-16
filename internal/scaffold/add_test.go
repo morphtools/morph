@@ -231,6 +231,17 @@ func TestCatchAllExample(t *testing.T) {
 	if len(ds) != 1 || ds[0].Message != "Next.js serves every URL of /api/docs/[...slug] with another route, such as /api/docs/[id]/[[...rest]], so the operation is unreachable." {
 		t.Errorf("%+v", ds)
 	}
+	// Next.js does not build a route with the URL of another one, such as one in a route group.
+	for path, message := range map[string]string{
+		"/docs/[...slug]":   "route conflicts with /api/docs/[...path], a Next.js route that Morph does not manage.",
+		"/blog":             "/api/blog/[[...rest]] also serves /api/blog, the URL of a Next.js route that Morph does not manage.",
+		"/news/[[...slug]]": "/api/news/[[...slug]] also serves /api/news, the URL of a Next.js route that Morph does not manage.",
+	} {
+		_, ds = Plan(t.TempDir(), []string{"GET", path, "--dry-run"}, nil, []string{"/api/docs/[...path]", "/api/blog/[[...rest]]", "/api/news"})
+		if len(ds) != 1 || ds[0].Message != message {
+			t.Errorf("%s: %+v", path, ds)
+		}
+	}
 }
 
 func TestOptionalBodyFieldError(t *testing.T) {

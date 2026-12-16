@@ -410,6 +410,41 @@ func TestNextRouteConflicts(t *testing.T) {
 		}
 	}
 
+	// Next.js stops the build on a route that Morph does not manage with the URL of an operation
+	// folder, in another route group or a parallel route slot, or at the URL of an optional
+	// catch-all.
+	list := "package route\nimport \"net/http\"\n// morph:GET\nfunc list(*http.Request)(bool,error){panic(0)}"
+	for _, tc := range []struct{ dir, file, message string }{
+		{"go/[...slug]", "app/(archive)/api/go/[...slug]/route.js", "Directory app/api/go/[...slug] resolves to /api/go/[...slug] like app/(archive)/api/go/[...slug]/route.js."},
+		{"go/[...slug]", "app/(archive)/api/go/[...path]/route.go", "Directory app/api/go/[...slug] resolves to /api/go/[...slug] like app/(archive)/api/go/[...path]/route.go."},
+		{"go/[id]", "app/api/@modal/go/[slug]/page.tsx", "Directory app/api/go/[id] resolves to /api/go/[id] like app/api/@modal/go/[slug]/page.tsx."},
+		{"go/[[...slug]]", "app/(a)/api/go/route.ts", "Directory app/api/go/[[...slug]] also serves /api/go, the URL of app/(a)/api/go/route.ts."},
+		{"go", "app/(a)/api/go/[[...rest]]/route.ts", "app/(a)/api/go/[[...rest]]/route.ts also serves /api/go, the URL of app/api/go."},
+	} {
+		root = fixture(t)
+		if tc.dir == "go" {
+			write(t, root, "app/api/go/list.go", list)
+		} else {
+			op(root, tc.dir, "GET", "list")
+		}
+		write(t, root, tc.file, "export {}\n")
+		check(root, "app/api/"+tc.dir+"/list.go", "MORPH105", tc.message)
+	}
+	// Next.js builds a catch-all next to an optional catch-all in another group. A page with
+	// another extension is no route. With unknown page extensions, Morph reports no conflict with a
+	// page or route file that it cannot prove.
+	root = fixture(t)
+	op(root, "go/[[...slug]]", "GET", "list")
+	write(t, root, "app/(a)/api/go/[...rest]/route.ts", "export {}\n")
+	write(t, root, "app/(b)/api/go/[[...slug]]/page.mdx", "notes\n")
+	if ops := valid(t, root); len(ops) != 1 || !slices.Equal(ops[0].Competitors, []string{"/api/go/[...rest]"}) {
+		t.Fatal(ops)
+	}
+	write(t, root, "next.config.mjs", "export default withMDX({ pageExtensions: [\"tsx\", \"ts\", \"mdx\"] });\n")
+	if ops, _, ds, _ := Plan(root, "", nil); len(ds) != 0 || len(ops) != 1 || ops[0].Competitors != nil {
+		t.Fatal(ds, ops)
+	}
+
 	// Next.js allows [name] and a catch-all at one level, and a route at the URL of a catch-all.
 	root = fixture(t)
 	op(root, "docs/[id]", "GET", "byId")

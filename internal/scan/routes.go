@@ -107,13 +107,10 @@ func (s *scanState) collisions() {
 			s.report(op.Location, "MORPH105", fmt.Sprintf("%s conflicts with %s at %s:%d:%d.", what, other.Symbol, other.Source, other.Line, other.Column), fix)
 		}
 		const renameFix = "Rename the file of one operation, or move it to a different route folder. Morph renames the function to match the file."
-		parts := strings.Split(op.Path, "/")
-		for i, part := range parts {
-			parts[i] = kind(part)
-		}
-		key := strings.Join(parts, "/")
+		key := contract.Shape(op.Path)
 		if dir := path.Dir(op.Source); !dirs[dir] {
 			dirs[dir] = true
+			s.nextConflicts(op, key)
 			s.routeConflicts(op, key, urls, segments, renames)
 		}
 		key = op.Method + " " + key
@@ -136,6 +133,29 @@ func (s *scanState) collisions() {
 			}
 			prefixes[prefix] = op
 		}
+	}
+}
+
+// nextConflicts reports a route that Morph does not manage and that Next.js does not build together
+// with the operation folder of op: one with the same URL path pattern, with the kind of each
+// dynamic segment in place of its name, or one at the URL of an optional catch-all. Route groups
+// and parallel route slots let two folders have one URL. key is the shape of the URL of op, see
+// contract.Shape. It runs once for each operation folder, and reports one route.
+func (s *scanState) nextConflicts(op contract.Operation, key string) {
+	dir := path.Dir(op.Source)
+	for _, route := range s.nextRoutes {
+		other := contract.Shape(route.path)
+		switch {
+		case other == key:
+			s.report(op.Location, "MORPH105", fmt.Sprintf("Directory %s resolves to %s like %s.", dir, op.Path, route.source), fmt.Sprintf("Next.js stops the build when two routes have one URL. Move the operation, or move or remove %s.", route.source))
+		case other+"/[[...]]" == key:
+			s.report(op.Location, "MORPH105", fmt.Sprintf("Directory %s also serves %s, the URL of %s.", dir, path.Dir(op.Path), route.source), "Next.js does not allow a route at the URL of an optional catch-all. Use [...name] for the catch-all, or move one of the routes.")
+		case key+"/[[...]]" == other:
+			s.report(op.Location, "MORPH105", fmt.Sprintf("%s also serves %s, the URL of %s.", route.source, op.Path, dir), "Next.js does not allow a route at the URL of an optional catch-all. Move the operation, or use [...name] for the catch-all.")
+		default:
+			continue
+		}
+		return
 	}
 }
 
@@ -242,7 +262,10 @@ func operations(n int) string {
 // catch-all path field needs two or more items when a [name] route next to it takes every URL
 // with one item.
 func (s *scanState) competitors() {
-	routes := slices.Clone(s.nextRoutes)
+	var routes []string
+	for _, route := range s.nextRoutes {
+		routes = append(routes, route.path)
+	}
 	for _, op := range s.operations {
 		routes = append(routes, op.Path)
 	}

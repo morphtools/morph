@@ -33,6 +33,17 @@ func rank(segment string) int {
 	return 1
 }
 
+// Shape returns a URL path pattern with the kind of each dynamic segment in place of its name:
+// [], [...] or [[...]]. Next.js stops the build on two routes with the same shape, such as
+// /api/docs/[id] and /api/docs/[slug] in another route group.
+func Shape(pattern string) string {
+	parts := strings.Split(pattern, "/")
+	for i, part := range parts {
+		parts[i] = [...]string{part, "[]", "[...]", "[[...]]"}[rank(part)]
+	}
+	return strings.Join(parts, "/")
+}
+
 // CompareRoutes orders the segments of two route patterns as Next.js tries them.
 func CompareRoutes(a, b []string) int {
 	for i := 0; i < len(a) && i < len(b); i++ {

@@ -44,12 +44,18 @@ type scanState struct {
 	models      map[modelProblem]int // Index in diagnostics.
 	warnings    []string
 	packages    []string // See Result.Packages.
-	// nextRoutes are the URL path patterns of the routes and pages in the app folder that Morph does
-	// not manage, such as a handwritten route.go or a route.ts.
-	nextRoutes []string
+	// nextRoutes are the routes and pages in the app folder that Morph does not manage, such as a
+	// handwritten route.go or a route.ts.
+	nextRoutes []nextRoute
 	// pageExtensions are the extensions of the page and route files that Next.js serves, such as
 	// tsx, or nil when Morph cannot read them. See setup.PageExtensions.
 	pageExtensions []string
+}
+
+// nextRoute is a route or page in the app folder that Next.js serves and Morph does not manage.
+type nextRoute struct {
+	path   string // The URL path pattern, such as /api/docs/search. See servedPath.
+	source string // The file, relative to the app root, such as app/api/docs/search/route.ts.
 }
 
 // modelProblem identifies a problem of a model field independently of the path that reached it.
@@ -143,7 +149,11 @@ func analyze(root, source string, code []byte, previewMod string) Result {
 		return Result{Diagnostics: s.diagnostics, Warnings: s.warnings, Packages: s.packages}
 	}
 	slices.SortFunc(s.operations, func(a, b contract.Operation) int { return strings.Compare(a.Name, b.Name) })
-	return Result{Operations: s.operations, Edits: s.edits, Warnings: s.warnings, Packages: s.packages, NextRoutes: s.nextRoutes}
+	var nextRoutes []string
+	for _, route := range s.nextRoutes {
+		nextRoutes = append(nextRoutes, route.path)
+	}
+	return Result{Operations: s.operations, Edits: s.edits, Warnings: s.warnings, Packages: s.packages, NextRoutes: nextRoutes}
 }
 
 // readNextConfig sets the page extensions from the Next.js config. It warns when Morph cannot read
@@ -266,7 +276,7 @@ func (s *scanState) findNextRoutes(l layout.Layout) {
 			}
 		}
 		if served {
-			s.nextRoutes = append(s.nextRoutes, servedPath(rel))
+			s.nextRoutes = append(s.nextRoutes, nextRoute{servedPath(rel), s.location(path, 0, 0).Source})
 		}
 		return nil
 	})
