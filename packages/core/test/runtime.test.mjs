@@ -576,7 +576,13 @@ test("a call rejects the URLs that Next.js serves with a competing route", async
 				assert.equal(op.readKey(input)[3].startsWith("/"), true, label);
 				continue;
 			}
-			const issues = [{ path: [name], code: "invalid_path", message: `Next.js sends this URL to the route ${route}` }];
+			const issues = [
+				{
+					path: name === undefined ? [] : [name],
+					code: "invalid_path",
+					message: `Next.js sends this URL to the route ${route}`,
+				},
+			];
 			assert.deepEqual(op.inputSchema.safeParse(input).issues, issues, label);
 			assert.equal(op.readKey(input)[3].startsWith("invalid:"), true, label);
 			await assert.rejects(
