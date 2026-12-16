@@ -123,6 +123,26 @@ func TestFloat(t *testing.T) {
 	}
 }
 
+func TestFloat32Underflow(t *testing.T) {
+	type input struct {
+		Q float32 `query:"q"`
+		F float32 `json:"f"`
+	}
+	h := morph.Handler(func(_ *http.Request, in input) ([2]float32, error) {
+		return [2]float32{in.Q, in.F}, nil
+	})
+	for text, want := range map[string]string{
+		"0e-400": "0", "-0.00E-10": "-0", "1e-45": "1e-45", "-1e-45": "-1e-45",
+		"7.006492321624087e-46": "1e-45",
+	} {
+		check(t, serve(h, "q="+text, "", `{"f":`+text+`}`), 200, "["+want+","+want+"]")
+	}
+	for _, text := range []string{"1e-46", "-1e-46", "1E-400", "7.006492321624085e-46"} {
+		check(t, serve(h, "q="+text, "", `{"f":0}`), 400, bad)
+		check(t, serve(h, "q=0", "", `{"f":`+text+`}`), 400, bad)
+	}
+}
+
 func TestContentType(t *testing.T) {
 	h := morph.Handler(func(_ *http.Request, in change) (string, error) { return in.Title, nil })
 	none := morph.Handler0(func(*http.Request) (bool, error) { return true, nil })

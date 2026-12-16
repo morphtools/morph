@@ -188,11 +188,11 @@ test("scalar and collection boundaries in both directions", async (t) => {
 			[[9007199254740992], ["1"]],
 		],
 		[{ kind: "array", elem: { kind: "uint64" }, length: 2 }, [[0, 1]], [[0, -1]]],
-		// float32 rejects a number that rounds to an infinite float32, as Go does.
+		// Nonzero values must round to a finite, nonzero float32.
 		[
 			{ kind: "float32" },
-			[0, 0.1, 1e-50, 3.4028235e38, -3.4028235e38, 3.4028235677973362e38],
-			[3.4028235677973366e38, 3.4028236e38, -3.4028236e38, 1e39, Infinity, NaN, "1"],
+			[0, 0.1, 1e-45, -1e-45, 7.006492321624087e-46, 3.4028235e38, -3.4028235e38, 3.4028235677973362e38],
+			[1e-46, -1e-46, 2 ** -150, 3.4028235677973366e38, 3.4028236e38, -3.4028236e38, 1e39, Infinity, NaN, "1"],
 		],
 		[{ kind: "slice", elem: { kind: "float32" } }, [[1.5]], [[1e39]]],
 		[
@@ -221,6 +221,28 @@ test("scalar and collection boundaries in both directions", async (t) => {
 			await assert.rejects(op({ value: good[0] }), { kind: "decode" });
 		}
 	}
+});
+
+test("float32 rejects underflow before fetch and sends signed zero as zero", async (t) => {
+	const fetch = t.mock.method(globalThis, "fetch", async () => Response.json("ok"));
+	const f32 = { kind: "float32" };
+	const input = struct(field("q", f32, "query"), field("f", f32));
+	const op = operation({ ...write, path: "/api/test", input });
+	for (const value of [1e-46, -1e-46, 1e39, -1e39]) {
+		const data = { q: value, f: value };
+		const { issues } = op.inputSchema["~standard"].validate(data);
+		assert.deepEqual(
+			issues.map((issue) => issue.path),
+			[["q"], ["f"]]
+		);
+		await assert.rejects(op(data), { kind: "input", issues });
+	}
+	assert.equal(fetch.mock.callCount(), 0);
+	assert.equal(op.inputSchema.safeParse({ q: 1e-45, f: -1e-45 }).success, true);
+	await op({ q: -0, f: -0 });
+	const [url, init] = fetch.mock.calls[0].arguments;
+	assert.equal(url, "/api/test?q=0");
+	assert.equal(init.body, '{"f":0}');
 });
 
 test("issues identify nested fields and indices", () => {

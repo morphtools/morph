@@ -137,8 +137,10 @@ export function convert(
 			if (Number.isFinite(value)) return value;
 			break;
 		case "float32":
-			// Go rounds the number to the nearest float32 and rejects an overflow to infinity.
-			if (Number.isFinite(value) && Number.isFinite(Math.fround(value as number))) return value;
+			if (typeof value === "number") {
+				const rounded = Math.fround(value);
+				if (Number.isFinite(rounded) && (value === 0 || rounded !== 0)) return value;
+			}
 			break;
 		case "int64":
 		case "uint64": {

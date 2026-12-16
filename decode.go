@@ -343,16 +343,17 @@ func scalar(v reflect.Value, text string, allowed map[string]bool, fullRange boo
 		if !number.MatchString(text) {
 			return false
 		}
-		// ParseFloat reports overflow as an error but rounds underflow to 0.
-		// JavaScript numbers are float64, so only a float64 underflow is an error.
-		n, err := strconv.ParseFloat(text, 64)
-		mantissa, _, _ := strings.Cut(strings.ToLower(text), "e")
-		if err != nil || n == 0 && strings.ContainsAny(mantissa, "123456789") {
+		// Round once at the destination precision. ParseFloat reports overflow
+		// but silently rounds underflow to zero, so check the significand.
+		n, err := strconv.ParseFloat(text, v.Type().Bits())
+		if err != nil {
 			return false
 		}
-		if v.Kind() == reflect.Float32 {
-			// Round the text once, to the nearest float32, and reject an overflow to infinity.
-			if n, err = strconv.ParseFloat(text, 32); err != nil {
+		if n == 0 {
+			if i := strings.IndexAny(text, "eE"); i >= 0 {
+				text = text[:i]
+			}
+			if strings.ContainsAny(text, "123456789") {
 				return false
 			}
 		}
