@@ -63,18 +63,10 @@ func noBasePath(config, base string) string {
 // loadConfig reads morph.config.json in root. Without it, every option has its default value.
 func loadConfig(root string) (appConfig, error) {
 	var cfg appConfig
-	var pkg struct {
-		packageJSON
-		Morph json.RawMessage
-	}
 	data, err := os.ReadFile(filepath.Join(root, "package.json"))
 	if err == nil {
-		if err := json.Unmarshal(stripBOM(data), &pkg); err != nil {
+		if err := json.Unmarshal(stripBOM(data), &cfg.pkg); err != nil {
 			return cfg, fmt.Errorf("package.json: %w", err)
-		}
-		cfg.pkg = pkg.packageJSON
-		if pkg.Morph != nil {
-			return cfg, fmt.Errorf("move the contents of the morph object from package.json to %s and remove the old key", configFile)
 		}
 	} else if !os.IsNotExist(err) {
 		return cfg, err
@@ -126,7 +118,7 @@ func loadConfig(root string) (appConfig, error) {
 			return cfg, fmt.Errorf("%s: duplicate adapter %q", configFile, name)
 		}
 		dep := "@morphtools/" + name
-		if !pkg.has(dep) {
+		if !cfg.pkg.has(dep) {
 			return cfg, fmt.Errorf("%s: adapter %q requires %s, install it in the app or remove %q from adapters", configFile, name, dep, name)
 		}
 	}

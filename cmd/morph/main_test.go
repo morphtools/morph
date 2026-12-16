@@ -489,11 +489,6 @@ func TestAppConfig(t *testing.T) {
 			t.Errorf("expected morph.config.json diagnostic for %s, got %v", data, err)
 		}
 	}
-	write(t, root, "morph.config.json", "{}")
-	write(t, root, "package.json", `{"morph":{"basePath":"/docs"}}`)
-	if _, err := loadConfig(root); err == nil || !strings.Contains(err.Error(), "move") {
-		t.Fatal("missing migration diagnostic", err)
-	}
 }
 
 func TestAdapterSelection(t *testing.T) {
