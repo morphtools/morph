@@ -176,6 +176,17 @@ func TestTrailingSlash(t *testing.T) {
 	}
 }
 
+func TestRouteConfigWarnings(t *testing.T) {
+	root := app(t)
+	write(t, root, "next.config.ts", "export default { basePath: '/docs', trailingSlash: true }")
+	for _, args := range [][]string{{"add", "GET", "/books", "--dry-run"}, {"add", "GET", "/books"}, {"generate"}, {"check"}} {
+		r := invoke(t, root, args...)
+		if len(r.Warnings) != 2 || !strings.Contains(r.Warnings[0], "trailingSlash") || !strings.Contains(r.Warnings[1], "basePath") {
+			t.Errorf("%v: %q", args, r.Warnings)
+		}
+	}
+}
+
 func TestCheckBasePath(t *testing.T) {
 	root := app(t)
 	write(t, root, "next.config.ts", "export default {\n  basePath: '/docs',\n};\n")
@@ -204,9 +215,36 @@ func TestCheckBasePath(t *testing.T) {
 	if r := invoke(t, root, "check"); len(r.Warnings) != 1 || r.Warnings[0] != `morph.config.json sets "basePath": "/docs", but Morph found no basePath in next.config.ts. If next.config.ts gets basePath from elsewhere, such as a shared config or a plugin, keep both equal. If it sets no basePath, the generated client calls the wrong URLs and they fail with 404: remove "basePath" from morph.config.json and run morph generate.` {
 		t.Fatal(r.Warnings)
 	}
-	// generate does not warn about it.
-	if r := invoke(t, root, "generate"); len(r.Warnings) != 0 {
+	if r := invoke(t, root, "generate"); len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "found no basePath") {
 		t.Fatal(r.Warnings)
+	}
+}
+
+func TestInitFailedInstall(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "go.mod", "module example.test/app\ngo 1.27\nrequire "+modulePath+" v0.1.2\ntool "+toolPath+"\n")
+	write(t, root, "package.json", `{"dependencies":{"next":"16.5.1"}}`)
+	write(t, root, "pnpm-lock.yaml", "")
+	write(t, root, "pnpm", "#!/bin/sh\nexit 1\n")
+	if err := os.Chmod(filepath.Join(root, "pnpm"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	const command = "pnpm add @morphtools/core@0.1.2"
+	if out, stderr, code := cli(t, root, "init"); code != 1 || out != "" || !strings.Contains(stderr, command) {
+		t.Errorf("text: %d %q %q", code, out, stderr)
+	}
+	for _, partial := range []bool{false, true} {
+		var want []string
+		if partial {
+			write(t, root, "pnpm", "#!/bin/sh\necho changed > pnpm-lock.yaml\nexit 1\n")
+			want = []string{"pnpm-lock.yaml"}
+		}
+		out, stderr, code := cli(t, root, "init", "--json")
+		var r setupReport
+		if code != 1 || stderr != "" || json.Unmarshal([]byte(out), &r) != nil || !strings.Contains(r.Error, command) || !slices.Equal(r.Changes, want) {
+			t.Errorf("partial %v: %d %q %q", partial, code, out, stderr)
+		}
 	}
 }
 

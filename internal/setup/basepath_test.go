@@ -30,8 +30,10 @@ func TestBasePath(t *testing.T) {
 
 func TestComposedConfig(t *testing.T) {
 	for src, want := range map[string]bool{
-		"export default { ...base }":     true,
-		"module.exports = withX(config)": true,
+		"export default async (phase) => ({ experimental: {} })":                                    false,
+		"module.exports = function (phase, defaults) { return {} }":                                 false,
+		"export default { ...base }":                                                                true,
+		"module.exports = withX(config)":                                                            true,
 		"const nextConfig: NextConfig = { experimental: {}, ...shared }; export default nextConfig": true,
 		"export default { experimental: { ...options }, list: [...items] }":                         false,
 		"export default { title: '...base', /* ...shared */ }":                                      false,

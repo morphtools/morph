@@ -8,6 +8,45 @@ import (
 	"testing"
 )
 
+func TestSetupUnknownInstalledVersions(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "go.mod", "module example.test/app\ngo 1.27\nrequire "+modulePath+" v0.1.2\ntool "+toolPath+"\n")
+	write(t, root, "yarn.lock", "")
+	write(t, root, "package.json", `{"dependencies":{"next":"16.5.1","@morphtools/core":"0.1.1"},"devDependencies":{"@morphtools/swr":"0.1.1"}}`)
+	opts := setupOptions{workspace: root, run: func(dir, name string, args ...string) error {
+		t.Fatalf("unexpected command: %s %v", name, args)
+		return nil
+	}}
+	if r, err := setupApp(root, opts); err != nil || len(r.Manual) != 0 {
+		t.Fatal(err, r)
+	}
+	if r, err := setupApp(root, opts); err != nil || len(r.Changes) != 0 {
+		t.Fatal(err, r)
+	}
+	invoke(t, root, "check")
+}
+
+func TestVersionFix(t *testing.T) {
+	root := t.TempDir()
+	for _, tc := range []struct {
+		got, want string
+		upgrade   bool
+	}{
+		{"0.1.10", "v0.1.2", true},
+		{"0.1.2", "v0.1.10", false},
+		{"0.1.2", "v0.1.2-rc.1", true},
+		{"0.1.2-rc.1", "v0.1.2", false},
+		{"0.1.2-rc.10", "v0.1.2-rc.2", true},
+		{"workspace:*", "v0.1.2", false},
+	} {
+		write(t, root, "node_modules/"+corePkg+"/package.json", `{"version":"`+tc.got+`"}`)
+		ds := (packageJSON{}).versionDiagnostics(root, tc.want)
+		if len(ds) != 1 || !strings.Contains(ds[0].Fix, "morph init") || strings.Contains(ds[0].Fix, "go get -tool "+toolPath+"@v"+tc.got) != tc.upgrade {
+			t.Errorf("%+v: %+v", tc, ds)
+		}
+	}
+}
+
 func TestMorphPackageVersions(t *testing.T) {
 	workspace := t.TempDir()
 	root := filepath.Join(workspace, "apps/web")
@@ -32,7 +71,7 @@ func TestMorphPackageVersions(t *testing.T) {
 			t.Fatal(d)
 		}
 	}
-	const want = "pnpm add @morphtools/core@0.1.2 @morphtools/tanstack@0.1.2"
+	want := []string{"pnpm add @morphtools/core@0.1.2", "pnpm add -D @morphtools/tanstack@0.1.2"}
 	var commands []string
 	opts := setupOptions{workspace: workspace, version: "v0.1.3", noAgentFiles: true, dryRun: true, run: func(dir, name string, args ...string) error {
 		commands = append(commands, name+" "+strings.Join(args, " "))
@@ -42,11 +81,11 @@ func TestMorphPackageVersions(t *testing.T) {
 		install(root, "tanstack", "0.1.2")
 		return nil
 	}}
-	if r, err := setupApp(root, opts); err != nil || len(commands) != 0 || !slices.Contains(r.Changes, want) {
+	if r, err := setupApp(root, opts); err != nil || len(commands) != 0 || len(r.Changes) < len(want) || !slices.Equal(r.Changes[:len(want)], want) {
 		t.Errorf("dry run: %v %+v", err, r)
 	}
 	opts.dryRun = false
-	if r, err := setupApp(root, opts); err != nil || !slices.Equal(commands, []string{want}) || !slices.Contains(r.Changes, "../../pnpm-lock.yaml") || !slices.Contains(r.Changes, "../../pnpm-workspace.yaml") {
+	if r, err := setupApp(root, opts); err != nil || !slices.Equal(commands, want) || !slices.Contains(r.Changes, "../../pnpm-lock.yaml") || !slices.Contains(r.Changes, "../../pnpm-workspace.yaml") {
 		t.Fatal(err, r, commands)
 	}
 	invoke(t, root, "check")

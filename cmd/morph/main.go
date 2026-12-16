@@ -317,7 +317,7 @@ func execute(root string, args []string, w *watchState) bool {
 		}
 	} else {
 		if a := r.Add; a != nil {
-			fmt.Printf("%s api.%s  %s\n%s\n", a.Path, a.Name, a.Source, a.Example)
+			fmt.Printf("%s %s api.%s  %s\n%s\n", a.Method, a.Path, a.Name, a.Source, a.Example)
 			if a.Existing {
 				fmt.Println("Operation already exists.")
 			}
@@ -401,6 +401,14 @@ func run(root string, args []string, w *watchState, r *report) error {
 			r.Diagnostics = cfg.pkg.versionDiagnostics(root, mod.version())
 		}
 	}
+	if args[0] != "routes" {
+		if name, on := nextTrailingSlash(root); on && !cfg.TrailingSlash {
+			r.Warnings = append(r.Warnings, name+" sets trailingSlash: true, but "+configFile+" does not. Next.js redirects client requests without a trailing slash and the calls fail. Set \"trailingSlash\": true in "+configFile+" and run morph generate.")
+		}
+		if warning := basePathMismatch(root, cfg); warning != "" {
+			r.Warnings = append(r.Warnings, warning)
+		}
+	}
 	scanned := scan.Analyze(root, "", nil)
 	ops, edits, ds := scanned.Operations, scanned.Edits, scanned.Diagnostics
 	configWarnings := r.Warnings
@@ -434,14 +442,6 @@ func run(root string, args []string, w *watchState, r *report) error {
 	}
 	for i := range ops {
 		ops[i].Path = cfg.routePath(ops[i].Path)
-	}
-	if args[0] == "check" {
-		if name, on := nextTrailingSlash(root); on && !cfg.TrailingSlash {
-			r.Warnings = append(r.Warnings, name+" sets trailingSlash: true, but "+configFile+" does not. Next.js redirects client requests without a trailing slash and the calls fail. Set \"trailingSlash\": true in "+configFile+" and run morph generate.")
-		}
-		if warning := basePathMismatch(root, cfg); warning != "" {
-			r.Warnings = append(r.Warnings, warning)
-		}
 	}
 	if args[0] == "routes" {
 		r.Operations = append(r.Operations, ops...)
@@ -529,10 +529,14 @@ func (pkg packageJSON) versionDiagnostics(root, version string) []contract.Diagn
 	var ds []contract.Diagnostic
 	for _, name := range pkg.morphPackages() {
 		if got := installedVersion(root, name); got != "" && got != want {
+			fix := fmt.Sprintf("Run npx --no morph init to install %s@%s.", name, want)
+			if newerRelease(got, want) {
+				fix += fmt.Sprintf(" Or run go get -tool %s@v%s to update the Go tool.", toolPath, got)
+			}
 			ds = append(ds, contract.Diagnostic{
 				Code:    "MORPH502",
 				Message: fmt.Sprintf("%s %s is installed, but go.mod requires Morph %s.", name, got, version),
-				Fix:     fmt.Sprintf("Run npx morph init to install %s@%s.", name, want),
+				Fix:     fix,
 			})
 		}
 	}

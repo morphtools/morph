@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -65,14 +66,19 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	if err := checkNext(root, pkg); err != nil {
 		return r, err
 	}
-	change := func(text string, apply func() error) error {
+	record := func(text string) {
 		if !slices.Contains(r.Changes, text) {
 			r.Changes = append(r.Changes, text)
 		}
-		if opts.dryRun {
-			return nil
+	}
+	change := func(text string, apply func() error) error {
+		if !opts.dryRun {
+			if err := apply(); err != nil {
+				return err
+			}
 		}
-		return apply()
+		record(text)
+		return nil
 	}
 	// Up to Morph 0.1.1 the config file was morph.json. A rename keeps its content byte for byte.
 	// A dry run does not rename it, so it reads the old file.
@@ -83,15 +89,7 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		_, err := os.Stat(filepath.Join(root, configFile))
 		switch {
 		case os.IsNotExist(err):
-			rename := func() error {
-				return os.Rename(filepath.Join(root, legacyConfigFile), filepath.Join(root, configFile))
-			}
-			if err := change("rename "+legacyConfigFile+" to "+configFile, rename); err != nil {
-				return r, err
-			}
-			if opts.dryRun {
-				source = legacyConfigFile
-			}
+			source = legacyConfigFile
 		case err != nil:
 			return r, err
 		default:
@@ -104,20 +102,35 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	if err != nil {
 		return r, err
 	}
+	if source == legacyConfigFile {
+		rename := func() error {
+			return os.Rename(filepath.Join(root, legacyConfigFile), filepath.Join(root, configFile))
+		}
+		if err := change("rename "+legacyConfigFile+" to "+configFile, rename); err != nil {
+			return r, err
+		}
+		if !opts.dryRun {
+			source = configFile
+		}
+	}
 	command := func(files []string, name string, args ...string) error {
-		return change(strings.Join(append([]string{name}, args...), " "), func() error {
-			before := make(map[string][sha256.Size]byte)
+		var before map[string][sha256.Size]byte
+		err := change(strings.Join(append([]string{name}, args...), " "), func() error {
+			before = make(map[string][sha256.Size]byte)
 			for _, file := range files {
 				before[file] = fileDigest(filepath.Join(root, file))
 			}
-			err := opts.run(root, name, args...)
+			return opts.run(root, name, args...)
+		})
+		// Even a failed command can leave a changed manifest or lockfile.
+		if !opts.dryRun {
 			for _, file := range files {
-				if !slices.Contains(r.Changes, file) && before[file] != fileDigest(filepath.Join(root, file)) {
-					r.Changes = append(r.Changes, file)
+				if before[file] != fileDigest(filepath.Join(root, file)) {
+					record(file)
 				}
 			}
-			return err
-		})
+		}
+		return err
 	}
 
 	// The Morph version comes from go.mod when it declares the tool, else from this binary.
@@ -141,21 +154,34 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	}
 	if version != "" {
 		want := strings.TrimPrefix(version, "v")
-		var packages []string
+		var packages, devPackages []string
 		for _, name := range pkg.morphPackages() {
-			if !pkg.has(name) || installedVersion(root, name) != want {
-				packages = append(packages, name+"@"+want)
+			// Like check, leave listed packages alone when node_modules cannot tell
+			// us their version, for example with Yarn Plug'n'Play.
+			if got := installedVersion(root, name); !pkg.has(name) || got != "" && got != want {
+				if pkg.DevDependencies[name] != "" {
+					devPackages = append(devPackages, name+"@"+want)
+				} else {
+					packages = append(packages, name+"@"+want)
+				}
 			}
 		}
-		if len(packages) > 0 {
+		if len(packages)+len(devPackages) > 0 {
 			manager, dir := packageManager(root)
 			verb := "add"
 			if manager == "npm" {
 				verb = "install"
 			}
 			files := packageFiles(root, dir, manager)
-			if err := command(files, manager, append([]string{verb}, packages...)...); err != nil {
-				return r, err
+			if len(packages) > 0 {
+				if err := command(files, manager, append([]string{verb}, packages...)...); err != nil {
+					return r, err
+				}
+			}
+			if len(devPackages) > 0 {
+				if err := command(files, manager, append([]string{verb, "-D"}, devPackages...)...); err != nil {
+					return r, err
+				}
 			}
 		}
 	}
@@ -296,11 +322,11 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 // step to manual and changes nothing.
 func agentFiles(root, workspace string, r *setupReport, change func(string, func() error) error) error {
 	const copySection = "Copy the Morph section from https://morphtools.dev/docs/ai-agents.md into it yourself, or set \"agentFiles\": false in " + configFile + "."
-	manual := len(r.Manual)
 	agentsPath, err := agents.Target(root, "AGENTS.md")
 	switch {
 	case errors.Is(err, agents.ErrLink):
 		r.Manual = append(r.Manual, "AGENTS.md is not a regular file or is a symbolic link that does not resolve to a file in this folder. Fix the file or link, then run morph init again. "+copySection)
+		return nil
 	case errors.Is(err, os.ErrNotExist):
 		data := agents.Block(layout.Detect(root)) + "\n"
 		if err := change("AGENTS.md", func() error { return writeNew(agentsPath, data) }); err != nil {
@@ -309,16 +335,12 @@ func agentFiles(root, workspace string, r *setupReport, change func(string, func
 	case err != nil:
 		return err
 	default:
-		if err := updateAgentFile(root, agentsPath, r, change, func(raw []byte) ([]byte, error) {
+		usable, err := updateAgentFile(root, agentsPath, r, change, func(raw []byte) ([]byte, error) {
 			return agents.Apply(raw, agents.Block(layout.Detect(root)))
-		}); err != nil {
+		})
+		if err != nil || !usable {
 			return err
 		}
-	}
-
-	// Do not import an unusable AGENTS.md. It could even be a dangling link to CLAUDE.md.
-	if len(r.Manual) != manual {
-		return nil
 	}
 
 	// Claude Code reads AGENTS.md only when there is no CLAUDE.md, so an existing CLAUDE.md must
@@ -343,16 +365,18 @@ func agentFiles(root, workspace string, r *setupReport, change func(string, func
 			return nil
 		}
 	}
-	return updateAgentFile(root, claudePath, r, change, agents.ApplyClaude)
+	_, err = updateAgentFile(root, claudePath, r, change, agents.ApplyClaude)
+	return err
 }
 
 // updateAgentFile changes the existing instruction file at path with update. When update fails or
-// the file cannot be replaced safely, it adds a step to manual instead.
-func updateAgentFile(root, path string, r *setupReport, change func(string, func() error) error, update func([]byte) ([]byte, error)) error {
+// the file cannot be replaced safely, it adds a step to manual instead. The result says whether
+// the file was updated or already contains a usable Morph section.
+func updateAgentFile(root, path string, r *setupReport, change func(string, func() error) error, update func([]byte) ([]byte, error)) (bool, error) {
 	name := relative(root, path)
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return err
+		return false, err
 	}
 	updated, err := update(raw)
 	if err == nil && agents.HasLegacySection(updated) {
@@ -373,11 +397,11 @@ func updateAgentFile(root, path string, r *setupReport, change func(string, func
 	case errors.Is(err, agents.ErrReadOnly):
 		r.Manual = append(r.Manual, fmt.Sprintf("%s is read-only, so morph init did not change it. Make it writable, then run morph init again.", name))
 	case err != nil:
-		return err
+		return false, err
 	default:
-		return writeChange(root, name, raw, updated, "", r, change)
+		return true, writeChange(root, name, raw, updated, "", r, change)
 	}
-	return nil
+	return (errors.Is(err, agents.ErrHardLink) || errors.Is(err, agents.ErrReadOnly)) && agents.HasBlock(raw), nil
 }
 
 // minNext is the first Next.js release with experimental Go routes (experimental.goRoutes).
@@ -724,6 +748,37 @@ var (
 
 func isRelease(v string) bool {
 	return release.MatchString(v) && !pseudo.MatchString(v)
+}
+
+// newerRelease compares published npm versions before suggesting a Go tool upgrade.
+func newerRelease(got, want string) bool {
+	if !isRelease("v"+got) || !isRelease("v"+want) {
+		return false
+	}
+	a, preA, _ := lowestVersion(got)
+	b, preB, _ := lowestVersion(want)
+	if c := slices.Compare(a, b); c != 0 {
+		return c > 0
+	}
+	if !preA || !preB {
+		return preB
+	}
+	// In prereleases, numeric identifiers sort before text and compare as numbers.
+	_, left, _ := strings.Cut(got, "-")
+	_, right, _ := strings.Cut(want, "-")
+	return slices.CompareFunc(strings.Split(left, "."), strings.Split(right, "."), func(x, y string) int {
+		numericX := strings.Trim(x, "0123456789") == ""
+		numericY := strings.Trim(y, "0123456789") == ""
+		switch {
+		case numericX && numericY && len(x) != len(y):
+			return cmp.Compare(len(x), len(y))
+		case numericX && !numericY:
+			return -1
+		case numericY && !numericX:
+			return 1
+		}
+		return strings.Compare(x, y)
+	}) > 0
 }
 
 // buildVersion is the Morph release of this binary: set by go run or go install with a version, and

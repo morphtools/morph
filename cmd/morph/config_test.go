@@ -30,6 +30,18 @@ func TestSetupNewConfig(t *testing.T) {
 	}
 }
 
+func TestSetupValidatesBeforeRename(t *testing.T) {
+	root := readyApp(t, app(t))
+	const legacy = `{"adapters":["tanstack"]}`
+	write(t, root, legacyConfigFile, legacy)
+	for _, dryRun := range []bool{true, false} {
+		r, err := setupApp(root, setupOptions{workspace: root, dryRun: dryRun})
+		if err == nil || !strings.Contains(err.Error(), `morph.json: adapter "tanstack" requires @morphtools/tanstack`) || len(r.Changes) > 0 || exists(root, configFile) || read(t, root, legacyConfigFile) != legacy {
+			t.Errorf("dry run %v: %v %+v", dryRun, err, r)
+		}
+	}
+}
+
 // Morph 0.1.1 and earlier read morph.json.
 func TestSetupRenamesLegacyConfig(t *testing.T) {
 	root := readyApp(t, rootApp(t))
@@ -206,12 +218,13 @@ func TestAddConfigReport(t *testing.T) {
 	root := app(t)
 	write(t, root, legacyConfigFile, "{}")
 	write(t, root, configFile, `{"basePath":"/docs","trailingSlash":true}`)
+	write(t, root, "next.config.ts", "export default { basePath: '/docs', trailingSlash: true }")
 	for _, args := range [][]string{{"--dry-run", "--json"}, {"--json"}, {"--json"}, nil} {
 		stdout, stderr, code := cli(t, root, append([]string{"add", "GET", "/books/[id]"}, args...)...)
 		const path = "/docs/api/books/[id]/"
 		const warning = "ignores morph.json"
 		if args == nil {
-			if code != 0 || !strings.HasPrefix(stdout, path+" ") || !strings.Contains(stderr, warning) {
+			if code != 0 || !strings.HasPrefix(stdout, "GET "+path+" ") || !strings.Contains(stderr, warning) {
 				t.Fatalf("%d %q %q", code, stdout, stderr)
 			}
 			continue
@@ -235,8 +248,10 @@ func TestHiddenBasePath(t *testing.T) {
 			t.Errorf("%s: %v %+v", next, err, r)
 		}
 		// check runs on every build, and most wrapped configs set no basePath, so only init warns.
-		if check := invoke(t, root, "check"); len(check.Warnings) != 0 {
-			t.Fatalf("check: %q", check.Warnings)
+		for _, args := range [][]string{{"check"}, {"generate"}, {"add", "GET", "/books", "--dry-run"}} {
+			if r := invoke(t, root, args...); len(r.Warnings) != 0 {
+				t.Fatalf("%v: %q", args, r.Warnings)
+			}
 		}
 	}
 }

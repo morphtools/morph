@@ -192,6 +192,7 @@ func TestWatchRunRestoresGeneratedFile(t *testing.T) {
 
 func TestWatchReportsRecovery(t *testing.T) {
 	root := rootApp(t)
+	write(t, root, "next.config.ts", "export default { basePath: process.env.BASE_PATH }")
 	write(t, root, "app/api/posts/list.go", listPosts)
 	write(t, root, "app/api/admin/middleware.go", "package route\nimport \"net/http\"\nfunc Middleware(next http.Handler) http.Handler { return next }\n")
 	logs := t.TempDir()
@@ -242,7 +243,7 @@ func TestWatchReportsRecovery(t *testing.T) {
 	}
 	// The watcher prints a warning once, and it never asks to run morph generate.
 	b, _ := os.ReadFile(filepath.Join(logs, "stderr"))
-	if log := string(b); strings.Count(log, "Middleware runs for no route") != 1 || strings.Contains(log, "morph generate") || strings.Count(log, "Bindings may be stale. Fix the errors and save to update them.") != 1 {
+	if log := string(b); strings.Count(log, "not a plain string") != 1 || strings.Count(log, "Middleware runs for no route") != 1 || strings.Contains(log, "morph generate") || strings.Count(log, "Bindings may be stale. Fix the errors and save to update them.") != 1 {
 		t.Fatal(log)
 	}
 }

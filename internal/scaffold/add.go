@@ -64,6 +64,9 @@ func Plan(root string, args []string, ops []contract.Operation) (Result, []contr
 			return p.Result, diagnostic(op.Source, fmt.Sprintf("route conflicts with %s %s in %s", op.Method, op.Path, op.Source), "Use the existing route directory and parameter names, or choose another method or path.")
 		}
 		if existing, requested := dynamicConflict(op.Path, p.Path); existing != "" {
+			if catchAll(existing) != catchAll(requested) {
+				return p.Result, diagnostic(op.Source, fmt.Sprintf("%s conflicts with %s in %s. A catch-all and a single dynamic segment match different paths.", requested, existing, op.Source), "Choose a different path for the route.")
+			}
 			return p.Result, diagnostic(op.Source, fmt.Sprintf("%s conflicts with %s in %s. Next.js requires the same name for a dynamic segment at this level.", requested, existing, op.Source), "Use "+existing+" instead of "+requested+".")
 		}
 		if op.Name == p.Name || strings.HasPrefix(op.Name, p.Name+".") || strings.HasPrefix(p.Name, op.Name+".") {

@@ -29,6 +29,8 @@ func ApplyClaude(src []byte) ([]byte, error) {
 }
 
 var (
+	blockPrefix     = regexp.MustCompile(`^(?: {0,3}(?:>[ \t]?|(?:[-*+]|\d+[.)])[ \t]))+`)
+	htmlBlock       = regexp.MustCompile(`^ {0,3}<[a-zA-Z/]`)
 	codeFence       = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})")
 	inlineDelimiter = regexp.MustCompile("<!--|-->|`+")
 )
@@ -36,21 +38,38 @@ var (
 // claudeImport checks whole words outside Markdown examples. Claude Code
 // also resolves an import before a sentence-ending period or a comma.
 func claudeImport(text string) (bool, error) {
-	var fence, span string
-	var comment bool
+	var fence, span, fencePrefix string
+	var comment, html bool
 	for line := range strings.SplitSeq(text, "\n") {
-		match := codeFence.FindStringSubmatch(line)
+		// Quotes and list items can contain fenced examples and HTML blocks.
+		prefix := blockPrefix.FindString(line)
+		line = line[len(prefix):]
 		if fence != "" {
-			// A closing fence can be longer, but cannot have a language tag.
-			if match != nil && strings.HasPrefix(match[1], fence) && strings.TrimSpace(line) == match[1] {
+			// A list marker or a different quote depth inside an example cannot
+			// close it. The closing line can indent to the list item's content.
+			if strings.Trim(prefix, " \t>") != "" || strings.Count(prefix, ">") != strings.Count(fencePrefix, ">") {
+				continue
+			}
+			end := strings.TrimSpace(line)
+			indent := len(line) - len(strings.TrimLeft(line, " \t"))
+			if indent+len(prefix) <= len(fencePrefix)+3 && strings.HasPrefix(end, fence) && strings.Trim(end, fence[:1]) == "" {
 				fence = ""
 			}
 			continue
 		}
+		if html {
+			html = strings.TrimSpace(line) != ""
+			continue
+		}
+		if !comment && htmlBlock.MatchString(line) {
+			html, span = true, ""
+			continue
+		}
+		match := codeFence.FindStringSubmatch(line)
 		if !comment && match != nil {
 			// Backticks in the info string make this an inline span instead.
 			if match[1][0] != '`' || !strings.Contains(line[len(match[0]):], "`") {
-				fence, span = match[1], ""
+				fence, fencePrefix, span = match[1], prefix, ""
 				continue
 			}
 		}

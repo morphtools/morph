@@ -38,10 +38,10 @@ In daily work you need two commands: `npm run dev`, which runs `morph dev`, and 
 Sets up Morph in a Next.js app: `go.mod`, the npm package, `next.config.ts`, the `package.json` scripts, `morph.config.json`, VS Code, the ignored files of linters and formatters, and the Morph section of `AGENTS.md` for coding agents. [Installation](/docs/installation#what-init-changes) shows each step.
 
 ```bash
-npx morph init [--dry-run] [--module PATH] [--workspace DIR] [--no-agent-files] [--json]
+npx --no morph init [--dry-run] [--module PATH] [--workspace DIR] [--no-agent-files] [--json]
 ```
 
-In an app without Morph, run `npx @morphtools/core@latest init`. It runs the Morph CLI of that npm version, and `init` then adds the same version to `go.mod`. After that, `npx morph init` runs the version in `go.mod`.
+In an app without Morph, run `npx @morphtools/core@latest init`. It runs the Morph CLI of that npm version, and `init` then adds the same version to `go.mod`. In an existing checkout, install the app dependencies first. Then `npx --no morph init` runs the version in `go.mod`.
 
 ```text title="Output"
 Morph is already set up in /path/to/app.
@@ -72,7 +72,7 @@ To find the editor folder, Morph looks for `.vscode`, `.git` or `pnpm-workspace.
 }
 ```
 
-`changes` lists the commands that `init` ran and the files that it changed. `manual` lists the steps that you must do by hand, because `init` did not find a safe way to change the file, for example a `dev` script that does not start with `next dev`, or a file that is a symbolic link. If `manual` is not empty, the exit code is 1. Do the steps and run `init` again. `warnings` lists problems that do not change the exit code, as plain strings. For example, `basePath` in `next.config.ts` is not a plain string, so `init` cannot copy it, `morph.config.json` sets `basePath` but `init` finds none in `next.config.ts`, or `init` set `basePath` or `trailingSlash` in an app that already has a generated client, so you must run `npx morph generate`. Without `--json`, `init` prints each warning on a line that starts with `warning:`. If `init` stops because of an error, the JSON also has an `error` field.
+`changes` lists successful commands and the files that changed. A failed command appears in `error`. If it changed no files and no earlier step changed anything, `changes` is empty. `manual` lists the steps that you must do by hand, because `init` did not find a safe way to change the file, for example a `dev` script that does not start with `next dev`, or a file that is a symbolic link. If `manual` is not empty, the exit code is 1. Do the steps and run `init` again. `warnings` lists problems that do not change the exit code, as plain strings. For example, `basePath` in `next.config.ts` is not a plain string, so `init` cannot copy it, `morph.config.json` sets `basePath` but `init` finds none in `next.config.ts`, or `init` set `basePath` or `trailingSlash` in an app that already has a generated client, so you must run `npx morph generate`. Without `--json`, `init` prints each warning on a line that starts with `warning:`. If `init` stops because of an error, the JSON also has an `error` field.
 
 ## add
 
@@ -89,7 +89,7 @@ npx morph add PATCH '/posts/[id]' --name rename --body title:string
 ```
 
 ```text title="Output"
-/api/posts/[id] api.posts.rename  src/app/api/posts/[id]/rename.go
+PATCH /api/posts/[id] api.posts.rename  src/app/api/posts/[id]/rename.go
 await api.posts.rename({ id: "example", title: "example" })
 src/app/api/posts/[id]/rename.go
 src/app/api/posts/[id]/route.go
@@ -98,9 +98,11 @@ src/morph/operations.ts
 
 The output has three parts:
 
-1. The URL, the TypeScript name and the Go file that you edit.
+1. The HTTP method, the URL, the TypeScript name and the Go file that you edit.
 2. An example call.
 3. All the files that Morph created or changed.
+
+Use the same parameter name for dynamic segments at the same level. For example, if `/posts/[id]` exists, use `/posts/[id]/comments`. Morph does not support catch-all segments such as `[...slug]` or `[[...slug]]`.
 
 The new Go file contains the input struct and a function that returns status 501 until you write the code:
 
@@ -255,7 +257,9 @@ Checks that your Go routes are correct and that the generated files match them. 
 npx morph check [--json]
 ```
 
-If everything is up to date, it prints nothing and exits with code 0. If not, it lists the files that `generate` would change and exits with code 1:
+If the checks pass, the exit code is 0. Unlike `generate`, `check` also compares installed Morph npm versions with the Go tool in `go.mod`. A mismatch gives [`MORPH502`](/docs/diagnostics#commands) and exit code 1 even when the generated client is current and the list of changes is empty. A local Go replacement or an unknown installed version skips this comparison. See [Match package versions](/docs/installation#match-package-versions).
+
+If the generated files are stale, `check` lists the files that `generate` would change and exits with code 1.
 
 ```text title="Output"
 src/morph/operations.ts
@@ -272,7 +276,7 @@ Use it in CI and before the production build:
 
 `next build` alone does not see that the TypeScript types are out of date.
 
-`check` prints a warning in these cases:
+`add`, `generate` and `check` print warnings in the following cases. `dev` and `watch` print each warning once while it persists.
 
 - `next.config` sets `trailingSlash: true`, but `morph.config.json` does not.
 - `basePath` in `next.config` and in `morph.config.json` are different.
@@ -408,13 +412,13 @@ Without `--json`, errors and warnings go to standard error, and everything else 
 
 | Option | Meaning |
 | --- | --- |
-| `basePath` | The same value as `basePath` in `next.config.ts`, for example `"/blog"`. No slash at the end. Each segment has only letters, digits, `_` and `-`. `init` copies it from `next.config.ts` if it is a string. `check` warns if the two values are different |
-| `trailingSlash` | `true` if `next.config.ts` sets `trailingSlash: true`. The generated client then adds a slash at the end of each URL. Without it, Next.js redirects each call and the call fails. `init` sets it when it finds `trailingSlash: true` |
+| `basePath` | The same value as `basePath` in `next.config.ts`, for example `"/blog"`. No slash at the end. Each segment has only letters, digits, `_` and `-`. `init` copies it from `next.config.ts` if it is a string. `add`, `generate` and `check` warn if the two values are different |
+| `trailingSlash` | `true` if `next.config.ts` sets `trailingSlash: true`. The generated client then adds a slash at the end of each URL. Without it, Next.js redirects each call and the call fails. `init` sets it when it finds `trailingSlash: true`, except when `morph.json` exists. During migration, it asks you to set it by hand |
 | `adapters` | Extra TypeScript helpers: `"tanstack"` for [TanStack Query](/docs/tanstack-query), `"swr"` for [SWR](/docs/swr), or both. Install the npm package first |
 | `agentFiles` | `false` to stop `init` and `dev` from changing `AGENTS.md` and `CLAUDE.md`. The default is `true`. See [Installation](/docs/installation#write-the-instructions-for-coding-agents) |
 
 Run `npx morph generate` after a change. If you remove an adapter from the list, Morph deletes its files from the client folder.
 
-Morph 0.1.0 and 0.1.1 named this file `morph.json`. If the app has only a `morph.json`, the commands that read the configuration, such as `add`, `generate`, `check`, `routes` and `dev`, stop with the error [`MORPH501`](/docs/diagnostics#commands). Run `npx morph init`: it renames the file and keeps its content. See [Upgrade Morph](/docs/installation#upgrade-morph).
+Morph 0.1.0 and 0.1.1 named this file `morph.json`. If the app has only a `morph.json`, the commands that read the configuration, such as `add`, `generate`, `check`, `routes` and `dev`, stop with the error [`MORPH501`](/docs/diagnostics#commands). Run `npx --no morph init` to validate and rename the file without changing its content. See [Upgrade Morph](/docs/installation#upgrade-morph).
 
 If a command prints an error code that you do not know, look it up in [Diagnostics](/docs/diagnostics).
