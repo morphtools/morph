@@ -446,7 +446,7 @@ Example agent workflow: locate `posts.rename`, edit the Go source, run generatio
 }
 ```
 
-For an operation with competing routes, both `routes --json` and the generated operation spec include `competitors`: the full URL path patterns, with the base path and the trailing slash of the config, in the order in which Next tries them. They include the routes and pages that the scanner finds outside Morph in the app folder. For example, the operation for `docs/[...slug]` can include this.
+For an operation with competing routes, both `routes --json` and the generated operation spec include `competitors`: the full URL path patterns, with the base path and the trailing slash of the config (none after a last segment that matches `^[^/]+\.\w+$`, as Next serves it), in the order in which Next tries them. They include the routes and pages that the scanner finds outside Morph in the app folder. For example, the operation for `docs/[...slug]` can include this.
 
 ```json
 {

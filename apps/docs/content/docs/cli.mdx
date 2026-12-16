@@ -430,7 +430,7 @@ This is one entry of `operations` from `routes --json`:
 }
 ```
 
-For an operation that shares URLs with other routes, `competitors` lists the [routes that Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first), in the order in which Next.js tries them. Each entry is a full URL path pattern with the base path, such as `/blog/api/docs/search` with `"basePath": "/blog"`, and with a slash at the end when `trailingSlash` is `true`, like `path`. For example, the operation of `docs/[...slug]` can have `"competitors": ["/api/docs/deep/[q]", "/api/docs/search", "/api/docs/[id]"]`. The field is absent if there are no such routes. The client rejects a call whose URL matches one of them.
+For an operation that shares URLs with other routes, `competitors` lists the [routes that Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first), in the order in which Next.js tries them. Each entry is a full URL path pattern with the base path, such as `/blog/api/docs/search` with `"basePath": "/blog"`, and with a slash at the end when `trailingSlash` is `true`, like `path`. A route whose last segment looks like a file name, such as `/api/docs/v1.0`, gets no slash, because Next.js serves it without one. For example, the operation of `docs/[...slug]` can have `"competitors": ["/api/docs/deep/[q]", "/api/docs/search", "/api/docs/[id]"]`. The field is absent if there are no such routes. The client rejects a call whose URL matches one of them.
 
 ## Exit codes
 

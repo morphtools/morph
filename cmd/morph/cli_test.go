@@ -173,6 +173,20 @@ func TestTrailingSlash(t *testing.T) {
 	if r := invoke(t, root, "check"); len(r.Warnings) != 0 {
 		t.Fatal(r.Warnings)
 	}
+	// Next.js serves a route whose last segment looks like a file name without the slash, so the
+	// client names it that way when it rejects a call.
+	write(t, root, "src/app/api/books/v1.0/route.ts", "export function GET() {}\n")
+	write(t, root, "src/app/api/books/new/route.ts", "export function GET() {}\n")
+	if !strings.Contains(read(t, root, "src/morph/operations.ts"), `"path":"/docs/api/books/[id]/"`) {
+		t.Fatal("missing trailing slash")
+	}
+	invoke(t, root, "generate")
+	if ops := invoke(t, root, "routes").Operations; len(ops) != 1 || !slices.Equal(ops[0].Competitors, []string{"/docs/api/books/new/", "/docs/api/books/v1.0"}) {
+		t.Fatal(ops)
+	}
+	if !strings.Contains(read(t, root, "src/morph/operations.ts"), `"competitors":["/docs/api/books/new/","/docs/api/books/v1.0"]`) {
+		t.Fatal("wrong competitors")
+	}
 	for _, data := range []string{`{"trailingSlash":null}`, `{"trailingSlash":"yes"}`} {
 		write(t, root, "morph.config.json", data)
 		if _, err := loadConfig(root); err == nil || !strings.Contains(err.Error(), "trailingSlash") {
