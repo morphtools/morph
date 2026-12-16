@@ -284,13 +284,15 @@ Use the package manager of your lockfile. The examples use npm. With pnpm, Yarn 
 
 5. Run `npx --no -- tsc --noEmit`, or your build script. A new version can change the generated types, and `check` does not type-check your code. TypeScript shows each call that no longer matches its route. Fix these calls.
 
+   `tsc` needs the route types that Next.js writes to the `.next` folder in `next dev`, `next build` and `next typegen`. In a fresh checkout without `.next`, run `npx --no next typegen` before `tsc`. Otherwise `tsc` reports `Cannot find name 'LayoutProps'` (TS2304). The build script does not need this step, because `next build` writes the types itself.
+
 The client checks the generated `contractVersion` when it creates the operations. This happens when you import `api` in the browser or call `createServerApi` on the server, before any request. If the version is missing or differs from the one that `@morphtools/core` expects, you get this error.
 
 ```text
 The generated Morph client is out of date or @morphtools/core and the Go tool have different versions. Run morph check with your package manager, such as npx morph check. Match the versions, then run morph generate.
 ```
 
-If TypeScript reports that `contractVersion` does not exist in `Spec` (TS2353), the installed core package is too old for the generated client. [Match the versions](#match-package-versions) and generate again.
+If TypeScript reports that `contractVersion` does not exist in `Spec` (TS2353), the installed core package is too old for the generated client. [Match the versions](#match-package-versions) and generate again. If TypeScript reports that the property `contractVersion` is missing but required in `Spec` (TS2345), the generated client is older than the installed core package. Run `npx --no morph generate`. If `check` reports `MORPH502`, match the versions first.
 
 Different releases can use the same contract version. Run `npx --no morph check` to detect stale files ([`MORPH301`](/docs/diagnostics#generated-files)). The build script runs this check. A plain `next build` skips it. `morph dev` generates the client again when it starts.
 
