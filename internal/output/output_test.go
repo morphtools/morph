@@ -111,10 +111,20 @@ func TestOtherClientFolder(t *testing.T) {
 	}
 }
 
+// Removing the generated files of the last route of a folder removes the folders that it leaves
+// empty, up to the API folder, but no folder with another file.
 func TestRemoveEmptyRouteFolder(t *testing.T) {
-	for _, keep := range []bool{false, true} {
+	for _, tc := range []struct {
+		api, keep string // keep is a file that the user added, relative to the API folder.
+		stays     string // The deepest folder that stays.
+	}{
+		{"app/api", "", "app/api"},
+		{"src/app/api", "", "src/app/api"},
+		{"app/api", "posts/[id]/.keep", "app/api/posts/[id]"},
+		{"app/api", "posts/README.md", "app/api/posts"},
+	} {
 		root := t.TempDir()
-		const dir = "app/api/posts/[id]"
+		dir := tc.api + "/posts/[id]"
 		files := map[string][]byte{dir + "/params.go": []byte("package route\n"), dir + "/route.go": []byte("package route\n")}
 		changes, err := Plan(root, files)
 		if err != nil {
@@ -123,25 +133,23 @@ func TestRemoveEmptyRouteFolder(t *testing.T) {
 		if err := Apply(root, changes); err != nil {
 			t.Fatal(err)
 		}
+		if tc.keep != "" {
+			if err := os.WriteFile(filepath.Join(root, tc.api, tc.keep), nil, 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
 		changes, err = Plan(root, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		path := filepath.Join(root, dir)
-		if keep {
-			if err := os.WriteFile(filepath.Join(path, ".keep"), nil, 0644); err != nil {
-				t.Fatal(err)
-			}
-		}
 		if err := Apply(root, changes); err != nil {
 			t.Fatal(err)
 		}
-		entries, err := os.ReadDir(path)
-		if keep && (err != nil || len(entries) != 1 || entries[0].Name() != ".keep") || !keep && !os.IsNotExist(err) {
-			t.Fatalf("keep=%v: %v %v", keep, entries, err)
-		}
-		if _, err := os.Stat(filepath.Dir(path)); err != nil {
-			t.Fatal(err)
+		for p := dir; p != "."; p = filepath.Dir(p) {
+			_, err := os.Stat(filepath.Join(root, p))
+			if kept := len(p) <= len(tc.stays); kept != (err == nil) {
+				t.Errorf("%v: %s: %v", tc, p, err)
+			}
 		}
 	}
 }
