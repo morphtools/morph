@@ -48,7 +48,9 @@ func snapshot(root string, packages []string) ([]byte, error) {
 			return nil
 		}
 		b, err := os.ReadFile(path)
-		if errors.Is(err, fs.ErrPermission) {
+		// A file can disappear after the walk found it, as in a folder deletion. The next snapshot
+		// sees the deletion.
+		if errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 		if err != nil {
@@ -64,8 +66,9 @@ func snapshot(root string, packages []string) ([]byte, error) {
 	}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
-			// Skip what the user cannot read, such as the data folder of a database container.
-			if path != root && errors.Is(err, fs.ErrPermission) {
+			// Skip what the user cannot read, such as the data folder of a database container, and
+			// what disappeared after the walk found it.
+			if path != root && (errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrNotExist)) {
 				if d != nil && d.IsDir() {
 					return filepath.SkipDir
 				}

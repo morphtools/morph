@@ -393,3 +393,34 @@ func TestStopSignal(t *testing.T) {
 		t.Error("exit 1 is not a stop signal")
 	}
 }
+
+// A folder or file that disappears while the snapshot walks, as in a folder deletion, is not an
+// error: the next snapshot sees the deletion.
+func TestSnapshotIgnoresDeletions(t *testing.T) {
+	root := app(t)
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			dir := filepath.Join(root, "src/app/api/gone", fmt.Sprint(i%3))
+			os.MkdirAll(filepath.Join(dir, "a/b"), 0755)
+			os.WriteFile(filepath.Join(dir, "a/b/list.go"), []byte("package route\n"), 0644)
+			os.RemoveAll(dir)
+		}
+	}()
+	defer func() {
+		close(stop)
+		<-done
+	}()
+	for until := time.Now().Add(time.Second); time.Now().Before(until); {
+		if _, err := snapshot(root, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
