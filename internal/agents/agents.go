@@ -207,17 +207,6 @@ func HasBlock(src []byte) bool {
 	return found && err == nil
 }
 
-// HasLegacySection recognizes the heading and opening paragraph that the
-// 0.1.0 guide asked users to copy. The heading alone could be the user's own.
-func HasLegacySection(src []byte) bool {
-	const old = "## API routes with Morph\n\n" +
-		"The API routes in `src/app/api` are Go functions. Morph generates the Next.js\n" +
-		"route files and the typed TypeScript client in `src/morph`.\n" +
-		"Docs: https://morphtools.dev/llms.txt"
-	text := strings.ReplaceAll(string(bytes.TrimPrefix(src, bom)), "\r\n", "\n")
-	return strings.Contains("\n"+text+"\n", "\n"+old+"\n")
-}
-
 var bom = []byte("\xEF\xBB\xBF")
 
 func newline(src []byte) string {

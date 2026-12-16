@@ -209,7 +209,6 @@ Morph is new, so coding agents do not know it from their training data. The `@mo
 
 - If `AGENTS.md` does not exist, `init` creates it.
 - If it exists, `init` adds the section at the end. Next.js writes its own section to the same file, and both stay.
-- If `init` finds the original heading and opening paragraph from the Morph 0.1.0 instructions in either file, it warns you to review and remove the old copy. It leaves that text in place.
 - The section is between the lines `<!-- BEGIN:morph-agent-rules -->` and `<!-- END:morph-agent-rules -->`. In `AGENTS.md`, a new run of `init` and each start of `morph dev` replace only the text between these lines. So the section stays the same as the installed version of Morph.
 - If `CLAUDE.md` has its own Morph section between these lines, `init` does not change it. Only `morph dev` updates it, when it starts.
 - When `morph dev` updates a section, it prints a line such as `morph: updated the Morph section in AGENTS.md` on standard error.
