@@ -27,14 +27,14 @@ func BasePath(src []byte) (value string, set, literal bool) {
 	return string(m[0][1]) + string(m[0][2]) + string(m[0][3]), true, true
 }
 
-var configWrapper = regexp.MustCompile(`\b(?:export\s+default\s+|module\.exports\s*=\s*)[\w$]+\s*\(`)
+var configWrapper = regexp.MustCompile(`\b(?:export\s+default\s+|module\.exports\s*=\s*)([\w$]+)\s*\(`)
 
 // ComposedConfig recognizes an exported wrapper call or a spread in the config
 // object itself. Spreads inside nested options cannot supply a basePath.
 func ComposedConfig(src []byte) bool {
 	// Ignore comments and quoted text, including braces in string literals.
 	code := tokens.ReplaceAll(src, []byte(" "))
-	if configWrapper.Match(code) {
+	if m := configWrapper.FindSubmatch(code); m != nil && string(m[1]) != "async" && string(m[1]) != "function" {
 		return true
 	}
 	at := configObject.FindIndex(code)
