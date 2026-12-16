@@ -89,7 +89,7 @@ Morph has one rule for integers: the value is exact, or the call fails at run ti
 
 `int` and `uint` are the same as `int64` and `uint64`. Morph treats them the same everywhere.
 
-In JSON, and in a path or query field, a 64-bit integer is a TypeScript `number`. A JavaScript number is exact only up to 9,007,199,254,740,991, which is 2^53-1. So Morph accepts only values from -9,007,199,254,740,991 to 9,007,199,254,740,991, and no negative values for `uint` and `uint64`:
+In JSON, and in a path or query field, a 64-bit integer is a TypeScript `number`. The largest safe integer in JavaScript is 9,007,199,254,740,991, which is 2^53-1. So Morph accepts only values from -9,007,199,254,740,991 to 9,007,199,254,740,991, and no negative values for `uint` and `uint64`:
 
 - In a request, the TypeScript client rejects a larger value before it sends the request. The Go route also rejects it, with status 400.
 - In a response, Go sends the value. The TypeScript client rejects it: the call fails with a `MorphError` of kind `decode`.
@@ -126,7 +126,7 @@ type ID struct {
 
 `float64` and `float32` are a `number`. A float rounds to the nearest value that its Go type can store, without an error. Go stores a `float32` with about 7 digits, so `0.123456789` comes back as `0.12345679`. Use `float64` if you need more digits.
 
-A `float32` value that would round to infinity or to 0 is an error: a value above about 3.4e38, such as `1e39`, or a value that is not 0 but smaller than about 7e-46, such as `1e-46`. In a request, the TypeScript client rejects it with an `input` error, and the Go route rejects it with status 400. In a response, the client rejects it with a `decode` error. Very near the upper limit, the client rejects a few values that Go accepts. For a `float64`, the Go route rejects a value that is too large or too small, such as `1e400` or `1e-400`.
+A nonzero value that rounds to infinity or zero as a `float32` is an error. For example, `1e39` and `1e-46` both fail. In a request, the TypeScript client rejects it with an `input` error, and the Go route rejects it with status 400. In a response, the client rejects it with a `decode` error. Very near the upper limit, the client rejects a few values that Go accepts. For a `float64`, the Go route rejects a value that is too large or too small, such as `1e400` or `1e-400`.
 
 The TypeScript client sends a float `-0` as `0`, because `JSON.stringify(-0)` is `"0"`. A response keeps the sign.
 
@@ -167,7 +167,7 @@ Morph reports an error when you use one of these types, in a JSON, path or query
 
 | Go type | Use instead |
 | --- | --- |
-| `json.Number` | `float64`, an integer type such as `int64`, or `int64` with `,string`. In a path or query field, `string` or `morph:"bigint"` |
+| `json.Number` | `float64`, an integer type such as `int64`, or `int64` with `,string`. In a path or query field, use `string`, `int64` or `int64` with `morph:"bigint"` |
 | `uintptr`, `complex64`, `complex128` | An integer type or `float64` |
 | `map[string]T` | A slice of structs with a key and a value |
 | `any` and other interfaces | A concrete struct |

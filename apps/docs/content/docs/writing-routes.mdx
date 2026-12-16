@@ -48,6 +48,7 @@ If you do not choose a name, `morph add` uses these:
 
 | Route | Name |
 | --- | --- |
+| `GET /` | `index` |
 | `GET /posts` | `list` |
 | `GET /posts/[id]` | `byId` |
 | `GET /posts/[slug]` | `bySlug` |
@@ -56,6 +57,8 @@ If you do not choose a name, `morph add` uses these:
 | `PUT` | `replace` |
 | `PATCH` | `update` |
 | `DELETE` | `remove` |
+
+If the default name repeats the last part of the namespace, `morph add` uses `get` for a dynamic `GET` route. For example, `GET /posts/by-permalink/[...permalink]` gives `api.posts.byPermalink.get`.
 
 ## Inputs
 
@@ -69,9 +72,21 @@ The input is a struct. The tag on each field tells Morph where the value comes f
 
 In TypeScript, all the fields are in one object: `{ id: "p1", title: "Second" }`.
 
-A number in a path or query field follows the same rules as in a JSON body. An `int` or `int64` field is a TypeScript `number`, limited to 2^53-1. See [Types](/docs/types#integers).
+The generated `PathParams` uses strings for single segments. For example, `[postId]` gives `PostID string`. To take a number in `posts/[id]`, replace the embedded `PathParams` in `byId.go` with an explicit field.
 
-A parameter name, such as `id` in `[id]`, has only ASCII letters, digits and `_`. It cannot be a Go keyword such as `type`, a reserved JavaScript name, or the name of a member of `Object.prototype`, such as `toString`, `constructor` or `__proto__`. Morph reports the cause with [`MORPH104`](/docs/diagnostics#routes), or with `MORPH401` in `morph add`.
+```go
+type ByIdInput struct {
+	ID int64 `path:"id"`
+}
+```
+
+```ts
+await api.posts.byId({ id: 42 }); // GET /api/posts/42
+```
+
+An `int`, `int64`, `uint` or `uint64` path or query field is a TypeScript `number` by default. For IDs above 2^53-1, use `string` or add `morph:"bigint"`. See [Integers](/docs/types#integers).
+
+If you use path values as IDs or file names, check them for control characters such as NUL (`%00`), which can reach Go.
 
 A route without input leaves out the second parameter:
 
@@ -83,6 +98,17 @@ func list(r *http.Request) ([]posts.Post, error) {
 ```
 
 `posts` is a Go package that you write for code that more than one folder uses. See [Share types between folders](#share-types-between-folders).
+
+### Parameter and field names
+
+Use a different name for each parameter in a path. Start with an ASCII letter and use only ASCII letters, digits and `_`. A Go keyword such as `type` works in `[type]` because the Go field is `Type`.
+
+Morph reserves these 14 names for route parameters and for the names in `path`, `query` and `json` tags.
+
+- The members of `Object.prototype` are `__defineGetter__`, `__defineSetter__`, `__lookupGetter__`, `__lookupSetter__`, `__proto__`, `constructor`, `hasOwnProperty`, `isPrototypeOf`, `propertyIsEnumerable`, `toLocaleString`, `toString` and `valueOf`.
+- Morph also reserves `prototype` and `then`.
+
+A reserved name gives [`MORPH104`](/docs/diagnostics#routes) in a dynamic folder, [`MORPH203`](/docs/diagnostics#types) in a tag or [`MORPH401`](/docs/diagnostics#commands) in `morph add`.
 
 ### Optional fields
 
@@ -157,25 +183,21 @@ await api.docs.bySlug({ slug: ["guides", "setup"] });
 
 ### Catch-all next to other folders
 
-Next.js sends a URL with one segment to a `[id]` folder before a catch-all folder at the same place. So when the `[id]` folder has routes, the catch-all route gets only lists with two or more items. A `[[...slug]]` route gets an empty list or two or more items. The TypeScript type of the field requires this, and the client rejects a list with one item with an `input` error:
+Next.js tries a matching static or dynamic route before the catch-all. For example, next to `docs/[...slug]`, the route `docs/search` gets `/api/docs/search` and `docs/deep/[q]` gets `/api/docs/deep/go`. A route in `docs/[id]` takes any other URL with one item.
 
-```text
-src/app/api/docs/[id]/byId.go
-src/app/api/docs/[...slug]/bySlug.go
-```
+With a route in `[id]`, TypeScript rules out lists with one item.
+
+| Folder next to `[id]` | TypeScript |
+| --- | --- |
+| `[...slug]` | `"slug": [string, string, ...string[]]` |
+| `[[...slug]]` | `"slug"?: [] \| [string, string, ...string[]] \| undefined` |
 
 ```ts
 await api.docs.byId({ id: "intro" }); // GET /api/docs/intro
 await api.docs.bySlug({ slug: ["guides", "setup"] }); // GET /api/docs/guides/setup
-await api.docs.bySlug({ slug: ["intro"] }); // TypeScript error. Use api.docs.byId
 ```
 
-| Folder next to `[id]` | TypeScript |
-| --- | --- |
-| `[...slug]` | `slug: [string, string, ...Array<string>]` |
-| `[[...slug]]` | `slug?: [] \| [string, string, ...Array<string>] \| undefined` |
-
-A static folder with routes at the same place, such as `docs/search`, gets the URL `/api/docs/search`. So the client rejects the one-item list `["search"]` for the catch-all route with an `input` error. Other lists with one item still work.
+The client rejects a list that matches a sibling before it sends a request. The error has kind `input` and an `invalid_path` issue on `["slug"]`. For example, with only `[id]` as a sibling, the message is `Next.js sends a URL with one item to the sibling route [id]`. With only `search`, the list `["search"]` gives `Next.js sends this URL to the sibling route search`.
 
 ## Outputs
 
@@ -264,7 +286,7 @@ Go cannot test a folder such as `[id]`. See [Limits](/docs/limits#go-tools).
 
 ## Share types between folders
 
-Go cannot import a package from a folder such as `[id]`. Put types and code that more than one folder needs in a normal package:
+Go cannot import a package from a folder such as `[id]`. Keep separate input types for catch-all routes with different siblings. The client uses one set of sibling routes per input type. Put other shared types and code in a normal package.
 
 ```go title="internal/posts/posts.go"
 package posts

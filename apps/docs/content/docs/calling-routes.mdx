@@ -46,7 +46,7 @@ await api.docs.bySlug({ slug: ["guides", "setup"] });
 await api.guides.bySlug({});
 ```
 
-A `[[...slug]]` route also accepts `{ slug: [] }` and `{ slug: undefined }` for the URL without segments. Pass the object also when it is empty, as in `api.guides.bySlug({})`. A `[...slug]` route needs at least one item: an empty list or a missing `slug` is an `input` error, and no request is sent. Next to a `[id]` folder, the list needs two or more items. See [Catch-all next to other folders](/docs/writing-routes#catch-all-next-to-other-folders).
+A `[[...slug]]` route also accepts `{ slug: [] }` and `{ slug: undefined }` for the URL without segments. Pass the object also when it is empty, as in `api.guides.bySlug({})`. A `[...slug]` route needs at least one item: an empty list or a missing `slug` is an `input` error, and no request is sent. The client also rejects a list that matches a sibling route. For example, a route in `[id]` takes URLs with one item. See [Catch-all next to other folders](/docs/writing-routes#catch-all-next-to-other-folders).
 
 ## From the server
 

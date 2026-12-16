@@ -51,9 +51,9 @@ It needs Next.js 16.5.0 or later. With an older version, it stops with exit code
 
 It does only the steps that are not done yet, so you can run it again safely. It keeps your other settings, comments and formatting.
 
-If the app has Go routes, `init` runs [`generate`](#generate) as its last step, also when you run it again after an upgrade. It lists the generated files with the other changes. So after `init`, the client matches the installed version of Morph.
+If the app has Go routes and no manual steps remain, `init` runs [generation](#generate) last, even after an upgrade. It lists changed files and marks each deleted file with `Removed`. If generation fails, `init` exits with code 1 and keeps the setup changes. Fix the error and run `init` again.
 
-With `--dry-run`, `init` lists the commands that it would run and the files that it would change, also the files that generation would write. It writes nothing. The package manager and Go change their own files too, such as `package-lock.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `go.mod` and `go.sum`. The dry run lists their commands, but not these files, because `init` knows them only after the commands run.
+With `--dry-run`, `init` lists the commands that it would run and the files that it would change, including the files that generation would write or remove. It marks deletions with `Would remove` and writes nothing. The package manager and Go change their own files too, such as `package-lock.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `go.mod` and `go.sum`. The dry run lists their commands, but not these files, because `init` knows them only after the commands run.
 
 | Option | Meaning |
 | --- | --- |
@@ -76,7 +76,10 @@ To find the editor folder, Morph looks for `.vscode`, `.git` or `pnpm-workspace.
 }
 ```
 
-`changes` lists successful commands and the files that changed. A failed command appears in `error`. If it changed no files and no earlier step changed anything, `changes` is empty. `manual` lists the steps that you must do by hand, because `init` did not find a safe way to change the file, for example a `dev` script that does not start with `next dev`, or a file that is a symbolic link. If `manual` is not empty, the exit code is 1. Do the steps and run `init` again. `warnings` lists problems that do not change the exit code, as plain strings. For example, `basePath` in `next.config.ts` is not a plain string, so `init` cannot copy it, `morph.config.json` sets `basePath` but `init` finds none in `next.config.ts`, or the `dev` or `build` script uses `--webpack`, which Go routes do not support. Without `--json`, `init` prints each warning on a line that starts with `warning:`. If `init` stops because of an error, the JSON also has an `error` field.
+- `changes` lists successful commands and the files that changed, even if a later step failed. `removed` lists any generated files that Morph deleted.
+- `manual` lists the steps that you must do by hand. For example, `init` can leave a custom `dev` script unchanged. If this list is not empty, `init` skips generation and exits with code 1. Do the steps and run `init` again.
+- `diagnostics` lists route errors from generation. A failed setup command appears in `error`. Both give exit code 1. Wrong arguments give exit code 2.
+- `warnings` lists problems that do not change the exit code, such as a `basePath` that Morph cannot read or `--webpack` in a script. Without `--json`, each warning starts with `warning:`.
 
 ## add
 
@@ -116,6 +119,8 @@ npx morph add GET '/docs/[...slug]'
 GET /api/docs/[...slug] api.docs.bySlug  src/app/api/docs/[...slug]/bySlug.go
 await api.docs.bySlug({ slug: ["example"] })
 ```
+
+With a Morph route in `/docs/[id]` as the only sibling, the example uses two items, `["example", "path"]`. Next.js sends a URL with one item to `[id]`. Check the example yourself if you have a sibling such as `[id]/route.ts`. The example only accounts for Morph routes. See [Catch-all next to other folders](/docs/writing-routes#catch-all-next-to-other-folders).
 
 The new Go file contains the input struct and a function that returns status 501 until you write the code:
 
@@ -206,13 +211,14 @@ All options go to `next dev`:
 - It runs `next` from `node_modules/.bin` in the app folder or in the nearest parent folder that has it, so `npm run dev`, `npx morph dev` and `go tool morph dev` all work. Without one, it runs `next` from your `PATH`.
 - It watches `.go` files, `go.mod` and `go.sum` in the app folder, and `package.json` and `morph.config.json` in its root. It skips `node_modules`, `vendor` and folders whose name starts with a dot, such as `.git` or `.claude`, at any depth, except in `app/api` and in the client folder. It also watches the folders of the Go packages that your routes import, directly or through other packages, even in a folder that it skips, such as `vendor/example.com/pkg` or a module in `.shared` that `go.mod` replaces. It learns these folders from the last run that loaded the imports of your routes, so a new import is watched after the run that it starts. If you change Go code in another folder of a monorepo, run `npx morph generate`.
 - If you delete a generated file or the client folder, it creates it again.
+- The watcher does not track files such as `route.ts` and `page.tsx`. If you add, move or remove one next to a catch-all, run `npx morph generate` to update the sibling routes.
 - When it starts, it updates the Morph section of `AGENTS.md` or `CLAUDE.md` to the installed version, and prints `morph: updated the Morph section in AGENTS.md`, with the name of the file, on standard error. It only replaces a section that is there. It never adds one. `init` does not update a Morph section in `CLAUDE.md`, so only `dev` keeps that one current. `"agentFiles": false` in `morph.config.json` turns this off.
 - It skips folders that it cannot read, such as the data folder of a database container.
 - After an error, it prints `Errors fixed. Bindings are up to date.` when your next save fixes the error.
 - Next.js watches your files too, and it can react to a save before Morph does. So a short error can show in dev and go away without action. After you change a Go type that a route returns, an open page can get one `MorphError` of kind `decode`, because the Go process of the route still sends the old type. Reload the page. After you delete a route file, Next.js can show a `Go compiler error` for the old `route.go`, once or twice, until Morph writes the new one. See [Behavior to know](/docs/limits#behavior-to-know).
 - When `next dev` stops, `dev` stops with the same exit code.
 - After each change, it prints only the warnings that the run before did not have. A warning that stays is not printed again. A warning that goes away and comes back later is printed again.
-- Stop it with Ctrl+C or `SIGTERM`. Then `next dev` and the Go processes of your routes stop too. They also stop after a `SIGKILL` of a process of this chain: the package manager that runs the `morph` command, such as `npm`, a shell between the package manager and the `morph` command, as in a `package.json` script `morph dev && echo done`, the `node` process of the `morph` command, `go tool morph`, or the `morph dev` program that `go tool morph` starts. This also applies when the `node` process stops before `go tool morph` starts the program.
+- Stop it with Ctrl+C or `SIGTERM`. Then `next dev` and the Go processes of your routes stop too. They also stop after a `SIGKILL` of a process of this chain: the package manager that runs the `morph` command, such as `npm`, a shell between the package manager and the `morph` command, as in a `package.json` script `morph dev && echo done`, the `node` process of the `morph` command, `go tool morph`, or the `morph dev` program that `go tool morph` starts. This also applies when the `node` process stops before `go tool morph` starts the program. The launcher uses `ps` to detect when a package manager above a shell has exited, even if it is still listed as a zombie process.
 
 ## watch
 
@@ -246,11 +252,15 @@ Reads your Go routes once and updates the generated files.
 npx morph generate [--json]
 ```
 
+For example, after you delete the last route in `docs/[id]`, you can get this output.
+
 ```text title="Output"
 src/morph/operations.ts
+Removed src/app/api/docs/[id]/params.go
+Removed src/app/api/docs/[id]/route.go
 ```
 
-It prints the files that it changed. No output means that everything is up to date. When it deletes generated files, for example the files of an adapter that you removed from `morph.config.json`, it lists them separately, after the line `removed:`. With `--json`, the written files are in `changes` and the deleted files are in `removed`.
+Morph prints the files it wrote first, then one line starting with `Removed` for each file it deleted. With `--json`, these lists are `changes` and `removed`. If no files changed, Morph prints no file names.
 
 Run it after you change a Go route without `dev` or `watch`, after you change `morph.config.json`, and after a merge. If you renamed a route file, it also [renames the function](/docs/writing-routes#rename-a-route) in that file.
 
@@ -298,6 +308,8 @@ Use it in CI and before the production build:
 - `morph.config.json` sets `basePath`, but Morph finds no `basePath` in `next.config`. If `next.config` gets `basePath` from elsewhere, for example from a shared config that it spreads with `...base` or from a plugin, Morph cannot see it, so make sure that both values are the same.
 - `basePath` in `next.config` is not a plain string, for example a variable. Morph cannot compare it, so make sure that both values are the same.
 - A `middleware.go` is in a folder that has no routes, so it runs for no route.
+
+`check` and `init` also warn if the `dev` or `build` script uses `--webpack`. Go routes require Turbopack.
 
 A warning does not change the exit code. See [morph.config.json](#morphconfigjson).
 
@@ -363,8 +375,8 @@ npx morph check --json
 | `version` | The version of this format, now `1` |
 | `operations` | The routes. Only `routes` fills it. In the other commands it is empty |
 | `diagnostics` | The problems. Empty when the command succeeds. See [Diagnostics](/docs/diagnostics) |
-| `changes` | The files that the command wrote, or would write with `check` and `--dry-run`. Missing when there are none |
-| `removed` | The generated files that the command deleted, or would delete with `check` and `--dry-run`. Missing when there are none |
+| `changes` | Files written or planned. For `check` and `add`, this list includes deletions. Missing when there are no changes |
+| `removed` | Generated files deleted by `generate` or `init`, or marked for deletion by `init --dry-run`. Missing when there are none |
 | `add` | The new route: `method`, `name`, `path`, `source`, `example`, `existing` and `dryRun`. Only for `add` |
 | `warnings` | Problems that do not stop the command, as plain strings. They have no separate file, line or code. `add`, `generate`, `routes` and `check` fill it. Missing when there are none |
 
@@ -401,6 +413,8 @@ This is one entry of `operations` from `routes --json`:
 }
 ```
 
+For a catch-all path field, `siblings` lists the routes that Next.js tries first, relative to the parent folder. For example, `"siblings": ["[id]", "deep/[q]", "search"]`. The field is absent if there are no such routes.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -428,7 +442,7 @@ Without `--json`, errors and warnings go to standard error, and everything else 
 
 | Option | Meaning |
 | --- | --- |
-| `basePath` | The same value as `basePath` in `next.config.ts`, for example `"/blog"`. No slash at the end. Each segment has only letters, digits, `_` and `-`. `init` copies it from `next.config.ts` if it is a string. `add`, `generate` and `check` warn if the two values are different |
+| `basePath` | The same value as `basePath` in `next.config.ts`, for example `"/blog"`. No slash at the end. Each segment has only letters, digits, `_` and `-`. `init` copies a literal string from `next.config.ts` when it creates the file. `add`, `generate` and `check` warn if the two values are different |
 | `trailingSlash` | `true` if `next.config.ts` sets `trailingSlash: true`. The generated client then adds a slash at the end of each URL. Without it, Next.js redirects each call and the call fails. `init` sets it when it finds `trailingSlash: true`, except when `morph.json` exists. During migration, it asks you to set it by hand |
 | `adapters` | Extra TypeScript helpers: `"tanstack"` for [TanStack Query](/docs/tanstack-query), `"swr"` for [SWR](/docs/swr), or both. Install the npm package first |
 | `agentFiles` | `false` to stop `init` and `dev` from changing `AGENTS.md` and `CLAUDE.md`. The default is `true`. See [Installation](/docs/installation#write-the-instructions-for-coding-agents) |
