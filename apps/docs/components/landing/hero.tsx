@@ -9,6 +9,13 @@ import { Playground } from "./playground";
 export function Hero() {
 	return (
 		<section className="landing-container pt-10 text-center sm:pt-12">
+			<Link
+				href="/docs/limits#status"
+				className="mb-5 inline-flex items-center gap-2 rounded-full border border-border px-3 py-1 text-[0.8125rem] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+			>
+				<span className="font-medium text-foreground">Beta</span>
+				The API can change before 1.0
+			</Link>
 			<h1 className="display text-[clamp(2.75rem,8vw,4rem)] leading-[1]">
 				Write it in Go, <br />
 				call it in TypeScript

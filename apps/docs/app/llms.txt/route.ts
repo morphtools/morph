@@ -18,7 +18,7 @@ export function GET() {
 			[
 				"## Set up Morph in a Next.js project",
 				"",
-				`Morph requires Next.js ${site.minNext} or later, the first release with experimental Go routes (\`experimental.goRoutes\`).`,
+				`Morph is in beta: its API can change before 1.0, also when Next.js changes its experimental Go routes. Morph requires Next.js ${site.minNext} or later, the first release with experimental Go routes (\`experimental.goRoutes\`).`,
 				"",
 				`1. Check the Next.js version first: \`version\` in \`node_modules/next/package.json\`, or the \`next\` range in \`package.json\` if dependencies are not installed. If the range has no version that you can read, such as \`*\`, \`latest\`, a Git or URL address, or \`catalog:\`, install the dependencies first and read \`node_modules/next/package.json\`. If the version is older than ${site.minNext}, stop here. A prerelease of ${site.minNext}, such as \`${site.minNext}-rc.6\`, is older. Do not run init and do not upgrade Next.js without the user's approval. Tell the user that Morph requires Next.js ${site.minNext} or later. If init runs anyway, it stops with exit code 1 and an \`error\` in its JSON output, and changes nothing. It also stops and changes nothing when \`next\` is not installed and it cannot read the range.`,
 				`2. In the root of the Next.js app, run \`npx -y @morphtools/core@latest init --json\`. If \`manual\` in the output is not empty, do those steps and run \`npx --no morph init --json\` again. ${site.url}/docs/installation.md explains each change.`,
