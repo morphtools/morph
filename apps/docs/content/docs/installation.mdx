@@ -48,7 +48,7 @@ You can run `init` again at any time. It does only the steps that are not done y
 
 `init` also writes instructions for coding agents to `AGENTS.md`, so they read the Morph docs before they write code. See [Write the instructions for coding agents](#write-the-instructions-for-coding-agents).
 
-If `init` finds a file that it cannot change safely, it does not change that file. It shows the step that you must do by hand and stops with exit code 1. Do the step, then run the command again. `init` also does not change a file that is a symbolic link, because the change would affect the linked file too.
+If `init` finds a file that it cannot change safely, it does not change that file. It shows the step that you must do by hand and stops with exit code 1. Do the step, then run the command again. `init` also does not change a file that is a symbolic link, because the change would affect the linked file too. The only exception is `AGENTS.md` or `CLAUDE.md` with a link to a file in the same folder. See [Write the instructions for coding agents](#write-the-instructions-for-coding-agents).
 
 | Option | Meaning |
 | --- | --- |
