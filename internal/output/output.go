@@ -244,8 +244,7 @@ func Apply(root string, changes []Change) error {
 			if strings.HasSuffix(c.Path, ".ts") {
 				prune(root, c.Path)
 			} else if name := filepath.Base(path); name == "route.go" || name == "params.go" {
-				// Only the route folder itself. Remove leaves a nonempty folder intact.
-				os.Remove(filepath.Dir(path))
+				pruneRoute(root, c.Path)
 			}
 			continue
 		}
@@ -259,6 +258,17 @@ func Apply(root string, changes []Change) error {
 // prune removes the folders that the removal of a client file left empty, such as morph/tanstack.
 func prune(root, name string) {
 	for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
+		if os.Remove(filepath.Join(root, dir)) != nil {
+			return
+		}
+	}
+}
+
+// pruneRoute removes the route folder of name, a route.go or params.go file, and the parents that
+// it leaves empty, as app/api/posts for app/api/posts/[id], up to the API folder. Remove leaves a
+// nonempty folder intact.
+func pruneRoute(root, name string) {
+	for dir := path.Dir(name); dir != "app/api" && dir != "src/app/api" && dir != "."; dir = path.Dir(dir) {
 		if os.Remove(filepath.Join(root, dir)) != nil {
 			return
 		}

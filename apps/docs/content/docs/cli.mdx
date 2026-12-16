@@ -279,7 +279,7 @@ Removed src/app/api/docs/[id]/params.go
 Removed src/app/api/docs/[id]/route.go
 ```
 
-Morph prints the files it wrote first, then one line starting with `Removed` for each file it deleted. With `--json`, these lists are `changes` and `removed`. If no files changed, Morph prints no file names.
+Morph prints the files it wrote first, then one line starting with `Removed` for each file it deleted. With `--json`, these lists are `changes` and `removed`. If no files changed, Morph prints no file names. When Morph deletes the generated files of a route, it also removes the route folder and the parent folders that become empty, such as `src/app/api/docs`, but not `src/app/api` and not a folder that has other files.
 
 Run it after you change a Go route without `dev` or `watch`, after you change `morph.config.json`, and after a merge. If you renamed a route file, it also [renames the function](/docs/writing-routes#rename-a-route) in that file.
 

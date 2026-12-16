@@ -111,8 +111,9 @@ func TestScaffoldAndCheck(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, dir+"params.go")); !os.IsNotExist(err) {
 		t.Fatal("stale path parameters")
 	}
-	if exists(root, dir) || !exists(root, "src/app/api/posts") {
-		t.Fatal("generate should remove only the empty route folder")
+	// The parents that the route folder leaves empty go too, up to the API folder.
+	if exists(root, dir) || exists(root, "src/app/api/posts") || !exists(root, "src/app/api") {
+		t.Fatal("generate should remove the empty route folder and its empty parents only")
 	}
 	if read(t, root, "src/app/api/hello/route.go") != "package route\n" {
 		t.Fatal("unmanaged file changed")
