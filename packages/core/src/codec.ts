@@ -57,6 +57,16 @@ function timestamp(text: string): boolean {
 // Go rejects JSON text with a lone UTF-16 surrogate, and URL encoding would replace it.
 const loneSurrogate = /[\uD800-\uDFFF]/u;
 
+function segment(value: unknown): boolean {
+	return typeof value === "string" && value !== "" && value !== "." && value !== ".." && value.isWellFormed();
+}
+
+// A catch-all path field is a list of segments. The required form needs at least one.
+function validPath(value: unknown, optional: boolean | undefined): boolean {
+	if (Array.isArray(value)) return (optional || value.length > 0) && value.every(segment);
+	return segment(value);
+}
+
 function validDate(value: unknown): value is Date {
 	return value instanceof Date && value.getUTCFullYear() >= 0 && value.getUTCFullYear() <= 9999;
 }
@@ -96,11 +106,7 @@ export function convert(
 					continue;
 				}
 				const converted = convert(field.type, item, direction, issues, child);
-				if (
-					field.source === "path" &&
-					typeof converted === "string" &&
-					(!converted || converted === "." || converted === ".." || !converted.isWellFormed())
-				) {
+				if (field.source === "path" && converted !== undefined && !validPath(converted, field.optional)) {
 					issues.push({ path: child, code: "invalid_path", message: "Invalid path segment" });
 				}
 				result[key] = converted;

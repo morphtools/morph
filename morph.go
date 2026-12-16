@@ -19,6 +19,7 @@ import (
 type Option struct {
 	path   string
 	values map[string]bool
+	params func(*http.Request, string) []string
 }
 
 // Enum restricts a string to the given values. Use dotted wire names,
@@ -29,7 +30,17 @@ func Enum(path string, values ...string) Option {
 	for _, v := range values {
 		allowed[v] = true
 	}
-	return Option{path, allowed}
+	return Option{path: path, values: allowed}
+}
+
+// PathValues reads catch-all path fields, such as Slug []string `path:"slug"`,
+// with fn. Generated route.go files pass the ParamValues helper that Next.js
+// generates in each route package: it keeps an encoded slash inside a segment
+// apart from the slash between segments, which r.PathValue joins. Application
+// code does not need this option, except to call such a handler without
+// Next.js, for example in a test.
+func PathValues(fn func(r *http.Request, name string) []string) Option {
+	return Option{params: fn}
 }
 
 // Handler adapts a request operation with input.
@@ -51,7 +62,8 @@ type validator interface{ Validate() error }
 
 // ContextHandler adapts a context operation with input. It panics when the
 // input type has a Validate method only on its pointer receiver, because
-// Morph would never call that method.
+// Morph would never call that method, and when the input has a catch-all path
+// field without the PathValues option.
 func ContextHandler[I, O any](fn func(*Context, I) (O, error), opts ...Option) http.Handler {
 	t := reflect.TypeFor[I]()
 	v := reflect.TypeFor[validator]()
@@ -59,6 +71,9 @@ func ContextHandler[I, O any](fn func(*Context, I) (O, error), opts ...Option) h
 		panic(fmt.Sprintf("morph: %v declares Validate on a pointer receiver; use a value receiver: func (in %v) Validate() error", t, t))
 	}
 	schema := newInput(t, opts)
+	if name := schema.catchAll(t); name != "" && schema.params == nil {
+		panic(fmt.Sprintf("morph: %v has the catch-all path field %q; pass morph.PathValues(ParamValues)", t, name))
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c := &Context{Context: r.Context(), Request: r}
 		data, err := run(c, schema, fn)

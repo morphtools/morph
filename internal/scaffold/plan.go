@@ -29,10 +29,6 @@ func safe(name string) bool {
 
 func upper(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
 
-func catchAll(segment string) bool {
-	return strings.HasPrefix(segment, "[...") || strings.HasPrefix(segment, "[[...")
-}
-
 func parse(args []string) (plan, error) {
 	var p plan
 	var query, body []string
@@ -79,23 +75,26 @@ func parse(args []string) (plan, error) {
 	p.dir = "api"
 	p.Path = "/api"
 	var namespace []string
+	catchAll := ""
 	if raw != "/" {
 		for _, part := range strings.Split(raw[1:], "/") {
 			p.dir += "/" + part
 			if strings.HasPrefix(part, "(") && strings.HasSuffix(part, ")") && static.MatchString(part[1:len(part)-1]) {
 				continue
 			}
-			p.Path += "/" + part
-			if catchAll(part) {
-				return p, fmt.Errorf("catch-all segment %q is not supported", part)
+			if catchAll != "" {
+				return p, fmt.Errorf("catch-all segment %q must be the last URL segment", catchAll)
 			}
-			if strings.HasPrefix(part, "[") && strings.HasSuffix(part, "]") {
-				key := part[1 : len(part)-1]
-				if err := p.addField(key, "path", "string", false); err != nil {
+			p.Path += "/" + part
+			if param, ok := contract.ParseSegment(part); ok {
+				if err := p.addParam(param); err != nil {
 					return p, err
 				}
+				if param.CatchAll {
+					catchAll = part
+				}
 				if p.Method == "GET" {
-					defaultName = "by" + upper(key)
+					defaultName = "by" + upper(param.Name)
 				}
 				continue
 			}
@@ -148,6 +147,18 @@ func parse(args []string) (plan, error) {
 		}
 	}
 	return p, nil
+}
+
+// addParam adds the path field of a dynamic segment. A catch-all is a list of strings. The
+// optional form [[...name]] makes it optional.
+func (p *plan) addParam(param contract.Param) error {
+	if err := p.addField(param.Name, "path", "string", param.Optional); err != nil {
+		return err
+	}
+	if param.CatchAll {
+		p.fields[len(p.fields)-1].Type = contract.Type{Kind: "slice", Elem: &contract.Type{Kind: "string"}}
+	}
+	return nil
 }
 
 func (p *plan) addField(key, source, kind string, optional bool) error {

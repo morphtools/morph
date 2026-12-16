@@ -62,6 +62,8 @@ func TestPlan(t *testing.T) {
 		"GET /": "index", "get /posts": "posts.list", "Get /posts/[slug]": "posts.bySlug",
 		"POST /(private)/user-posts/[id]/likes": "userPosts.likes.create",
 		"put /posts":                            "posts.replace", "patch /posts": "posts.update", "delete /posts": "posts.remove",
+		"GET /docs/[...slug]": "docs.bySlug", "GET /docs/[[...slug]]": "docs.bySlug", "GET /[[...path]]/(group)": "byPath",
+		"PATCH /docs/[...slug]": "docs.update",
 	} {
 		got := add(t, root, "--json "+command+" --dry-run")
 		if !got.DryRun || got.Existing || got.Name != name || !strings.HasPrefix(got.Example, "await api."+name+"(") {
@@ -136,7 +138,7 @@ func TestInvalidPlans(t *testing.T) {
 	root := t.TempDir()
 	for _, command := range []string{
 		"", "GET", "HEAD /", "GET / --unknown", "GET / --name", "GET / --name=", "GET / --name bad-name", "GET / --name func", "GET / --name route", "GET / --name morphGET",
-		"GET / --body id:string", "GET ../posts", "GET /../escape", "GET /a//b", "GET /a/", "GET /[...all]", "GET /[id]/[id]", "GET /[]", "GET /a%2fb", "GET /constructor", "GET /a\\b",
+		"GET / --body id:string", "GET ../posts", "GET /../escape", "GET /a//b", "GET /a/", "GET /[...all]/more", "GET /[[...all]]/(group)/more", "GET /[[id]]", "GET /[...]", "GET /[...a-b]", "GET /[id]/[...id]", "GET /[id]/[id]", "GET /[]", "GET /a%2fb", "GET /constructor", "GET /a\\b",
 		"PUT /[id] --body id:int32", "POST / --query a:string --body A:string", "POST / --body id?:string", "POST / --body x:int", "GET / --query since:time.Time", "GET / --query bad", "GET / --query x:float32",
 	} {
 		reject(t, root, command)
@@ -206,18 +208,63 @@ func TestGeneratedRouteAndExclusiveCreation(t *testing.T) {
 	}
 }
 
+func TestCatchAll(t *testing.T) {
+	root := t.TempDir()
+	required := add(t, root, "GET /docs/[...slug] --query lang?:string")
+	if required.Source != "src/app/api/docs/[...slug]/bySlug.go" || required.Path != "/api/docs/[...slug]" || required.Example != `await api.docs.bySlug({ slug: ["example"], lang: "example" })` {
+		t.Fatalf("%+v", required)
+	}
+	code := read(t, root, required.Source)
+	for _, part := range []string{"type BySlugInput struct {\n\tPathParams\n\tLang *string `query:\"lang\"`\n}", "func bySlug(r *http.Request, in BySlugInput) (BySlugResult, error)"} {
+		if !strings.Contains(code, part) {
+			t.Fatalf("missing %q in %s", part, code)
+		}
+	}
+	optional := add(t, root, "DELETE /files/[[...path]]")
+	if optional.Source != "src/app/api/files/[[...path]]/remove.go" || optional.Name != "files.remove" || optional.Example != `await api.files.remove({ path: ["example"] })` {
+		t.Fatalf("%+v", optional)
+	}
+
+	// The scanner reports a catch-all as a []string path field, optional for [[...name]].
+	field := func(name string, optional bool) contract.Field {
+		return contract.Field{Name: name, Source: "path", Optional: optional, Type: contract.Type{Kind: "slice", Elem: &contract.Type{Kind: "string"}}}
+	}
+	lang := contract.Field{Name: "lang", Source: "query", Optional: true, Type: contract.Type{Kind: "string"}}
+	ops := []contract.Operation{
+		{Location: contract.Location{Source: required.Source}, Name: required.Name, Method: "GET", Path: required.Path, Input: &contract.Type{Kind: "struct", Fields: []contract.Field{field("slug", false), lang}}},
+		{Location: contract.Location{Source: optional.Source}, Name: optional.Name, Method: "DELETE", Path: optional.Path, Input: &contract.Type{Kind: "struct", Fields: []contract.Field{field("path", true)}}},
+	}
+	if got := add(t, root, "GET /docs/[...slug] --query lang?:string", ops...); !got.Existing {
+		t.Fatalf("%+v", got)
+	}
+	if got := add(t, root, "DELETE /files/[[...path]]", ops...); !got.Existing {
+		t.Fatalf("%+v", got)
+	}
+	reject(t, root, "GET /docs/[...slug]", ops...)
+	ops[1].Input.Fields[0].Optional = false
+	reject(t, root, "DELETE /files/[[...path]]", ops...)
+}
+
 func TestCatchAllConflict(t *testing.T) {
-	for _, segment := range []string{"[...slug]", "[[...slug]]"} {
-		op := contract.Operation{
+	op := func(segment string) contract.Operation {
+		return contract.Operation{
 			Location: contract.Location{Source: "app/api/posts/" + segment + "/getPost.go"},
 			Path:     "/api/posts/" + segment, Method: "GET", Name: "posts.getPost",
 		}
-		_, ds := Plan(t.TempDir(), []string{"GET", "/posts/[id]"}, []contract.Operation{op})
-		if len(ds) != 1 || ds[0].Source != op.Source || !strings.Contains(ds[0].Message, "catch-all") || strings.Contains(ds[0].Fix, "instead of") {
-			t.Errorf("%v: %+v", segment, ds)
+	}
+	for _, pair := range [][2]string{
+		{"[...slug]", "[...path]"}, {"[[...slug]]", "[[...path]]"}, {"[...slug]", "[[...slug]]"}, {"[[...slug]]", "[...path]"},
+	} {
+		existing, requested := pair[0], pair[1]
+		_, ds := Plan(t.TempDir(), []string{"POST", "/posts/" + requested}, []contract.Operation{op(existing)})
+		if len(ds) != 1 || ds[0].Source != op(existing).Source || !strings.Contains(ds[0].Message, requested+" conflicts with "+existing) || ds[0].Fix != "Use "+existing+" instead of "+requested+"." {
+			t.Errorf("%s %s: %+v", existing, requested, ds)
 		}
-		if _, err := parse([]string{"GET", "/posts/" + segment}); err == nil || !strings.Contains(err.Error(), "catch-all") {
-			t.Errorf("%v: %v", segment, err)
+	}
+	// Next.js allows a [name] and a catch-all at the same level.
+	for existing, requested := range map[string]string{"[...slug]": "[id]", "[id]": "[[...slug]]"} {
+		if _, ds := Plan(t.TempDir(), []string{"POST", "/posts/" + requested}, []contract.Operation{op(existing)}); len(ds) != 0 {
+			t.Errorf("%s %s: %+v", existing, requested, ds)
 		}
 	}
 }

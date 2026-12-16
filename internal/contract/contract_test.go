@@ -47,22 +47,62 @@ func TestVirtualPath(t *testing.T) {
 }
 
 func TestParamsSource(t *testing.T) {
-	src, err := ParamsSource("posts", []string{"id", "slug", "userId"})
+	src, err := ParamsSource("posts", []Param{{Name: "id"}, {Name: "userId"}, {Name: "slug", CatchAll: true}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := parser.ParseFile(token.NewFileSet(), "params.go", src, 0); err != nil {
 		t.Fatalf("invalid Go: %v\n%s", err, src)
 	}
-	for _, want := range []string{"package posts\n", "type PathParams struct {", "ID     string `path:\"id\"`", "Slug   string `path:\"slug\"`", "UserID string `path:\"userId\"`"} {
+	for _, want := range []string{"package posts\n", "type PathParams struct {", "ID     string   `path:\"id\"`", "UserID string   `path:\"userId\"`", "Slug   []string `path:\"slug\"`"} {
 		if !strings.Contains(string(src), want) {
 			t.Errorf("missing %q in:\n%s", want, src)
 		}
 	}
-	for _, params := range [][]string{{"_x"}, {"pathParams"}, {"id", "iD"}, {"a", "A"}} {
-		if _, err := ParamsSource("posts", params); err == nil {
-			t.Errorf("accepted %v", params)
+	for _, names := range [][]string{{"_x"}, {"pathParams"}, {"id", "iD"}, {"a", "A"}} {
+		var params []Param
+		for _, name := range names {
+			params = append(params, Param{Name: name})
 		}
+		if _, err := ParamsSource("posts", params); err == nil {
+			t.Errorf("accepted %v", names)
+		}
+	}
+}
+
+func TestParseSegment(t *testing.T) {
+	tests := map[string]Param{
+		"[id]":        {Name: "id"},
+		"[...slug]":   {Name: "slug", CatchAll: true},
+		"[[...slug]]": {Name: "slug", CatchAll: true, Optional: true},
+		"[[id]]":      {Name: "[id]"},
+		"[[...slug]":  {Name: "[...slug"},
+		"[...[slug]]": {Name: "[slug]", CatchAll: true},
+		"[]":          {},
+		"[[...]]":     {CatchAll: true, Optional: true},
+		"[...a.b]":    {Name: "a.b", CatchAll: true},
+	}
+	for segment, want := range tests {
+		got, ok := ParseSegment(segment)
+		if !ok || got != want {
+			t.Errorf("ParseSegment(%q) = %+v, %v, want %+v", segment, got, ok, want)
+		}
+		if ok && got.Segment() != segment && (got.Name == "id" || got.Name == "slug") {
+			t.Errorf("%+v.Segment() = %q, want %q", got, got.Segment(), segment)
+		}
+	}
+	for _, segment := range []string{"posts", "(group)", "[id", "id]", ""} {
+		if p, ok := ParseSegment(segment); ok {
+			t.Errorf("ParseSegment(%q) = %+v", segment, p)
+		}
+	}
+}
+
+func TestParamValuesStub(t *testing.T) {
+	src := ParamValuesStub("route")
+	f, err := parser.ParseFile(token.NewFileSet(), ParamValuesFile, src, 0)
+	if err != nil || f.Name.Name != "route" || !strings.Contains(string(src), "func ParamValues(r *http.Request, name string) []string") {
+		t.Fatalf("%v\n%s", err, src)
 	}
 }
 

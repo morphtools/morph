@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -169,6 +170,72 @@ func TestPath(t *testing.T) {
 	for _, path := range []string{"01", "+1", "-0", "9223372036854775808"} {
 		check(t, serve(n, "", path, ""), 400, bad)
 	}
+}
+
+// paramValues stands in for the ParamValues helper that Next.js generates in a
+// route package for /docs/[[...slug]]. It decodes each segment on its own.
+func paramValues(r *http.Request, name string) []string {
+	rest, ok := strings.CutPrefix(r.URL.EscapedPath(), "/docs/")
+	if name != "slug" || !ok {
+		return nil
+	}
+	var values []string
+	for _, segment := range strings.Split(rest, "/") {
+		value, err := url.PathUnescape(segment)
+		if err != nil {
+			panic(err)
+		}
+		values = append(values, value)
+	}
+	return values
+}
+
+func TestCatchAll(t *testing.T) {
+	type params struct {
+		Slug []string `path:"slug"`
+	}
+	type input struct {
+		params
+		Lang string `query:"lang"`
+	}
+	h := morph.Handler(func(_ *http.Request, in input) ([]string, error) {
+		if in.Lang != "en" {
+			t.Errorf("%+v", in)
+		}
+		return in.Slug, nil
+	}, morph.PathValues(paramValues))
+	get := func(target string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", target, nil)
+		// r.PathValue joins the segments and cannot tell an encoded slash apart.
+		r.SetPathValue("slug", "ignored")
+		h.ServeHTTP(w, r)
+		return w
+	}
+	for target, body := range map[string]string{
+		"/docs/a/b?lang=en":        `["a","b"]`,
+		"/docs/a%2Fb/c?lang=en":    `["a/b","c"]`,
+		"/docs/%C3%A9%20x?lang=en": `["é x"]`,
+		"/docs?lang=en":            "null",
+	} {
+		check(t, get(target), 200, body)
+	}
+	for _, target := range []string{"/docs/a//b", "/docs/./a", "/docs/a/..", "/docs/%2E%2E", "/docs/%ff", "/docs/a/"} {
+		check(t, get(target+"?lang=en"), 400, bad)
+	}
+}
+
+func TestCatchAllNeedsPathValues(t *testing.T) {
+	type input struct {
+		Slug []string `path:"slug"`
+	}
+	defer func() {
+		want := `morph: morph_test.input has the catch-all path field "slug"; pass morph.PathValues(ParamValues)`
+		if p := recover(); p != want {
+			t.Fatalf("panic %v, want %q", p, want)
+		}
+	}()
+	morph.Handler(func(*http.Request, input) (bool, error) { return true, nil })
 }
 
 type item struct {

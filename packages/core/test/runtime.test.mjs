@@ -340,3 +340,60 @@ test("the browser api explains that server code needs createServerApi", async (t
 	assert.equal(fetch.mock.callCount(), 0);
 	assert.equal(await operation(hello, config)(), "ok");
 });
+
+test("a catch-all encodes each segment and joins the segments with slashes", async (t) => {
+	const fetch = t.mock.method(globalThis, "fetch", async () => Response.json("ok"));
+	const segments = { kind: "slice", elem: string };
+	const input = struct(field("slug", segments, "path"), field("q", string, "query", true));
+	const spec = { ...base, path: "/api/docs/[...slug]", input };
+	const server = operation(spec, config);
+	const client = operation(spec);
+	for (const [slug, path] of [
+		[["a"], "/api/docs/a"],
+		[["a", "b"], "/api/docs/a/b"],
+		[["a/b", "c d", "é"], "/api/docs/a%2Fb/c%20d/%C3%A9"],
+		[["%2F", "?#"], "/api/docs/%252F/%3F%23"],
+	]) {
+		assert.deepEqual(server.readKey({ slug }), ["morph", "read", base.name, path]);
+		assert.deepEqual(client.readKey({ slug, q: "x" }), ["morph", "read", base.name, path + "?q=x"]);
+		assert.equal(client.inputSchema.safeParse({ slug }).success, true);
+	}
+	for (const slug of [[], [""], ["a", "."], [".."], ["a\ud800"], [1], ["a", null], null, "a", undefined]) {
+		const result = client.inputSchema.safeParse({ slug });
+		assert.equal(result.success, false, JSON.stringify(slug));
+		assert.equal(server.readKey({ slug })[3].startsWith("invalid:"), true);
+		await assert.rejects(server({ slug }), { kind: "input" });
+	}
+	assert.deepEqual(client.inputSchema.safeParse({ slug: [] }).issues, [
+		{ path: ["slug"], code: "invalid_path", message: "Invalid path segment" },
+	]);
+	assert.equal(fetch.mock.callCount(), 0);
+	assert.equal(await server({ slug: ["a/b", "c"] }), "ok");
+	assert.equal(fetch.mock.calls[0].arguments[0], "https://example.org/api/docs/a%2Fb/c");
+});
+
+test("an optional catch-all without segments leaves out its segment", async (t) => {
+	const fetch = t.mock.method(globalThis, "fetch", async () => Response.json("ok"));
+	const segments = { kind: "slice", elem: string };
+	const input = struct(field("slug", segments, "path", true), field("q", string, "query", true));
+	const op = operation({ ...base, path: "/api/docs/[[...slug]]", input }, config);
+	for (const [value, path] of [
+		[{}, "/api/docs"],
+		[{ slug: undefined }, "/api/docs"],
+		[{ slug: [] }, "/api/docs"],
+		[{ slug: [], q: "x" }, "/api/docs?q=x"],
+		[{ slug: ["a", "b/c"] }, "/api/docs/a/b%2Fc"],
+	]) {
+		assert.deepEqual(op.readKey(value), ["morph", "read", base.name, path]);
+		assert.equal(op.inputSchema.safeParse(value).success, true);
+	}
+	for (const slug of [[""], ["."], null, "a"]) {
+		assert.equal(op.inputSchema.safeParse({ slug }).success, false, JSON.stringify(slug));
+	}
+	await op({});
+	assert.equal(fetch.mock.calls[0].arguments[0], "https://example.org/api/docs");
+	// A root catch-all and a trailing slash, as with trailingSlash: true.
+	const root = operation({ ...base, path: "/api/[[...slug]]/", input });
+	assert.equal(root.readKey({})[3], "/api/");
+	assert.equal(root.readKey({ slug: ["a"] })[3], "/api/a/");
+});

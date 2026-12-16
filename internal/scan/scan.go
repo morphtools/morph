@@ -385,6 +385,7 @@ func (s *scanState) checkRoutes(base string, routes map[string]*route) {
 	if len(dirs) == 0 {
 		return
 	}
+	imports["net/http"] = true // For the ParamValues stub.
 	loader, err := s.load(imports)
 	if err != nil {
 		s.packages = nil
@@ -403,7 +404,10 @@ func (s *scanState) checkRoutes(base string, routes map[string]*route) {
 		rel, _ := filepath.Rel(base, dir)
 		url, namespace, params, err := derive(filepath.ToSlash(rel))
 		if err != nil {
-			s.report(s.at(r.handlers[0].Name.Pos()), "MORPH104", err.Error(), "Use static kebab-case segments, groups or [param].")
+			s.report(s.at(r.handlers[0].Name.Pos()), "MORPH104", err.Error(), "Use static kebab-case segments, groups, [param], and [...param] or [[...param]] as the last segment.")
+			continue
+		}
+		if !s.paramValues(r) {
 			continue
 		}
 		s.pathParams = nil
@@ -436,6 +440,47 @@ func (s *scanState) checkRoutes(base string, routes map[string]*route) {
 			s.operation(r, pkg, fn, url, namespace, params, generated, middleware)
 		}
 	}
+}
+
+// paramValues adds the ParamValues stub to a route package. It reports a declaration of that name,
+// because the Next.js build would fail on it.
+func (s *scanState) paramValues(r *route) bool {
+	for _, f := range r.files {
+		if id := declared(f, "ParamValues"); id != nil {
+			s.report(s.at(id.Pos()), "MORPH103", "ParamValues conflicts with the helper that Next.js generates in each route package.", "Rename the declaration. Call ParamValues to read route parameters.")
+			return false
+		}
+	}
+	r.files = append(r.files, s.parse(filepath.Join(r.dir, contract.ParamValuesFile), contract.ParamValuesStub(r.files[0].Name.Name)))
+	return true
+}
+
+// declared returns the identifier of a package-level declaration of name in f.
+func declared(f *ast.File, name string) *ast.Ident {
+	for _, decl := range f.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			if d.Recv == nil && d.Name.Name == name {
+				return d.Name
+			}
+		case *ast.GenDecl:
+			for _, spec := range d.Specs {
+				var names []*ast.Ident
+				switch sp := spec.(type) {
+				case *ast.ValueSpec:
+					names = sp.Names
+				case *ast.TypeSpec:
+					names = []*ast.Ident{sp.Name}
+				}
+				for _, id := range names {
+					if id.Name == name {
+						return id
+					}
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // idleMiddleware warns about a Middleware function in a folder without operations. It protects no

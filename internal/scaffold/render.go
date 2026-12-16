@@ -68,6 +68,8 @@ func (p plan) example() string {
 			value = "true"
 		case "string":
 			value = `"example"`
+		case "slice":
+			value = `["example"]`
 		}
 		fields = append(fields, f.Name+": "+value)
 	}
