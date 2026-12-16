@@ -300,6 +300,8 @@ test("numeric issues show the applicable range or rounding rule", async (t) => {
 	t.mock.method(globalThis, "fetch", async () => Response.json({ ...bad, big: String(bad.big) }));
 	await assert.rejects(op({ count: 0, page: 0, exact: "0", big: 0n, small: 0, ratio: 0, amount: 0 }), (error) => {
 		assert.equal(error.kind, "decode");
+		// A stale client after a change of the Go route is a common cause.
+		assert.equal(error.message, "Invalid response. If the Go route changed, run npx --no morph generate.");
 		assert.match(error.issues[0].message, /9007199254740991 .*int64.*,string.*morph:"bigint"/);
 		assert.match(error.issues[1].message, /0 and 9007199254740991 .*uint64/);
 		assert.equal(error.issues[2].message, messages[2]);

@@ -292,7 +292,9 @@ export function operation<I, O, M extends string>(spec: Spec<M>, config?: Server
 		}
 		const issues: Issue[] = [];
 		const output = convert(spec.output, payload, "decode", issues);
-		if (issues.length) throw new MorphError("decode", "Invalid response", { status, issues });
+		// A common cause is a client that was generated before a change of the Go route.
+		const message = "Invalid response. If the Go route changed, run npx --no morph generate.";
+		if (issues.length) throw new MorphError("decode", message, { status, issues });
 		return output as O;
 	}
 
