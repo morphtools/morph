@@ -144,23 +144,34 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	}
 	if version != "" {
 		want := strings.TrimPrefix(version, "v")
-		var packages []string
+		var packages, devPackages []string
 		for _, name := range pkg.morphPackages() {
 			// Like check, leave listed packages alone when node_modules cannot tell
 			// us their version, for example with Yarn Plug'n'Play.
 			if got := installedVersion(root, name); !pkg.has(name) || got != "" && got != want {
-				packages = append(packages, name+"@"+want)
+				if pkg.DevDependencies[name] != "" {
+					devPackages = append(devPackages, name+"@"+want)
+				} else {
+					packages = append(packages, name+"@"+want)
+				}
 			}
 		}
-		if len(packages) > 0 {
+		if len(packages)+len(devPackages) > 0 {
 			manager, dir := packageManager(root)
 			verb := "add"
 			if manager == "npm" {
 				verb = "install"
 			}
 			files := packageFiles(root, dir, manager)
-			if err := command(files, manager, append([]string{verb}, packages...)...); err != nil {
-				return r, err
+			if len(packages) > 0 {
+				if err := command(files, manager, append([]string{verb}, packages...)...); err != nil {
+					return r, err
+				}
+			}
+			if len(devPackages) > 0 {
+				if err := command(files, manager, append([]string{verb, "-D"}, devPackages...)...); err != nil {
+					return r, err
+				}
 			}
 		}
 	}

@@ -50,7 +50,7 @@ func TestMorphPackageVersions(t *testing.T) {
 			t.Fatal(d)
 		}
 	}
-	const want = "pnpm add @morphtools/core@0.1.2 @morphtools/tanstack@0.1.2"
+	want := []string{"pnpm add @morphtools/core@0.1.2", "pnpm add -D @morphtools/tanstack@0.1.2"}
 	var commands []string
 	opts := setupOptions{workspace: workspace, version: "v0.1.3", noAgentFiles: true, dryRun: true, run: func(dir, name string, args ...string) error {
 		commands = append(commands, name+" "+strings.Join(args, " "))
@@ -60,11 +60,11 @@ func TestMorphPackageVersions(t *testing.T) {
 		install(root, "tanstack", "0.1.2")
 		return nil
 	}}
-	if r, err := setupApp(root, opts); err != nil || len(commands) != 0 || !slices.Contains(r.Changes, want) {
+	if r, err := setupApp(root, opts); err != nil || len(commands) != 0 || len(r.Changes) < len(want) || !slices.Equal(r.Changes[:len(want)], want) {
 		t.Errorf("dry run: %v %+v", err, r)
 	}
 	opts.dryRun = false
-	if r, err := setupApp(root, opts); err != nil || !slices.Equal(commands, []string{want}) || !slices.Contains(r.Changes, "../../pnpm-lock.yaml") || !slices.Contains(r.Changes, "../../pnpm-workspace.yaml") {
+	if r, err := setupApp(root, opts); err != nil || !slices.Equal(commands, want) || !slices.Contains(r.Changes, "../../pnpm-lock.yaml") || !slices.Contains(r.Changes, "../../pnpm-workspace.yaml") {
 		t.Fatal(err, r, commands)
 	}
 	invoke(t, root, "check")
