@@ -59,11 +59,13 @@ With `--dry-run`, `init` lists the commands that it would run and the files that
 | --- | --- |
 | `--dry-run` | Show the changes, but do not make them. See above for the files that it cannot list |
 | `--module PATH` | The name of the Go module, if `init` creates `go.mod`. By default, the `name` in `package.json` |
-| `--workspace DIR` | The folder that you open in the editor. Morph normally finds it. Set it in a monorepo if Morph chooses the wrong folder, for example `--workspace ../..` |
+| `--workspace DIR` | The folder that you open in the editor. Morph normally finds it. Set it in a monorepo if Morph chooses the wrong folder, for example `--workspace ../..`, or `--workspace .` for a second Morph app |
 | `--no-agent-files` | Do not change `AGENTS.md` or `CLAUDE.md` in this run. To turn this off for good, set `"agentFiles": false` in [morph.config.json](#morphconfigjson) |
 | `--json` | Show the result as JSON |
 
 To find the editor folder, Morph looks for `.vscode`, `.git` or `pnpm-workspace.yaml` in the app folder and then in its parent folders. It stops at the Git root and never uses your home folder or a folder above it. If it finds nothing, it uses the app folder. If you run `init` again with another `--workspace`, it sets up the new folder and does not change the old one. Delete `.vscode/morph-packages` there, and the `GOPACKAGESDRIVER` setting in its `.vscode/settings.json`, yourself.
+
+One editor folder has one driver, for one app. If the editor folder already has the driver of another Morph app, as for a second app in a monorepo, `init` does every other step and shows a step by hand that names the other app: run `init --workspace .` in the second app and open its folder as its own workspace folder in VS Code. See [Installation](/docs/installation#create-morphconfigjson-and-set-up-vs-code).
 
 ```json title="Output with --json, formatted"
 {
@@ -78,8 +80,8 @@ To find the editor folder, Morph looks for `.vscode`, `.git` or `pnpm-workspace.
 
 - `changes` lists successful commands and the files that changed, even if a later step failed. `removed` lists any generated files that Morph deleted.
 - `manual` lists the steps that you must do by hand. For example, `init` can leave a custom `dev` script unchanged. If this list is not empty, `init` exits with code 1. It still generates the bindings. Do the steps and run `init` again.
-- `diagnostics` lists route errors from generation, and a refused symbolic link as [`MORPH500`](/docs/diagnostics#commands). A failed setup command appears in `error`. Both give exit code 1. Wrong arguments give exit code 2.
-- `warnings` lists problems that do not change the exit code, such as a `basePath` that Morph cannot read or `--webpack` in a script. Without `--json`, each warning starts with `warning:`.
+- `diagnostics` lists route errors from generation, and a refused symbolic link as [`MORPH500`](/docs/diagnostics#commands). `init` checks the symbolic links before it changes any file. A failed setup command appears in `error`. Both give exit code 1. Wrong arguments give exit code 2.
+- `warnings` lists problems that do not change the exit code, such as a `basePath` that Morph cannot read or `--webpack` in a script. Without `--json`, each warning starts with `warning:`. When a warning says that Morph cannot tell whether the config sets `experimental: { goRoutes: true }` and `init` changes nothing, the output does not say `Morph is already set up`. It says that `init` cannot tell whether Next.js receives the setting.
 
 ## add
 
