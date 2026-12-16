@@ -49,6 +49,7 @@ This also affects `go build ./...`, `go vet ./...` and `go mod tidy`.
 - The `route.go` of a `[...slug]` or `[[...slug]]` folder calls `ParamValues`, a function that Next.js generates when it builds the route. Go tools outside Next.js do not have it. `npx morph check` and the editor setup from `npx morph init` use a stand-in for it. Do not declare your own `ParamValues`.
 - Use `npx morph check` and `npm run build` to check the route folders.
 - Add dependencies with `go get`. `go mod tidy` does not work in the app.
+- A `go.work` file in a parent folder must list the app module. Otherwise Go does not see the Morph tool. Run `go work use .` in the app folder, or set `GOWORK=off` for Morph commands.
 
 In VS Code, `npx morph init` sets up the Go packages driver. If the driver cannot save the stand-in for `ParamValues` in your user cache, it skips that file. The editor can then report `undefined: ParamValues` in a catch-all route. Other packages still load.
 
