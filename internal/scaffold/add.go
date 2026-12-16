@@ -90,6 +90,9 @@ func Plan(root string, args []string, ops []contract.Operation, nextRoutes []str
 			p.Source = op.Source
 			return p.Result, nil
 		}
+		if op.Path == p.Path && op.Method == p.Method && op.Name == p.Name {
+			return p.Result, diagnostic(op.Source, fmt.Sprintf("The operation %s already exists in %s, with other input fields, types or --context.", op.Name, op.Source), "Repeat add with flags that match its input, or edit "+op.Source+" yourself. For a new operation, choose another --name, method or path.")
+		}
 		sameRoute := op.Path == p.Path && (op.Method == p.Method || path.Dir(op.Source) != p.dir)
 		if sameRoute {
 			return p.Result, diagnostic(op.Source, fmt.Sprintf("route conflicts with %s %s in %s", op.Method, op.Path, op.Source), "Use the existing route directory and parameter names, or choose another method or path.")

@@ -114,6 +114,19 @@ func TestPostsAndRepeat(t *testing.T) {
 	for _, conflict := range []string{command + " --context", command + " --query filter:string", strings.Replace(command, "string", "bool", 1), "PATCH /posts/[id] --name other", "GET /posts/[other]", "GET /posts --name rename", "GET /posts/rename", "GET / --name posts"} {
 		reject(t, root, conflict, op)
 	}
+	// A repeat with other flags names the existing operation, not a conflict with another route.
+	for _, repeat := range []string{"PATCH /posts/[id] --name rename", command + " --query filter:string", command + " --context"} {
+		_, ds := Plan(root, strings.Fields(repeat), []contract.Operation{op}, nil)
+		want := "The operation posts.rename already exists in src/app/api/posts/[id]/edited.go, with other input fields, types or --context."
+		fix := "Repeat add with flags that match its input, or edit src/app/api/posts/[id]/edited.go yourself. For a new operation, choose another --name, method or path."
+		if len(ds) != 1 || ds[0].Message != want || ds[0].Fix != fix {
+			t.Errorf("%s: %+v", repeat, ds)
+		}
+	}
+	// Another operation at the same method and path is a route conflict.
+	if _, ds := Plan(root, strings.Fields("PATCH /posts/[id] --name other"), []contract.Operation{op}, nil); len(ds) != 1 || !strings.HasPrefix(ds[0].Message, "route conflicts with PATCH /api/posts/[id]") {
+		t.Errorf("%+v", ds)
+	}
 	if read(t, root, op.Source) != "package route\n// custom implementation\n" {
 		t.Fatal("lost edits")
 	}
