@@ -229,7 +229,11 @@ func TestWatchReportsRecovery(t *testing.T) {
 		t.Fatalf("watch did not write %q to %s", text, path)
 	}
 	waitFor("morph/operations.ts", "list")
-	write(t, root, "app/api/posts/list.go", strings.Replace(listPosts, "bool", "int", 1))
+	broken := strings.Replace(listPosts, "bool", "int", 1)
+	write(t, root, "app/api/posts/list.go", broken)
+	time.Sleep(2 * time.Second)
+	// A save that keeps the same errors prints nothing again.
+	write(t, root, "app/api/posts/list.go", broken+"\n")
 	time.Sleep(2 * time.Second)
 	write(t, root, "app/api/posts/list.go", listPosts)
 	waitFor("stdout", "Errors fixed. Bindings are up to date.")
@@ -238,7 +242,7 @@ func TestWatchReportsRecovery(t *testing.T) {
 	}
 	// The watcher prints a warning once, and it never asks to run morph generate.
 	b, _ := os.ReadFile(filepath.Join(logs, "stderr"))
-	if log := string(b); strings.Count(log, "Middleware runs for no route") != 1 || strings.Contains(log, "morph generate") || !strings.Contains(log, "Bindings may be stale. Fix the errors and save to update them.") {
+	if log := string(b); strings.Count(log, "Middleware runs for no route") != 1 || strings.Contains(log, "morph generate") || strings.Count(log, "Bindings may be stale. Fix the errors and save to update them.") != 1 {
 		t.Fatal(log)
 	}
 }

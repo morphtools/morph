@@ -270,8 +270,9 @@ type report struct {
 // watchState is what the watcher keeps between generation runs. The watcher generates again
 // after each change, so its output never asks the user to run morph generate.
 type watchState struct {
-	before   []byte   // The snapshot before this run, or nil for the first run.
-	warnings []string // The warnings of the last run.
+	before      []byte                // The snapshot before this run, or nil for the first run.
+	warnings    []string              // The warnings of the last run.
+	diagnostics []contract.Diagnostic // The errors of the last run.
 	// packages are the folders of the packages that the routes imported in the last run that
 	// loaded them, which the snapshot walk skips. The snapshots watch them too.
 	packages []string
@@ -324,7 +325,12 @@ func execute(root string, args []string, w *watchState) bool {
 		for _, path := range r.Changes {
 			fmt.Println(path)
 		}
-		for _, d := range r.Diagnostics {
+		// The watcher prints the same errors once, not again after each save that keeps them.
+		errs := r.Diagnostics
+		if w.retries() && slices.Equal(errs, w.diagnostics) {
+			errs = nil
+		}
+		for _, d := range errs {
 			if d.Source != "" {
 				fmt.Fprintf(os.Stderr, "%s:%d:%d ", d.Source, d.Line, d.Column)
 			}
@@ -337,14 +343,15 @@ func execute(root string, args []string, w *watchState) bool {
 			}
 		}
 		// An add that stops before it writes leaves the bindings as they were.
-		if w.retries() && len(r.Diagnostics) > 0 {
+		if w.retries() && len(errs) > 0 {
 			fmt.Fprintln(os.Stderr, "Bindings may be stale. Fix the errors and save to update them.")
-		} else if slices.ContainsFunc(r.Diagnostics, func(d contract.Diagnostic) bool { return d.Code != "MORPH401" }) {
+		} else if slices.ContainsFunc(errs, func(d contract.Diagnostic) bool { return d.Code != "MORPH401" }) {
 			fmt.Fprintln(os.Stderr, "Bindings may be stale. Fix errors and run morph generate.")
 		}
 	}
 	if w != nil {
 		w.warnings = r.Warnings
+		w.diagnostics = r.Diagnostics
 		if r.packages != nil {
 			w.packages = skippedDirs(root, r.packages)
 		}
