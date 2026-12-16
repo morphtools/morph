@@ -28,6 +28,7 @@ const sdk = "github.com/morphtools/morph"
 
 type scanState struct {
 	root        string
+	previewMod  string // Contents of a proposed go.mod for init --dry-run.
 	edits       []contract.SourceEdit
 	sources     map[*ast.File][]byte
 	build       build.Context
@@ -87,7 +88,17 @@ type Result struct {
 
 // Analyze is Plan with the import graph of the routes.
 func Analyze(root, source string, code []byte) Result {
+	return analyze(root, source, code, "")
+}
+
+// PreviewModule checks the app against a proposed go.mod without creating it in the app.
+func PreviewModule(root, goMod string) Result {
+	return analyze(root, "", nil, goMod)
+}
+
+func analyze(root, source string, code []byte, previewMod string) Result {
 	s := &scanState{
+		previewMod: previewMod,
 		root:       root,
 		sources:    map[*ast.File][]byte{},
 		build:      build.Default,

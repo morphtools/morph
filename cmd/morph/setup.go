@@ -17,9 +17,11 @@ import (
 	"strings"
 
 	"github.com/morphtools/morph/internal/agents"
+	"github.com/morphtools/morph/internal/contract"
 	"github.com/morphtools/morph/internal/editor"
 	"github.com/morphtools/morph/internal/layout"
 	"github.com/morphtools/morph/internal/output"
+	"github.com/morphtools/morph/internal/scan"
 	"github.com/morphtools/morph/internal/setup"
 )
 
@@ -42,12 +44,14 @@ type setupOptions struct {
 }
 
 type setupReport struct {
-	Version int      `json:"version"`
-	App     string   `json:"app"`
-	DryRun  bool     `json:"dryRun"`
-	Changes []string `json:"changes"`
-	Manual  []string `json:"manual"`
-	// Warnings are problems that init cannot check, so they do not fail init.
+	Version     int                   `json:"version"`
+	App         string                `json:"app"`
+	DryRun      bool                  `json:"dryRun"`
+	Changes     []string              `json:"changes"`
+	Removed     []string              `json:"removed,omitempty"`
+	Manual      []string              `json:"manual"`
+	Diagnostics []contract.Diagnostic `json:"diagnostics,omitempty"`
+	// Warnings do not fail init.
 	Warnings []string `json:"warnings"`
 	Error    string   `json:"error,omitempty"`
 	updating bool     // The app already declared both the Go tool and the npm package.
@@ -190,11 +194,15 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	}
 
 	// Go module and tool.
+	var previewMod string
 	goFiles := []string{"go.mod", "go.sum"}
 	if mod == nil {
 		name := opts.module
 		if name == "" {
 			name = moduleName(pkg.Name, root)
+		}
+		if opts.dryRun {
+			previewMod = fmt.Sprintf("module %q\ngo 1.27\nrequire %s %s\n", name, modulePath, version)
 		}
 		if err := command(goFiles, "go", "mod", "init", name); err != nil {
 			return r, err
@@ -263,14 +271,8 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 		if err := change(configFile, func() error { return writeNew(filepath.Join(root, configFile), data) }); err != nil {
 			return r, err
 		}
-		var set []string
-		if basePath != "" {
-			set = append(set, fmt.Sprintf(`"basePath": %q`, basePath))
-		}
-		if trailingSlash {
-			set = append(set, `"trailingSlash": true`)
-		}
-		staleClient(root, &r, set)
+		cfg.BasePath = basePath
+		cfg.TrailingSlash = trailingSlash
 	case err != nil:
 		return r, err
 	default:
@@ -289,14 +291,12 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 			r.Manual = append(r.Manual, fix)
 			break
 		}
-		changes := len(r.Changes)
 		if updated, ok := setup.MorphTrailingSlash(morphJSON); !ok {
 			r.Manual = append(r.Manual, fix)
 		} else if err := writeChange(root, configFile, morphJSON, updated, fix, &r, change); err != nil {
 			return r, err
-		}
-		if len(r.Changes) > changes {
-			staleClient(root, &r, []string{`"trailingSlash": true`})
+		} else {
+			cfg.TrailingSlash = true
 		}
 	}
 	if declared || !opts.dryRun {
@@ -318,10 +318,34 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 	if err := ignores(root, pkg, &r, change); err != nil {
 		return r, err
 	}
-	if opts.noAgentFiles || cfg.NoAgentFiles {
+	if !opts.noAgentFiles && !cfg.NoAgentFiles {
+		if err := agentFiles(root, opts.workspace, &r, change); err != nil {
+			return r, err
+		}
+	}
+	if len(r.Manual) > 0 {
 		return r, nil
 	}
-	return r, agentFiles(root, opts.workspace, &r, change)
+
+	// Generate even if setup itself changed nothing, for example after a tool upgrade.
+	dir, err := lockApp(root)
+	if err != nil {
+		return r, err
+	}
+	defer dir.Close()
+	args := []string{"init"}
+	if opts.dryRun {
+		args = append(args, "--dry-run")
+	}
+	var generated report
+	err = generated.runRoutes(root, cfg, args, nil, scan.PreviewModule(root, previewMod))
+	r.Warnings = append(r.Warnings, generated.Warnings...)
+	r.Diagnostics = generated.Diagnostics
+	if err == nil {
+		r.Changes = append(r.Changes, generated.Changes...)
+		r.Removed = generated.Removed
+	}
+	return r, err
 }
 
 // agentFiles writes the Morph section to AGENTS.md and makes Claude Code read AGENTS.md. It never
@@ -605,20 +629,6 @@ func ignores(root string, pkg packageJSON, r *setupReport, change func(string, f
 		return writeChange(root, ".prettierignore", raw, setup.IgnoreFile(raw, dir), "Add /"+dir+" to .prettierignore.", r, change)
 	}
 	return nil
-}
-
-// staleClient warns when init sets options that change the URLs of an existing generated client.
-// Init does not generate the client itself, and until morph generate runs, morph check fails with
-// MORPH301.
-func staleClient(root string, r *setupReport, set []string) {
-	if len(set) == 0 {
-		return
-	}
-	client := layout.Detect(root).Client
-	if _, err := os.Stat(filepath.Join(root, client, "operations.ts")); err != nil {
-		return
-	}
-	r.Warnings = append(r.Warnings, fmt.Sprintf("morph init sets %s in %s, so the generated client in %s calls the old URLs. Run npx morph generate to update it. Until then, morph check fails with MORPH301.", strings.Join(set, " and "), configFile, client))
 }
 
 // writeChange writes updated to the file when it differs from raw, and keeps the file mode. Like
@@ -936,14 +946,17 @@ func runCommand(dir, name string, args ...string) error {
 }
 
 func printSetup(r setupReport, failed bool) {
+	unchanged := len(r.Changes) == 0 && len(r.Removed) == 0
 	switch {
+	case failed && unchanged:
+		fmt.Printf("morph init could not generate bindings in %s.\n", r.App)
 	case failed && r.DryRun:
 		fmt.Printf("Dry run. morph init stopped. Before the error, it would make these changes in %s:\n", r.App)
 	case failed:
 		fmt.Printf("morph init stopped after these changes in %s:\n", r.App)
-	case len(r.Changes) == 0 && len(r.Manual) > 0:
+	case unchanged && len(r.Manual) > 0:
 		fmt.Printf("morph init cannot finish the setup of Morph in %s by itself.\n", r.App)
-	case len(r.Changes) == 0:
+	case unchanged:
 		fmt.Printf("Morph is already set up in %s.\n", r.App)
 	case r.DryRun:
 		fmt.Printf("Dry run. morph init would make these changes in %s:\n", r.App)
@@ -956,6 +969,13 @@ func printSetup(r setupReport, failed bool) {
 	for _, c := range r.Changes {
 		fmt.Printf("  %s\n", c)
 		vscode = vscode || strings.Contains(c, ".vscode")
+	}
+	for _, path := range r.Removed {
+		if r.DryRun {
+			fmt.Println("  Would remove", path)
+		} else {
+			fmt.Println("  Removed", path)
+		}
 	}
 	if len(r.Manual) > 0 {
 		fmt.Println("Do these steps by hand, then run morph init again:")

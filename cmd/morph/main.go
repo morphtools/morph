@@ -29,7 +29,7 @@ import (
 type command struct{ name, args, help string }
 
 var commands = []command{
-	{"init", "[--workspace DIR] [--module PATH] [--no-agent-files] [--dry-run] [--json]", "Set up Morph in a Next.js app: go.mod, packages, next.config, scripts, morph.config.json, editor, AGENTS.md"},
+	{"init", "[--workspace DIR] [--module PATH] [--no-agent-files] [--dry-run] [--json]", "Set up Morph in a Next.js app: go.mod, packages, next.config, scripts, morph.config.json, editor, AGENTS.md, bindings for existing routes"},
 	{"packages", "[--workspace DIR] [--cwd DIR] [patterns...]", "Serve a go/packages driver request on stdin"},
 	{"add", "METHOD PATH [--name NAME] [--context] [--query 'key?:type'] [--body key:type] [--dry-run] [--json]", "Create a Go operation and update the bindings"},
 	{"generate", "[--json]", "Update owned bindings and HTTP handlers"},
@@ -181,14 +181,15 @@ func main() {
 			writeJSON(r)
 		} else {
 			if err == nil || len(r.Changes) > 0 {
-				printSetup(r, err != nil)
+				printSetup(r, err != nil || len(r.Diagnostics) > 0)
 			}
+			printDiagnostics(r.Diagnostics)
 			// With --json, the error is in the report only.
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
 			}
 		}
-		if err != nil || len(r.Manual) > 0 {
+		if err != nil || len(r.Manual) > 0 || len(r.Diagnostics) > 0 {
 			os.Exit(1)
 		}
 	case "packages":
@@ -341,12 +342,7 @@ func execute(root string, args []string, w *watchState) bool {
 		if w.retries() && slices.Equal(errs, w.diagnostics) {
 			errs = nil
 		}
-		for _, d := range errs {
-			if d.Source != "" {
-				fmt.Fprintf(os.Stderr, "%s:%d:%d ", d.Source, d.Line, d.Column)
-			}
-			fmt.Fprintf(os.Stderr, "%s %s\n%s\n", d.Code, d.Message, d.Fix)
-		}
+		printDiagnostics(errs)
 		for _, warning := range r.Warnings {
 			// The watcher prints a warning once, not again after each change.
 			if w == nil || !slices.Contains(w.warnings, warning) {
@@ -373,16 +369,35 @@ func execute(root string, args []string, w *watchState) bool {
 	return len(r.Diagnostics) == 0
 }
 
+func printDiagnostics(diagnostics []contract.Diagnostic) {
+	for _, d := range diagnostics {
+		if d.Source != "" {
+			fmt.Fprintf(os.Stderr, "%s:%d:%d ", d.Source, d.Line, d.Column)
+		}
+		fmt.Fprintf(os.Stderr, "%s %s\n%s\n", d.Code, d.Message, d.Fix)
+	}
+}
+
+// lockApp serializes generation across commands, including the final step of init.
+func lockApp(root string) (*os.File, error) {
+	dir, err := os.Open(root)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX); err != nil {
+		dir.Close()
+		return nil, err
+	}
+	return dir, nil
+}
+
 // run expects arguments that main already checked.
 func run(root string, args []string, w *watchState, r *report) error {
-	dir, err := os.Open(root)
+	dir, err := lockApp(root)
 	if err != nil {
 		return err
 	}
 	defer dir.Close()
-	if err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX); err != nil {
-		return err
-	}
 	if _, err := os.Stat(root + "/go.mod"); err != nil {
 		return fmt.Errorf("expected go.mod at the app root: %w", err)
 	}
@@ -415,7 +430,11 @@ func run(root string, args []string, w *watchState, r *report) error {
 			r.Warnings = append(r.Warnings, warning)
 		}
 	}
-	scanned := scan.Analyze(root, "", nil)
+	return r.runRoutes(root, cfg, args, w, scan.Analyze(root, "", nil))
+}
+
+// runRoutes uses the effective config and scan, including those planned by init --dry-run.
+func (r *report) runRoutes(root string, cfg appConfig, args []string, w *watchState, scanned scan.Result) error {
 	ops, edits, ds := scanned.Operations, scanned.Edits, scanned.Diagnostics
 	configWarnings := r.Warnings
 	r.Warnings = append(configWarnings, scanned.Warnings...)
@@ -425,6 +444,10 @@ func run(root string, args []string, w *watchState, r *report) error {
 		return nil
 	}
 	switch args[0] {
+	case "init":
+		if len(ops) == 0 {
+			return nil
+		}
 	case "add":
 		result, ds := scaffold.Plan(root, args[1:], ops)
 		if len(ds) > 0 {
@@ -483,7 +506,7 @@ func run(root string, args []string, w *watchState, r *report) error {
 		}
 	}
 	for _, c := range changes {
-		if args[0] == "generate" && c.Data == nil {
+		if (args[0] == "generate" || args[0] == "init") && c.Data == nil {
 			r.Removed = append(r.Removed, c.Path)
 		} else {
 			r.Changes = append(r.Changes, c.Path)
@@ -493,6 +516,9 @@ func run(root string, args []string, w *watchState, r *report) error {
 		for _, c := range changes {
 			r.Diagnostics = append(r.Diagnostics, contract.Diagnostic{Location: contract.Location{Source: c.Path, Line: 1, Column: 1}, Code: "MORPH301", Message: "Generated output is stale.", Fix: "Run morph generate."})
 		}
+		return nil
+	}
+	if args[0] == "init" && slices.Contains(args, "--dry-run") {
 		return nil
 	}
 	written := false

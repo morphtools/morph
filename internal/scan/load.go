@@ -38,10 +38,15 @@ type loader struct {
 	failed   map[string]error
 }
 
-func (s *scanState) list(args ...string) ([]byte, error) {
+func (s *scanState) list(flags []string, args ...string) ([]byte, error) {
+	args = append(flags, args...)
 	cmd := exec.Command("go", append([]string{"list"}, args...)...)
 	cmd.Dir = s.root
 	cmd.Env = append(cmd.Environ(), "CGO_ENABLED=0")
+	if s.previewMod != "" {
+		// A dry run may use cached dependencies, but must not fetch new ones.
+		cmd.Env = append(cmd.Env, "GOPROXY=off")
+	}
 	out, err := cmd.Output()
 	if e, ok := err.(*exec.ExitError); ok {
 		return nil, fmt.Errorf("go list: %s", strings.TrimSpace(string(e.Stderr)))
@@ -53,7 +58,19 @@ func (s *scanState) list(args ...string) ([]byte, error) {
 // from source to retain comments, field positions and private enum constants.
 func (s *scanState) load(imports map[string]bool) (*loader, error) {
 	l := &loader{scanState: s, metadata: map[string]packageInfo{}, packages: map[string]*types.Package{}, failed: map[string]error{}}
-	mod, err := s.list("-m", "-json")
+	var flags []string
+	if s.previewMod != "" {
+		dir, err := os.MkdirTemp("", "morph-preview-*")
+		if err != nil {
+			return nil, err
+		}
+		defer os.RemoveAll(dir)
+		flags, err = previewFlags(dir, s.root, s.previewMod)
+		if err != nil {
+			return nil, err
+		}
+	}
+	mod, err := s.list(flags, "-m", "-json")
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +79,7 @@ func (s *scanState) load(imports map[string]bool) (*loader, error) {
 	}
 	args := []string{"-e", "-deps", "-export", "-json=ImportPath,Dir,GoFiles,Standard,Export,Error", "--"}
 	if len(imports) > 0 {
-		data, err := s.list(append(args, slices.Sorted(maps.Keys(imports))...)...)
+		data, err := s.list(flags, append(args, slices.Sorted(maps.Keys(imports))...)...)
 		if err != nil {
 			return nil, err
 		}
@@ -79,6 +96,24 @@ func (s *scanState) load(imports map[string]bool) (*loader, error) {
 		return os.Open(l.metadata[path].Export)
 	})
 	return l, nil
+}
+
+// The overlay lets Go discover the new module. The alternate modfile keeps any
+// changes Go makes to the module and its checksums in the temporary folder.
+func previewFlags(dir, root, goMod string) ([]string, error) {
+	mod := filepath.Join(dir, "preview.mod")
+	if err := os.WriteFile(mod, []byte(goMod), 0600); err != nil {
+		return nil, err
+	}
+	data, err := json.Marshal(map[string]map[string]string{"Replace": {filepath.Join(root, "go.mod"): mod}})
+	if err != nil {
+		return nil, err
+	}
+	overlay := filepath.Join(dir, "overlay.json")
+	if err := os.WriteFile(overlay, data, 0600); err != nil {
+		return nil, err
+	}
+	return []string{"-overlay=" + overlay, "-modfile=" + mod, "-mod=mod"}, nil
 }
 
 // appModule picks the module that contains the app root. With a go.work file,

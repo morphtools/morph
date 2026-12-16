@@ -952,3 +952,24 @@ func put(*http.Request,Input)([]int,error){panic(0)}
 		t.Fatalf("got %v", got)
 	}
 }
+
+func TestPreviewModule(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "app/api/posts/list.go", `package route
+import ("net/http"; "example.test/app/internal/posts")
+// morph:GET
+func list(*http.Request) (posts.Post, error) { panic(0) }
+`)
+	write(t, root, "internal/posts/post.go", `package posts
+type Post struct { Name string §json:"name"§ }
+`)
+	r := PreviewModule(root, "module example.test/app\ngo 1.27\n")
+	if len(r.Diagnostics) != 0 || len(r.Operations) != 1 || r.Operations[0].Name != "posts.list" {
+		t.Fatal(r)
+	}
+	for _, name := range []string{"go.mod", "go.sum"} {
+		if _, err := os.Stat(filepath.Join(root, name)); !os.IsNotExist(err) {
+			t.Fatal(name, err)
+		}
+	}
+}
