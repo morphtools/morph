@@ -160,7 +160,7 @@ If `morph.config.json` already exists, `init` does not change its `basePath`. Wh
 
 If `init` sets `basePath` or `trailingSlash` in an app that already has a generated client, it shows a warning: run `npx morph generate`. Until you do, `npx morph check` fails with `MORPH301`.
 
-Morph 0.1.0 and 0.1.1 named this file `morph.json`. If the app has a `morph.json` and no `morph.config.json`, `init` renames the file and keeps its content. If the app has both files, `init` changes neither of them and shows a step that you do by hand: copy your settings from `morph.json` to `morph.config.json` and delete `morph.json`. The other commands stop with the error [`MORPH501`](/docs/diagnostics#commands) while the app has only a `morph.json`, and tell you to run `npx morph init`.
+Morph 0.1.0 and 0.1.1 named this file `morph.json`. If the app has a `morph.json` and no `morph.config.json`, `init` renames the file and keeps its content. If the app has both files, `init` changes neither of them and shows a step that you do by hand: copy your settings from `morph.json` to `morph.config.json` and delete `morph.json`. The commands that read the configuration, such as `add`, `generate`, `check`, `routes` and `dev`, stop with the error [`MORPH501`](/docs/diagnostics#commands) while the app has only a `morph.json`, and tell you to run `npx morph init`.
 
 In VS Code, run **Go: Restart Language Server** once.
 
@@ -265,7 +265,7 @@ app/api/users/[userId]/byUserId.go:17:9 MORPH002 in.UserId undefined (type ByUse
 
 Morph 0.1.0 always put the TypeScript code in `src/morph`. Now, if your app has an `app` or `pages` folder in the root, the code is in `morph`. Step 6 writes the code there and deletes the old files that Morph wrote in `src/morph`. If an ignore file of your linter or formatter does not have `morph` yet, `generate` also tells you to run `npx morph init`.
 
-Morph 0.1.0 and 0.1.1 named the configuration file `morph.json`. In an app without a `src` folder, that file is next to the `morph` folder. Next.js then reads `@/morph` as the file `morph.json` and not as the folder, so `api` is `undefined` when the app runs. The new name `morph.config.json` fixes this. Step 3 renames the file for you.
+Morph 0.1.0 and 0.1.1 named the configuration file `morph.json`. In an app with an `app` or `pages` folder in the root, that file is next to the `morph` folder of the client. Next.js then reads `@/morph` as the file `morph.json` and not as the folder, so `api` is `undefined` when the app runs. The new name `morph.config.json` fixes this. Step 3 renames the file for you.
 
 If your `tsconfig.json` maps `"@/*": ["./src/*"]` and the app has an `app` folder in the root, `@/morph` points to `src/morph`, which does not exist after the move. Map `@/morph` to the file `morph/index.ts`, or import `morph/index` with a relative path:
 
