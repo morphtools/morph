@@ -5,8 +5,8 @@ import { operation, isMorphError, MorphError } from "@morphtools/core";
 const string = { kind: "string" };
 const field = (name, type = string, source = "json", optional = false) => ({ name, type, source, optional });
 const struct = (...fields) => ({ kind: "struct", fields });
-const base = { name: "posts.byId", path: "/app/api/posts/[id]", method: "GET", output: string };
-const hello = { name: "hello", path: "/api/hello", method: "GET", output: string };
+const base = { contractVersion: 1, name: "posts.byId", path: "/app/api/posts/[id]", method: "GET", output: string };
+const hello = { contractVersion: 1, name: "hello", path: "/api/hello", method: "GET", output: string };
 const write = {
 	...base,
 	method: "PATCH",
@@ -17,6 +17,19 @@ const config = { origin: "https://example.org/", headers: { authorization: "toke
 
 // The browser api resolves relative URLs against the page, so these tests run as if on one.
 globalThis.location = new URL("https://example.org/page");
+
+test("stale generated clients fail when creating operations", () => {
+	const old = {
+		name: "items.get",
+		path: "/api/items/[id]",
+		method: "GET",
+		input: struct(field("id", { kind: "int64" }, "path")),
+		output: string,
+	};
+	for (const spec of [old, { ...old, contractVersion: 2 }]) {
+		assert.throws(() => operation(spec), /incompatible version of Morph.*npx --no morph generate/);
+	}
+});
 
 test("server and browser use identical canonical keys and isolated headers", async (t) => {
 	const fetch = t.mock.method(globalThis, "fetch", async () => Response.json("ok"));

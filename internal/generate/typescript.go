@@ -30,6 +30,7 @@ export function createServerApi(config: ServerConfig) {
 func operations(ops []contract.Operation, all models) []byte {
 	var b bytes.Buffer
 	b.WriteString("import { operation, type ServerConfig } from \"@morphtools/core\";\n\n")
+	b.WriteString("const contractVersion = 1;\n\n")
 	ids := slices.Sorted(maps.Keys(all))
 	for _, id := range ids {
 		m := all[id]
@@ -70,7 +71,7 @@ func operations(ops []contract.Operation, all models) []byte {
 			input = all.ref(*op.Input, true)
 			spec = `,"input":` + all.descriptor(*op.Input, false)
 		}
-		spec = fmt.Sprintf(`{"name":%s,"method":%s,"path":%s%s,"output":%s}`, quote(op.Name), quote(op.Method), quote(op.Path), spec, all.descriptor(op.Output, false))
+		spec = fmt.Sprintf(`{contractVersion,"name":%s,"method":%s,"path":%s%s,"output":%s}`, quote(op.Name), quote(op.Method), quote(op.Path), spec, all.descriptor(op.Output, false))
 		return fmt.Sprintf("operation<%s, %s, %s>(%s, config)", input, all.ref(op.Output, false), quote(op.Method), spec)
 	})
 	b.WriteString("\t};\n}\n")

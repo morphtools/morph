@@ -16,7 +16,7 @@ test("Go JSON preserves integer precision, timestamp text and nil slices, and un
 		],
 	};
 	const read = operation(
-		{ name: "posts.list", method: "GET", path: "/api/posts", output },
+		{ contractVersion: 1, name: "posts.list", method: "GET", path: "/api/posts", output },
 		{ origin: "https://example.org" }
 	);
 	t.mock.method(globalThis, "fetch", async () => new Response(data.shift()));
@@ -25,6 +25,7 @@ test("Go JSON preserves integer precision, timestamp text and nil slices, and un
 	}
 	const numbers = operation(
 		{
+			contractVersion: 1,
 			name: "numbers",
 			method: "GET",
 			path: "/api/numbers",
@@ -54,6 +55,7 @@ test("Go JSON preserves integer precision, timestamp text and nil slices, and un
 
 test("Go decodes the catch-all segments of client URLs, including an encoded slash", () => {
 	const read = operation({
+		contractVersion: 1,
 		name: "docs.read",
 		method: "GET",
 		path: "/api/docs/[[...slug]]",

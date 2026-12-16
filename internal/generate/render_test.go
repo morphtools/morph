@@ -97,7 +97,8 @@ func TestBindings(t *testing.T) {
 		`export type Status = "draft" | "published";`,
 		`export type Post = { "state": Status; "title": string; };`,
 		`"items": Array<[Post, Post]> | null;`,
-		`hello: operation<void, string, "GET">({"name":"hello","method":"GET","path":"/api","output":{"kind":"string"}}, config)`,
+		`const contractVersion = 1;`,
+		`hello: operation<void, string, "GET">({contractVersion,"name":"hello","method":"GET","path":"/api","output":{"kind":"string"}}, config)`,
 		`byId: operation<ReadInput, Post, "GET">`, `update: operation<UpdateInput, Post, "PATCH">`,
 		`"source":"path"`, `"values":["draft","published"]`,
 	)

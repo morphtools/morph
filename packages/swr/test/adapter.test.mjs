@@ -54,7 +54,9 @@ test("a null input gives a null key, so SWR does not fetch", () => {
 test("invalid input gives a stable key and the fetcher reports the input error", async (t) => {
 	const fetch = t.mock.method(globalThis, "fetch", async () => Response.json("ok"));
 	const input = { kind: "struct", fields: [{ name: "id", source: "path", type: { kind: "string" } }] };
-	const read = swr(operation({ name: "posts.byId", method: "GET", path: "/api/posts/[id]", input, output: input }));
+	const read = swr(
+		operation({ contractVersion: 1, name: "posts.byId", method: "GET", path: "/api/posts/[id]", input, output: input })
+	);
 	const [key, fetcher] = read.swr({ id: "" });
 	assert.deepEqual(key, ["morph", "read", "posts.byId", 'invalid:{"id":""}']);
 	assert.deepEqual(read.swr({ id: "" })[0], key);
@@ -66,7 +68,14 @@ test("catch-all keys use the canonical URL, and no segments equal an absent opti
 	const segments = { kind: "slice", elem: { kind: "string" } };
 	const input = { kind: "struct", fields: [{ name: "slug", source: "path", optional: true, type: segments }] };
 	const read = swr(
-		operation({ name: "docs.read", method: "GET", path: "/api/docs/[[...slug]]", input, output: input })
+		operation({
+			contractVersion: 1,
+			name: "docs.read",
+			method: "GET",
+			path: "/api/docs/[[...slug]]",
+			input,
+			output: input,
+		})
 	);
 	assert.deepEqual(read.swr({ slug: ["a/b", "c"] })[0], ["morph", "read", "docs.read", "/api/docs/a%2Fb/c"]);
 	assert.deepEqual(read.swr({ slug: [] })[0], ["morph", "read", "docs.read", "/api/docs"]);
