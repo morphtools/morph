@@ -59,6 +59,7 @@ In VS Code, `npx morph init` sets up the Go packages driver. If the driver canno
 - `next dev` and `next build` alone do not update the TypeScript types. Use the scripts from [Installation](/docs/installation).
 - The watcher sees Go files inside the app folder, not in other folders. If you change a Go package in another folder, run `npx morph generate`.
 - If the package manager that runs `morph dev` stops in the first tens of milliseconds, before the launcher records it, `next dev` can keep running. Stop it yourself. See [dev](/docs/cli#dev).
+- When a shell runs between the package manager and `morph dev`, as in the script `morph dev && echo done`, the launcher finds the package manager with `ps`. Without a usable `ps`, for example in a container image without the `procps` package, `next dev` keeps running after a `SIGKILL` of the package manager. Stop it yourself. See [dev](/docs/cli#dev).
 - The client for your routes contains all routes, also the ones that a page does not use. Do not put secrets in route names or enum values.
 - After a deploy, an open browser tab still runs the old client. A new field in a result is safe. If you remove or rename a field, or add an enum value, calls from the old client can fail until the user reloads the page.
 - In a load test with 1,000 clients on macOS, the system ran out of network ports and requests failed. The same test passed on Linux. Test your expected load on the machine that you will use.
