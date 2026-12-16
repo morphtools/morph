@@ -38,7 +38,7 @@ type Type struct {
 	Identity       string   `json:"identity,omitempty"`
 	Nullable       bool     `json:"nullable,omitempty"`
 	Codec          string   `json:"codec,omitempty"` // bigint or date
-	Text           bool     `json:"text,omitempty"`  // An int64 or uint64 sent as decimal text, not as a JSON number.
+	Text           bool     `json:"text,omitempty"`  // A full-range integer (JSON string option or URL bigint).
 	Fields         []Field  `json:"fields,omitempty"`
 	Elem           *Type    `json:"elem,omitempty"`
 	Length         int      `json:"length,omitempty"`

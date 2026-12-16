@@ -591,7 +591,7 @@ func TestGoWorkspace(t *testing.T) {
 
 func TestElementAndNumberDiagnostics(t *testing.T) {
 	cases := []struct{ field, message, fix string }{
-		{"A json.Number §json:\"a\"§", "json.Number is sent as a JSON number", "float64"},
+		{"A json.Number §json:\"a\"§", "json.Number has no exact TypeScript type.", "float64"},
 		{"A uintptr §json:\"a\"§", "Input.A: unsupported scalar uintptr.", "float32 or float64"},
 		{"A []int64 §json:\"a,string\"§", "string option does not apply to elements", "struct elements with a field such as Value int64 §json:\"value,string\"§"},
 		{"A [2]uint §json:\"a,string\"§", "string option does not apply to elements", "Remove the option to send the elements as JSON numbers"},
@@ -625,15 +625,57 @@ func put(*http.Request,Input)(string,error){panic(0)}
 			}
 		})
 	}
-	// Query values are text, so json.Number stays a string there.
-	root := fixture(t)
-	write(t, root, "app/api/op.go", `package route
+}
+
+func TestURLNumberDiagnostics(t *testing.T) {
+	for _, source := range []string{"path", "query"} {
+		for _, tc := range []struct{ typ, tag, message, fix string }{
+			{"json.Number", "", "json.Number has no exact TypeScript type.", "Use string for text"},
+			{"uintptr", "", "unsupported scalar uintptr.", "Use string"},
+			{"complex64", "", "unsupported scalar complex64.", "Use string"},
+			{"complex128", "", "unsupported scalar complex128.", "Use string"},
+			{"string", ` morph:"bigint"`, `morph:"bigint" applies only`, "change the field type to int64 or uint64."},
+		} {
+			t.Run(source+"/"+tc.typ, func(t *testing.T) {
+				root := fixture(t)
+				dir := "app/api/"
+				typ := tc.typ
+				if source == "path" {
+					dir += "[a]/"
+				} else {
+					typ = "*" + typ
+				}
+				write(t, root, dir+"op.go", `package route
 import ("encoding/json"; "net/http")
-type Input struct{ A json.Number §query:"a"§ }
+var _ json.Number
+type Input struct{ A `+typ+` §`+source+`:"a"`+tc.tag+`§ }
 // morph:GET
 func get(*http.Request,Input)(string,error){panic(0)}
 `)
-	valid(t, root)
+				_, ds := Scan(root)
+				if !slices.ContainsFunc(ds, func(d contract.Diagnostic) bool {
+					return d.Code == "MORPH201" && strings.Contains(d.Message, tc.message) && strings.Contains(d.Fix, tc.fix) && !strings.Contains(d.Fix, ",string")
+				}) {
+					t.Fatalf("%+v", ds)
+				}
+			})
+		}
+	}
+}
+
+func TestIntegerEnumDiagnostic(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "app/api/op.go", `package route
+import "net/http"
+// morph:enum
+type Level int
+// morph:GET
+func get(*http.Request)(Level,error){panic(0)}
+`)
+	_, ds := Scan(root)
+	if len(ds) != 1 || ds[0].Code != "MORPH202" || !strings.Contains(ds[0].Message, "string type") || !strings.Contains(ds[0].Message, "Level") {
+		t.Fatalf("%+v", ds)
+	}
 }
 
 func TestSharedModelDiagnosticOnce(t *testing.T) {
@@ -899,7 +941,9 @@ import "net/http"
 type Count int
 type Item struct{ N uint §json:"n,string"§ }
 type Input struct{
- ID int §path:"id"§
+ ID Count §path:"id"§
+ Limit *Count §query:"limit"§
+ Offset uint64 §query:"offset"§
  Page uint §query:"page" morph:"bigint"§
  Ratio *float32 §query:"ratio"§
  Big int64 §query:"big"§
@@ -933,20 +977,22 @@ func put(*http.Request,Input)([]int,error){panic(0)}
 		got[f.Name] = fmt.Sprintf("%s text=%t codec=%s", typ.Kind, typ.Text, typ.Codec)
 	}
 	want := map[string]string{
-		"id":    "int64 text=true codec=",
-		"page":  "uint64 text=true codec=bigint",
-		"ratio": "float32 text=false codec=",
-		"big":   "int64 text=true codec=",
-		"a":     "int64 text=false codec=",
-		"b":     "uint64 text=false codec=",
-		"c":     "int64 text=false codec=",
-		"d":     "float32 text=false codec=",
-		"e":     "int64 text=true codec=",
-		"f":     "int64 text=true codec=bigint",
-		"g":     "int64 text=false codec=",
-		"h":     "uint64 text=false codec=",
-		"i":     "float32 text=false codec=",
-		"j":     "uint64 text=true codec=",
+		"id":     "int64 text=false codec=",
+		"limit":  "int64 text=false codec=",
+		"offset": "uint64 text=false codec=",
+		"page":   "uint64 text=true codec=bigint",
+		"ratio":  "float32 text=false codec=",
+		"big":    "int64 text=false codec=",
+		"a":      "int64 text=false codec=",
+		"b":      "uint64 text=false codec=",
+		"c":      "int64 text=false codec=",
+		"d":      "float32 text=false codec=",
+		"e":      "int64 text=true codec=",
+		"f":      "int64 text=true codec=bigint",
+		"g":      "int64 text=false codec=",
+		"h":      "uint64 text=false codec=",
+		"i":      "float32 text=false codec=",
+		"j":      "uint64 text=true codec=",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)

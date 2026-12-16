@@ -123,6 +123,26 @@ func TestFloat(t *testing.T) {
 	}
 }
 
+func TestFloat32Underflow(t *testing.T) {
+	type input struct {
+		Q float32 `query:"q"`
+		F float32 `json:"f"`
+	}
+	h := morph.Handler(func(_ *http.Request, in input) ([2]float32, error) {
+		return [2]float32{in.Q, in.F}, nil
+	})
+	for text, want := range map[string]string{
+		"0e-400": "0", "-0.00E-10": "-0", "1e-45": "1e-45", "-1e-45": "-1e-45",
+		"7.006492321624087e-46": "1e-45",
+	} {
+		check(t, serve(h, "q="+text, "", `{"f":`+text+`}`), 200, "["+want+","+want+"]")
+	}
+	for _, text := range []string{"1e-46", "-1e-46", "1E-400", "7.006492321624085e-46"} {
+		check(t, serve(h, "q="+text, "", `{"f":0}`), 400, bad)
+		check(t, serve(h, "q=0", "", `{"f":`+text+`}`), 400, bad)
+	}
+}
+
 func TestContentType(t *testing.T) {
 	h := morph.Handler(func(_ *http.Request, in change) (string, error) { return in.Title, nil })
 	none := morph.Handler0(func(*http.Request) (bool, error) { return true, nil })
@@ -169,6 +189,27 @@ func TestPath(t *testing.T) {
 	check(t, serve(n, "", "-9223372036854775808", ""), 200, "true")
 	for _, path := range []string{"01", "+1", "-0", "9223372036854775808"} {
 		check(t, serve(n, "", path, ""), 400, bad)
+	}
+}
+
+func TestNamedURLIntegers(t *testing.T) {
+	type ID uint64
+	type Limit int64
+	type input struct {
+		ID    ID     `path:"id"`
+		Limit *Limit `query:"limit"`
+		Exact ID     `query:"exact" morph:"bigint"`
+	}
+	h := morph.Handler(func(_ *http.Request, in input) (bool, error) {
+		return in.ID == 9007199254740991 && *in.Limit == -9007199254740991 && in.Exact == math.MaxUint64, nil
+	})
+	const query = "limit=-9007199254740991&exact=18446744073709551615"
+	check(t, serve(h, query, "9007199254740991", ""), 200, "true")
+	for _, id := range []string{"-1", "9007199254740992", "18446744073709551615"} {
+		check(t, serve(h, query, id, ""), 400, bad)
+	}
+	for _, limit := range []string{"-9007199254740992", "9007199254740992", "01", "1.0", "1e1", "-0"} {
+		check(t, serve(h, "limit="+limit+"&exact=0", "0", ""), 400, bad)
 	}
 }
 
@@ -386,8 +427,8 @@ func TestNumbers(t *testing.T) {
 	h := morph.Handler(func(_ *http.Request, in numbers) (numbers, error) { return in, nil })
 	const max = `{"int":-9007199254740991,"uint":9007199254740991,"big":9007199254740991,"ids":[-9007199254740991,0],"pair":[0,9007199254740991],"quoted":"-9007199254740993","ratio":3.4028235e+38,"ratios":[-3.4028235e+38,1e-45]}`
 	check(t, serve(h, "", "1", max), 200, `{"ID":1,"Page":null,"Scale":null,`+max[1:])
-	check(t, serve(h, "page=9007199254740993&scale=-3.4028235e%2B38", "9007199254740993", max), 200,
-		`{"ID":9007199254740993,"Page":9007199254740993,"Scale":-3.4028235e+38,`+max[1:])
+	check(t, serve(h, "page=9007199254740991&scale=-3.4028235e%2B38", "-9007199254740991", max), 200,
+		`{"ID":-9007199254740991,"Page":9007199254740991,"Scale":-3.4028235e+38,`+max[1:])
 	for old, replacements := range map[string][]string{
 		`"int":-9007199254740991`:      {`"int":-9007199254740992`, `"int":9007199254740992`, `"int":-9223372036854775808`, `"int":1e3`, `"int":1.0`, `"int":"1"`},
 		`"uint":9007199254740991`:      {`"uint":9007199254740992`, `"uint":-1`, `"uint":18446744073709551615`, `"uint":"1"`},
@@ -404,10 +445,12 @@ func TestNumbers(t *testing.T) {
 			t.Run(replacement, func(t *testing.T) { check(t, serve(h, "", "1", body), 400, bad) })
 		}
 	}
-	for _, query := range []string{"page=-1", "page=18446744073709551616", "scale=3.4028236e%2B38", "scale=1e39"} {
+	for _, query := range []string{"page=-1", "page=9007199254740992", "page=18446744073709551616", "scale=3.4028236e%2B38", "scale=1e39"} {
 		check(t, serve(h, query, "1", max), 400, bad)
 	}
-	check(t, serve(h, "", "9223372036854775808", max), 400, bad)
+	for _, id := range []string{"-9007199254740992", "9007199254740992", "9223372036854775808"} {
+		check(t, serve(h, "", id, max), 400, bad)
+	}
 
 	// Go rounds the decimal text once to float32. Below the tie, it is math.MaxFloat32. JavaScript first
 	// reads this text as the float64 tie itself, so Math.fround makes it infinite: the client is stricter.

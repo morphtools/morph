@@ -97,7 +97,8 @@ func TestBindings(t *testing.T) {
 		`export type Status = "draft" | "published";`,
 		`export type Post = { "state": Status; "title": string; };`,
 		`"items": Array<[Post, Post]> | null;`,
-		`hello: operation<void, string, "GET">({"name":"hello","method":"GET","path":"/api","output":{"kind":"string"}}, config)`,
+		`const contractVersion = 1;`,
+		`hello: operation<void, string, "GET">({contractVersion,"name":"hello","method":"GET","path":"/api","output":{"kind":"string"}}, config)`,
 		`byId: operation<ReadInput, Post, "GET">`, `update: operation<UpdateInput, Post, "PATCH">`,
 		`"source":"path"`, `"values":["draft","published"]`,
 	)
@@ -214,6 +215,18 @@ func TestOptionalInputsAcceptUndefined(t *testing.T) {
 		`export type Filter = { "wait"?: boolean | undefined; };`,
 		`export type Page = { "wait"?: boolean; "filter": Filter; };`,
 	)
+}
+
+func TestURLIntegerTypes(t *testing.T) {
+	ops := fixture()[2:3]
+	ops[0].Input.Fields = []contract.Field{
+		{Name: "id", Source: "path", Type: contract.Type{Kind: "uint64", Name: "ID", Identity: "pkg.ID"}},
+		{Name: "limit", Source: "query", Optional: true, Type: contract.Type{Kind: "int64"}},
+		{Name: "exact", Source: "query", Type: contract.Type{Kind: "uint64", Text: true, Codec: "bigint"}},
+	}
+	contains(t, render(t, ops)["src/morph/operations.ts"],
+		`export type ReadInput = { "id": number; "limit"?: number | undefined; "exact": bigint; };`,
+		`{"name":"id","source":"path","type":{"kind":"uint64"}},{"name":"limit","source":"query","optional":true,"type":{"kind":"int64"}},{"name":"exact","source":"query","type":{"kind":"uint64","codec":"bigint","text":true}}`)
 }
 
 func TestWireTypes(t *testing.T) {

@@ -15,6 +15,7 @@ import type { StandardSchemaV1 } from "@standard-schema/spec";
 type Input = { id: string; title?: string | undefined };
 type Post = { id: bigint; count: number; ratios: number[]; at: Date };
 const update = operation<Input, Post, "PATCH">({
+	contractVersion: 1,
 	name: "posts.update",
 	method: "PATCH",
 	path: "/api/posts/[id]",
@@ -36,6 +37,7 @@ const update = operation<Input, Post, "PATCH">({
 	},
 });
 const hello = operation<void, string, "GET">({
+	contractVersion: 1,
 	name: "hello",
 	method: "GET",
 	path: "/api/hello",
@@ -46,6 +48,7 @@ type Page = { slug: Array<string>; lang?: string | undefined };
 type Files = { path?: Array<string> | undefined };
 const segments: Descriptor = { kind: "slice", elem: { kind: "string" } };
 const page = operation<Page, string, "GET">({
+	contractVersion: 1,
 	name: "docs.page",
 	method: "GET",
 	path: "/api/docs/[...slug]",
@@ -59,6 +62,7 @@ const page = operation<Page, string, "GET">({
 	output: { kind: "string" },
 });
 const files = operation<Files, string, "GET">({
+	contractVersion: 1,
 	name: "files.list",
 	method: "GET",
 	path: "/api/files/[[...path]]",
@@ -92,6 +96,8 @@ const descriptor: Descriptor = { kind: "slice", elem: { kind: "string" } };
 void descriptor;
 
 export function check(value: unknown, signal: AbortSignal) {
+	// @ts-expect-error generated clients must declare the descriptor version
+	operation({ name: "old", method: "GET", path: "/api/old", output: { kind: "string" } });
 	hello();
 	hello.readKey();
 	hello(undefined, { signal });

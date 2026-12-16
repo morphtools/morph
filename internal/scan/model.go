@@ -24,7 +24,11 @@ func (s *scanState) readEnums(pkg *types.Package, d *ast.GenDecl) {
 		}
 		obj := s.info.Defs[ts.Name].(*types.TypeName)
 		if d.Lparen.IsValid() || len(all) != 1 || all[0] != "enum" || obj.IsAlias() || !types.Identical(obj.Type().Underlying(), types.Typ[types.String]) {
-			s.report(s.at(ts.Pos()), "MORPH202", "Invalid Morph type directive.", "Put // morph:enum on a standalone named string declaration.")
+			message := "Invalid Morph type directive."
+			if len(all) == 1 && all[0] == "enum" {
+				message = obj.Name() + " must be a standalone named string type to use morph:enum."
+			}
+			s.report(s.at(ts.Pos()), "MORPH202", message, "Put // morph:enum on a standalone named string declaration.")
 			continue
 		}
 		values := map[string]bool{}
@@ -105,11 +109,15 @@ func (s *scanState) model(t types.Type, pos token.Pos, path string, opt fieldOpt
 	stack[t] = true
 	defer delete(stack, t)
 
-	body := opt.source != "path" && opt.source != "query"
+	urlField := opt.source == "path" || opt.source == "query"
 	if exact(t, "time", "Time") {
 		m.Kind = "time"
-	} else if body && exact(t, "encoding/json", "Number") {
-		return fail("json.Number is sent as a JSON number but has no exact TypeScript type.", `Use float64, an integer type such as int64, or int64 with the string option for values beyond 2^53-1, such as json:"id,string".`)
+	} else if exact(t, "encoding/json", "Number") {
+		fix := `Use float64, an integer type such as int64, or int64 with the string option for values beyond 2^53-1, such as json:"id,string".`
+		if urlField {
+			fix = `Use string for text, int64 for safe integers, or int64 with morph:"bigint" for the full range.`
+		}
+		return fail("json.Number has no exact TypeScript type.", fix)
 	} else {
 		if customCodec(t) {
 			return fail("custom JSON or text codec.", "Use the default wire encoding.")
@@ -142,7 +150,11 @@ func (s *scanState) model(t types.Type, pos token.Pos, path string, opt fieldOpt
 			case types.Uint:
 				m.Kind = "uint64"
 			default:
-				return fail("unsupported scalar "+u.Name()+".", "Use string, bool, an integer type other than uintptr, float32 or float64.")
+				fix := "Use string, bool, an integer type other than uintptr, float32 or float64."
+				if opt.source == "path" {
+					fix = "Use string, an enum, int, int64, uint or uint64."
+				}
+				return fail("unsupported scalar "+u.Name()+".", fix)
 			}
 		case *types.Struct:
 			m.Kind = "struct"
@@ -167,17 +179,16 @@ func (s *scanState) model(t types.Type, pos token.Pos, path string, opt fieldOpt
 			return fail("unsupported type "+t.String()+".", "Use a supported scalar, struct, slice or array.")
 		}
 	}
-	// A 64-bit integer in a JSON number must be a safe integer at run time. With the JSON
-	// string option, and in a path or query, it is decimal text that keeps every value.
+	// Wide integers must be safe unless JSON uses the string option or a URL field uses bigint.
 	wide := m.Kind == "int64" || m.Kind == "uint64"
-	if opt.source == "path" || opt.source == "query" {
+	if urlField {
 		if opt.source == "path" && !wide && m.Kind != "string" && m.Kind != "enum" {
 			return fail("invalid path type.", "Use string, an enum, int, int64, uint or uint64.")
 		}
 		if m.Kind == "time" || m.Kind == "struct" || m.Kind == "slice" || m.Kind == "array" {
 			return fail("invalid query type.", "Use a supported scalar.")
 		}
-		m.Text = wide
+		m.Text = wide && opt.codec == "bigint"
 	} else if opt.quoted {
 		if m.Kind == "slice" || m.Kind == "array" {
 			// Tags never reach elements, so suggest a shape the user can tag.
@@ -202,7 +213,11 @@ func (s *scanState) model(t types.Type, pos token.Pos, path string, opt fieldOpt
 		case opt.codec == "bigint" && wide:
 			return fail(`morph:"bigint" requires the JSON string option.`, `Add the string option, such as json:"id,string" morph:"bigint", or remove the tag to send a JSON number.`)
 		case opt.codec == "bigint":
-			return fail(`morph:"bigint" applies only to an int, int64, uint or uint64 field.`, `Remove the tag, or change the field type to int64 or uint64 with the JSON string option, such as json:"id,string".`)
+			fix := `Remove the tag, or change the field type to int64 or uint64 with the JSON string option, such as json:"id,string".`
+			if urlField {
+				fix = "Remove the tag, or change the field type to int64 or uint64."
+			}
+			return fail(`morph:"bigint" applies only to an int, int64, uint or uint64 field.`, fix)
 		}
 		return fail("unknown conversion "+opt.codec+".", `Use morph:"bigint" or morph:"date".`)
 	}

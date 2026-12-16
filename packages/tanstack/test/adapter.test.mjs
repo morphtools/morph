@@ -72,7 +72,14 @@ test("the mutation keeps callbacks and passes only variables to core", async () 
 test("invalid input builds options without throwing, and the query reports the input error", async (t) => {
 	const fetch = t.mock.method(globalThis, "fetch", async () => Response.json("ok"));
 	const input = { kind: "struct", fields: [{ name: "id", source: "path", type: { kind: "string" } }] };
-	const spec = { name: "posts.byId", method: "GET", path: "/api/posts/[id]", input, output: { kind: "string" } };
+	const spec = {
+		contractVersion: 1,
+		name: "posts.byId",
+		method: "GET",
+		path: "/api/posts/[id]",
+		input,
+		output: { kind: "string" },
+	};
 	const read = tanstack(operation(spec));
 	const options = read.queryOptions({ id: "" }, { enabled: false });
 	assert.equal(options.enabled, false);
@@ -89,7 +96,14 @@ test("invalid input builds options without throwing, and the query reports the i
 test("catch-all keys use the canonical URL, and no segments equal an absent optional catch-all", () => {
 	const segments = { kind: "slice", elem: { kind: "string" } };
 	const input = { kind: "struct", fields: [{ name: "slug", source: "path", optional: true, type: segments }] };
-	const spec = { name: "docs.read", method: "GET", path: "/api/docs/[[...slug]]", input, output: { kind: "string" } };
+	const spec = {
+		contractVersion: 1,
+		name: "docs.read",
+		method: "GET",
+		path: "/api/docs/[[...slug]]",
+		input,
+		output: { kind: "string" },
+	};
 	const read = tanstack(operation(spec));
 	assert.deepEqual(read.queryOptions({ slug: ["a/b", "c"] }).queryKey, [
 		"morph",

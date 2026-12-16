@@ -59,11 +59,6 @@ func (p plan) example() string {
 		switch f.Type.Kind {
 		case "time":
 			value = `"2026-01-01T00:00:00Z"`
-		case "int", "int64", "uint", "uint64":
-			// A JSON number, but decimal text in a query.
-			if f.Source == "query" {
-				value = `"1"`
-			}
 		case "bool":
 			value = "true"
 		case "string":

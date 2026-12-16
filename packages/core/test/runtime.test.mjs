@@ -5,8 +5,8 @@ import { operation, isMorphError, MorphError } from "@morphtools/core";
 const string = { kind: "string" };
 const field = (name, type = string, source = "json", optional = false) => ({ name, type, source, optional });
 const struct = (...fields) => ({ kind: "struct", fields });
-const base = { name: "posts.byId", path: "/app/api/posts/[id]", method: "GET", output: string };
-const hello = { name: "hello", path: "/api/hello", method: "GET", output: string };
+const base = { contractVersion: 1, name: "posts.byId", path: "/app/api/posts/[id]", method: "GET", output: string };
+const hello = { contractVersion: 1, name: "hello", path: "/api/hello", method: "GET", output: string };
 const write = {
 	...base,
 	method: "PATCH",
@@ -17,6 +17,19 @@ const config = { origin: "https://example.org/", headers: { authorization: "toke
 
 // The browser api resolves relative URLs against the page, so these tests run as if on one.
 globalThis.location = new URL("https://example.org/page");
+
+test("stale generated clients fail when creating operations", () => {
+	const old = {
+		name: "items.get",
+		path: "/api/items/[id]",
+		method: "GET",
+		input: struct(field("id", { kind: "int64" }, "path")),
+		output: string,
+	};
+	for (const spec of [old, { ...old, contractVersion: 2 }]) {
+		assert.throws(() => operation(spec), /incompatible version of Morph.*npx --no morph generate/);
+	}
+});
 
 test("server and browser use identical canonical keys and isolated headers", async (t) => {
 	const fetch = t.mock.method(globalThis, "fetch", async () => Response.json("ok"));
@@ -54,6 +67,49 @@ test("server and browser use identical canonical keys and isolated headers", asy
 	for (const origin of ["ftp://host", "https://host/path", "https://u:p@host", "https://host?key"]) {
 		assert.throws(() => operation(base, { origin }), TypeError);
 	}
+});
+
+test("URL integers use safe numbers by default and exact bigint values on request", async (t) => {
+	const fetch = t.mock.method(globalThis, "fetch", async () => Response.json("ok"));
+	const input = struct(
+		field("id", { kind: "int64" }, "path"),
+		field("limit", { kind: "uint64" }, "query", true),
+		field("exact", { kind: "uint64", codec: "bigint", text: true }, "query")
+	);
+	const op = operation({ ...base, input });
+	const params = { id: Number.MIN_SAFE_INTEGER, limit: Number.MAX_SAFE_INTEGER, exact: 18446744073709551615n };
+	for (const change of [
+		{ id: -(2 ** 53) },
+		{ id: 2 ** 53 },
+		{ id: "1" },
+		{ id: 1.5 },
+		{ limit: "10" },
+		{ limit: -1 },
+		{ limit: 2 ** 53 },
+		{ exact: 2n ** 64n },
+		{ exact: 1 },
+	]) {
+		const data = { ...params, ...change };
+		const { issues } = op.inputSchema["~standard"].validate(data);
+		assert.deepEqual(
+			issues.map((issue) => issue.path),
+			[Object.keys(change)]
+		);
+		await assert.rejects(op(data), { kind: "input", issues });
+	}
+	assert.equal(fetch.mock.callCount(), 0);
+	assert.equal(op.inputSchema.safeParse(params).success, true);
+	const url = "/app/api/posts/-9007199254740991?exact=18446744073709551615&limit=9007199254740991";
+	assert.equal(op.readKey(params)[3], url);
+	await op(params);
+	assert.equal(fetch.mock.calls[0].arguments[0], url);
+	assert.deepEqual(op.readKey({ ...params, id: -0, limit: 0 }), op.readKey({ ...params, id: 0, limit: -0 }));
+	const exact = operation({
+		...base,
+		input: struct(field("id", { kind: "int64", codec: "bigint", text: true }, "path")),
+	});
+	assert.equal(exact.readKey({ id: -(2n ** 63n) })[3], "/app/api/posts/-9223372036854775808");
+	await assert.rejects(exact({ id: 2n ** 63n }), { kind: "input" });
 });
 
 test("nested codecs preserve precision, nil slices, optional values and response compatibility", async (t) => {
@@ -145,11 +201,11 @@ test("scalar and collection boundaries in both directions", async (t) => {
 			[[9007199254740992], ["1"]],
 		],
 		[{ kind: "array", elem: { kind: "uint64" }, length: 2 }, [[0, 1]], [[0, -1]]],
-		// float32 rejects a number that rounds to an infinite float32, as Go does.
+		// Nonzero values must round to a finite, nonzero float32.
 		[
 			{ kind: "float32" },
-			[0, 0.1, 1e-50, 3.4028235e38, -3.4028235e38, 3.4028235677973362e38],
-			[3.4028235677973366e38, 3.4028236e38, -3.4028236e38, 1e39, Infinity, NaN, "1"],
+			[0, 0.1, 1e-45, -1e-45, 7.006492321624087e-46, 3.4028235e38, -3.4028235e38, 3.4028235677973362e38],
+			[1e-46, -1e-46, 2 ** -150, 3.4028235677973366e38, 3.4028236e38, -3.4028236e38, 1e39, Infinity, NaN, "1"],
 		],
 		[{ kind: "slice", elem: { kind: "float32" } }, [[1.5]], [[1e39]]],
 		[
@@ -178,6 +234,73 @@ test("scalar and collection boundaries in both directions", async (t) => {
 			await assert.rejects(op({ value: good[0] }), { kind: "decode" });
 		}
 	}
+});
+
+test("float32 rejects underflow before fetch and sends signed zero as zero", async (t) => {
+	const fetch = t.mock.method(globalThis, "fetch", async () => Response.json("ok"));
+	const f32 = { kind: "float32" };
+	const input = struct(field("q", f32, "query"), field("f", f32));
+	const op = operation({ ...write, path: "/api/test", input });
+	for (const value of [1e-46, -1e-46, 1e39, -1e39]) {
+		const data = { q: value, f: value };
+		const { issues } = op.inputSchema["~standard"].validate(data);
+		assert.deepEqual(
+			issues.map((issue) => issue.path),
+			[["q"], ["f"]]
+		);
+		await assert.rejects(op(data), { kind: "input", issues });
+	}
+	assert.equal(fetch.mock.callCount(), 0);
+	assert.equal(op.inputSchema.safeParse({ q: 1e-45, f: -1e-45 }).success, true);
+	await op({ q: -0, f: -0 });
+	const [url, init] = fetch.mock.calls[0].arguments;
+	assert.equal(url, "/api/test?q=0");
+	assert.equal(init.body, '{"f":0}');
+});
+
+test("numeric issues show the applicable range or rounding rule", async (t) => {
+	const model = struct(
+		field("count", { kind: "int64" }),
+		field("page", { kind: "uint64" }),
+		field("exact", { kind: "int64", text: true }),
+		field("big", { kind: "uint64", text: true, codec: "bigint" }),
+		field("small", { kind: "int8" }),
+		field("ratio", { kind: "float32" }),
+		field("amount", { kind: "float64" })
+	);
+	const op = operation({ ...write, path: "/api/test", input: model, output: model });
+	const bad = {
+		count: 2 ** 53,
+		page: -1,
+		exact: "9223372036854775808",
+		big: 2n ** 64n,
+		small: 128,
+		ratio: 1e-46,
+		amount: Infinity,
+	};
+	const { issues } = op.inputSchema["~standard"].validate(bad);
+	assert.deepEqual(issues, op.inputSchema.safeParse(bad).issues);
+	for (const issue of issues) assert.equal(issue.code, "invalid_type");
+	const messages = issues.map((issue) => issue.message);
+	assert.equal(messages.length, 7);
+	assert.match(messages[0], /safe integer between -9007199254740991 and 9007199254740991/);
+	assert.doesNotMatch(messages[0], /,string/);
+	assert.match(messages[1], /safe integer between 0 and 9007199254740991/);
+	assert.match(messages[2], /decimal string between -9223372036854775808 and 9223372036854775807/);
+	assert.match(messages[3], /bigint between 0 and 18446744073709551615/);
+	assert.match(messages[4], /integer between -128 and 127/);
+	assert.match(messages[5], /finite, nonzero float32/);
+	assert.match(messages[6], /finite number/);
+	await assert.rejects(op(bad), { kind: "input", issues });
+	t.mock.method(globalThis, "fetch", async () => Response.json({ ...bad, big: String(bad.big) }));
+	await assert.rejects(op({ count: 0, page: 0, exact: "0", big: 0n, small: 0, ratio: 0, amount: 0 }), (error) => {
+		assert.equal(error.kind, "decode");
+		assert.match(error.issues[0].message, /9007199254740991 .*int64.*,string.*morph:"bigint"/);
+		assert.match(error.issues[1].message, /0 and 9007199254740991 .*uint64/);
+		assert.equal(error.issues[2].message, messages[2]);
+		assert.match(error.issues[3].message, /decimal string between 0 and 18446744073709551615/);
+		return true;
+	});
 });
 
 test("issues identify nested fields and indices", () => {
