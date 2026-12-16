@@ -1,0 +1,29 @@
+---
+"@morphtools/core": patch
+---
+
+Fixes from the tests of 0.1.4.
+
+Routes that Next.js prefers:
+
+- Each operation now knows the routes that Next.js tries before it: Morph operations, `route.ts`, `page.tsx` and handwritten `route.go` files, also in route groups and `@slot` folders. The client rejects a call when Next.js sends its URL to one of them, with an `invalid_path` issue such as "Next.js sends this URL to the route /api/guides/[topic]". Before, the call reached the wrong route.
+- A catch-all next to a `[name]` folder now has the type `[string, string, ...string[]]`, because Next.js sends a URL with one item to `[name]`. After the upgrade, a call with one item or with a plain `string[]` variable does not compile. Pass two or more items, or give the variable the tuple type.
+- Morph reads `pageExtensions` from `next.config`. A file such as `page.mdx` counts only when its extension is active.
+- `morph watch` and `morph dev` now run again when a `page.*` or `route.*` file or `next.config.*` changes.
+- `morph add` prints an example call that reaches the new route, and refuses a route that no URL reaches (MORPH401).
+- The names of the members of `Object.prototype`, `prototype` and `then` are reserved for path parameters and wire names (MORPH104, MORPH203, MORPH401).
+
+Numbers:
+
+- `int`, `int64`, `uint` and `uint64` path and query fields are now TypeScript numbers with the safe-integer rule, as in JSON. Use `morph:"bigint"` for the full 64-bit range, or a Go `string`.
+- `json.Number` in a path or query field is a scan error. A `float32` value that underflows to zero is rejected. Issue messages give the allowed range.
+- The generated client has a contract version. A client from another Morph version fails with a clear error when it loads. Run `morph generate` after you upgrade.
+
+CLI:
+
+- `morph init` generates the client for the existing routes, and exits 1 when a route has a generation error. A manual step for agent files no longer stops the generation.
+- `morph generate` reports a version difference between `@morphtools/core` and the Go tool (MORPH502) before it writes files, and lists removed files.
+- `kill -9` of the package manager or of the launcher, also when it stays as a zombie, now stops `next dev` and `morph watch`.
+- The editor driver works when its cache folder is read-only.
+- Clearer messages for MORPH002, MORPH104, MORPH105, MORPH203, MORPH401, MORPH501 and MORPH502.
+- Agent file fixes for `CLAUDE.md` links and raw HTML in lists and quotes.
