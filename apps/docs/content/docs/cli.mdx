@@ -109,7 +109,7 @@ The output has three parts:
 2. An example call.
 3. All the files that Morph created or changed.
 
-Use the same parameter name for dynamic segments of the same kind at the same level. For example, if `/posts/[id]` exists, use `/posts/[id]/comments`. A catch-all segment, `[...slug]` or `[[...slug]]`, must be the last segment of the path. Its field is a list of strings, see [Catch-all folders](/docs/writing-routes#catch-all-folders):
+Use the same parameter name for dynamic segments of the same kind at the same level, also when a page or route file that Morph does not manage has the other name. For example, if `/posts/[id]` exists, use `/posts/[id]/comments`, not `/posts/[postId]/comments`: `next build` passes, but `next dev` and `next start` stop with an error. `add` refuses such a path with `MORPH401`. A catch-all segment, `[...slug]` or `[[...slug]]`, must be the last segment of the path. Its field is a list of strings, see [Catch-all folders](/docs/writing-routes#catch-all-folders):
 
 ```bash
 npx morph add GET '/docs/[...slug]'

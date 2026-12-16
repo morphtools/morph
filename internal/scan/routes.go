@@ -94,6 +94,13 @@ func kind(segment string) string {
 	return "[]"
 }
 
+// next build checks these rules only for routes with the same URL path pattern, but next dev and
+// next start check them for all routes, see contract.DynamicConflict.
+const (
+	namesRule    = "Next.js does not allow different names for dynamic segments at the same level: next dev and next start stop with an error, also when next build passes."
+	catchAllRule = "Next.js does not allow a catch-all and an optional catch-all at the same level: next dev and next start stop with an error, also when next build passes."
+)
+
 func (s *scanState) collisions() {
 	methods := map[string]contract.Operation{}
 	names := map[string]contract.Operation{}
@@ -136,15 +143,18 @@ func (s *scanState) collisions() {
 	}
 }
 
-// nextConflicts reports a route that Morph does not manage and that Next.js does not build together
-// with the operation folder of op: one with the same URL path pattern, with the kind of each
-// dynamic segment in place of its name, or one at the URL of an optional catch-all. Route groups
-// and parallel route slots let two folders have one URL. key is the shape of the URL of op, see
+// nextConflicts reports a route that Morph does not manage and that Next.js does not serve together
+// with the operation folder of op. next build stops on one with the same URL path pattern, with
+// the kind of each dynamic segment in place of its name, and on one at the URL of an optional
+// catch-all. Route groups and parallel route slots let two folders have one URL. next dev and next
+// start stop on another name for a dynamic segment at the same level, or a catch-all next to an
+// optional catch-all, see contract.DynamicConflict. key is the shape of the URL of op, see
 // contract.Shape. It runs once for each operation folder, and reports one route.
 func (s *scanState) nextConflicts(op contract.Operation, key string) {
 	dir := path.Dir(op.Source)
 	for _, route := range s.nextRoutes {
 		other := contract.Shape(route.path)
+		mine, theirs := contract.DynamicConflict(op.Path, route.path)
 		switch {
 		case other == key:
 			s.report(op.Location, "MORPH105", fmt.Sprintf("Directory %s resolves to %s like %s.", dir, op.Path, route.source), fmt.Sprintf("Next.js stops the build when two routes have one URL. Move the operation, or move or remove %s.", route.source))
@@ -152,6 +162,10 @@ func (s *scanState) nextConflicts(op contract.Operation, key string) {
 			s.report(op.Location, "MORPH105", fmt.Sprintf("Directory %s also serves %s, the URL of %s.", dir, path.Dir(op.Path), route.source), "Next.js does not allow a route at the URL of an optional catch-all. Use [...name] for the catch-all, or move one of the routes.")
 		case key+"/[[...]]" == other:
 			s.report(op.Location, "MORPH105", fmt.Sprintf("%s also serves %s, the URL of %s.", route.source, op.Path, dir), "Next.js does not allow a route at the URL of an optional catch-all. Move the operation, or use [...name] for the catch-all.")
+		case mine != "" && strings.HasPrefix(mine, "[[") != strings.HasPrefix(theirs, "[["):
+			s.report(op.Location, "MORPH105", fmt.Sprintf("Segment %s conflicts with %s in %s.", mine, theirs, route.source), fmt.Sprintf("%s Use one kind of catch-all at this level, or move the operation or %s.", catchAllRule, route.source))
+		case mine != "":
+			s.report(op.Location, "MORPH105", fmt.Sprintf("Segment %s conflicts with %s in %s.", mine, theirs, route.source), fmt.Sprintf("%s Rename the folder %s to %s, or move the operation or %s.", namesRule, mine, theirs, route.source))
 		default:
 			continue
 		}
@@ -190,7 +204,7 @@ func (s *scanState) routeConflicts(op contract.Operation, key string, urls, segm
 		}
 		if !renames[prefix+" "+part] {
 			renames[prefix+" "+part] = true
-			s.report(op.Location, "MORPH105", fmt.Sprintf("Segment %s conflicts with %s in %s.", part, keep, path.Dir(first[keep].Source)), fmt.Sprintf("Next.js does not allow different names for dynamic segments at the same level. Rename the folder %s to %s, or move its routes. %s has %s and %s has %s.", part, keep, keep, operations(counts[keep]), part, operations(counts[part])))
+			s.report(op.Location, "MORPH105", fmt.Sprintf("Segment %s conflicts with %s in %s.", part, keep, path.Dir(first[keep].Source)), fmt.Sprintf("%s Rename the folder %s to %s, or move its routes. %s has %s and %s has %s.", namesRule, part, keep, keep, operations(counts[keep]), part, operations(counts[part])))
 		}
 		return
 	}
@@ -198,7 +212,7 @@ func (s *scanState) routeConflicts(op contract.Operation, key string, urls, segm
 	parent, last := path.Split(key)
 	if sibling := map[string]string{"[...]": "[[...]]", "[[...]]": "[...]"}[last]; sibling != "" {
 		if other, ok := segments[parent+sibling]; ok {
-			s.report(op.Location, "MORPH105", fmt.Sprintf("Segment %s conflicts with %s in %s.", path.Base(op.Path), path.Base(other.Path), path.Dir(other.Source)), "Next.js does not allow a catch-all and an optional catch-all at the same level. Keep one of the two folders.")
+			s.report(op.Location, "MORPH105", fmt.Sprintf("Segment %s conflicts with %s in %s.", path.Base(op.Path), path.Base(other.Path), path.Dir(other.Source)), catchAllRule+" Keep one of the two folders.")
 			return
 		}
 	}

@@ -320,7 +320,7 @@ func TestNextRouteConflicts(t *testing.T) {
 	op(root, "posts/[id]", "GET", "fetchPost")
 	op(root, "posts/[slug]", "GET", "bySlug")
 	check(root, "app/api/posts/[slug]/bySlug.go", "MORPH105", "Segment [slug] conflicts with [id] in app/api/posts/[id].")
-	if _, ds := Scan(root); ds[0].Fix != "Next.js does not allow different names for dynamic segments at the same level. Rename the folder [slug] to [id], or move its routes. [id] has 1 operation and [slug] has 1 operation." {
+	if _, ds := Scan(root); ds[0].Fix != "Next.js does not allow different names for dynamic segments at the same level: next dev and next start stop with an error, also when next build passes. Rename the folder [slug] to [id], or move its routes. [id] has 1 operation and [slug] has 1 operation." {
 		t.Fatal(ds[0].Fix)
 	}
 
@@ -351,7 +351,7 @@ func TestNextRouteConflicts(t *testing.T) {
 	for _, d := range ds {
 		got[d.Source] = d.Message + " " + d.Fix
 	}
-	const fix = "Next.js does not allow different names for dynamic segments at the same level. Rename the folder "
+	const fix = "Next.js does not allow different names for dynamic segments at the same level: next dev and next start stop with an error, also when next build passes. Rename the folder "
 	if want := map[string]string{
 		"app/api/teams/[a]/one.go":   "Segment [a] conflicts with [b] in app/api/teams/[b]. " + fix + "[a] to [b], or move its routes. [b] has 2 operations and [a] has 1 operation.",
 		"app/api/teams/[c]/three.go": "Segment [c] conflicts with [b] in app/api/teams/[b]. " + fix + "[c] to [b], or move its routes. [b] has 2 operations and [c] has 2 operations.",
@@ -430,19 +430,38 @@ func TestNextRouteConflicts(t *testing.T) {
 		write(t, root, tc.file, "export {}\n")
 		check(root, "app/api/"+tc.dir+"/list.go", "MORPH105", tc.message)
 	}
-	// Next.js builds a catch-all next to an optional catch-all in another group. A page with
-	// another extension is no route. With unknown page extensions, Morph reports no conflict with a
-	// page or route file that it cannot prove.
+	// next build passes, but next dev and next start stop on another name for a dynamic segment at
+	// the same level, or a catch-all next to an optional catch-all, also in another route group.
+	for _, tc := range []struct{ dir, file, message string }{
+		{"go/[id]/edit", "app/api/go/[slug]/view/route.ts", "Segment [id] conflicts with [slug] in app/api/go/[slug]/view/route.ts."},
+		{"go/[id]", "app/(a)/api/go/[slug]/view/page.tsx", "Segment [id] conflicts with [slug] in app/(a)/api/go/[slug]/view/page.tsx."},
+		{"go/[[...slug]]", "app/(a)/api/go/[...rest]/route.ts", "Segment [[...slug]] conflicts with [...rest] in app/(a)/api/go/[...rest]/route.ts."},
+		{"go/[...slug]", "app/api/go/[[...slug]]/route.go", "Segment [...slug] conflicts with [[...slug]] in app/api/go/[[...slug]]/route.go."},
+	} {
+		root = fixture(t)
+		op(root, tc.dir, "GET", "list")
+		write(t, root, tc.file, map[bool]string{true: "package route\n", false: "export {}\n"}[strings.HasSuffix(tc.file, ".go")])
+		check(root, "app/api/"+tc.dir+"/list.go", "MORPH105", tc.message)
+	}
+	// A page with another extension is no route. With unknown page extensions, Morph reports no
+	// conflict with a page or route file that it cannot prove.
 	root = fixture(t)
 	op(root, "go/[[...slug]]", "GET", "list")
 	write(t, root, "app/(a)/api/go/[...rest]/route.ts", "export {}\n")
 	write(t, root, "app/(b)/api/go/[[...slug]]/page.mdx", "notes\n")
-	if ops := valid(t, root); len(ops) != 1 || !slices.Equal(ops[0].Competitors, []string{"/api/go/[...rest]"}) {
-		t.Fatal(ops)
-	}
 	write(t, root, "next.config.mjs", "export default withMDX({ pageExtensions: [\"tsx\", \"ts\", \"mdx\"] });\n")
 	if ops, _, ds, _ := Plan(root, "", nil); len(ds) != 0 || len(ops) != 1 || ops[0].Competitors != nil {
 		t.Fatal(ds, ops)
+	}
+	// Next.js serves [name] and a catch-all at one level, and two names at one level in folders
+	// with different parents.
+	root = fixture(t)
+	op(root, "go/[id]", "GET", "list")
+	write(t, root, "app/api/go/[...rest]/route.ts", "export {}\n")
+	write(t, root, "app/api/other/[slug]/route.ts", "export {}\n")
+	write(t, root, "app/api/go/x/[slug]/route.ts", "export {}\n")
+	if ops := valid(t, root); len(ops) != 1 || ops[0].Competitors != nil {
+		t.Fatal(ops)
 	}
 
 	// Next.js allows [name] and a catch-all at one level, and a route at the URL of a catch-all.

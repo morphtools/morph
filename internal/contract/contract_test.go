@@ -210,3 +210,29 @@ func TestEncodeSegment(t *testing.T) {
 		}
 	}
 }
+
+// The cases match next dev and next start of Next.js 16.5.2. next build passes for most of them.
+func TestDynamicConflict(t *testing.T) {
+	for _, c := range []struct{ a, b, sa, sb string }{
+		{"/api/x/[id]", "/api/x/[slug]", "[id]", "[slug]"},
+		{"/api/x/[id]/a", "/api/x/[slug]/b", "[id]", "[slug]"},
+		{"/api/x/[id]", "/api/x/[slug]/b", "[id]", "[slug]"},
+		{"/api/x/[id]/[...rest]", "/api/x/[slug]/[[...more]]", "[id]", "[slug]"},
+		{"/api/x/[id]/[a]", "/api/x/[id]/[b]", "[a]", "[b]"},
+		{"/api/x/[...slug]", "/api/x/[[...rest]]", "[...slug]", "[[...rest]]"},
+		{"/api/x/[...slug]", "/api/x/[...path]", "[...slug]", "[...path]"},
+		{"/api/x/[[...a]]", "/api/x/[[...b]]", "[[...a]]", "[[...b]]"},
+		// Next.js serves these routes together.
+		{"/api/x/[id]", "/api/x/[...slug]", "", ""},
+		{"/api/x/[id]", "/api/x/[[...slug]]", "", ""},
+		{"/api/x/[id]", "/api/x/[id]/a", "", ""},
+		{"/api/x/a/[id]", "/api/x/b/[slug]", "", ""},
+		{"/api/x/[id]", "/api/y/[slug]", "", ""},
+		{"/api/x/(.)[id]", "/api/x/[slug]", "", ""},
+		{"/api/x/[id]", "/api/x/[id]", "", ""},
+	} {
+		if sa, sb := DynamicConflict(c.a, c.b); sa != c.sa || sb != c.sb {
+			t.Errorf("DynamicConflict(%q, %q) = %q, %q, want %q, %q", c.a, c.b, sa, sb, c.sa, c.sb)
+		}
+	}
+}

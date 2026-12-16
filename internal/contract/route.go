@@ -80,6 +80,27 @@ func Shape(pattern string) string {
 	return strings.Join(parts, "/")
 }
 
+// DynamicConflict returns the segments of two route patterns at the first place where they
+// differ, when Next.js does not serve both routes: two names for one kind of dynamic segment, such
+// as [id] and [slug] in /api/docs/[id]/edit and /api/docs/[slug]/view, or a catch-all and an
+// optional catch-all. next build passes, but next dev and next start stop with an error. It returns
+// "" for routes that Next.js serves together, such as /api/docs/[id] and /api/docs/[...slug].
+func DynamicConflict(a, b string) (sa, sb string) {
+	x, y := Segments(a), Segments(b)
+	for i := 0; i < len(x) && i < len(y); i++ {
+		if x[i] == y[i] {
+			continue
+		}
+		p, dynamic := ParseSegment(x[i])
+		q, both := ParseSegment(y[i])
+		if dynamic && both && p.CatchAll == q.CatchAll {
+			return x[i], y[i]
+		}
+		break
+	}
+	return "", ""
+}
+
 // CompareRoutes orders the segments of two route patterns as Next.js tries them.
 func CompareRoutes(a, b []string) int {
 	for i := 0; i < len(a) && i < len(b); i++ {

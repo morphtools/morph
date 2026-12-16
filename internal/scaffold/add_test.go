@@ -399,6 +399,21 @@ func TestCatchAllConflict(t *testing.T) {
 		if _, ds := Plan(t.TempDir(), []string{"POST", "/posts/" + requested}, []contract.Operation{op(existing)}, nil); len(ds) != 0 {
 			t.Errorf("%s %s: %+v", existing, requested, ds)
 		}
+		if _, ds := Plan(t.TempDir(), []string{"POST", "/posts/" + requested}, nil, []string{"/api/posts/" + existing}); len(ds) != 0 {
+			t.Errorf("%s %s: %+v", existing, requested, ds)
+		}
+	}
+	// The same rules hold for the Next.js routes that Morph does not manage, also deeper: next dev
+	// and next start stop on them, although next build passes.
+	routes := []string{"/api/posts/[id]/edit", "/api/files/[...path]"}
+	for requested, want := range map[string][2]string{
+		"/posts/[slug]/view": {"[slug] conflicts with [id] in /api/posts/[id]/edit, a Next.js route that Morph does not manage. Next.js requires the same name for a dynamic segment at this level: next dev and next start stop with an error, also when next build passes.", "Use [id] instead of [slug]."},
+		"/files/[[...rest]]": {"[[...rest]] conflicts with [...path] in /api/files/[...path], a Next.js route that Morph does not manage. Next.js does not allow a catch-all and an optional catch-all at the same level: next dev and next start stop with an error, also when next build passes.", "Use [...path] instead of [[...rest]]."},
+	} {
+		_, ds := Plan(t.TempDir(), []string{"GET", requested, "--dry-run"}, nil, routes)
+		if len(ds) != 1 || ds[0].Source != "" || ds[0].Message != want[0] || ds[0].Fix != want[1] {
+			t.Errorf("%s: %+v", requested, ds)
+		}
 	}
 }
 
