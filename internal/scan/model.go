@@ -41,6 +41,11 @@ func (s *scanState) readEnums(pkg *types.Package, d *ast.GenDecl) {
 	}
 }
 
+// catchAll returns the contract type of a []string path field.
+func catchAll() contract.Type {
+	return contract.Type{Kind: "slice", Elem: &contract.Type{Kind: "string"}}
+}
+
 type fieldOptions struct {
 	input, result    bool
 	elem             bool // Slice or array element, which cannot carry its own tag.
@@ -76,6 +81,13 @@ func (s *scanState) model(t types.Type, pos token.Pos, path string, opt fieldOpt
 		return contract.Type{}
 	}
 	t = types.Unalias(t)
+	if _, ok := t.Underlying().(*types.Slice); ok && opt.source == "path" {
+		// A catch-all segment. The URL always has the list, so it is not nullable.
+		if !types.Identical(t, types.NewSlice(types.Typ[types.String])) {
+			return fail("invalid catch-all path type.", "Use []string.")
+		}
+		return catchAll()
+	}
 	if p, ok := t.(*types.Pointer); ok {
 		if opt.result || opt.source == "path" {
 			return fail("pointer not permitted here.", "Use a non-pointer value.")
@@ -231,7 +243,11 @@ func (s *scanState) fields(st *types.Struct, path string, input bool, stack map[
 						continue
 					}
 					seen[name] = loc
-					fields = append(fields, contract.Field{Name: name, Source: "path", Type: contract.Type{Kind: "string"}})
+					typ := contract.Type{Kind: "string"}
+					if _, ok := p.Type().(*types.Slice); ok {
+						typ = catchAll()
+					}
+					fields = append(fields, contract.Field{Name: name, Source: "path", Type: typ})
 				}
 				continue
 			}

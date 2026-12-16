@@ -271,3 +271,41 @@ func TestDynamicResourceNames(t *testing.T) {
 		t.Fatal(all)
 	}
 }
+
+func TestCatchAll(t *testing.T) {
+	segments := contract.Type{Kind: "slice", Elem: &contract.Type{Kind: "string"}}
+	page := contract.Type{Kind: "struct", Name: "PageInput", Identity: "app/docs.PageInput", OperationLocal: true, Fields: []contract.Field{
+		{Name: "slug", Source: "path", Type: segments},
+		{Name: "tags", Source: "query", Optional: true, Type: contract.Type{Kind: "string"}},
+	}}
+	list := contract.Type{Kind: "struct", Name: "ListInput", Identity: "app/files.ListInput", OperationLocal: true, Fields: []contract.Field{
+		{Name: "path", Source: "path", Optional: true, Type: segments},
+	}}
+	ops := []contract.Operation{
+		{
+			Location: contract.Location{Source: "src/app/api/docs/[...slug]/page.go"},
+			Name:     "docs.page", Symbol: "page", Package: "route", Method: "GET", Path: "/api/docs/[...slug]",
+			Params: []contract.Param{{Name: "slug", CatchAll: true}}, Input: &page, Output: segments,
+		},
+		{
+			Location: contract.Location{Source: "src/app/api/files/[[...path]]/list.go"},
+			Name:     "files.list", Symbol: "list", Package: "route", Method: "GET", Path: "/api/files/[[...path]]",
+			Context: true, Input: &list, Output: contract.Type{Kind: "string"},
+		},
+	}
+	files := render(t, ops)
+	contains(t, files["src/app/api/docs/[...slug]/route.go"], "var morphGET = morph.Handler(page, morph.PathValues(ParamValues))\n")
+	contains(t, files["src/app/api/docs/[...slug]/params.go"], "Slug []string `path:\"slug\"`")
+	contains(t, files["src/app/api/files/[[...path]]/route.go"], "var morphGET = morph.ContextHandler(list, morph.PathValues(ParamValues))\n")
+	contains(t, files["src/morph/operations.ts"],
+		`export type DocsPageInput = { "slug": Array<string>; "tags"?: string | undefined; };`,
+		`export type FilesListInput = { "path"?: Array<string> | undefined; };`,
+		`{"name":"slug","source":"path","type":{"kind":"slice","elem":{"kind":"string"}}}`,
+		`{"name":"path","source":"path","optional":true,"type":{"kind":"slice","elem":{"kind":"string"}}}`,
+		`"path":"/api/files/[[...path]]"`,
+	)
+	// Only routes with a catch-all need ParamValues, which go test and go run do not have.
+	if bytes.Contains(render(t, fixture())["src/app/api/(blog)/posts/[id]/route.go"], []byte("ParamValues")) {
+		t.Fatal("ParamValues in a route without a catch-all")
+	}
+}

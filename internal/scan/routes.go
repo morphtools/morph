@@ -26,27 +26,30 @@ func unsafeName(name string) bool {
 	return false
 }
 
-func derive(rel string) (url, namespace string, params []string, err error) {
+func derive(rel string) (url, namespace string, params []contract.Param, err error) {
 	url = "/api"
 	if rel == "." {
 		return
 	}
+	catchAll := ""
 	for _, part := range strings.Split(rel, "/") {
 		if strings.HasPrefix(part, "(") && strings.HasSuffix(part, ")") && len(part) > 2 && !strings.ContainsAny(part[1:len(part)-1], "()[]") {
 			continue
 		}
-		url += "/" + part
-		if strings.HasPrefix(part, "[...") || strings.HasPrefix(part, "[[...") {
-			err = fmt.Errorf("catch-all segment %q is not supported", part)
+		if catchAll != "" {
+			err = fmt.Errorf("catch-all segment %q must be the last URL segment", catchAll)
 			return
 		}
-		if strings.HasPrefix(part, "[") && strings.HasSuffix(part, "]") {
-			param := part[1 : len(part)-1]
-			if !identifier.MatchString(param) || unsafeName(param) || slices.Contains(params, param) {
+		url += "/" + part
+		if p, ok := contract.ParseSegment(part); ok {
+			if !identifier.MatchString(p.Name) || unsafeName(p.Name) || slices.ContainsFunc(params, func(q contract.Param) bool { return q.Name == p.Name }) {
 				err = fmt.Errorf("invalid or duplicate parameter %q", part)
 				return
 			}
-			params = append(params, param)
+			params = append(params, p)
+			if p.CatchAll {
+				catchAll = part
+			}
 			continue
 		}
 		if !staticSegment.MatchString(part) {
@@ -67,6 +70,21 @@ func derive(rel string) (url, namespace string, params []string, err error) {
 	return
 }
 
+// kind replaces the name of a dynamic segment with the marker of its kind: [], [...] or
+// [[...]]. Next.js gives each kind its own name at one level. It keeps static segments.
+func kind(segment string) string {
+	p, ok := contract.ParseSegment(segment)
+	switch {
+	case !ok:
+		return segment
+	case p.Optional:
+		return "[[...]]"
+	case p.CatchAll:
+		return "[...]"
+	}
+	return "[]"
+}
+
 func (s *scanState) collisions() {
 	methods := map[string]contract.Operation{}
 	names := map[string]contract.Operation{}
@@ -81,9 +99,7 @@ func (s *scanState) collisions() {
 		const renameFix = "Rename the file of one operation, or move it to a different route folder. Morph renames the function to match the file."
 		parts := strings.Split(op.Path, "/")
 		for i, part := range parts {
-			if strings.HasPrefix(part, "[") {
-				parts[i] = "[]"
-			}
+			parts[i] = kind(part)
 		}
 		key := strings.Join(parts, "/")
 		if dir := path.Dir(op.Source); !dirs[dir] {
@@ -114,15 +130,15 @@ func (s *scanState) collisions() {
 }
 
 // routeConflicts reports directory layouts that Next rejects at build time.
-// It runs once for each route directory. key is the URL with "[]" for each
-// dynamic segment.
+// It runs once for each route directory. key is the URL with the kind of each
+// dynamic segment in place of its name, see kind.
 func (s *scanState) routeConflicts(op contract.Operation, key string, urls, segments map[string]contract.Operation) {
 	dir := path.Dir(op.Source)
-	// Next requires one parameter name for each dynamic position. One diagnostic is enough for a
-	// directory, even when the same URL or a later position also conflicts.
+	// Next requires one parameter name for each dynamic position and kind. One diagnostic is
+	// enough for a directory, even when the same URL or a later position also conflicts.
 	parts, normalized := strings.Split(op.Path, "/"), strings.Split(key, "/")
 	for i, part := range parts {
-		if normalized[i] != "[]" {
+		if normalized[i] == part {
 			continue
 		}
 		prefix := strings.Join(normalized[:i+1], "/")
@@ -133,6 +149,26 @@ func (s *scanState) routeConflicts(op contract.Operation, key string, urls, segm
 			s.report(op.Location, "MORPH105", fmt.Sprintf("Segment %s conflicts with %s in %s.", part, name, path.Dir(other.Source)), fmt.Sprintf("Next.js does not allow different names for dynamic segments at the same level. Rename the folder %s to %s, or move its routes.", part, name))
 			return
 		}
+	}
+	// A catch-all ends the URL. Next.js allows only one of [...name] and [[...name]] at a level.
+	parent, last := path.Split(key)
+	if sibling := map[string]string{"[...]": "[[...]]", "[[...]]": "[...]"}[last]; sibling != "" {
+		if other, ok := segments[parent+sibling]; ok {
+			s.report(op.Location, "MORPH105", fmt.Sprintf("Segment %s conflicts with %s in %s.", path.Base(op.Path), path.Base(other.Path), path.Dir(other.Source)), "Next.js does not allow a catch-all and an optional catch-all at the same level. Keep one of the two folders.")
+			return
+		}
+	}
+	// An optional catch-all also matches the URL without its segment.
+	optional := func(catchAll, other contract.Operation) {
+		s.report(op.Location, "MORPH105", fmt.Sprintf("Directory %s also serves %s, the URL of %s.", path.Dir(catchAll.Source), path.Dir(catchAll.Path), path.Dir(other.Source)), "Next.js does not allow a route at the URL of an optional catch-all. Use [...name] for the catch-all, or move one of the routes.")
+	}
+	if other, ok := urls[strings.TrimSuffix(parent, "/")]; ok && last == "[[...]]" {
+		optional(op, other)
+		return
+	}
+	if other, ok := urls[key+"/[[...]]"]; ok {
+		optional(other, op)
+		return
 	}
 	// Route groups let two directories resolve to the same URL.
 	if other, ok := urls[key]; ok {
@@ -167,7 +203,7 @@ func (s *scanState) middleware(pkg *types.Package) bool {
 	return false
 }
 
-func (s *scanState) operation(r *route, pkg *types.Package, fn *ast.FuncDecl, url, ns string, params []string, generated, middleware bool) {
+func (s *scanState) operation(r *route, pkg *types.Package, fn *ast.FuncDecl, url, ns string, params []contract.Param, generated, middleware bool) {
 	ds, doc := directives(fn.Doc)
 	name := fn.Name.Name
 	loc := s.at(fn.Name.Pos())
@@ -220,13 +256,28 @@ func (s *scanState) operation(r *route, pkg *types.Package, fn *ast.FuncDecl, ur
 		s.validate(nil, contract.Type{}, fn)
 	}
 	for _, param := range params {
-		if op.Input == nil || !slices.ContainsFunc(op.Input.Fields, func(f contract.Field) bool { return f.Source == "path" && f.Name == param }) {
-			s.report(loc, "MORPH102", fmt.Sprintf("Missing path field %q for %s.", param, name), fmt.Sprintf("Embed PathParams in the input or add a field with path:%q.", param))
+		i := -1
+		if op.Input != nil {
+			i = slices.IndexFunc(op.Input.Fields, func(f contract.Field) bool { return f.Source == "path" && f.Name == param.Name })
 		}
+		if i < 0 {
+			s.report(loc, "MORPH102", fmt.Sprintf("Missing path field %q for %s.", param.Name, name), fmt.Sprintf("Embed PathParams in the input or add a field with path:%q.", param.Name))
+			continue
+		}
+		f := &op.Input.Fields[i]
+		if slice := f.Type.Kind == "slice"; slice != param.CatchAll {
+			fix := "Use a string, int64 or uint64 field."
+			if param.CatchAll {
+				fix = fmt.Sprintf("Use a []string field with path:%q, or embed PathParams.", param.Name)
+			}
+			s.report(loc, "MORPH102", fmt.Sprintf("Path field %q of %s does not match the segment %s.", param.Name, name, param.Segment()), fix)
+			continue
+		}
+		f.Optional = param.Optional
 	}
 	if op.Input != nil {
 		for _, f := range op.Input.Fields {
-			if f.Source == "path" && !slices.Contains(params, f.Name) {
+			if f.Source == "path" && !slices.ContainsFunc(params, func(p contract.Param) bool { return p.Name == f.Name }) {
 				s.report(loc, "MORPH102", "Unexpected path field "+f.Name+".", "Match path fields to the dynamic segments.")
 			}
 			if f.Source == "json" && op.Method == "GET" {

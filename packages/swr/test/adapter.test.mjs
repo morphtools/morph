@@ -61,3 +61,15 @@ test("invalid input gives a stable key and the fetcher reports the input error",
 	await assert.rejects(fetcher(key), { kind: "input" });
 	assert.equal(fetch.mock.callCount(), 0);
 });
+
+test("catch-all keys use the canonical URL, and no segments equal an absent optional catch-all", () => {
+	const segments = { kind: "slice", elem: { kind: "string" } };
+	const input = { kind: "struct", fields: [{ name: "slug", source: "path", optional: true, type: segments }] };
+	const read = swr(
+		operation({ name: "docs.read", method: "GET", path: "/api/docs/[[...slug]]", input, output: input })
+	);
+	assert.deepEqual(read.swr({ slug: ["a/b", "c"] })[0], ["morph", "read", "docs.read", "/api/docs/a%2Fb/c"]);
+	assert.deepEqual(read.swr({ slug: [] })[0], ["morph", "read", "docs.read", "/api/docs"]);
+	assert.deepEqual(read.swr({})[0], read.swr({ slug: [] })[0]);
+	assert.deepEqual(read.swr({ slug: [".."] })[0], ["morph", "read", "docs.read", 'invalid:{"slug":[".."]}']);
+});

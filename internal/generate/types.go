@@ -237,7 +237,12 @@ func (all models) definition(t contract.Type, input bool) string {
 			if f.Optional {
 				b.WriteString("?")
 			}
-			b.WriteString(": " + all.ref(f.Type, input))
+			if f.Source == "path" && f.Type.Kind == "slice" {
+				// A catch-all segment is a list in the URL, never null.
+				b.WriteString(": " + all.definition(f.Type, input))
+			} else {
+				b.WriteString(": " + all.ref(f.Type, input))
+			}
 			// The client omits undefined, so allow it under exactOptionalPropertyTypes.
 			if f.Optional && input {
 				b.WriteString(" | undefined")

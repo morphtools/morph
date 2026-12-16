@@ -178,11 +178,16 @@ export function operation<I, O, M extends string>(spec: Spec<M>, config?: Server
 		if (issues.length) return { issues };
 		const query = new URLSearchParams();
 		const body: Record<string, unknown> = Object.create(null);
-		let path = spec.path;
+		// Each [name], [...name] or [[...name]] segment takes its encoded values. An optional
+		// catch-all without values leaves out its segment and the slash before it.
+		let path = spec.path.replace(/\/\[{1,2}(?:\.{3})?(\w+)\]{1,2}/g, (_segment, name: string) => {
+			const value = data[name] ?? [];
+			const values: unknown[] = Array.isArray(value) ? value : [value];
+			return values.map((item) => "/" + encodeURIComponent(String(item))).join("");
+		});
 		for (const { name, source } of fields) {
 			if (!Object.hasOwn(data, name)) continue;
 			const value = data[name];
-			if (source === "path") path = path.replace(`[${name}]`, encodeURIComponent(String(value)));
 			if (source === "query") query.set(name, String(value));
 			if (source === "json") body[name] = value;
 		}

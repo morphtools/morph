@@ -86,7 +86,29 @@ func TestWorkspace(t *testing.T) {
 	}
 }
 
+// isolateCache moves the user cache, where the driver writes ParamValues stubs, to a temporary
+// folder. It keeps the Go caches.
+func isolateCache(t *testing.T) string {
+	t.Helper()
+	for _, name := range []string{"GOCACHE", "GOMODCACHE", "GOPATH"} {
+		out, err := exec.Command("go", "env", name).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(name, strings.TrimSpace(string(out)))
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache"))
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cache
+}
+
 func TestDriver(t *testing.T) {
+	cache := isolateCache(t)
 	root := t.TempDir()
 	write(t, root, "go.mod", "module example.com/sdk\n\ngo 1.27\n")
 	sdk := write(t, root, "sdk.go", "package sdk\n")
@@ -136,6 +158,31 @@ func TestDriver(t *testing.T) {
 		t.Fatal("failed to delegate unrelated query")
 	}
 
+	// Next.js generates ParamValues in each route package. The driver adds a stub from the cache.
+	catchAll := write(t, app, "src/app/api/docs/[...slug]/route.go", "package docs\nimport \"net/http\"\nfunc GET(w http.ResponseWriter, r *http.Request) { _ = ParamValues(r, \"slug\") }\n")
+	for _, mode := range []int{needDeps | needTypes, needExportFile} {
+		overlay.Mode = mode
+		var m *metadata
+		for _, p := range query("file=" + catchAll).Packages {
+			if slices.Contains(p.CompiledGoFiles, catchAll) {
+				m = p
+			}
+		}
+		if m == nil || len(m.Errors) != 0 || len(m.CompiledGoFiles) != 2 || !slices.Equal(m.GoFiles, m.CompiledGoFiles) {
+			t.Fatalf("mode %d: %+v", mode, m)
+		}
+		stub := m.CompiledGoFiles[1]
+		data, err := os.ReadFile(stub)
+		if !strings.HasPrefix(stub, cache+string(filepath.Separator)) || filepath.Base(stub) != "zz_next_route_handler.go" || err != nil || !bytes.HasPrefix(data, []byte("package docs\n")) {
+			t.Fatalf("stub %s: %v\n%s", stub, err, data)
+		}
+	}
+	overlay.Mode = 0
+	if _, err := os.Stat(filepath.Join(filepath.Dir(catchAll), "zz_next_route_handler.go")); !os.IsNotExist(err) {
+		t.Fatal("wrote the stub to the route folder", err)
+	}
+	os.RemoveAll(filepath.Dir(catchAll))
+
 	// gopls type-checks the sources itself. A compile error must not become an error without a
 	// position on the package, and the driver builds export data only when the client needs it.
 	broken := write(t, app, "src/app/api/broken/route.go", "package broken\nimport \"strings\"\nvar _ = strings.ToUpper\nfunc f() string { return 1 }\n")
@@ -157,6 +204,7 @@ func TestDriver(t *testing.T) {
 }
 
 func TestInitAndGopls(t *testing.T) {
+	isolateCache(t)
 	root := t.TempDir()
 	app := filepath.Join(root, "apps", "web app")
 	sdk, err := filepath.Abs("../..")
@@ -210,6 +258,13 @@ func TestInitAndGopls(t *testing.T) {
 	}
 	write(t, app, dir+"byId.go", "package route\ntype Input struct{PathParams}\nfunc byId(in Input)string{return in.Missing}\n")
 	if got := run("check", handler); !strings.Contains(got, "Missing") {
+		t.Fatal(got)
+	}
+	route := write(t, app, "src/app/api/docs/[[...slug]]/route.go", "package route\n\nimport \"net/http\"\n\nfunc GET(w http.ResponseWriter, r *http.Request) { _ = ParamValues(r, \"slug\") }\n")
+	if got := run("check", route); got != "" {
+		t.Fatal(got)
+	}
+	if got := run("definition", route+":5:63"); !strings.Contains(got, "zz_next_route_handler.go:") {
 		t.Fatal(got)
 	}
 }

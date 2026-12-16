@@ -190,7 +190,7 @@ func TestDiagnostics(t *testing.T) {
  func get(*http.Request,In)(bool,error){panic(0)}`},
 		{"collision", "103", "var morphGET bool\n// morph:GET\nfunc get(*http.Request)(bool,error){panic(0)}"},
 		{"exported", "103", "func GET(){}\n// morph:GET\nfunc get(*http.Request)(bool,error){panic(0)}"},
-		{"catch/[...id]", "104", "// morph:GET\nfunc get(*http.Request)(bool,error){panic(0)}"},
+		{"catch/[...id]/more", "104", "// morph:GET\nfunc get(*http.Request)(bool,error){panic(0)}"},
 		{"constructor", "104", "// morph:GET\nfunc get(*http.Request)(bool,error){panic(0)}"},
 		{"unsafe", "104", "// morph:GET\nfunc __proto__(*http.Request)(bool,error){panic(0)}"},
 		{"multiple", "105", "// morph:GET\nfunc one(*http.Request)(bool,error){panic(0)}\n// morph:GET\nfunc two(*http.Request)(bool,error){panic(0)}"},
@@ -336,10 +336,107 @@ func TestNextRouteConflicts(t *testing.T) {
 		t.Fatal(ds)
 	}
 
-	for _, dir := range []string{"docs/[...slug]", "docs/[[...slug]]"} {
+	root = fixture(t)
+	op(root, "docs/[...slug]/(group)/edit", "PATCH", "edit")
+	check(root, "app/api/docs/[...slug]/(group)/edit/edit.go", "MORPH104", `catch-all segment "[...slug]" must be the last URL segment`)
+
+	root = fixture(t)
+	op(root, "docs/[...slug]", "GET", "read")
+	op(root, "docs/[...path]/(group)", "POST", "save")
+	check(root, "app/api/docs/[...slug]/read.go", "MORPH105", "Segment [...slug] conflicts with [...path] in app/api/docs/[...path]/(group).")
+
+	root = fixture(t)
+	op(root, "docs/[...slug]", "GET", "read")
+	op(root, "docs/[[...slug]]", "POST", "save")
+	check(root, "app/api/docs/[[...slug]]/save.go", "MORPH105", "Segment [[...slug]] conflicts with [...slug] in app/api/docs/[...slug].")
+
+	// An optional catch-all also serves the URL without its segment, in either scan order.
+	for _, dir := range []string{"docs/[[...slug]]", "(a)/docs/[[...slug]]"} {
 		root = fixture(t)
 		op(root, dir, "GET", "read")
-		check(root, "app/api/"+dir+"/read.go", "MORPH104", "catch-all segment")
+		write(t, root, "app/api/docs/list.go", "package route\nimport \"net/http\"\n// morph:POST\nfunc list(*http.Request)(bool,error){panic(0)}")
+		_, ds := Scan(root)
+		if len(ds) != 1 || ds[0].Code != "MORPH105" || !strings.Contains(ds[0].Message, "Directory app/api/"+dir+" also serves /api/docs, the URL of app/api/docs.") {
+			t.Fatalf("%s: %+v", dir, ds)
+		}
+	}
+
+	// Next.js allows [name] and a catch-all at one level, and a route at the URL of a catch-all.
+	root = fixture(t)
+	op(root, "docs/[id]", "GET", "byId")
+	op(root, "docs/[...slug]", "GET", "bySlug")
+	write(t, root, "app/api/docs/list.go", "package route\nimport \"net/http\"\n// morph:GET\nfunc list(*http.Request)(bool,error){panic(0)}")
+	if ops := valid(t, root); len(ops) != 3 {
+		t.Fatal(ops)
+	}
+}
+
+func TestCatchAll(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "app/api/docs/[...slug]/read.go", `package route
+import "net/http"
+type ReadInput struct {
+ PathParams
+ Lang *string §query:"lang"§
+}
+// morph:GET
+func read(r *http.Request, in ReadInput) ([]string, error) { return ParamValues(r, "slug"), nil }
+`)
+	write(t, root, "app/api/(files)/files/[[...path]]/list.go", `package route
+import "net/http"
+type ListInput struct {
+ Path []string §path:"path"§
+}
+// morph:GET
+func list(r *http.Request, in ListInput) ([]string, error) { return in.Path, nil }
+`)
+	ops := valid(t, root)
+	if len(ops) != 2 {
+		t.Fatal(ops)
+	}
+	docs, files := ops[0], ops[1]
+	if docs.Name != "docs.read" || docs.Path != "/api/docs/[...slug]" || !slices.Equal(docs.Params, []contract.Param{{Name: "slug", CatchAll: true}}) {
+		t.Fatalf("%+v", docs)
+	}
+	if files.Name != "files.list" || files.Path != "/api/files/[[...path]]" || files.Params != nil {
+		t.Fatalf("%+v", files)
+	}
+	want := contract.Type{Kind: "slice", Elem: &contract.Type{Kind: "string"}}
+	if f := docs.Input.Fields[0]; f.Name != "slug" || f.Source != "path" || f.Optional || !reflect.DeepEqual(f.Type, want) {
+		t.Fatalf("%+v", f)
+	}
+	if f := files.Input.Fields[0]; f.Name != "path" || f.Source != "path" || !f.Optional || !reflect.DeepEqual(f.Type, want) {
+		t.Fatalf("%+v", f)
+	}
+}
+
+func TestCatchAllDiagnostics(t *testing.T) {
+	root := fixture(t)
+	tests := []struct{ dir, code, message, input string }{
+		{"string/[...slug]", "102", `Path field "slug" of get does not match the segment [...slug].`, `Slug string §path:"slug"§`},
+		{"slice/[id]", "102", `Path field "id" of get does not match the segment [id].`, `ID []string §path:"id"§`},
+		{"ints/[...slug]", "201", "invalid catch-all path type.", `Slug []int32 §path:"slug"§`},
+		{"named/[[...slug]]", "201", "invalid catch-all path type.", `Slug Slugs §path:"slug"§`},
+		{"pointers/[...slug]", "201", "invalid catch-all path type.", `Slug []*string §path:"slug"§`},
+		{"reserved/[...slug]", "103", "ParamValues conflicts with the helper that Next.js generates", `PathParams`},
+	}
+	for _, tc := range tests {
+		src := "package route\nimport \"net/http\"\ntype Slugs []string\ntype In struct{ " + tc.input + " }\n// morph:GET\nfunc get(*http.Request, In)(bool,error){panic(0)}\n"
+		if strings.HasPrefix(tc.dir, "reserved") {
+			src += "func ParamValues(*http.Request, string) []string { return nil }\n"
+		}
+		write(t, root, "app/api/"+tc.dir+"/op.go", src)
+	}
+	_, ds := Scan(root)
+	for _, tc := range tests {
+		if !slices.ContainsFunc(ds, func(d contract.Diagnostic) bool {
+			return d.Code == "MORPH"+tc.code && d.Source == "app/api/"+tc.dir+"/op.go" && strings.Contains(d.Message, tc.message) && d.Fix != ""
+		}) {
+			t.Errorf("missing diagnostic for %s", tc.dir)
+		}
+	}
+	if t.Failed() {
+		t.Logf("%+v", ds)
 	}
 }
 
@@ -554,7 +651,7 @@ type helper struct { PathParams }
 func read(r *http.Request,in Input)(string,error){return helper{}.ID,nil}
 `)
 	// The scanner synthesized params.go, so the writer must emit it too.
-	if ops := valid(t, root); len(ops) != 1 || !slices.Equal(ops[0].Params, []string{"id"}) {
+	if ops := valid(t, root); len(ops) != 1 || !slices.Equal(ops[0].Params, []contract.Param{{Name: "id"}}) {
 		t.Fatal(ops)
 	}
 	write(t, root, "app/api/products/[id]/read.go", `package route

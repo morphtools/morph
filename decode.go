@@ -39,6 +39,7 @@ type input struct {
 	object
 	nested map[reflect.Type]object
 	enums  map[string]map[string]bool
+	params func(*http.Request, string) []string // Reads catch-all path fields.
 }
 
 // The generator checks model declarations. Index their wire names once,
@@ -46,10 +47,24 @@ type input struct {
 func newInput(t reflect.Type, opts []Option) input {
 	s := input{nested: make(map[reflect.Type]object), enums: make(map[string]map[string]bool)}
 	for _, opt := range opts {
+		if opt.params != nil {
+			s.params = opt.params
+			continue
+		}
 		s.enums[opt.path] = opt.values
 	}
 	s.object = s.describe(t)
 	return s
+}
+
+// catchAll returns the wire name of a catch-all path field of t, if any.
+func (s input) catchAll(t reflect.Type) string {
+	for name, f := range s.fields {
+		if f.source == "path" && t.FieldByIndex(f.index).Type.Kind() == reflect.Slice {
+			return name
+		}
+	}
+	return ""
 }
 
 func (s input) describe(t reflect.Type) object {
@@ -125,8 +140,24 @@ func (s input) decode(r *http.Request, dst reflect.Value) error {
 		var value string
 		switch f.source {
 		case "path":
+			if v.Kind() == reflect.Slice {
+				// Next.js matches [...name] only with one or more segments, and
+				// [[...name]] also with none. ParamValues gives nil then.
+				values := s.params(r, name)
+				list := reflect.MakeSlice(v.Type(), len(values), len(values))
+				for i, value := range values {
+					if !segment(value) {
+						return invalidInput
+					}
+					list.Index(i).SetString(value)
+				}
+				if len(values) > 0 {
+					v.Set(list)
+				}
+				continue
+			}
 			value = r.PathValue(name)
-			if value == "" || value == "." || value == ".." {
+			if !segment(value) {
 				return invalidInput
 			}
 		case "query":
@@ -158,6 +189,11 @@ func (s input) decode(r *http.Request, dst reflect.Value) error {
 		return invalidInput
 	}
 	return nil
+}
+
+// segment reports whether a path value is a valid URL segment.
+func segment(value string) bool {
+	return value != "" && value != "." && value != ".." && utf8.ValidString(value)
 }
 
 // jsonMediaType accepts application/json with no parameter other than
