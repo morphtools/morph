@@ -301,7 +301,7 @@ Checks that your Go routes are correct and that the generated files match them. 
 npx morph check [--json]
 ```
 
-If the checks pass, the exit code is 0. `generate`, `check`, `dev` and `watch` compare installed Morph npm versions with the Go tool in `go.mod`. A mismatch gives [`MORPH502`](/docs/diagnostics#commands) and exit code 1 even when the generated client is current and the list of changes is empty. A local Go replacement or an unknown installed version skips this comparison. See [Match package versions](/docs/installation#match-package-versions).
+If the checks pass, the exit code is 0. `generate`, `check`, `dev` and `watch` compare installed Morph npm versions with the Go tool in `go.mod`. A mismatch gives [`MORPH502`](/docs/diagnostics#commands) and exit code 1 even when the generated client is current and the list of changes is empty. A local Go replacement or an unknown installed version skips this comparison. The `morph` command of `@morphtools/core` also compares its own version with the Go tool in `go.mod` before it starts the Go tool. If the npm package is newer, `add`, `check`, `dev`, `generate`, `routes` and `watch` stop with `MORPH502` before they start, also when the older Go tool does not compare versions itself. See [Match package versions](/docs/installation#match-package-versions).
 
 If the generated files are stale, `check` lists the files that `generate` would change and exits with code 1.
 
@@ -443,7 +443,9 @@ For an operation that shares URLs with other routes, `competitors` lists the [ro
 | 1 | There is an error, `check` found files that are out of date, or `init` lists steps to do by hand |
 | 2 | The command does not exist, an option or argument is wrong, or Go cannot find the tool |
 
-`go: no such tool "morph"` means that this module does not have the Go tool. Go to the root of the Next.js app, or run `npx @morphtools/core@latest init` to set up Morph. `npx morph` then also prints `npx morph init`, which sets up Morph with the version of the installed `@morphtools/core` package. With `--json`, the error is also on standard output as a JSON object.
+`go: no such tool "morph"` means that this module does not have the Go tool. Go to the root of the Next.js app, or run `npx @morphtools/core@latest init` to set up Morph. `npx morph` then also prints this command, or the same command for pnpm, Yarn or Bun when one of them runs `morph`. With `--json`, the error is also on standard output as a JSON object.
+
+If `go.mod` in the folder declares the tool, a `go.work` file in a parent folder can hide it: Go then uses that workspace, and the workspace does not list the app module. `morph` names the `go.work` file and exits with code 2. Run `go work use .` in the app folder to add the app to the workspace, or set `GOWORK=off` for Morph commands. `init` cannot fix this and stops with the same error.
 
 `morph: Go is not installed or not on PATH` means that the `morph` command cannot find Go. Install Go 1.27, which Morph needs, and open a new terminal. The exit code is 1. With `--json`, the error is also on standard output as a JSON object.
 
