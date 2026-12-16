@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
@@ -381,7 +382,7 @@ func agentFiles(root, workspace string, r *setupReport, change func(string, func
 		switch {
 		case ready:
 		case imports != "":
-			r.Manual = append(r.Manual, fmt.Sprintf(`CLAUDE.md links to %s, outside the app, so morph init does not change it. Claude Code reads an import in that file from the folder of that file, where @AGENTS.md is not the AGENTS.md of this app. Add @%s to the linked file, or set "agentFiles": false in %s.`, target, imports, configFile))
+			r.Manual = append(r.Manual, fmt.Sprintf(`CLAUDE.md links to %s, a file in another folder, so morph init does not change it. Claude Code reads an import in that file from the folder of that file, where @AGENTS.md is not the AGENTS.md of this app. Add @%s to the linked file, or set "agentFiles": false in %s.`, target, imports, configFile))
 		default:
 			r.Manual = append(r.Manual, `Morph cannot change CLAUDE.md through this link or special file. Fix the file or link, add @AGENTS.md to the linked file, or set "agentFiles": false in `+configFile+".")
 		}
@@ -403,7 +404,7 @@ func agentFiles(root, workspace string, r *setupReport, change func(string, func
 	return err
 }
 
-// sharedClaude reads the file that the CLAUDE.md link at path leads to, outside the app. That file
+// sharedClaude reads the file that the CLAUDE.md link at path leads to, in another folder. That file
 // is ready when it has its own Morph section, or when it imports the AGENTS.md of the app. Claude
 // Code reads an import from the folder of the file that has it, so the import is imports, the path
 // of AGENTS.md relative to that folder, such as ../web/AGENTS.md. imports is "" when the link does
@@ -554,11 +555,11 @@ func lowestVersion(version string) (numbers []int, prerelease, ok bool) {
 // unknownInitSettings returns warnings when Morph cannot read basePath or trailingSlash in
 // next.config, so init does not copy them to morph.config.json. s are the settings of next. A
 // setting that next sets as a literal is unknown only because its Fallback sets it differently:
-// then the warning names that reason, not the shape of the file.
+// then the scan already warns about the two files, so this gives no second warning.
 func unknownInitSettings(next setup.NextConfigFile, s setup.NextSettings) []string {
 	config := cmp.Or(next.Name, "next.config")
 	own := setup.ReadNextSettings(next.Source)
-	var unknown, undecided []string
+	var unknown []string
 	for _, setting := range []struct {
 		name         string
 		known, plain bool
@@ -566,30 +567,21 @@ func unknownInitSettings(next setup.NextConfigFile, s setup.NextSettings) []stri
 		{"basePath", s.BasePathKnown, own.BasePathKnown},
 		{"trailingSlash", s.TrailingSlashKnown, own.TrailingSlashKnown},
 	} {
-		switch {
-		case setting.known:
-		case next.Fallback != nil && setting.plain:
-			undecided = append(undecided, setting.name)
-		default:
+		if !setting.known && (next.Fallback == nil || !setting.plain) {
 			unknown = append(unknown, setting.name)
 		}
 	}
-	var warnings []string
 	switch len(unknown) {
 	case 1:
-		warnings = append(warnings, fmt.Sprintf(`Morph cannot read %s in %s, so init does not copy it to %s. If Next.js uses %s, set the same "%s" in %s by hand and run morph generate. %s`, unknown[0], config, configFile, map[string]string{"basePath": "a basePath", "trailingSlash": "trailingSlash: true"}[unknown[0]], unknown[0], configFile, setup.ReadableSettings))
+		return []string{fmt.Sprintf(`Morph cannot read %s in %s, so init does not copy it to %s. If Next.js uses %s, set the same "%s" in %s by hand and run morph generate. %s`, unknown[0], config, configFile, map[string]string{"basePath": "a basePath", "trailingSlash": "trailingSlash: true"}[unknown[0]], unknown[0], configFile, setup.ReadableSettings)}
 	case 2:
-		warnings = append(warnings, fmt.Sprintf(`Morph cannot read basePath and trailingSlash in %s, so init does not copy them to %s. If Next.js uses a basePath or trailingSlash: true, set the same "basePath" and "trailingSlash" in %s by hand and run morph generate. %s`, config, configFile, configFile, setup.ReadableSettings))
+		return []string{fmt.Sprintf(`Morph cannot read basePath and trailingSlash in %s, so init does not copy them to %s. If Next.js uses a basePath or trailingSlash: true, set the same "basePath" and "trailingSlash" in %s by hand and run morph generate. %s`, config, configFile, configFile, setup.ReadableSettings)}
 	}
-	if len(undecided) > 0 {
-		names := strings.Join(undecided, " and ")
-		warnings = append(warnings, fmt.Sprintf("Next.js reads %s only when Node.js supports TypeScript, and %s otherwise. The two files set %s differently, so init does not copy %s to %s. Set the same values in both files, or keep one of the files, then run morph init again.", config, next.Fallback.Name, names, names, configFile))
-	}
-	return warnings
+	return nil
 }
 
 // unknownGoRoutes explains a manual goRoutes step when Morph cannot prove the exported object.
-const unknownGoRoutes = "morph init adds it only to a plain object literal that the file exports directly, through a const, or through a const passed to a plugin, as in withPlugin(nextConfig). In this file it cannot tell which object Next.js receives, for example because of an object written inside a plugin call, a spread, a condition or a second export. Add it to the object that Next.js receives yourself: for withPlugin({ ... }), inside that object. After a spread, keep the spread options, as in { ...shared, experimental: { ...shared.experimental, goRoutes: true } }."
+const unknownGoRoutes = "morph init adds it only to a plain object literal that the file exports directly, through a const, or through a const that is the only argument of a plugin call, as in withPlugin(nextConfig) or withA(withB(nextConfig)). In this file it cannot tell which object Next.js receives, for example because of an object written inside a plugin call, a plugin call with more arguments, an exported function, a spread, a template substitution, a condition or a second export. Add it to the object that Next.js receives yourself: for withPlugin({ ... }), inside that object. After a spread, keep the spread options, as in { ...shared, experimental: { ...shared.experimental, goRoutes: true } }."
 
 func nextConfig(root string, r *setupReport, change func(string, func() error) error) error {
 	config := setup.FindNextConfig(root)
@@ -599,14 +591,10 @@ func nextConfig(root string, r *setupReport, change func(string, func() error) e
 	case config.Name == "":
 		_, err := os.Stat(filepath.Join(root, "tsconfig.json"))
 		name, data := setup.NewNextConfig(err == nil)
-		// Next.js reads none of these names, so their settings do nothing.
-		for _, ignored := range []string{"next.config.cjs", "next.config.cts"} {
-			if info, err := os.Stat(filepath.Join(root, ignored)); err == nil && info.Mode().IsRegular() {
-				r.Warnings = append(r.Warnings, fmt.Sprintf("Next.js does not read %s, so its settings have no effect. morph init creates %s for Next.js to read. Move your settings from %s to %s, then remove %s.", ignored, name, ignored, name, ignored))
-			}
-		}
+		r.Warnings = append(r.Warnings, ignoredConfigs(root, name, true)...)
 		return change(name, func() error { return writeNew(filepath.Join(root, name), string(data)) })
 	}
+	r.Warnings = append(r.Warnings, ignoredConfigs(root, config.Name, false)...)
 	fix := fmt.Sprintf("Add experimental: { goRoutes: true } to the configuration in %s.", config.Name)
 	updated, goRoutes := setup.NextConfig(config.Source)
 	switch {
@@ -631,6 +619,26 @@ func nextConfig(root string, r *setupReport, change func(string, func() error) e
 		return nil
 	}
 	return writeChange(root, config.Name, config.Source, updated, fix, r, change)
+}
+
+// ignoredConfigs warns about next.config.cjs and next.config.cts in the app folder and in the
+// folder of name, the config file that Next.js reads, relative to root. Next.js reads neither, so
+// their settings have no effect. created is true when init creates name.
+func ignoredConfigs(root, name string, created bool) []string {
+	reads := "Next.js reads " + name
+	if created {
+		reads = "morph init creates " + name + " for Next.js to read"
+	}
+	var warnings []string
+	for _, dir := range slices.Compact([]string{".", path.Dir(name)}) {
+		for _, ignored := range []string{"next.config.cjs", "next.config.cts"} {
+			ignored = path.Join(dir, ignored)
+			if info, err := os.Stat(filepath.Join(root, ignored)); err == nil && info.Mode().IsRegular() {
+				warnings = append(warnings, fmt.Sprintf("Next.js does not read %s, so its settings have no effect. %s. Move your settings from %s to %s, then remove %s.", ignored, reads, ignored, name, ignored))
+			}
+		}
+	}
+	return warnings
 }
 
 func ignores(root string, pkg packageJSON, r *setupReport, change func(string, func() error) error) error {

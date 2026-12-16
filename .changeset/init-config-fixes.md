@@ -8,10 +8,11 @@ next.config:
 
 - `init` now reads `experimental.goRoutes` only in the object that the config file exports, and adds it only there. Before, another object in the file, such as `const sample = { experimental: { goRoutes: true } }`, counted as enabled, and `init` could add the setting to an object that Next.js never reads.
 - A spread after the setting, a condition around `module.exports` or a second export now gives the step by hand. Before, `export default { ...shared }` got a setting that the spread overrode, and `if (x) module.exports = ...; else ...` got it in one branch only.
-- A config passed to a plugin as a const, such as `withX(config)`, now gets the setting too, not only `nextConfig`. A config written inside the plugin call, as in `withBundleAnalyzer({ ... })`, still gets the step by hand, which now says why and what to write.
-- `goRoutes` in a string or comment of a file that Morph cannot read no longer hides the step by hand.
-- `init` warns when the only config file is `next.config.cjs`, which Next.js does not read.
-- When `next.config.mts` and a parent config set different `basePath` values, the warning now names the real reason: Next.js reads `next.config.mts` only when Node.js supports TypeScript.
+- A config passed to a plugin as a const now gets the setting when the const is the only argument of the plugin call, as in `withX(config)`, `withA(withB(config))` or `withX(options)(config)`, and not only for `nextConfig`. Any other call gives the step by hand, which now says why and what to write: a config written inside the plugin call, as in `withBundleAnalyzer({ ... })`, more than one argument, as in `withSentryConfig(config, options)` or `Object.assign({}, base, { ... })`, or a const passed to a plugin factory, as in `withPlugin(options)({ ... })`. Before, `init` could add the setting to the plugin options.
+- An exported function, a template literal with a substitution or a call of `eval` anywhere in the file now gives the step by hand. Before, `init` could add the setting to a const that the function does not return, or that a substitution such as `${delete config.experimental}` changes.
+- `goRoutes` in a string, a template literal, a regular expression or a comment no longer hides the step by hand. Only `goRoutes` as a name or a property key in code turns the step into a warning.
+- `init` warns when the app folder, or the folder of the config file that Next.js reads, has `next.config.cjs` or `next.config.cts`, which Next.js does not read.
+- When `next.config.mts` and a parent config set different `basePath` values, `init` now gives one warning, which names the real reason: Next.js reads `next.config.mts` only when Node.js supports TypeScript.
 
 CLI:
 
@@ -22,5 +23,7 @@ CLI:
 Agent files:
 
 - A `CLAUDE.md` link to a file outside the app is accepted only when that file has the Morph section or imports the `AGENTS.md` of the app by its relative path. Claude Code reads a bare `@AGENTS.md` there from the other folder.
-- A code fence or raw HTML block on a later line of a list item now belongs to the item, and a fence in a quote or list item ends with it. Before, both could hide the import or give a false "unclosed" step.
+- A code fence or raw HTML block on a later line of a list item now belongs to the item, also in a list in a quote, and a fence in a quote or list item ends with it. A tab in the indent counts as four columns. Before, these cases could hide the import or give a false "unclosed" step.
+- An HTML block such as `<div>` or `</pre>` now holds its lines until a blank line or the end of its quote or list item, also lines such as `> quote` or `- item`. Before, an import in such a line counted.
+- The step for a `CLAUDE.md` link to a file in a subfolder of the app no longer says that the file is outside the app.
 - `init --dry-run` now accepts a link to `agents.md` on a volume that ignores letter case, as the real run does.

@@ -770,6 +770,23 @@ func TestNextConfigExportedObject(t *testing.T) {
 		{"spread after goRoutes", "export default { experimental: { goRoutes: true }, ...shared };\n", "", "", "Morph cannot tell which object next.config.mjs exports, so init cannot tell whether it sets experimental: { goRoutes: true }, and does not change it. If it does not, add it by hand."},
 		{"unreadable with a string", "const città = \"goRoutes: true\";\nexport default {};\n", "", fix, ""},
 		{"unreadable with code", "const città = 1;\nexport default { experimental: { goRoutes: true } };\n", "", "", "Morph cannot read next.config.mjs, so init cannot tell whether it sets experimental: { goRoutes: true }, and does not change it. If it does not, add it by hand."},
+		// The repros of the review: plugin options, factory inputs and Object.assign arguments are
+		// not the config.
+		{"plugin options const", "const withPlugin = (cfg, opts) => cfg;\nconst options = {};\nexport default withPlugin({reactStrictMode: true}, options);\n", "", fix + " " + unknownGoRoutes, ""},
+		{"plugin factory input", "const makePlugin = opts => config => config;\nconst options = {silent: true};\nexport default makePlugin(options)({reactStrictMode: true});\n", "", fix + " " + unknownGoRoutes, ""},
+		{"Object.assign", "const base = {reactStrictMode: true};\nexport default Object.assign({}, base, {experimental: {typedEnv: true}});\n", "", fix + " " + unknownGoRoutes, ""},
+		{"curried plugin with inline config", "const withPWAInit = (options) => (config) => ({ ...config });\nconst pwaOptions = { dest: \"public\" };\nexport default withPWAInit(pwaOptions)({ reactStrictMode: true });\n", "", fix + " " + unknownGoRoutes, ""},
+		{"plugin with options", "const nextConfig = {};\nexport default withSentryConfig(nextConfig, { silent: true });\n", "", fix + " " + unknownGoRoutes, ""},
+		{"only argument", "const nextConfig = {};\nexport default withA(withB(nextConfig));\n", "const nextConfig = { experimental: { goRoutes: true } };\nexport default withA(withB(nextConfig));\n", "", ""},
+		{"exported function", "const withMDX = () => (config) => config;\nconst nextConfig = { reactStrictMode: true };\nexport default function config(phase) {\n  if (phase === \"phase-production-build\") return {};\n  return withMDX()(nextConfig);\n}\n", "", fix + " " + unknownGoRoutes, ""},
+		{"template substitution", "const config = {experimental: {typedEnv: true}};\nconst x = `${delete config.experimental}`;\nexport default config;\n", "", fix + " " + unknownGoRoutes, ""},
+		// Text is not code: only code that names goRoutes turns the step into a warning.
+		{"array string", "const labels = [\"goRoutes\"];\nexport default () => ({});\n", "", fix + " " + unknownGoRoutes, ""},
+		{"regular expression", "const re = /goRoutes/;\nexport default () => ({});\n", "", fix + " " + unknownGoRoutes, ""},
+		{"template", "const t = `goRoutes`;\nexport default () => ({});\n", "", fix + " " + unknownGoRoutes, ""},
+		{"conditional string", "const label = process.env.X ? \"goRoutes\" : \"test\";\nexport default () => ({});\n", "", fix + " " + unknownGoRoutes, ""},
+		{"template with spread", "import shared from \"./shared.mjs\"; const note = `goRoutes`; export default { ...shared };\n", "", fix + " " + unknownGoRoutes, ""},
+		{"function with code", "export default () => ({ experimental: { goRoutes: true } });\n", "", "", "Morph cannot tell which object next.config.mjs exports, so init cannot tell whether it sets experimental: { goRoutes: true }, and does not change it. If it does not, add it by hand."},
 	} {
 		root := t.TempDir()
 		write(t, root, "next.config.mjs", tc.in)
@@ -786,38 +803,83 @@ func TestNextConfigExportedObject(t *testing.T) {
 	}
 }
 
-// Next.js reads no next.config.cjs, so init warns that its settings do nothing.
+// Next.js reads no next.config.cjs or next.config.cts, so init warns that their settings do
+// nothing: when it creates a config, and when one exists, also in a parent folder.
 func TestNextConfigIgnoredCJS(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "tsconfig.json", "{}")
 	write(t, root, "next.config.cjs", "module.exports = { basePath: \"/base\" };\n")
 	var r setupReport
-	if err := nextConfig(root, &r, func(name string, apply func() error) error { return apply() }); err != nil {
+	apply := func(name string, apply func() error) error { return apply() }
+	if err := nextConfig(root, &r, apply); err != nil {
 		t.Fatal(err)
 	}
 	want := "Next.js does not read next.config.cjs, so its settings have no effect. morph init creates next.config.ts for Next.js to read. Move your settings from next.config.cjs to next.config.ts, then remove next.config.cjs."
 	if !slices.Equal(r.Warnings, []string{want}) || !strings.Contains(read(t, root, "next.config.ts"), "goRoutes: true") {
 		t.Fatal(r.Warnings)
 	}
+	// The second run still warns.
+	write(t, root, "next.config.cts", "export default {};\n")
+	r = setupReport{}
+	if err := nextConfig(root, &r, apply); err != nil {
+		t.Fatal(err)
+	}
+	want = "Next.js does not read next.config.cjs, so its settings have no effect. Next.js reads next.config.ts. Move your settings from next.config.cjs to next.config.ts, then remove next.config.cjs."
+	if len(r.Warnings) != 2 || r.Warnings[0] != want || !strings.HasPrefix(r.Warnings[1], "Next.js does not read next.config.cts,") || r.Manual != nil {
+		t.Fatal(r.Warnings, r.Manual)
+	}
+	// Next.js reads the config of a parent folder and ignores the files next to it and in the app.
+	parent := t.TempDir()
+	root = filepath.Join(parent, "web")
+	write(t, parent, "next.config.mjs", "export default { experimental: { goRoutes: true } };\n")
+	write(t, parent, "next.config.cjs", "module.exports = {};\n")
+	write(t, root, "next.config.cjs", "module.exports = {};\n")
+	r = setupReport{}
+	if err := nextConfig(root, &r, apply); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Warnings) != 2 || !strings.HasPrefix(r.Warnings[0], "Next.js does not read next.config.cjs, so its settings have no effect. Next.js reads ../next.config.mjs. Move your settings from next.config.cjs to ../next.config.mjs") || !strings.HasPrefix(r.Warnings[1], "Next.js does not read ../next.config.cjs,") || r.Manual != nil {
+		t.Fatal(r.Warnings, r.Manual)
+	}
 }
 
-// When next.config.mts sets a literal basePath, the warning names the real reason: Next.js can
-// read the parent config instead, which sets another value.
+// When next.config.mts sets a literal basePath and a parent config sets another, the scan warns
+// that Next.js reads next.config.mts only when Node.js supports TypeScript. init adds no second
+// warning about the same files.
 func TestUnknownInitSettingsFallback(t *testing.T) {
 	parent := t.TempDir()
 	root := filepath.Join(parent, "app")
 	write(t, parent, "next.config.mjs", "export default { basePath: \"/par\" };\n")
 	write(t, root, "next.config.mts", "export default { basePath: \"/mts\" };\n")
 	next := setup.FindNextConfig(root)
-	warnings := unknownInitSettings(next, next.Settings())
-	want := "Next.js reads next.config.mts only when Node.js supports TypeScript, and ../next.config.mjs otherwise. The two files set basePath differently, so init does not copy basePath to morph.config.json. Set the same values in both files, or keep one of the files, then run morph init again."
-	if !slices.Equal(warnings, []string{want}) {
+	if warnings := unknownInitSettings(next, next.Settings()); warnings != nil {
 		t.Fatal(warnings)
 	}
 	write(t, root, "next.config.mts", "export default withX({ basePath: \"/mts\" });\n")
 	next = setup.FindNextConfig(root)
 	if warnings := unknownInitSettings(next, next.Settings()); len(warnings) != 1 || !strings.HasPrefix(warnings[0], "Morph cannot read basePath and trailingSlash in next.config.mts") {
 		t.Fatal(warnings)
+	}
+}
+
+func TestInitFallbackWarnsOnce(t *testing.T) {
+	root := app(t)
+	write(t, root, "go.mod", read(t, root, "go.mod")+"\ntool github.com/morphtools/morph/cmd/morph\n")
+	write(t, root, "package.json", "{\"scripts\": {\"dev\": \"morph dev\", \"build\": \"morph check && next build\"}, \"dependencies\": {\"next\": \"16.5.1\", \"@morphtools/core\": \"0.1.0\"}}\n")
+	write(t, filepath.Dir(root), "next.config.mjs", "export default { basePath: \"/par\", experimental: { goRoutes: true } };\n")
+	write(t, root, "next.config.mts", "export default { basePath: \"/mts\", experimental: { goRoutes: true } };\n")
+	r, err := setupApp(root, setupOptions{workspace: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, w := range r.Warnings {
+		if strings.Contains(w, "only when Node.js supports TypeScript") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatal(r.Warnings)
 	}
 }
 

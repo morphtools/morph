@@ -119,14 +119,14 @@ func NextConfig(src []byte) ([]byte, GoRoutes) {
 // exportedObject returns the index of the brace of the object literal that the config exports,
 // with export default or module.exports = at the start of a top-level statement that always runs,
 // see exportedValue. The value is the object itself, a const set to it, or a plugin call that takes
-// such a const, as in withMDX(nextConfig), see wrappedConfig. A const must have no use other
-// than its declaration and the export, see constObject. ok is false for any other shape, such as a
-// condition, a second export or a CommonJS file that can return before its export.
+// such a const, as in withMDX(nextConfig), see pluginCall. A const must have no use other than its
+// declaration and the export, see constObject. ok is false for any other shape, such as a function,
+// a condition, a second export or a CommonJS file that can return before its export. It is also
+// false for a file with code that can change the object out of sight, see plain, such as a template
+// substitution: `${delete nextConfig.experimental}`.
 func exportedObject(tokens []token) (int, bool) {
-	for _, t := range tokens {
-		if t.kind == identToken && t.text == "return" && t.depth == 0 {
-			return 0, false
-		}
+	if !plain(tokens) {
+		return 0, false
 	}
 	at, ok := exportedValue(tokens)
 	if !ok {
@@ -138,7 +138,9 @@ func exportedObject(tokens []token) (int, bool) {
 	case t.kind == identToken && statementEnd(tokens, at+1):
 		open, ok = constObject(tokens, t.text)
 	default:
-		open, ok = wrappedConfig(tokens, at)
+		var end int
+		open, end, ok = pluginCall(tokens, at)
+		ok = ok && statementEnd(tokens, end)
 	}
 	if !ok {
 		return 0, false
@@ -148,57 +150,50 @@ func exportedObject(tokens []token) (int, bool) {
 	return open, ok && statementEnd(tokens, end)
 }
 
-// wrappedConfig returns the brace of the config object when the exported value at tokens[at] is a
-// plugin call that takes a const set to it as an argument, as in withMDX(nextConfig) or
-// withSentryConfig(withNextIntl(config), options). The plugin keeps the settings of the object, as
-// the plugins of Next.js do. When more than one argument is such a const, the config is the one
-// named nextConfig. ok is false when the value can pass another object, as with a condition or a
-// logical operator around the argument.
-func wrappedConfig(tokens []token, at int) (int, bool) {
-	if tokens[at].kind != identToken {
-		return 0, false
+// pluginCall reads the plugin call that starts at tokens[at]. It returns the brace of the config
+// object and the index after the call. A plugin call is a name, such as withMDX or
+// plugins.withMDX, called once or more, as in withMDX(nextConfig), createNextIntlPlugin()(nextConfig)
+// or withBundleAnalyzer({ enabled: true })(nextConfig). Its last call has exactly one argument: a
+// const set to the config object, see constObject, or another plugin call, as in
+// withA(withB(nextConfig)). The plugins of Next.js keep the settings of that object. ok is false for
+// any other shape, because Morph cannot tell which object Next.js receives: an object written in
+// the call, as in withPlugin({ ... }), more than one argument, as in withPlugin(nextConfig, options)
+// or Object.assign({}, base, { ... }), or a keyword such as function or async.
+func pluginCall(tokens []token, at int) (open, end int, ok bool) {
+	if tokens[at].kind != identToken || openers[tokens[at].text] {
+		return 0, 0, false
 	}
-	end := at + 1
-	for end < len(tokens) && !(tokens[end].depth == 0 && (tokens[end].is(";") || statementStart(tokens, end))) {
-		end++
-	}
-	ref, open := -1, 0
-	for i := at + 1; i+1 < end; i++ {
-		t := tokens[i]
-		if t.kind != identToken || !tokens[i-1].is("(") && !tokens[i-1].is(",") || !tokens[i+1].is(")") && !tokens[i+1].is(",") {
-			continue
-		}
-		object, ok := constObject(tokens, t.text)
-		switch {
-		case !ok:
-		case ref < 0 || t.text == "nextConfig" && tokens[ref].text != "nextConfig":
-			ref, open = i, object
-		case tokens[ref].text != "nextConfig" || t.text == "nextConfig":
-			return 0, false // Two arguments can be the config.
+	args := -1 // The parenthesis of the last call.
+	for end = at + 1; end < len(tokens); {
+		if tokens[end].is(".") && end+1 < len(tokens) && tokens[end+1].kind == identToken {
+			args, end = -1, end+2
+		} else if tokens[end].is("(") {
+			args, end = end, closing(tokens, end)+1
+		} else {
+			break
 		}
 	}
-	if ref < 0 {
-		return 0, false
+	if args < 0 {
+		return 0, 0, false
 	}
-	for i := at; i < end; i++ {
-		if t := tokens[i]; t.kind == punctToken && (t.text == "?" || t.text == "&&" || t.text == "||" || t.text == "??" || t.text == "=") && encloses(tokens, i, ref) {
-			return 0, false
-		}
+	switch arg := tokens[args+1]; {
+	case end == args+3 && arg.kind == identToken:
+		open, ok = constObject(tokens, arg.text)
+	case end > args+3:
+		var inner int
+		open, inner, ok = pluginCall(tokens, args+1)
+		ok = ok && inner == end-1
 	}
-	return open, true
+	return open, end, ok
 }
 
-// encloses reports whether the token at i is in a bracket group that also holds the token at ref,
-// or at the top level, as the ? of a ? nextConfig : b is. An operator in an argument next to ref,
-// as in f(nextConfig, { a: b ? c : d }), does not enclose it.
-func encloses(tokens []token, i, ref int) bool {
-	depth := tokens[i].depth
-	for j := min(i, ref); j <= max(i, ref); j++ {
-		if tokens[j].depth < depth {
-			return false
+// closing returns the index of the bracket that closes the bracket at tokens[i].
+func closing(tokens []token, i int) int {
+	for j := i + 1; ; j++ {
+		if tokens[j].depth == tokens[i].depth+1 && tokens[j].kind == punctToken && strings.Contains(")]}", tokens[j].text) {
+			return j
 		}
 	}
-	return true
 }
 
 // Readable reports whether Morph can split the source of a config into tokens, see tokenize.

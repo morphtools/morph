@@ -237,6 +237,21 @@ func TestInitSharedClaudeFile(t *testing.T) {
 	}
 }
 
+// A CLAUDE.md link to a file in a subfolder of the app gets the same step, which names the
+// folder of the file, not a place outside the app.
+func TestInitClaudeLinkToSubfolder(t *testing.T) {
+	root := readyApp(t, rootApp(t))
+	write(t, root, "docs/claude.md", "# Shared\n")
+	if err := os.Symlink(filepath.Join("docs", "claude.md"), filepath.Join(root, "CLAUDE.md")); err != nil {
+		t.Fatal(err)
+	}
+	out, _, code := cli(t, root, "init", "--json")
+	var r setupReport
+	if json.Unmarshal([]byte(out), &r) != nil || code != 1 || len(r.Manual) != 1 || !strings.Contains(r.Manual[0], "claude.md, a file in another folder, so morph init does not change it.") || strings.Contains(r.Manual[0], "outside the app") || !strings.Contains(r.Manual[0], "Add @../AGENTS.md to the linked file") {
+		t.Fatal(code, out)
+	}
+}
+
 func TestInitWarnsWhenClientURLsStayStale(t *testing.T) {
 	root := readyApp(t, rootApp(t))
 	const route = "app/api/posts/list.go"

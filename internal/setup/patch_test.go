@@ -36,7 +36,6 @@ func TestNextConfig(t *testing.T) {
 		{"string value goRoutes", "module.exports = { env: { MODE: \"goRoutes\" } };\n", "module.exports = { experimental: { goRoutes: true }, env: { MODE: \"goRoutes\" } };\n"},
 		{"string value experimental", "module.exports = { env: { MODE: \"experimental\" }, experimental: {} };\n", "module.exports = { env: { MODE: \"experimental\" }, experimental: { goRoutes: true } };\n"},
 		{"regular expression mentions goRoutes", "const re = /goRoutes: true/; module.exports={};", "const re = /goRoutes: true/; module.exports={ experimental: { goRoutes: true } };"},
-		{"template mentions goRoutes", "module.exports = { env: { A: `goRoutes: true ${x}` } };", "module.exports = { experimental: { goRoutes: true }, env: { A: `goRoutes: true ${x}` } };"},
 		{"quoted keys", "export default { \"experimental\": { \"ppr\": true } };\n", "export default { \"experimental\": { goRoutes: true, \"ppr\": true } };\n"},
 		{"byte order mark", "\ufeffmodule.exports = {};\n", "\ufeffmodule.exports = { experimental: { goRoutes: true } };\n"},
 		// Only the exported object counts: other objects and other keys named goRoutes do nothing.
@@ -49,14 +48,16 @@ func TestNextConfig(t *testing.T) {
 		{"repeated experimental", "export default { experimental: { goRoutes: false }, experimental: {} };\n", "export default { experimental: { goRoutes: false }, experimental: { goRoutes: true } };\n"},
 		// A plugin call that takes const nextConfig.
 		{"plugin", "const nextConfig = {};\nexport default withMDX(nextConfig);\n", "const nextConfig = { experimental: { goRoutes: true } };\nexport default withMDX(nextConfig);\n"},
-		{"nested plugins with options", "const nextConfig = {};\nmodule.exports = withSentryConfig(withNextIntl(nextConfig), { silent: !ci ? a : b });\n", "const nextConfig = { experimental: { goRoutes: true } };\nmodule.exports = withSentryConfig(withNextIntl(nextConfig), { silent: !ci ? a : b });\n"},
 		{"plugin with another name", "const config = {};\nexport default withX(config);\n", "const config = { experimental: { goRoutes: true } };\nexport default withX(config);\n"},
-		{"plugin with options const", "const nextConfig = {};\nconst options = { silent: true };\nexport default withSentryConfig(nextConfig, options);\n", "const nextConfig = { experimental: { goRoutes: true } };\nconst options = { silent: true };\nexport default withSentryConfig(nextConfig, options);\n"},
 		// A spread before the setting cannot override it.
 		{"spread before experimental", "export default { ...base, experimental: { goRoutes: true } };\n", "export default { ...base, experimental: { goRoutes: true } };\n"},
 		{"spread before empty experimental", "export default { ...base, experimental: {} };\n", "export default { ...base, experimental: { goRoutes: true } };\n"},
 		{"spread before goRoutes", "export default { experimental: { ...shared.experimental, goRoutes: true } };\n", "export default { experimental: { ...shared.experimental, goRoutes: true } };\n"},
 		{"plugin factory", "const nextConfig = {};\nexport default createNextIntlPlugin()(nextConfig);\n", "const nextConfig = { experimental: { goRoutes: true } };\nexport default createNextIntlPlugin()(nextConfig);\n"},
+		{"nested plugins", "const nextConfig = {};\nmodule.exports = withA(withB(nextConfig));\n", "const nextConfig = { experimental: { goRoutes: true } };\nmodule.exports = withA(withB(nextConfig));\n"},
+		{"plugin factory with options", "const nextConfig = {};\nexport default withBundleAnalyzer({ enabled: process.env.ANALYZE === \"true\" })(nextConfig);\n", "const nextConfig = { experimental: { goRoutes: true } };\nexport default withBundleAnalyzer({ enabled: process.env.ANALYZE === \"true\" })(nextConfig);\n"},
+		{"plugin member", "const nextConfig = {};\nexport default plugins.withX(nextConfig);\n", "const nextConfig = { experimental: { goRoutes: true } };\nexport default plugins.withX(nextConfig);\n"},
+		{"template without substitution", "module.exports = { env: { A: `goRoutes: true` } };", "module.exports = { experimental: { goRoutes: true }, env: { A: `goRoutes: true` } };"},
 	} {
 		got, state := NextConfig([]byte(tc.in))
 		if state != GoRoutesOn || string(got) != tc.want {
@@ -91,6 +92,31 @@ func TestNextConfig(t *testing.T) {
 		{"export default { ...base, reactStrictMode: true };\n", GoRoutesUnknown},
 		{"export default { experimental: { goRoutes: true, ...shared } };\n", GoRoutesUnknown},
 		{"const a = {};\nconst b = {};\nexport default withX(a, b);\n", GoRoutesUnknown},
+		// A plugin call whose config argument Morph cannot tell: other arguments, an object written
+		// in the call, or a const passed to the plugin factory, not to the plugin.
+		{"const nextConfig = {};\nmodule.exports = withSentryConfig(withNextIntl(nextConfig), { silent: true });\n", GoRoutesUnknown},
+		{"const nextConfig = {};\nconst options = { silent: true };\nexport default withSentryConfig(nextConfig, options);\n", GoRoutesUnknown},
+		{"const withPlugin = (cfg, opts) => cfg;\nconst options = {};\nexport default withPlugin({reactStrictMode: true}, options);\n", GoRoutesUnknown},
+		{"const makePlugin = opts => config => config;\nconst options = {silent: true};\nexport default makePlugin(options)({reactStrictMode: true});\n", GoRoutesUnknown},
+		{"const base = {reactStrictMode: true};\nexport default Object.assign({}, base, {experimental: {typedEnv: true}});\n", GoRoutesUnknown},
+		{"const withPWAInit = (options) => (config) => ({ ...config });\nconst pwaOptions = { dest: \"public\" };\nexport default withPWAInit(pwaOptions)({ reactStrictMode: true });\n", GoRoutesUnknown},
+		{"const analyzer = { enabled: true };\nexport default withBundleAnalyzer(analyzer)({ reactStrictMode: true });\n", GoRoutesUnknown},
+		{"const nextConfig = {};\nexport default withA(nextConfig).b;\n", GoRoutesUnknown},
+		{"const nextConfig = {};\nexport default withA(nextConfig) || {};\n", GoRoutesUnknown},
+		{"const nextConfig = {};\nexport default withA();\n", GoRoutesUnknown},
+		// An exported function can return another object.
+		{"const withMDX = () => (config) => config;\nconst nextConfig = { reactStrictMode: true };\nexport default function config(phase) {\n  if (phase === \"phase-production-build\") return {};\n  return withMDX()(nextConfig);\n}\n", GoRoutesUnknown},
+		{"const nextConfig = {};\nexport default async function config(phase) {\n  return withMDX()(nextConfig);\n}\n", GoRoutesUnknown},
+		{"const nextConfig = {};\nexport default function (phase) { return nextConfig; }\n", GoRoutesUnknown},
+		{"const nextConfig = {};\nexport default (phase) => withMDX(nextConfig);\n", GoRoutesUnknown},
+		{"const nextConfig = {};\nexport default async (phase) => withMDX(nextConfig);\n", GoRoutesUnknown},
+		{"const nextConfig = {};\nmodule.exports = function (phase) { return nextConfig; };\n", GoRoutesUnknown},
+		{"const nextConfig = {};\nexport default class { static x = nextConfig };\n", GoRoutesUnknown},
+		// A template substitution or eval can change the object out of sight.
+		{"const config = {experimental: {typedEnv: true}};\nconst x = `${delete config.experimental}`;\nexport default config;\n", GoRoutesUnknown},
+		{"const x = `${1}`;\nexport default {};\n", GoRoutesUnknown},
+		{"module.exports = { env: { A: `goRoutes: true ${x}` } };", GoRoutesUnknown},
+		{"const nextConfig = {};\neval(\"delete nextConfig.experimental\");\nexport default nextConfig;\n", GoRoutesUnknown},
 		{"export default { experimental: shared.experimental };\n", GoRoutesUnknown},
 		{"export default { experimental: {}.x };\n", GoRoutesUnknown},
 		{"export default { experimental: {} } || other;\n", GoRoutesUnknown},

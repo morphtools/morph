@@ -46,6 +46,7 @@ const (
 var (
 	blockPrefix     = regexp.MustCompile("^(?:" + quoteMarker + "|" + listMarker + ")+")
 	quotePrefix     = regexp.MustCompile("^" + quoteMarker)
+	quotesPrefix    = regexp.MustCompile("^(?:" + quoteMarker + ")*")
 	listPrefix      = regexp.MustCompile("^" + listMarker)
 	htmlBlock       = regexp.MustCompile(`^ {0,3}<[a-zA-Z/]`)
 	rawTag          = regexp.MustCompile(`(?i)^<(pre|script|style|textarea)(?:[ \t\r>]|$)`)
@@ -107,14 +108,22 @@ func rawContent(line, prefix string) (string, bool) {
 
 // containerPrefix returns the start of line that belongs to its containers: the
 // quote and list markers on the line, or the indent of the list item that the
-// line continues, as in "  <pre>" after "- item". items holds the content
-// columns of the open top-level list items, innermost last. A line with less
-// indent ends the items that it does not continue.
-func containerPrefix(line string, items *[]int) string {
-	prefix := blockPrefix.FindString(line)
+// line continues, as in "  <pre>" after "- item" or ">   ~~~" after "> - item".
+// items holds the content columns of the open list items after the quote
+// markers, innermost last, and quotes the number of those quote markers. A line
+// with another number of quote markers ends the items, and a line with less
+// indent ends the items that it does not continue. Morph does not follow the
+// items of a quote inside a list item, as in "- > - item".
+func containerPrefix(line string, items *[]int, quotes *int) string {
+	quote := quotesPrefix.FindString(line)
+	if n := strings.Count(quote, ">"); n != *quotes {
+		*items, *quotes = nil, n
+	}
+	rest := line[len(quote):]
+	prefix := blockPrefix.FindString(rest)
 	if strings.Contains(prefix, ">") {
 		*items = nil
-		return prefix
+		return quote + prefix
 	}
 	if prefix != "" {
 		lead := len(prefix) - len(strings.TrimLeft(prefix, " "))
@@ -124,32 +133,55 @@ func containerPrefix(line string, items *[]int) string {
 		// The content starts after the spaces that follow the marker, unless
 		// four or more of them start indented code.
 		width := len(prefix)
-		rest := line[len(prefix):]
-		if extra := len(rest) - len(strings.TrimLeft(rest, " ")); extra < 4 && strings.TrimSpace(rest) != "" {
+		after := rest[len(prefix):]
+		if extra := len(after) - len(strings.TrimLeft(after, " ")); extra < 4 && strings.TrimSpace(after) != "" {
 			width += extra
 		}
 		*items = append(*items, width)
-		return prefix
+		return quote + prefix
 	}
-	if strings.TrimSpace(line) == "" {
-		return ""
+	if strings.TrimSpace(rest) == "" {
+		return quote
 	}
-	indent := len(line) - len(strings.TrimLeft(line, " "))
+	indent := len(rest) - len(strings.TrimLeft(rest, " "))
 	for len(*items) > 0 && indent < (*items)[len(*items)-1] {
 		*items = (*items)[:len(*items)-1]
 	}
 	if len(*items) == 0 {
-		return ""
+		return quote
 	}
-	return line[:(*items)[len(*items)-1]]
+	return quote + rest[:(*items)[len(*items)-1]]
+}
+
+// expandTabs replaces each tab with the spaces up to the next multiple of four
+// columns, as Markdown counts the indent of a tab.
+func expandTabs(line string) string {
+	if !strings.Contains(line, "\t") {
+		return line
+	}
+	var b strings.Builder
+	column := 0
+	for _, r := range line {
+		if r == '\t' {
+			n := 4 - column%4
+			b.WriteString(strings.Repeat(" ", n))
+			column += n
+			continue
+		}
+		b.WriteRune(r)
+		column++
+	}
+	return b.String()
 }
 
 // claudeImport checks whole words outside Markdown examples for an import of path.
 func claudeImport(text, path string) (bool, error) {
-	var fence, span, fencePrefix, rawEnd, rawPrefix string
+	var fence, span, fencePrefix, rawEnd, rawPrefix, htmlPrefix string
 	var comment, html, paragraph bool
 	var items []int
+	var quotes int
 	for line := range strings.SplitSeq(text, "\n") {
+		line = expandTabs(line)
 		continuation := paragraph
 		paragraph = false
 		if rawEnd != "" {
@@ -174,13 +206,18 @@ func claudeImport(text, path string) (bool, error) {
 			}
 			fence = ""
 		}
-		// Quotes and list items can contain fenced examples and HTML blocks.
-		prefix := containerPrefix(line, &items)
-		line = line[len(prefix):]
 		if html {
-			html = strings.TrimSpace(line) != ""
-			continue
+			// Other HTML blocks end at a blank line, or with the quote or list
+			// item that contains them. Until then, a line such as "> quote" or
+			// "- item" is part of the block.
+			if content, inside := rawContent(line, htmlPrefix); inside && strings.TrimSpace(content) != "" {
+				continue
+			}
+			html = false
 		}
+		// Quotes and list items can contain fenced examples and HTML blocks.
+		prefix := containerPrefix(line, &items, &quotes)
+		line = line[len(prefix):]
 		if !comment {
 			if end := rawHTMLEnd(line); end != "" {
 				span = ""
@@ -190,7 +227,7 @@ func claudeImport(text, path string) (bool, error) {
 				continue
 			}
 			if htmlBlock.MatchString(line) {
-				html, span = true, ""
+				html, htmlPrefix, span = true, prefix, ""
 				continue
 			}
 		}
@@ -207,7 +244,7 @@ func claudeImport(text, path string) (bool, error) {
 			span = ""
 			continue
 		}
-		if !comment && span == "" && (strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "\t")) {
+		if !comment && span == "" && strings.HasPrefix(line, "    ") {
 			// Four spaces cannot start a code block in the middle of prose.
 			if !continuation || prefix != "" || !strings.HasPrefix(line, "    @") {
 				continue

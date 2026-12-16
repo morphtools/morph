@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 )
 
@@ -159,35 +158,64 @@ func (f NextConfigFile) Undecided() bool {
 
 // Mentions reports whether the code of the config, or of its Fallback, has the name of a setting,
 // such as basePath in a spread or in a plugin option. For trailingSlash, exportTrailingSlash counts
-// too, see ReadNextSettings. Comments and strings do not count, except a string that is a property
-// key or an index, as in "basePath": "/docs" or config["basePath"].
+// too, see ReadNextSettings. Only code counts: an identifier, or a string that is a property key or
+// an index, as in "basePath": "/docs", { ["basePath"]: x } or config["basePath"]. Text in other
+// strings, in template literals, in regular expressions and in comments does not count.
 func (f NextConfigFile) Mentions(setting string) bool {
-	name := regexp.QuoteMeta(setting)
+	names := []string{setting}
 	if setting == "trailingSlash" {
-		name = `(?:exportTrailingSlash|trailingSlash)`
+		names = append(names, "exportTrailingSlash")
 	}
-	if regexp.MustCompile(`\b` + name + `\b`).Match(code(f.Source)) {
-		return true
-	}
-	return f.Fallback != nil && f.Fallback.Mentions(setting)
+	return mentions(f.Source, names) || f.Fallback != nil && f.Fallback.Mentions(setting)
 }
 
-// code returns a copy of JavaScript source without comments and without the strings that are not
-// a property key or an index. It works on any source, also one that tokenize rejects.
-func code(src []byte) []byte {
-	clean := Clean(src)
-	for _, span := range tokens.FindAllIndex(clean, -1) {
-		if c := clean[span[0]]; c != '"' && c != '\'' {
-			continue
-		}
-		before := bytes.TrimRight(clean[:span[0]], " \t\r\n")
-		after := bytes.TrimLeft(clean[span[1]:], " \t\r\n")
-		if bytes.HasPrefix(after, []byte(":")) || bytes.HasSuffix(before, []byte("[")) {
-			continue
-		}
-		for i := span[0]; i < span[1]; i++ {
-			clean[i] = ' '
+// mentions reports whether the code of src names one of names, see Mentions. It reads a character
+// outside ASCII as a letter, so it also reads a file that tokenize rejects only for such a
+// character, as in const città = 1. It is false for source that it cannot split into tokens.
+func mentions(src []byte, names []string) bool {
+	ascii := bytes.Clone(src)
+	for i := len(src) - len(bytes.TrimPrefix(src, bom)); i < len(ascii); i++ {
+		if ascii[i] >= 0x80 {
+			ascii[i] = '_'
 		}
 	}
-	return clean
+	tokens, ok := tokenize(ascii)
+	if !ok {
+		return false
+	}
+	for i, t := range tokens {
+		name := t.text
+		if t.kind == stringToken {
+			name, ok = stringValue(t)
+			if !ok || !keyOrIndex(tokens, i) {
+				continue
+			}
+		} else if t.kind != identToken {
+			continue
+		}
+		if slices.Contains(names, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// keyOrIndex reports whether the string at tokens[i] is a property key, as in { "basePath": x }, a
+// computed key, as in { ["basePath"]: x }, or an index, as in config["basePath"]. An index comes
+// after a value, where a slash is a division, see regexAllowed. Any other string, as in
+// ["basePath"] or a ? "basePath" : "", is text.
+func keyOrIndex(tokens []token, i int) bool {
+	at := func(j int) token {
+		if j >= 0 && j < len(tokens) {
+			return tokens[j]
+		}
+		return token{}
+	}
+	switch {
+	case at(i + 1).is(":"):
+		return at(i-1).is("{") || at(i-1).is(",")
+	case at(i-1).is("[") && at(i+1).is("]"):
+		return i >= 1 && !regexAllowed(tokens[:i-1]) || at(i+2).is(":") && (at(i-2).is("{") || at(i-2).is(","))
+	}
+	return false
 }

@@ -534,6 +534,20 @@ func TestClaudeRawHTMLInContainers(t *testing.T) {
 		"Rules\n\n- item\n    <pre>\n\n  @AGENTS.md\n\n    </pre>\n",
 		"Rules\n\n- item\n    ~~~\n  @AGENTS.md\n    ~~~\n",
 		"- item\n\n  - nested\n      ~~~\n    @AGENTS.md\n      ~~~\n",
+		// A list item in a quote continues on the quoted lines, and a tab counts as
+		// four columns.
+		"GCONTROL471\n\n> - item\n>     ~~~\n>   @AGENTS.md\n>     ~~~\n",
+		"> - item\n>     <pre>\n>\n>   @AGENTS.md\n>\n>     </pre>\n",
+		"> 1. item\n>     ~~~\n>    @AGENTS.md\n>     ~~~\n",
+		"- item\n\t~~~\n  @AGENTS.md\n\t~~~\n",
+		"-\titem\n\t  ~~~\n\t@AGENTS.md\n\t  ~~~\n",
+		">\t- item\n>\t    ~~~\n>\t  @AGENTS.md\n>\t    ~~~\n",
+		// An HTML block ends at a blank line or with its container. Until then a
+		// quote or list marker is part of the block.
+		"  </pre>\n+ item\n\n    @AGENTS.md\n",
+		"1) item\n    </pre>\n<style>\n\n  @AGENTS.md\n</style>\n",
+		"</style>\n>\n> @AGENTS.md\n",
+		"</div>\n- item\n  @AGENTS.md\n",
 		// It ends with the item, so the appended import is active.
 		"Rules\n\n- item\n  <pre>\n  sample\n",
 		"Rules\n\n1. item\n   <style>\n   sample\n",
@@ -559,6 +573,13 @@ func TestClaudeRawHTMLInContainers(t *testing.T) {
 		"Rules\n\n- item\n  <pre>\n  sample\n\n@AGENTS.md\n",
 		"Rules\n\n- item\n    ~~~\n  sample\n\n@AGENTS.md\n",
 		"- ~~~\n- @AGENTS.md",
+		"> - item\n>   @AGENTS.md",
+		"> - item\n>\n>   @AGENTS.md",
+		"- item\n\t@AGENTS.md",
+		"- <div>\n- @AGENTS.md",
+		"> <div>\nSee @AGENTS.md",
+		"- <div>\n  text\n\n  @AGENTS.md",
+		"> <div>\n>\n> @AGENTS.md",
 	} {
 		if got, err := ApplyClaude([]byte(in)); err != nil || string(got) != in {
 			t.Errorf("redundant import after %q: %q, %v", in, got, err)
