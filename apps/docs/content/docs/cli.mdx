@@ -246,7 +246,7 @@ morph vX.Y.Z
 
 ## generate
 
-Reads your Go routes once and updates the generated files.
+Reads your Go routes once and updates the generated files. If installed Morph packages differ from the Go tool in `go.mod`, `generate` reports [`MORPH502`](/docs/diagnostics#commands) and exits with code 1 before writing files.
 
 ```bash
 npx morph generate [--json]
@@ -282,7 +282,7 @@ Checks that your Go routes are correct and that the generated files match them. 
 npx morph check [--json]
 ```
 
-If the checks pass, the exit code is 0. Unlike `generate`, `check` also compares installed Morph npm versions with the Go tool in `go.mod`. A mismatch gives [`MORPH502`](/docs/diagnostics#commands) and exit code 1 even when the generated client is current and the list of changes is empty. A local Go replacement or an unknown installed version skips this comparison. See [Match package versions](/docs/installation#match-package-versions).
+If the checks pass, the exit code is 0. Both `generate` and `check` compare installed Morph npm versions with the Go tool in `go.mod`. A mismatch gives [`MORPH502`](/docs/diagnostics#commands) and exit code 1 even when the generated client is current and the list of changes is empty. A local Go replacement or an unknown installed version skips this comparison. See [Match package versions](/docs/installation#match-package-versions).
 
 If the generated files are stale, `check` lists the files that `generate` would change and exits with code 1.
 

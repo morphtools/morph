@@ -27,7 +27,10 @@ test("stale generated clients fail when creating operations", () => {
 		output: string,
 	};
 	for (const spec of [old, { ...old, contractVersion: 2 }]) {
-		assert.throws(() => operation(spec), /incompatible version of Morph.*npx --no morph generate/);
+		assert.throws(
+			() => operation(spec),
+			/out of date.*@morphtools\/core.*Go tool.*different versions.*npx --no morph check.*npx --no morph generate/
+		);
 	}
 });
 
