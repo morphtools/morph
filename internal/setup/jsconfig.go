@@ -6,13 +6,14 @@ import (
 )
 
 // This file reads the object that a Next.js config file exports, without running the file. It
-// splits the JavaScript or TypeScript source into tokens and reads only a plain object literal: a
-// file that it does not understand has unknown settings, and Morph never guesses them.
+// splits the JavaScript or TypeScript source into tokens and reads only a small, plain subset of
+// the language: a file with anything else has unknown settings, and Morph never guesses them.
 
 // token is a token of JavaScript or TypeScript source.
 type token struct {
 	text  string
 	kind  byte // One of the token kinds below.
+	pos   int  // The offset of the token in the source.
 	nl    bool // A line break comes before the token.
 	depth int  // The number of brackets that are open before the token.
 }
@@ -33,11 +34,20 @@ var punctuators = []string{">>>=", "...", "===", "!==", "**=", "<<=", ">>=", ">>
 var beforeExpression = map[string]bool{"return": true, "typeof": true, "instanceof": true, "in": true, "of": true, "new": true, "delete": true, "void": true, "throw": true, "case": true, "do": true, "else": true, "yield": true, "await": true}
 
 // tokenize splits source into tokens, without comments. ok is false for source that it cannot
-// split, such as an unterminated string, or that has unbalanced brackets.
+// split, such as an unterminated string, or that has unbalanced brackets. ok is also false for
+// source that the tokens can get wrong, which a plain config does not need:
+//   - a character that is not ASCII outside string, template and regular expression literals and
+//     comments, such as U+00A0, which JavaScript reads as a space, or a letter of an identifier;
+//   - U+2028 or U+2029, which JavaScript reads as line breaks, also in a comment, where they end a
+//     // comment, or in a regular expression literal;
+//   - a backslash outside string, template and regular expression literals, as in the escaped
+//     identifier c\u006fnfig;
+//   - <!-- or -->, which start a comment in a CommonJS file.
+//
+// A byte order mark at the start is skipped. The offsets of the tokens are offsets in src.
 func tokenize(src []byte) (tokens []token, ok bool) {
-	src = bytes.TrimPrefix(src, bom)
 	nl := false
-	for i := 0; i < len(src); {
+	for i := len(src) - len(bytes.TrimPrefix(src, bom)); i < len(src); {
 		c := src[i]
 		switch {
 		case c == '\n' || c == '\r':
@@ -45,23 +55,30 @@ func tokenize(src []byte) (tokens []token, ok bool) {
 			i++
 		case c == ' ' || c == '\t' || c == '\f' || c == '\v':
 			i++
+		case c >= 0x80 || c == '\\' || bytes.HasPrefix(src[i:], []byte("<!--")) || bytes.HasPrefix(src[i:], []byte("-->")):
+			return nil, false
 		case bytes.HasPrefix(src[i:], []byte("//")):
-			for i < len(src) && src[i] != '\n' && src[i] != '\r' {
-				i++
+			end := i
+			for end < len(src) && src[end] != '\n' && src[end] != '\r' {
+				end++
 			}
+			if lineSeparator(src[i:end]) {
+				return nil, false
+			}
+			i = end
 		case bytes.HasPrefix(src[i:], []byte("/*")):
 			end := bytes.Index(src[i+2:], []byte("*/"))
-			if end < 0 {
+			if end < 0 || lineSeparator(src[i:i+end+2]) {
 				return nil, false
 			}
 			nl = nl || bytes.ContainsAny(src[i:i+end+2], "\r\n")
 			i += end + 4
 		default:
 			end, kind := scanToken(src, i, tokens)
-			if end < 0 {
+			if end < 0 || kind == regexToken && lineSeparator(src[i:end]) {
 				return nil, false
 			}
-			tokens = append(tokens, token{text: string(src[i:end]), kind: kind, nl: nl})
+			tokens = append(tokens, token{text: string(src[i:end]), kind: kind, pos: i, nl: nl})
 			nl = false
 			i = end
 		}
@@ -161,10 +178,15 @@ func scanToken(src []byte, i int, prev []token) (int, byte) {
 	return i + 1, punctToken
 }
 
-// identPart reports whether c can be part of an identifier. Bytes of non-ASCII characters count as
-// letters.
+// identPart reports whether c can be part of an identifier. Morph reads only ASCII identifiers,
+// see tokenize.
 func identPart(c byte) bool {
-	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '$' || c >= 0x80
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '$'
+}
+
+// lineSeparator reports whether b has U+2028 or U+2029, which JavaScript reads as line breaks.
+func lineSeparator(b []byte) bool {
+	return bytes.Contains(b, []byte("\u2028")) || bytes.Contains(b, []byte("\u2029"))
 }
 
 // regexAllowed reports whether a slash after the tokens prev starts a regular expression.
@@ -174,7 +196,8 @@ func regexAllowed(prev []token) bool {
 	}
 	switch t := prev[len(prev)-1]; t.kind {
 	case identToken:
-		return beforeExpression[t.text]
+		// A keyword, but not a property with the name of one, as in a.in / b.
+		return beforeExpression[t.text] && !member(prev, len(prev)-1)
 	case punctToken:
 		return t.text != ")" && t.text != "]" && t.text != "}" && t.text != "++" && t.text != "--"
 	}
@@ -228,13 +251,15 @@ type literal struct {
 
 // readConfig reads the top-level properties of the object that the source of a Next.js config
 // exports. ok is true only when Morph can know every property: the file exports a plain object
-// literal, with export default or module.exports =, directly or through a const that the file
-// declares once at the top level and uses nowhere else, so that nothing can change the object. The
-// object has no spread, computed key, getter or setter. Any other shape, such as a plugin call, a
-// function, a required or imported config, Object.assign or a property assignment, is unknown.
+// literal, with export default or module.exports = at the start of a top-level statement, directly
+// or through a const that the file declares once at the top level and uses nowhere else, so that
+// nothing can change the object. The object has no spread, computed key, getter, setter or
+// __proto__. Any other shape, such as a plugin call, a function, a required or imported config,
+// Object.assign, a property assignment, a condition or a file that tokenize or plain rejects, is
+// unknown.
 func readConfig(src []byte) (props map[string]literal, ok bool) {
 	tokens, ok := tokenize(src)
-	if !ok {
+	if !ok || !plain(tokens) {
 		return nil, false
 	}
 	at, ok := exportedValue(tokens)
@@ -259,6 +284,19 @@ func readConfig(src []byte) (props map[string]literal, ok bool) {
 	return props, true
 }
 
+// plain reports whether the tokens have none of the code that readConfig does not follow: a
+// template literal with a substitution, whose code can change the object, as in
+// `${Object.assign(config, { basePath: "/docs" })}`, or a top-level return, which can end a
+// CommonJS file before it sets module.exports.
+func plain(tokens []token) bool {
+	for _, t := range tokens {
+		if t.kind == templateToken && strings.Contains(t.text, "${") || t.kind == identToken && t.text == "return" && t.depth == 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // member reports whether the token at i is the name of a property, as in config.module.
 func member(tokens []token, i int) bool {
 	return i > 0 && (tokens[i-1].is(".") || tokens[i-1].is("?."))
@@ -271,8 +309,9 @@ func key(tokens []token, i int) bool {
 }
 
 // exportedValue returns the index of the first token of the value that the file exports: the token
-// after the only export default or module.exports = of the file. ok is false when the file has
-// another export that can be the config, or another use of module or exports, which can change it.
+// after the only export default or module.exports = of the file, which must start a top-level
+// statement, see statementStart. ok is false when the file has another export that can be the
+// config, or another use of module or exports, which can change it.
 func exportedValue(tokens []token) (at int, ok bool) {
 	at = -1
 	for i, t := range tokens {
@@ -289,7 +328,7 @@ func exportedValue(tokens []token) (at int, ok bool) {
 		case "export":
 			switch {
 			case next(1).text == "default" && next(1).kind == identToken:
-				if at >= 0 || t.depth != 0 {
+				if at >= 0 || !statementStart(tokens, i) {
 					return 0, false
 				}
 				at = i + 2
@@ -298,8 +337,7 @@ func exportedValue(tokens []token) (at int, ok bool) {
 				return 0, false
 			}
 		case "module":
-			start := i == 0 || t.nl || tokens[i-1].is(";") || tokens[i-1].is("}")
-			if !start || t.depth != 0 || at >= 0 || !next(1).is(".") || next(2).text != "exports" || !next(3).is("=") {
+			if at >= 0 || !statementStart(tokens, i) || !next(1).is(".") || next(2).text != "exports" || !next(3).is("=") {
 				return 0, false
 			}
 			at = i + 4
@@ -310,12 +348,55 @@ func exportedValue(tokens []token) (at int, ok bool) {
 	return at, at >= 0 && at < len(tokens)
 }
 
+// openers are the keywords after which a line break does not end a statement: the statement goes
+// on, as after if (...) or else, or it can end the file early, as return can in a CommonJS file.
+var openers = map[string]bool{"if": true, "else": true, "for": true, "while": true, "do": true, "with": true, "switch": true, "case": true, "default": true, "return": true, "throw": true, "break": true, "continue": true, "try": true, "catch": true, "finally": true, "new": true, "delete": true, "void": true, "typeof": true, "instanceof": true, "in": true, "of": true, "yield": true, "await": true, "async": true, "export": true, "import": true, "extends": true, "const": true, "let": true, "var": true, "function": true, "class": true, "as": true, "satisfies": true, "debugger": true}
+
+// statementStart reports whether tokens[i] starts a top-level statement that always runs: it is the
+// first token of the file, or it comes after a semicolon or a closing brace at the top level, or
+// after a line break that ends a complete statement. Before it, a keyword such as if (...), else or
+// return, an operator such as ?, : or &&, or a bracket can make the statement conditional or part
+// of an expression.
+func statementStart(tokens []token, i int) bool {
+	if tokens[i].depth != 0 {
+		return false
+	}
+	if i == 0 {
+		return true
+	}
+	switch prev := tokens[i-1]; {
+	case prev.is(";"), prev.is("}"):
+		return true
+	case !tokens[i].nl:
+		return false
+	case prev.kind == identToken:
+		return !openers[prev.text]
+	case prev.is(")"):
+		return !header(tokens, i-1)
+	default:
+		return prev.kind == stringToken || prev.kind == numberToken || prev.kind == templateToken || prev.kind == regexToken || prev.is("]")
+	}
+}
+
+// header reports whether the parenthesis at tokens[i] closes the condition of a statement, as in
+// if (...) or while (...), so that a line break after it does not end the statement.
+func header(tokens []token, i int) bool {
+	open := i - 1
+	for open >= 0 && tokens[open].depth != tokens[i].depth-1 {
+		open--
+	}
+	return open > 0 && tokens[open-1].kind == identToken && openers[tokens[open-1].text]
+}
+
 // statementEnd reports whether the statement ends before tokens[i], after an optional TypeScript
-// as or satisfies type: at the end of the file, at a semicolon, or at a line break before a token
-// that starts a statement.
+// as or satisfies type, see typeName: at the end of the file, at a semicolon, or at a line break
+// before an identifier that starts a statement. Any other token, such as an operator, can make the
+// value part of a longer expression.
 func statementEnd(tokens []token, i int) bool {
 	for i < len(tokens) && tokens[i].kind == identToken && (tokens[i].text == "as" || tokens[i].text == "satisfies") {
-		i = skipType(tokens, i+1)
+		if i = typeName(tokens, i+1); i < 0 {
+			return false
+		}
 	}
 	if i == len(tokens) || tokens[i].is(";") {
 		return true
@@ -324,28 +405,18 @@ func statementEnd(tokens []token, i int) bool {
 	return t.nl && t.kind == identToken && t.text != "in" && t.text != "instanceof" && t.text != "as" && t.text != "satisfies"
 }
 
-// skipType returns the index after a type name such as NextConfig, next.NextConfig or
-// Partial<NextConfig> that starts at tokens[i].
-func skipType(tokens []token, i int) int {
-	for i < len(tokens) && tokens[i].kind == identToken {
-		if i++; i+1 >= len(tokens) || !tokens[i].is(".") {
-			break
-		}
-		i++
+// typeName returns the index after the type that starts at tokens[i]: a name such as NextConfig,
+// next.NextConfig or const, or a reference such as import("next").NextConfig. It returns -1 for
+// any other type, such as Partial<NextConfig>: Morph does not tell a type argument from a
+// comparison, as in {} as any < 2 ? {} : { basePath: "/docs" }.
+func typeName(tokens []token, i int) int {
+	if i+4 < len(tokens) && tokens[i].kind == identToken && tokens[i].text == "import" && tokens[i+1].is("(") && tokens[i+2].kind == stringToken && tokens[i+3].is(")") && tokens[i+4].is(".") {
+		i += 5
 	}
-	if i < len(tokens) && tokens[i].is("<") {
-		open := 0
-		for ; i < len(tokens); i++ {
-			switch tokens[i].text {
-			case "<":
-				open++
-			case ">", ">>", ">>>":
-				open -= len(tokens[i].text)
-			}
-			if open <= 0 {
-				return i + 1
-			}
-		}
+	if i >= len(tokens) || tokens[i].kind != identToken {
+		return -1
+	}
+	for i++; i+1 < len(tokens) && tokens[i].is(".") && tokens[i+1].kind == identToken; i += 2 {
 	}
 	return i
 }
@@ -382,8 +453,8 @@ func constObject(tokens []token, name string) (at int, ok bool) {
 }
 
 // objectLiteral reads the properties of the object literal whose brace is tokens[open]. It returns
-// the index after the closing brace. ok is false for a spread, a computed key, a getter or a setter,
-// which can set any key.
+// the index after the closing brace. ok is false for a spread, a computed key, a getter, a setter
+// or __proto__, which can set any key.
 func objectLiteral(tokens []token, open int) (props map[string]literal, end int, ok bool) {
 	props = map[string]literal{}
 	inner := tokens[open].depth + 1
@@ -401,7 +472,8 @@ func objectLiteral(tokens []token, open int) (props map[string]literal, end int,
 			}
 		}
 		name, ok := propertyName(tokens[i])
-		if !ok || i+1 >= len(tokens) {
+		// A __proto__ property sets the prototype, which can have any key.
+		if !ok || name == "__proto__" || i+1 >= len(tokens) {
 			return nil, 0, false
 		}
 		i++

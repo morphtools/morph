@@ -593,8 +593,14 @@ func nextConfig(root string, r *setupReport, change func(string, func() error) e
 	} else if config.Name != "" {
 		fix := fmt.Sprintf("Add experimental: { goRoutes: true } to the configuration in %s.", config.Name)
 		updated, ok := setup.NextConfig(config.Source)
+		switch {
+		case !ok && !setup.Readable(config.Source) && config.Mentions("goRoutes"):
+			// The file can enable goRoutes in code that Morph cannot read, so a step by hand
+			// could ask to change a correct config.
+			r.Warnings = append(r.Warnings, fmt.Sprintf("Morph cannot read %s, so init cannot tell whether it sets experimental: { goRoutes: true }, and does not change it. If it does not, add it by hand.", config.Name))
+			return nil
 		// Other apps can share a config file in a parent folder, so init does not change it.
-		if !ok || strings.HasPrefix(config.Name, "../") && !bytes.Equal(updated, config.Source) {
+		case !ok || strings.HasPrefix(config.Name, "../") && !bytes.Equal(updated, config.Source):
 			r.Manual = append(r.Manual, fix)
 			return nil
 		}

@@ -87,12 +87,13 @@ type NextSettings struct {
 }
 
 // ReadableSettings explains, for a warning, which settings of a Next.js config Morph can read.
-const ReadableSettings = "Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call or other change of the object."
+const ReadableSettings = "Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call, condition, template substitution or other change of the object. Code outside strings and comments must be ASCII, with no backslash."
 
 // ReadNextSettings returns the settings of the source of a Next.js config. Morph knows a setting
 // only when it knows the whole exported config object, see readConfig, and the object leaves the
 // setting out or sets it to a literal: pageExtensions to an array of strings, basePath to a string
-// and trailingSlash to true or false.
+// and trailingSlash to true or false. Next.js 16 still reads exportTrailingSlash, the old name of
+// trailingSlash, when the object does not set trailingSlash.
 func ReadNextSettings(src []byte) NextSettings {
 	props, ok := readConfig(src)
 	if !ok {
@@ -108,7 +109,11 @@ func ReadNextSettings(src []byte) NextSettings {
 	if v, set := props["basePath"]; set {
 		s.BasePath, s.BasePathKnown = v.text, v.kind == stringToken
 	}
-	if v, set := props["trailingSlash"]; set {
+	v, set := props["trailingSlash"]
+	if !set {
+		v, set = props["exportTrailingSlash"]
+	}
+	if set {
 		s.TrailingSlash, s.TrailingSlashKnown = v.text == "true", v.kind == identToken
 	}
 	return s
@@ -152,9 +157,14 @@ func (f NextConfigFile) Undecided() bool {
 }
 
 // Mentions reports whether the config, or its Fallback, has the name of a setting outside comments,
-// such as basePath in a spread or in a plugin option.
+// such as basePath in a spread or in a plugin option. For trailingSlash, exportTrailingSlash counts
+// too, see ReadNextSettings.
 func (f NextConfigFile) Mentions(setting string) bool {
-	if regexp.MustCompile(`\b` + regexp.QuoteMeta(setting) + `\b`).Match(Clean(f.Source)) {
+	name := regexp.QuoteMeta(setting)
+	if setting == "trailingSlash" {
+		name = `(?:exportTrailingSlash|trailingSlash)`
+	}
+	if regexp.MustCompile(`\b` + name + `\b`).Match(Clean(f.Source)) {
 		return true
 	}
 	return f.Fallback != nil && f.Fallback.Mentions(setting)

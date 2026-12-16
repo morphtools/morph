@@ -47,6 +47,26 @@ func TestRootLayout(t *testing.T) {
 	invoke(t, root, "check")
 }
 
+// A link to a route file that Morph does not manage, with or without a target, does not stop
+// generate or check.
+func TestLinkedRouteFile(t *testing.T) {
+	root := rootApp(t)
+	write(t, root, "app/api/posts/list.go", listPosts)
+	write(t, root, "shared/route.js", "export const GET = () => Response.json(1);\n")
+	for name, target := range map[string]string{"app/api/search/route.js": "../../../shared/route.js", "app/api/dangling/route.js": "missing.js"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+			t.Skip(err)
+		}
+	}
+	if r := invoke(t, root, "generate"); !exists(root, "app/api/posts/route.go") || len(r.Warnings) > 0 {
+		t.Fatalf("%q", r.Warnings)
+	}
+	invoke(t, root, "check")
+}
+
 // add reports the warnings of the app with the new route, not of the app before it.
 func TestAddWarnings(t *testing.T) {
 	root := rootApp(t)

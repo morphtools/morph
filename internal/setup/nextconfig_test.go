@@ -35,7 +35,6 @@ func TestReadNextSettings(t *testing.T) {
 		{"export default { pageExtensions: [...defaults, \"mdx\"] };\n", settings{BasePathKnown: true, TrailingSlashKnown: true}},
 		{"export default { pageExtensions: isProd ? [\"tsx\"] : [\"tsx\", \"mdx\"] };\n", settings{BasePathKnown: true, TrailingSlashKnown: true}},
 		{"export default { basePath: process.env.BASE_PATH, trailingSlash: !!process.env.SLASH };\n", settings{PageExtensions: def}},
-		{"export default { basePath: `/${name}` };\n", settings{PageExtensions: def, TrailingSlashKnown: true}},
 		{"export default { basePath: \"/do\\x63s\" };\n", settings{PageExtensions: def, TrailingSlashKnown: true}},
 		{"const basePath = \"/docs\";\nexport default { basePath };\n", settings{PageExtensions: def, TrailingSlashKnown: true}},
 		// Anything that can set a setting elsewhere makes every setting unknown, also one that the
@@ -68,6 +67,61 @@ func TestReadNextSettings(t *testing.T) {
 		{"export default { basePath: \"/docs\" }\n(() => {})()\n", settings{}},
 		{"export default { basePath: \"/docs\" ", settings{}},
 		{"export default { basePath: '/docs }\n", settings{}},
+		{"module.exports = { __proto__: { basePath: \"/docs\" } };\n", settings{}},
+		{"const config = { basePath: \"/docs\" };\nconst x = a.in / config / 1;\nmodule.exports = config;\n", settings{}},
+		// Next.js 16 reads exportTrailingSlash, the old name of trailingSlash, when trailingSlash is
+		// not set.
+		{"module.exports = { exportTrailingSlash: true };\n", known(def, "", true)},
+		{"module.exports = { exportTrailingSlash: true, trailingSlash: false };\n", known(def, "", false)},
+		{"module.exports = { exportTrailingSlash: process.env.SLASH === \"1\" };\n", settings{PageExtensions: def, BasePathKnown: true}},
+		// Strings, templates without substitutions, regular expressions and comments can have
+		// anything.
+		{"module.exports = {\n  /* } ] */ basePath: \"/docs\",\n  env: { KEY: \"{ pageExtensions: [invalid] ${x}\" },\n};\n", known(def, "/docs", false)},
+		{"export default { basePath: \"/docs\", note: `\\${x}` };\n", settings{}},
+		{"\ufeff// Configurazione \u00e8 qui \u00a0\nexport default { env: { A: \"\u00e8\u2028\u00a0\" }, basePath: `/docs` }; // \u00e8\n", known(def, "/docs", false)},
+		{"const re = /[}\u00e8]/;\nmodule.exports = { webpack(c) { c.module.rules.push({ test: /\\.svg$/ }); return c }, basePath: \"/docs\" };\n", known(def, "/docs", false)},
+		// A template substitution runs code, which can change the object, so the whole file is
+		// unknown.
+		{"export default { basePath: `/${name}` };\n", settings{}},
+		{"const config = { experimental: { goRoutes: true } }; const label = `url: ${Object.assign(config, { pageExtensions: [\"jsx\"], basePath: \"/site\", trailingSlash: true }).basePath}`; module.exports = config\n", settings{}},
+		{"const c = { experimental: { goRoutes: true } }; const label = `url: ${c.basePath = \"/site\"}`; module.exports = c;\n", settings{}},
+		{"const x = `abc ${`nested ${{ a: 2 }.a}`}`;\nmodule.exports = { basePath: \"/site\" };\n", settings{}},
+		// Code that is not ASCII, as JavaScript spaces and line breaks, and backslashes outside
+		// literals make the whole file unknown: the tokens can be wrong.
+		{"module.exports = {\u00a0pageExtensions: [\"jsx\"],\u00a0basePath: \"/site\",\u00a0trailingSlash: true }\n", settings{}},
+		{"module.exports = {\ufeffbasePath: \"/site\" }\n", settings{}},
+		{"module.exports = {\u3000basePath: \"/site\" }\n", settings{}},
+		{"module.exports = { // routes\u2028pageExtensions: [\"jsx\"], basePath: \"/site\", trailingSlash: true\n}\n", settings{}},
+		{"module.exports = { /* routes\u2029 */ basePath: \"/site\" }\n", settings{}},
+		{"const config = { experimental: {} }; // update\u2028Object.assign(config, { basePath: \"/site\" });\nmodule.exports = config\n", settings{}},
+		{"const config = { experimental: {} }; Object.assign(c\\u006fnfig, { basePath: \"/site\" }); module.exports = config\n", settings{}},
+		{"const caf\u00e9 = 1;\nmodule.exports = { basePath: \"/site\" }\n", settings{}},
+		{"const config = { basePath: \"/docs\" };\n<!-- Object.assign(config, { basePath: \"/site\" })\nmodule.exports = config;\n", settings{}},
+		// module.exports = and export default count only at the start of a top-level statement
+		// that always runs, and the statement must end after the object.
+		{"if (false)\n  module.exports = { pageExtensions: [\"jsx\"], basePath: \"/site\", trailingSlash: true }\n", settings{}},
+		{"if (false) module.exports = { basePath: \"/site\" }\n", settings{}},
+		{"while (dev)\nmodule.exports = { basePath: \"/site\" }\n", settings{}},
+		{"if (dev) {} else\nmodule.exports = { basePath: \"/site\" }\n", settings{}},
+		{"dev &&\nmodule.exports = { basePath: \"/site\" }\n", settings{}},
+		{"dev ? 0 : module.exports = { basePath: \"/site\" }\n", settings{}},
+		{"routes:\nmodule.exports = { basePath: \"/site\" }\n", settings{}},
+		{"if (skip) return\nmodule.exports = { basePath: \"/site\" }\n", settings{}},
+		{"if (skip) return;\nmodule.exports = { basePath: \"/site\" };\n", settings{}},
+		{"export default {} as any < 2 ? {} : { basePath: \"/site\", pageExtensions: [\"jsx\"] };\n", settings{}},
+		{"export default { basePath: \"/site\" } satisfies Record<string, unknown>;\n", settings{}},
+		{"export default { basePath: \"/site\" } as NextConfig\n? {} : {}\n", settings{}},
+		{"module.exports = { basePath: \"/site\" } + 1;\n", settings{}},
+		{"module.exports = { basePath: \"/site\" }\n.basePath\n", settings{}},
+		{"const path = require(\"node:path\")\nmodule.exports = { basePath: \"/docs\" }\n", known(def, "/docs", false)},
+		{"if (dev) { console.log(1) } module.exports = { basePath: \"/docs\" }\n", known(def, "/docs", false)},
+		{"import type { NextConfig } from \"next\"\nconst nextConfig = { basePath: \"/docs\" } as const satisfies import(\"next\").NextConfig\nexport default nextConfig\n", known(def, "/docs", false)},
+		{"export default { basePath: \"/docs\" } satisfies next.NextConfig as NextConfig\nconsole.log(1)\n", known(def, "/docs", false)},
+		// Other changes of the object through another name.
+		{"const config = { experimental: {} }; const alias = config; Object.assign(alias, { basePath: \"/site\" }); module.exports = config\n", settings{}},
+		{"const config = { experimental: {} }; function setup(o) { Object.assign(o, { basePath: \"/site\" }) } setup(config); module.exports = config\n", settings{}},
+		{"module.exports = { experimental: {} };\nmodule.exports = { basePath: \"/site\" };\n", settings{}},
+		{"module.exports = { experimental: {}, ...(false ? { basePath: \"/site\" } : {}) };\n", settings{}},
 	} {
 		if got := ReadNextSettings([]byte(tc.src)); !slices.Equal(got.PageExtensions, tc.want.PageExtensions) || (got.PageExtensions == nil) != (tc.want.PageExtensions == nil) || got.BasePath != tc.want.BasePath || got.BasePathKnown != tc.want.BasePathKnown || got.TrailingSlash != tc.want.TrailingSlash || got.TrailingSlashKnown != tc.want.TrailingSlashKnown {
 			t.Errorf("ReadNextSettings(%q) = %+v, want %+v", tc.src, got, tc.want)
@@ -147,6 +201,24 @@ func TestFindNextConfig(t *testing.T) {
 	if os.Getuid() != 0 {
 		if c := FindNextConfig(root); c.Name != "next.config.ts" || c.Err == nil {
 			t.Fatalf("%+v", c)
+		}
+	}
+}
+
+func TestMentions(t *testing.T) {
+	for _, tc := range []struct {
+		src, setting string
+		want         bool
+	}{
+		{"export default withPlugin({ basePath: base });\n", "basePath", true},
+		{"export default withPlugin({});\n// basePath: \"/docs\"\n", "basePath", false},
+		{"export default withPlugin({ trailingSlash: slash });\n", "trailingSlash", true},
+		// Next.js 16 reads exportTrailingSlash, the old name of trailingSlash.
+		{"export default withPlugin({ exportTrailingSlash: slash });\n", "trailingSlash", true},
+		{"export default withPlugin({ exportTrailingSlash: slash });\n", "basePath", false},
+	} {
+		if got := (NextConfigFile{Name: "next.config.mjs", Source: []byte(tc.src)}).Mentions(tc.setting); got != tc.want {
+			t.Errorf("Mentions(%q) in %q = %v, want %v", tc.setting, tc.src, got, tc.want)
 		}
 	}
 }

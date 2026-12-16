@@ -736,6 +736,31 @@ func TestNextConfigInParent(t *testing.T) {
 	}
 }
 
+// init does not change a config that it cannot read. If the file names goRoutes, it may enable it,
+// so init warns. Otherwise init asks to add it.
+func TestNextConfigUnreadable(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "package.json", "{}")
+	const enabled = "module.exports = {\u00a0experimental: { goRoutes: true } };\n"
+	write(t, root, "next.config.js", enabled)
+	change := func(name string, apply func() error) error {
+		t.Fatal("changed", name)
+		return nil
+	}
+	var r setupReport
+	if err := nextConfig(root, &r, change); err != nil || r.Manual != nil || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "Morph cannot read next.config.js") {
+		t.Fatal(err, r.Manual, r.Warnings)
+	}
+	write(t, root, "next.config.js", "module.exports = {\u00a0reactStrictMode: true };\n")
+	r = setupReport{}
+	if err := nextConfig(root, &r, change); err != nil || r.Warnings != nil || !slices.Equal(r.Manual, []string{"Add experimental: { goRoutes: true } to the configuration in next.config.js."}) {
+		t.Fatal(err, r.Manual, r.Warnings)
+	}
+	if read(t, root, "next.config.js") != "module.exports = {\u00a0reactStrictMode: true };\n" {
+		t.Fatal("changed next.config.js")
+	}
+}
+
 func TestSetupOldNext(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "package.json", `{"scripts":{"dev":"next dev"},"dependencies":{"next":"^16.5.1"}}`)
@@ -914,7 +939,7 @@ func TestSetupBasePath(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, root, "next.config.mjs", "export default {\n  basePath: process.env.BASE_PATH,\n  experimental: { goRoutes: true },\n};\n")
-	const unreadable = `Morph cannot read basePath in next.config.mjs, so init does not copy it to morph.config.json. If Next.js uses a basePath, set the same "basePath" in morph.config.json by hand and run morph generate. Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call or other change of the object.`
+	const unreadable = `Morph cannot read basePath in next.config.mjs, so init does not copy it to morph.config.json. If Next.js uses a basePath, set the same "basePath" in morph.config.json by hand and run morph generate. Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call, condition, template substitution or other change of the object. Code outside strings and comments must be ASCII, with no backslash.`
 	for range 2 {
 		r, err = setupApp(root, setupOptions{workspace: root})
 		if err != nil || len(r.Manual) != 0 || !slices.Equal(r.Warnings, []string{unreadable}) {
@@ -934,7 +959,7 @@ func TestSetupBasePath(t *testing.T) {
 	if err != nil || !slices.Equal(r.Manual, []string{`Remove "basePath" from morph.config.json, because next.config.mjs sets no basePath.`}) || len(r.Warnings) != 0 {
 		t.Fatal(err, r.Manual, r.Warnings)
 	}
-	const hidden = `Morph cannot read basePath and trailingSlash in next.config.mjs, so init does not copy them to morph.config.json. If Next.js uses a basePath or trailingSlash: true, set the same "basePath" and "trailingSlash" in morph.config.json by hand and run morph generate. Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call or other change of the object.`
+	const hidden = `Morph cannot read basePath and trailingSlash in next.config.mjs, so init does not copy them to morph.config.json. If Next.js uses a basePath or trailingSlash: true, set the same "basePath" and "trailingSlash" in morph.config.json by hand and run morph generate. Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call, condition, template substitution or other change of the object. Code outside strings and comments must be ASCII, with no backslash.`
 	write(t, root, "next.config.mjs", "import base from \"./base.mjs\";\nexport default {\n  ...base,\n  experimental: { goRoutes: true },\n};\n")
 	for range 2 {
 		r, err = setupApp(root, setupOptions{workspace: root})

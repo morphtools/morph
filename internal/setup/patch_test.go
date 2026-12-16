@@ -29,6 +29,14 @@ func TestNextConfig(t *testing.T) {
 			"const nextConfig = {\n  experimental: { goRoutes: true },\n  // goRoutes and experimental: { } go here\n};\n",
 		},
 		{"CRLF", "const nextConfig = {\r\n  reactStrictMode: true,\r\n};\r\n", "const nextConfig = {\r\n  experimental: { goRoutes: true },\r\n  reactStrictMode: true,\r\n};\r\n"},
+		// Strings, regular expressions and templates are not code.
+		{"string mentions experimental", "module.exports = {env:{TEXT:\"experimental: { example }\"}}", "module.exports = {experimental: { goRoutes: true }, env:{TEXT:\"experimental: { example }\"}}"},
+		{"string mentions goRoutes", "const note=\"goRoutes: true\"; module.exports={};", "const note=\"goRoutes: true\"; module.exports={ experimental: { goRoutes: true } };"},
+		{"regular expression mentions goRoutes", "const re = /goRoutes: true/; module.exports={};", "const re = /goRoutes: true/; module.exports={ experimental: { goRoutes: true } };"},
+		{"template mentions goRoutes", "module.exports = { env: { A: `goRoutes: true ${x}` } };", "module.exports = { experimental: { goRoutes: true }, env: { A: `goRoutes: true ${x}` } };"},
+		{"quoted keys", "export default { \"experimental\": { \"ppr\": true } };\n", "export default { \"experimental\": { goRoutes: true, \"ppr\": true } };\n"},
+		{"two configs, both enabled", "const dev = { experimental: { goRoutes: true } };\nconst prod = { experimental: { goRoutes: true, ppr: true } };\nexport default isDev ? dev : prod;\n", "const dev = { experimental: { goRoutes: true } };\nconst prod = { experimental: { goRoutes: true, ppr: true } };\nexport default isDev ? dev : prod;\n"},
+		{"byte order mark", "\ufeffmodule.exports = {};\n", "\ufeffmodule.exports = { experimental: { goRoutes: true } };\n"},
 	} {
 		got, ok := NextConfig([]byte(tc.in))
 		if !ok || string(got) != tc.want {
@@ -41,6 +49,21 @@ func TestNextConfig(t *testing.T) {
 		"const a = {};\nconst nextConfig = {};\nexport default {};\n",
 		"export default { experimental: { goRoutes: false } };\n",
 		"const goRoutes = true;\nexport default { experimental: { goRoutes } };\n",
+		// goRoutes set to another value, or named elsewhere.
+		"module.exports = { experimental: { goRoutes: true && false } };\n",
+		"module.exports = { experimental: { goRoutes: true }, other: { goRoutes: false } };\n",
+		"const nextConfig = { experimental: { goRoutes: true } };\nnextConfig.experimental.goRoutes = false;\nexport default nextConfig;\n",
+		"const nextConfig = { experimental: {} };\nnextConfig.experimental[\"goRoutes\"] = false;\nexport default nextConfig;\n",
+		// experimental named in code, but not as one object to change.
+		"const nextConfig = {};\nnextConfig.experimental = { ppr: true };\nexport default nextConfig;\n",
+		"export default { experimental: { ppr: true }, other: { experimental: {} } };\n",
+		// No config object at the top level, or a file that the tokens can get wrong.
+		"if (dev) { module.exports = {} }\n",
+		"module.exports = {\u00a0reactStrictMode: true };\n",
+		"module.exports = { experim\\u0065ntal: { ppr: true } };\n",
+		"module.exports = { // note\u2028experimental: { ppr: true },\n};\n",
+		"module.exports = { a: 1,\nexperimental:",
+		"a, experimental:",
 	} {
 		if got, ok := NextConfig([]byte(in)); ok || string(got) != in {
 			t.Errorf("expected no change for %q, got %s", in, got)
