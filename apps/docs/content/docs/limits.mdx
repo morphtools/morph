@@ -22,7 +22,7 @@ Windows is not supported. The Morph CLI uses features of macOS and Linux and doe
 | The request body can be up to 1 MiB | Upload large files directly to your file storage |
 | `GET`, `POST`, `PUT`, `PATCH` and `DELETE` only. Next.js answers `HEAD` with your `GET` route and `OPTIONS` with status 204 and an `Allow` header | For CORS preflight requests, set the headers in `next.config` or in a proxy. A route with another method needs its own URL, because a `route.go` from Morph cannot share a folder with another route file |
 | The success status is 200 or 201 | Use another field in the result if the caller must know more |
-| A query field can appear only once, so `?tag=a&tag=b` is an error | Use one field with commas, or a JSON body |
+| A single-value query field can appear only once, so `?limit=1&limit=2` is an error | Use a `[]T` query list, such as `` Tags []string `query:"tag"` ``, for `?tag=a&tag=b` |
 | A query parameter that is not in the input struct gives status 400, also `?utm_source=x` or a cache buster such as `?_=123`. See [What Morph checks for you](/docs/validation-and-errors#what-morph-checks-for-you) | Do not add other parameters to the URL of a route, or add them to the input struct as optional fields |
 | Path values can contain control characters, including NUL (`%00`) | Check for control characters before you use a path value as an ID or a file name |
 | Metadata files also serve URLs, such as `sitemap.ts` for `/sitemap.xml`, `icon.png` or `robots.txt`. Morph does not count them as [routes that Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first), so it does not check client calls against them | Do not put metadata files in the folders of your API routes |

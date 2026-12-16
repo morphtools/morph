@@ -172,7 +172,7 @@ type ListInput struct {
 await api.bookmarks.list({ tag: ["go", "web"] }); // GET /api/bookmarks?tag=go&tag=web
 ```
 
-A query list is always optional. An empty list sends no key, so Go gets `nil`, not an empty slice. Each item is a single value, such as a `string`, an enum or an `int64`.
+A query list is always optional. An empty list sends no key, so Go gets `nil`, not an empty slice. A key with no value, as in `?tag=`, gives an empty string item: `[""]`. Each item is a single value, such as a `string`, an enum or an `int64`.
 
 ### Catch-all folders
 
