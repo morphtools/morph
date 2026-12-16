@@ -278,9 +278,7 @@ Use the package manager of your lockfile. The examples use npm. With pnpm, Yarn 
    - It updates the Morph section of `AGENTS.md` and [sets up the Claude Code import](#write-the-instructions-for-coding-agents) when needed.
    - If the app has Go routes, it generates the handlers, any required `params.go` files and the client with the new version. It lists changed and removed files. If your Go code has an error, `init` shows it and exits with code 1. Fix the error and run `npx --no morph generate`.
 
-4. Only for upgrades from 0.1.0 or 0.1.1, do the changes in [Changes for 0.1.0 and 0.1.1](#changes-for-010-and-011). Then run `npx --no morph generate`.
-
-5. Run `npx --no morph check --json`. Fix any errors and repeat the check until it exits with code 0.
+4. Run `npx --no morph check --json`. Fix any errors and repeat the check until it exits with code 0.
 
 The client checks the generated `contractVersion` when it creates the operations. This happens when you import `api` in the browser or call `createServerApi` on the server, before any request. If the version is missing or differs from the one that `@morphtools/core` expects, you get this error.
 
@@ -297,21 +295,3 @@ Different releases can use the same contract version. Run `npx --no morph check`
 If an installed Morph package differs from the Go tool, `check` and `generate` report [`MORPH502`](/docs/diagnostics#commands) even when the client is current. A package manager can keep an older version without an error, for example when pnpm uses `minimumReleaseAge`. If the release is too new for pnpm, wait until it meets the minimum age. Run `init` as in step 3 to install the exact version of the Go tool. If the package manager still keeps the old version, install the version from step 2 without the `v` yourself, for example `npm install @morphtools/core@X.Y.Z` or `pnpm add @morphtools/core@X.Y.Z`. Install each mismatched adapter at the same version. Use `-D` for packages in `devDependencies`. If you want to keep a newer npm version, use the `go get -tool` command in the diagnostic and repeat `init`. Run the check again.
 
 `init`, `generate` and `check` skip version comparisons for listed packages whose installed version they cannot read from `node_modules`, for example with Yarn Plug'n'Play. A local `replace` for `github.com/morphtools/morph` in `go.mod` also disables automatic version alignment and `MORPH502`. In these cases, keep the versions in sync yourself.
-
-### Changes for 0.1.0 and 0.1.1
-
-If the app used Morph 0.1.0 or 0.1.1, do these changes after step 3:
-
-- Review and remove any old `## API routes with Morph` section that you copied by hand. `init` warns about it. Keep the section between the Morph markers.
-- Rename Go fields such as `in.PostId` to `in.PostID` and `in.UserId` to `in.UserID`.
-- Change imports from `@/src/morph` to `@/morph`.
-
-The rest of this section explains why.
-
-Morph uses Go initialisms in the fields of `PathParams`. For example, `[postId]` becomes `PostID` and `[userId]` becomes `UserID`, like `[id]` already became `ID`. The TypeScript names stay the same. Until you update the Go fields, `init` and `generate` can stop with this error and leave the generated code unchanged.
-
-```text
-app/api/users/[userId]/byUserId.go:17:9 MORPH002 in.UserId undefined (type ByUserIdInput has no field or method UserId, but does have field UserID)
-The dynamic folder names set the fields of PathParams: UserID from [userId]. Use these field names, or rename the folder.
-```
-
