@@ -51,7 +51,8 @@ The schemas check these rules on TypeScript values.
 - A `float32` field accepts zero and numbers that round to a finite, nonzero `float32`. Both `1e39` and `1e-46` fail.
 - A `time.Time` field is an RFC 3339 string, such as `"2026-12-14T09:30:00Z"`, or a valid `Date` with `morph:"date"`.
 - A fixed array, such as `[3]T`, has the correct length.
-- A path field is not empty, `.` or `..`. For a `[...slug]` field, the list has at least one item, and each item follows the same rule. For a `[[...slug]]` field, the list can be empty. A catch-all list cannot match a sibling route. For example, a route in `[id]` rules out lists with one item. See [Catch-all next to other folders](/docs/writing-routes#catch-all-next-to-other-folders).
+- A path field is not empty, `.` or `..`. For a `[...slug]` field, the list has at least one item, and each item follows the same rule. For a `[[...slug]]` field, the list can be empty.
+- The path values do not give a URL that Next.js sends to another route, such as `{ id: "search" }` next to a `search` folder, or a list with one item for a catch-all next to `[id]`. Morph checks this only when the input has no other issue. See [Routes that Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first).
 - Text has no lone UTF-16 surrogate, such as `"\ud800"`. The Go route rejects them in a request.
 
 The schemas do not run your Go `Validate` method or other Go code. A schema cannot know that a title must not be empty, or that a post exists. Always handle the 422 error from the server too. See [Validation and errors](/docs/validation-and-errors#handle-errors-in-react).
@@ -63,7 +64,7 @@ Each issue has a `path`, a `code` and a `message`. The path has field names and 
 | `required` | A required field is missing |
 | `unknown_field` | The object has a field that is not in the Go struct |
 | `invalid_type` | The value has the wrong type, is out of range, is not an enum value or has a lone surrogate |
-| `invalid_path` | A segment is empty, `.` or `..`. A catch-all list is `null`, is empty when required or matches a sibling route |
+| `invalid_path` | A segment is empty, `.` or `..`. A catch-all list is `null` or is empty when required. Or Next.js sends the URL to another route: the message is `Next.js sends this URL to the route ...`, at the field of the first segment where that route differs |
 
 For a required `[...slug]`, `{ slug: [] }` gives `Expected at least one path segment` at `["slug"]`. Omitting `slug` gives `required`. A non-string item gives `invalid_type` at its index.
 

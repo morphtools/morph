@@ -61,6 +61,8 @@ const article = await api.articles.byId({ id: "p1" });
 
 The CLI embeds `PathParams` in dynamic route inputs. Morph generates one shared `params.go` from the directory names. For `[id]`, read `in.ID` in Go and pass `{ id: "p1" }` in TypeScript. If you rename the directory to `[hello]`, update any uses of `in.ID` to `in.Hello` and pass `{ hello: "p1" }`. The callback name stays the same. To migrate a handwritten input, replace its explicit string path fields with a single embedded `PathParams` and run generation. Keep explicit fields for custom path types.
 
+Next.js serves a URL with the first route that matches it: at the first segment where two route paths differ, a static folder comes first, then `[id]`, then `[...slug]`, then `[[...slug]]`, whatever the HTTP method. Morph finds these competing routes in the app folder, including `route.ts`, `page.tsx` and handwritten `route.go` files. The client rejects a call that Next.js sends to another route with an `invalid_path` input error, such as `{ id: "search" }` next to a `search` folder. A catch-all next to a `[name]` route in the same folder needs two or more items.
+
 Use the browser API for same-origin requests. In server code, import `createServerApi` from `@/morph/server` and supply a trusted origin. Select credentials for each request explicitly. Enforce access control in Go for every caller. Morph rejects POST, PUT, PATCH and DELETE requests from browser pages on other origins with 403. GET operations must not change state.
 
 Use `@/morph/tanstack` or `@/morph/swr` with the application's own provider. Select adapters explicitly in `morph.config.json`. Core has no React dependency.

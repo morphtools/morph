@@ -180,7 +180,7 @@ When `init` sets `basePath` or `trailingSlash` and setup succeeds, it updates th
 
 Morph 0.1.0 and 0.1.1 named this file `morph.json`. If the app has a `morph.json` and no `morph.config.json`, `init` checks its options and adapter dependencies before it renames the file. The content stays the same. If validation fails, fix `morph.json` and run `init` again. If the app has both files, `init` changes neither of them and shows a step that you do by hand: copy your settings from `morph.json` to `morph.config.json` and delete `morph.json`. The commands that read the configuration, such as `add`, `generate`, `check`, `routes` and `dev`, stop with the error [`MORPH501`](/docs/diagnostics#commands) while the app has only a `morph.json`, and tell you to run `init` with the package manager of the app, for example `npx --no morph init` or `pnpm exec morph init`.
 
-In VS Code, run **Go: Restart Language Server** once.
+In VS Code, run **Go: Restart Language Server** once. The driver of the editor setup runs `go list`, which needs a Go build cache that it can write. If the default cache is read-only, for example in a sandbox, `go list` fails: set `GOCACHE` to a writable folder in the environment of the editor.
 
 </Step>
 
@@ -279,6 +279,13 @@ The generated Morph client is out of date or @morphtools/core and the Go tool ha
 If TypeScript reports that `contractVersion` does not exist in `Spec` (TS2353), the installed core package is too old for the generated client. [Match the versions](#match-package-versions) and generate again.
 
 Different releases can use the same contract version. Run `npx --no morph check` to detect stale files ([`MORPH301`](/docs/diagnostics#generated-files)). The build script runs this check. A plain `next build` skips it. `morph dev` generates the client again when it starts.
+
+### Calls that go to another route
+
+The client now checks each call against the [routes that Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first). After the upgrade, some calls can fail:
+
+- A catch-all next to a `[name]` route in the same folder has the type `[string, string, ...string[]]`, or `[] | [string, string, ...string[]]` for `[[...slug]]`, because Next.js sends a URL with one item to the `[name]` route. A call with one item, or with a variable of type `string[]`, no longer compiles. Pass two or more items, or give the variable the tuple type, for example `const slug: [string, string, ...string[]] = ["guides", "setup"]`. For one item, call the `[name]` route.
+- At run time, the client rejects a call that Next.js sends to another route, with an `input` error and an `invalid_path` issue, and sends no request. For example, `api.docs.byId({ id: "search" })` fails next to a `docs/search` route. Before, Next.js served such a call with the other route. Use another value, or call the other route.
 
 ### Match package versions
 
