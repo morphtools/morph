@@ -329,6 +329,7 @@ func TestNamesProperty(t *testing.T) {
 		{"const config = {};\nconfig.experimental ||= { goRoutes: true };\nexport default withX(config);", true},
 		{"const config = {};\nconfig.experimental &&= { goRoutes: true };\nexport default withX(config);", true},
 		{"export default withX(f({ goRoutes: true }));", true},
+		{"const a = {};\nexport default process.env.X ? withA(a, { experimental: { goRoutes: true } }) : a;", true},
 		{"export default a ? b ? {} : {} : { goRoutes: true };", true},
 		{"export default { a: c ? 1 : 2, b: { goRoutes: true } };", true},
 		{"export default withX(c ? {} : { goRoutes: true });", true},

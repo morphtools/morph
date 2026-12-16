@@ -332,7 +332,9 @@ func typeAlias(tokens []token, eq int) bool {
 // parameters reports whether the parenthesis at tokens[open] holds the parameters of a function:
 // an arrow function, as in (a) =>, or a function expression or declaration, as in function f(a).
 func parameters(tokens []token, open int) bool {
-	if end := closing(tokens, open); end+1 < len(tokens) && (tokens[end+1].is("=>") || tokens[end+1].is(":")) {
+	// A colon after the parenthesis starts a return type, as in (a): T =>, unless it is the colon of
+	// a conditional, as in x ? f(a) : b.
+	if end := closing(tokens, open); end+1 < len(tokens) && (tokens[end+1].is("=>") || tokens[end+1].is(":") && !conditional(tokens, end+1)) {
 		return true
 	}
 	prev := open - 1
