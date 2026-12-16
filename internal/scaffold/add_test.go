@@ -255,9 +255,14 @@ func TestArgumentFix(t *testing.T) {
 		// Every folder after the catch-all moves, not only the first one.
 		"GET /docs/[[...slug]]/x/(g)/y": "Next.js requires a catch-all folder to be the last folder of the URL. Move x/y out of [[...slug]]: before it, as in /docs/x/y/[[...slug]], or next to it, as in /docs/x/y.",
 	} {
-		problem, got := Explain(Check(strings.Fields(command)))
+		err := Check(strings.Fields(command))
+		problem, got := Explain(err)
 		if got != fix || strings.Contains(problem, fix) {
 			t.Errorf("%s: %q %q", command, problem, got)
+		}
+		// The text output ends with a period, as the other messages do.
+		if err.Error() != problem+". "+fix {
+			t.Errorf("%s: %q", command, err)
 		}
 	}
 	if problem, fix := Explain(Check([]string{"GET"})); problem != "expected METHOD PATH" || fix != "" {
