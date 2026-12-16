@@ -185,7 +185,7 @@ npx morph add POST /posts --context --body title:string
 npx morph add DELETE '/posts/[id]' --dry-run
 ```
 
-A path value is a `string`, through `PathParams`. When an existing operation already gives the same parameter an integer type, `int`, `int64`, `uint` or `uint64`, also with `morph:"bigint"`, `add` uses that type for the new route, such as `/posts/[id]/files` after `/posts/[id]` with `ID int64`. The new input then lists every path field, without `PathParams`, and the example call uses `1`.
+A path value is a `string`, through `PathParams`. When an existing operation already gives the same parameter an integer type, `int`, `int64`, `uint` or `uint64`, also with `morph:"bigint"`, `add` gives the new route the same TypeScript type: `int64` for `int` and `int64`, `uint64` for `uint` and `uint64`, such as `/posts/[id]/files` after `/posts/[id]` with `ID int`. The new input then lists every path field, without `PathParams`, and the example call uses `1`.
 
 When the new route is fully static after the folder of a catch-all, such as `/files/archive` next to `/files/[[...path]]`, `add` prints a warning: Next.js now sends that URL to the new route, so the catch-all can no longer get the item `archive`. If the catch-all serves names chosen by users, put the new route in another folder, see [Routes that Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first).
 
