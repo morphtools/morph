@@ -108,6 +108,7 @@ func commandReport(code string, err error, fix string) report {
 }
 
 func main() {
+	takeLauncher()
 	args := os.Args[1:]
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
 		if len(args) == 2 {
