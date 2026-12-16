@@ -325,7 +325,7 @@ Go cannot test a folder such as `[id]`. See [Limits](/docs/limits#go-tools).
 
 ## Share types between folders
 
-Go cannot import a package from a folder such as `[id]`. Put shared types and code in a normal package. Routes in different folders can share one input type. If a path field needs another TypeScript type in one of them, such as a catch-all next to `[id]`, the client writes the input type of that route in full.
+Go cannot import a package from a folder such as `[id]`. Put shared types and code in a normal package. Routes in different folders can share one input type. Its exported TypeScript type has the path fields of the Go type: required, and `Array<string>` for a catch-all. If a path field needs another TypeScript type in one of the routes, such as an optional catch-all or a catch-all next to `[id]`, the client writes the input type of that route in full. So the exported type does not change when you add or remove other routes.
 
 ```go title="internal/posts/posts.go"
 package posts

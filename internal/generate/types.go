@@ -54,7 +54,7 @@ func collectModels(ops []contract.Operation) (models, []contract.Diagnostic) {
 					name = t.Name
 					counts[name]++
 				}
-				m = model{typ: t, name: name, location: loc}
+				m = model{typ: plain(t), name: name, location: loc}
 			}
 			// A model first seen in an output is visited again for an input.
 			m.input = m.input || input
@@ -127,6 +127,24 @@ func collectModels(ops []contract.Operation) (models, []contract.Diagnostic) {
 		used[m.name] = id
 	}
 	return all, diagnostics
+}
+
+// plain returns a model with the path fields of its Go type. The scanner sets Optional and
+// MinItems of a path field from the route of the operation, and operations at other routes can
+// share the model, so the named TypeScript type does not take them from whichever operation comes
+// first. An operation whose path fields differ gets an inline type. An operation-local model has
+// one operation, so it keeps the path fields of that route.
+func plain(t contract.Type) contract.Type {
+	if t.OperationLocal || !slices.ContainsFunc(t.Fields, func(f contract.Field) bool { return f.Source == "path" }) {
+		return t
+	}
+	t.Fields = slices.Clone(t.Fields)
+	for i := range t.Fields {
+		if t.Fields[i].Source == "path" {
+			t.Fields[i].Optional, t.Fields[i].MinItems = false, 0
+		}
+	}
+	return t
 }
 
 func isModel(t contract.Type) bool {

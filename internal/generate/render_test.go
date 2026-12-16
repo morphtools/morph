@@ -341,8 +341,9 @@ func TestCatchAll(t *testing.T) {
 	)
 }
 
-// Operations at different routes can share an input model, but the path fields follow the route
-// of each operation, whichever operation comes first.
+// Operations at different routes can share an input model. The path fields follow the route of
+// each operation, but the named type has the path fields of the Go type, whichever operations
+// exist and whichever comes first. An operation whose path fields differ gets an inline type.
 func TestSharedCatchAllInput(t *testing.T) {
 	segments := contract.Type{Kind: "slice", Elem: &contract.Type{Kind: "string"}}
 	input := func(optional bool, minItems int) *contract.Type {
@@ -356,25 +357,35 @@ func TestSharedCatchAllInput(t *testing.T) {
 			Name:     name + ".get", Symbol: "get", Package: "route", Method: "GET", Path: "/api/" + name + "/" + path, Input: in, Output: segments,
 		}
 	}
-	const list, pair = `"slug": Array<string>;`, `"slug": [string, string, ...string[]];`
-	// The model In has the path fields of a.get, the first operation by name. Only /api/b or only
-	// /api/a has an [id] route next to the catch-all.
-	for _, mixed := range []string{"b", "a"} {
-		ops := []contract.Operation{op("a", "[...slug]", input(false, 0)), op("b", "[...slug]", input(false, 0)), op("c", "[[...slug]]", input(true, 0))}
-		model, other := list, pair
-		if mixed == "a" {
-			ops[0].Input, model, other = input(false, 2), pair, list
-		} else {
-			ops[1].Input = input(false, 2)
+	// Only /api/pair has an [id] route next to the catch-all. list and plain have no other route,
+	// and plain sorts before all others, as a new unrelated route can.
+	pair := op("pair", "[...slug]", input(false, 2))
+	pair.Competitors = []string{"/api/pair/[id]"}
+	list, optional, first := op("list", "[...slug]", input(false, 0)), op("optional", "[[...slug]]", input(true, 0)), op("a", "[...slug]", input(false, 0))
+	const model = `export type In = { "slug": Array<string>; };`
+	const descriptor = `const InDescriptor = {"kind":"struct","fields":[{"name":"slug","source":"path","type":{"kind":"slice","elem":{"kind":"string"}}}]} as const;`
+	for _, ops := range [][]contract.Operation{{pair}, {optional}, {pair, optional}, {optional, pair}, {pair, list, optional}, {first, pair, list, optional}, {optional, list, pair, first}} {
+		files := render(t, ops)
+		contains(t, files["src/morph/operations.ts"], model, descriptor)
+		for _, o := range ops {
+			var want string
+			switch o.Name {
+			case "pair.get":
+				want = `get: operation<{ "slug": [string, string, ...string[]]; }, Array<string> | null, "GET">({contractVersion,"name":"pair.get","method":"GET","path":"/api/pair/[...slug]","competitors":["/api/pair/[id]"],"input":{"kind":"struct","fields":[{"name":"slug","source":"path","type":`
+			case "optional.get":
+				want = `get: operation<{ "slug"?: Array<string> | undefined; }, Array<string> | null, "GET">({contractVersion,"name":"optional.get","method":"GET","path":"/api/optional/[[...slug]]","input":{"kind":"struct","fields":[{"name":"slug","source":"path","optional":true,`
+			default:
+				want = `get: operation<In, Array<string> | null, "GET">({contractVersion,"name":"` + o.Name + `","method":"GET","path":"` + o.Path + `","input":InDescriptor,`
+			}
+			contains(t, files["src/morph/operations.ts"], want)
 		}
-		ops[map[string]int{"a": 0, "b": 1}[mixed]].Competitors = []string{"/api/" + mixed + "/[id]"}
-		contains(t, render(t, ops)["src/morph/operations.ts"],
-			"export type In = { "+model+" };",
-			`get: operation<In, Array<string> | null, "GET">({contractVersion,"name":"a.get"`,
-			`get: operation<{ `+other+` }, Array<string> | null, "GET">({contractVersion,"name":"b.get"`,
-			`"path":"/api/a/[...slug]",`+map[string]string{"a": `"competitors":["/api/a/[id]"],`}[mixed]+`"input":InDescriptor,`,
-			`"path":"/api/b/[...slug]",`+map[string]string{"b": `"competitors":["/api/b/[id]"],`}[mixed]+`"input":{"kind":"struct","fields":[{"name":"slug","source":"path","type":`,
-			`get: operation<{ "slug"?: Array<string> | undefined; }, Array<string> | null, "GET">({contractVersion,"name":"c.get","method":"GET","path":"/api/c/[[...slug]]","input":{"kind":"struct","fields":[{"name":"slug","source":"path","optional":true,`,
-		)
 	}
+	// An operation-local model has one operation, so its named type has the path fields of its route.
+	local := input(false, 2)
+	local.Name, local.Identity, local.OperationLocal = "PairGetInput", "example.com/app/api/pair/_morph_slug.PairGetInput", true
+	pair.Input = local
+	contains(t, render(t, []contract.Operation{pair})["src/morph/operations.ts"],
+		`export type PairGetInput = { "slug": [string, string, ...string[]]; };`,
+		`get: operation<PairGetInput, Array<string> | null, "GET">(`,
+	)
 }
