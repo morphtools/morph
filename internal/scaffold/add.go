@@ -64,7 +64,11 @@ func Plan(root string, args []string, ops []contract.Operation, nextRoutes []str
 		filename = p.symbol + ".operation.go"
 	}
 	p.Source = p.dir + "/" + filename
-	p.reusePathTypes(ops)
+	// A repeat of an existing operation keeps its own path types. Only a new operation takes the
+	// integer type of another operation, see reusePathTypes.
+	if !slices.ContainsFunc(ops, p.same) {
+		p.reusePathTypes(ops)
+	}
 	routes := slices.Clone(nextRoutes)
 	for _, op := range ops {
 		routes = append(routes, op.Path)
@@ -84,7 +88,7 @@ func Plan(root string, args []string, ops []contract.Operation, nextRoutes []str
 		}
 	}
 	for _, op := range ops {
-		if op.Path == p.Path && op.Method == p.Method && op.Name == p.Name && p.matches(op) {
+		if p.same(op) {
 			p.Existing = true
 			// The scan warns when a route that Next.js tries first takes every URL of the operation.
 			p.Source = op.Source
@@ -227,6 +231,11 @@ func dynamicRule(existing, requested string) string {
 		return "Next.js does not allow a catch-all and an optional catch-all at the same level: next dev and next start stop with an error, also when next build passes."
 	}
 	return "Next.js requires the same name for a dynamic segment at this level: next dev and next start stop with an error, also when next build passes."
+}
+
+// same reports whether op is the operation that the command describes, see matches.
+func (p plan) same(op contract.Operation) bool {
+	return op.Path == p.Path && op.Method == p.Method && op.Name == p.Name && p.matches(op)
 }
 
 // Ignore implementation, result, input declaration order and source filename.

@@ -514,6 +514,24 @@ func TestReusePathTypes(t *testing.T) {
 	if again := add(t, root, "DELETE /posts/[id]", op("/api/posts/[id]", "posts.byId", id), removed); !again.Existing {
 		t.Fatalf("%+v", again)
 	}
+	// A repeat of an operation with a string parameter stays the existing operation after another
+	// operation changes the parameter to an integer, in a parent folder or in the same folder.
+	str := contract.Field{Name: "id", Source: "path", Type: contract.Type{Kind: "string"}}
+	for _, tc := range []struct{ command, other string }{
+		{"GET /projects/[id]/notes", "GET /projects/[id]"},
+		{"POST /projects/[id]", "GET /projects/[id]"},
+	} {
+		root := t.TempDir()
+		first := add(t, root, tc.command)
+		existing := contract.Operation{Location: contract.Location{Source: first.Source}, Name: first.Name, Method: first.Method, Path: first.Path, Input: &contract.Type{Kind: "struct", Fields: []contract.Field{str}}}
+		method, url, _ := strings.Cut(tc.other, " ")
+		other := op("/api"+url, "projects.byId", id)
+		other.Method = method
+		again := add(t, root, tc.command, other, existing)
+		if !again.Existing || again.Source != first.Source || !strings.Contains(again.Example, `id: "example"`) {
+			t.Errorf("%s: %+v", tc.command, again)
+		}
+	}
 }
 
 // A static route that takes a name from a catch-all route gets a warning that names both.
