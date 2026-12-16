@@ -421,6 +421,7 @@ const minNext = "16.5.0"
 func checkNext(root string, pkg packageJSON) error {
 	version := installedVersion(root, "next")
 	found := "Next.js " + version + " is installed"
+	installed := version != ""
 	if version == "" {
 		version = pkg.Dependencies["next"]
 		if version == "" {
@@ -441,7 +442,12 @@ func checkNext(root string, pkg packageJSON) error {
 			note = fmt.Sprintf(" Prereleases of %s, such as canary and rc versions, are older than %s.", minNext, minNext)
 		}
 	}
-	return fmt.Errorf("%s, but Morph needs Next.js %s or later, the first version with experimental Go routes (experimental.goRoutes).%s morph init made no changes. Upgrade Next.js to %s or later, then run morph init again", found, minNext, note, minNext)
+	fix := "Upgrade Next.js to " + minNext + " or later"
+	if !installed && (strings.ContainsAny(version, "^~>xX*") || strings.Count(version, ".") < 2) {
+		manager, _ := packageManager(root)
+		fix = fmt.Sprintf("Raise the minimum version in package.json to ^%s. If the current range permits a supported version, you can also run %s install so Morph checks the installed version", minNext, manager)
+	}
+	return fmt.Errorf("%s, but Morph needs Next.js %s or later, the first version with experimental Go routes (experimental.goRoutes).%s morph init made no changes. %s, then run morph init again", found, minNext, note, fix)
 }
 
 // installedVersion looks in the app first, then in parent folders for hoisted packages.

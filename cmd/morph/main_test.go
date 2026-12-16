@@ -660,7 +660,8 @@ func TestSetupOldNext(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, root, "package.json", `{"devDependencies":{"next":"^16.4.0"}}`)
-	if _, err := setupApp(root, opts); err == nil || !strings.Contains(err.Error(), `package.json allows next "^16.4.0"`) {
+	write(t, root, "pnpm-lock.yaml", "")
+	if _, err := setupApp(root, opts); err == nil || !strings.Contains(err.Error(), `package.json allows next "^16.4.0"`) || !strings.Contains(err.Error(), "^16.5.0") || !strings.Contains(err.Error(), "pnpm install") {
 		t.Fatal(err)
 	}
 	write(t, root, "package.json", `{"dependencies":{"next":"^16.5.1"}}`)
