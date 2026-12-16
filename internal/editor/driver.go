@@ -96,34 +96,31 @@ func (o *overlay) add(app, path, backing string) {
 
 // addStub adds the ParamValues helper that Next.js generates in the route package of route.go.
 // gopls reads package files after the driver exits, so the stub lives in the user cache.
-func (o *overlay) addStub(app, route string) error {
+// The stub is best effort: without a writable user cache, for example without HOME, with a
+// relative XDG_CACHE_HOME or with a read-only cache folder, the driver skips it. Then gopls
+// reports only ParamValues as undefined, and the other packages keep working. A fixed name in the
+// shared temporary folder is not safe.
+func (o *overlay) addStub(app, route string) {
 	f, err := parser.ParseFile(token.NewFileSet(), route, nil, parser.PackageClauseOnly)
 	if err != nil {
-		return nil // gopls reports the syntax error.
+		return // gopls reports the syntax error.
 	}
-	// os.UserCacheDir fails without HOME or with a relative XDG_CACHE_HOME, for example in a
-	// systemd unit. Then skip the stub: gopls reports only ParamValues as undefined, and the other
-	// packages keep working. A fixed name in the shared temporary folder is not safe.
 	cache, err := os.UserCacheDir()
 	if err != nil {
-		return nil
+		return
 	}
 	dir := filepath.Dir(route)
 	sum := sha256.Sum256([]byte(dir))
 	backing := filepath.Join(cache, "morph", "editor", hex.EncodeToString(sum[:8]), contract.ParamValuesFile)
 	data := contract.ParamValuesStub(f.Name.Name)
 	if old, err := os.ReadFile(backing); err != nil || !bytes.Equal(old, data) {
-		if err := os.MkdirAll(filepath.Dir(backing), 0700); err != nil {
-			return err
-		}
-		if err := os.WriteFile(backing, data, 0600); err != nil {
-			return err
+		if os.MkdirAll(filepath.Dir(backing), 0700) != nil || os.WriteFile(backing, data, 0600) != nil {
+			return
 		}
 	}
 	stub := filepath.Join(dir, contract.ParamValuesFile)
 	o.stubs[stub] = backing
 	o.add(app, stub, backing)
-	return nil
 }
 
 func makeOverlay(app, cwd, tmp string, buffers map[string][]byte) (*overlay, error) {
@@ -140,7 +137,7 @@ func makeOverlay(app, cwd, tmp string, buffers map[string][]byte) (*overlay, err
 			if d.Type().IsRegular() && strings.HasSuffix(path, ".go") {
 				o.add(app, path, path)
 				if d.Name() == "route.go" {
-					return o.addStub(app, path)
+					o.addStub(app, path)
 				}
 			}
 			return nil
