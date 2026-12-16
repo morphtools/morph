@@ -325,6 +325,9 @@ func updateAgentFile(root, path string, r *setupReport, change func(string, func
 		return err
 	}
 	updated, err := update(raw)
+	if err == nil && agents.HasLegacySection(updated) {
+		r.Warnings = append(r.Warnings, fmt.Sprintf("%s contains instructions copied from Morph 0.1.0. Remove the old \"## API routes with Morph\" section after you check it for your own notes. Keep the section between the Morph markers.", name))
+	}
 	if err == nil && !bytes.Equal(raw, updated) {
 		err = agents.Writable(path)
 	}

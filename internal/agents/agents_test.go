@@ -401,3 +401,19 @@ func TestClaudeImports(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacySection(t *testing.T) {
+	const heading = "## API routes with Morph"
+	const old = heading + "\n\nThe API routes in `src/app/api` are Go functions. Morph generates the Next.js\nroute files and the typed TypeScript client in `src/morph`.\nDocs: https://morphtools.dev/llms.txt"
+	for in, want := range map[string]bool{
+		nextBlock + "\n" + old + "\n\n" + Block(root):    true,
+		"\ufeff" + strings.ReplaceAll(old, "\n", "\r\n"): true,
+		heading + "\n\nMy routes":                        false,
+		"#" + old:                                        false,
+		Block(src):                                       false,
+	} {
+		if got := HasLegacySection([]byte(in)); got != want {
+			t.Errorf("HasLegacySection(%q) = %v, want %v", in, got, want)
+		}
+	}
+}
