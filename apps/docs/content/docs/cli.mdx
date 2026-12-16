@@ -188,7 +188,7 @@ All options go to `next dev`:
 `npx morph dev --help` prints the help of Morph. For the help of Next.js, run `npx morph dev -- --help`.
 
 - If there is an error in your Go routes when you start, `dev` prints it and stops. After the start, it prints errors and waits for the next save.
-- Start it with `npm run dev` or `npx morph dev`. Both find `next` in `node_modules`. `go tool morph dev` in a plain terminal can fail with `exec: "next": executable file not found in $PATH`.
+- It runs `next` from `node_modules/.bin` in the app folder or in the nearest parent folder that has it, so `npm run dev`, `npx morph dev` and `go tool morph dev` all work. Without one, it runs `next` from your `PATH`.
 - It watches `.go` files, `go.mod` and `go.sum` in the app folder, and `package.json` and `morph.config.json` in its root. It skips `node_modules`, `vendor` and folders whose name starts with a dot, such as `.git` or `.claude`, at any depth, except in `app/api` and in the client folder. It also watches the folders of the Go packages that your routes import, directly or through other packages, even in a folder that it skips, such as `vendor/example.com/pkg` or a module in `.shared` that `go.mod` replaces. It learns these folders from the last run that loaded the imports of your routes, so a new import is watched after the run that it starts. If you change Go code in another folder of a monorepo, run `npx morph generate`.
 - If you delete a generated file or the client folder, it creates it again.
 - When it starts, it updates the Morph section of `AGENTS.md` or `CLAUDE.md` to the installed version, and prints the name of the file. It only replaces a section that is there. It never adds one. `"agentFiles": false` in `morph.config.json` turns this off.

@@ -428,3 +428,26 @@ func TestSnapshotIgnoresDeletions(t *testing.T) {
 		}
 	}
 }
+
+// morph dev finds next in node_modules/.bin of the app or of a parent folder without npm run,
+// which puts that folder in PATH.
+func TestNextPath(t *testing.T) {
+	root := t.TempDir()
+	app := filepath.Join(root, "apps/web")
+	write(t, root, "node_modules/.bin/next", "#!/bin/sh\n")
+	if err := os.MkdirAll(app, 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(app)
+	if got := nextPath(); got != filepath.Join(root, "node_modules/.bin/next") {
+		t.Fatal(got)
+	}
+	write(t, app, "node_modules/.bin/next", "#!/bin/sh\n")
+	if got := nextPath(); got != filepath.Join(app, "node_modules/.bin/next") {
+		t.Fatal(got)
+	}
+	t.Chdir(t.TempDir())
+	if got := nextPath(); got != "next" {
+		t.Fatal(got)
+	}
+}

@@ -339,7 +339,7 @@ func runNext(args []string) {
 	// handled signal, unlike an ignored one, has its default action again in next.
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-	cmd := exec.Command("next", args...)
+	cmd := exec.Command(nextPath(), args...)
 	cmd.Stdout, cmd.Stderr, cmd.Stdin = os.Stdout, os.Stderr, os.Stdin
 	done := make(chan error, 1)
 	if err := cmd.Start(); err != nil {
@@ -382,6 +382,25 @@ func runNext(args []string) {
 		_ = syscall.Kill(0, syscall.SIGKILL)
 		os.Exit(1)
 	}
+}
+
+// nextPath returns node_modules/.bin/next in the app folder or in the nearest parent folder that
+// has it, as npm run finds it, so that morph dev works without npm too. Otherwise it returns next,
+// which exec looks up in PATH.
+func nextPath() string {
+	dir, err := os.Getwd()
+	for err == nil {
+		path := filepath.Join(dir, "node_modules", ".bin", "next")
+		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+			return path
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return "next"
 }
 
 // stopSignal reports whether a process ended by err was stopped by SIGTERM, SIGINT or SIGHUP, the
