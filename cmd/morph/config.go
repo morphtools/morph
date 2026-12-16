@@ -10,20 +10,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/morphtools/morph/internal/layout"
 	"github.com/morphtools/morph/internal/setup"
 )
 
 var supportedAdapters = []string{"tanstack", "swr"}
 
-const (
-	// configFile is the Morph config file in the app root.
-	configFile = "morph.config.json"
-	// legacyConfigFile is the name of the config file up to Morph 0.1.1. In an app without a src
-	// folder, the bundlers of Next.js resolve the import "@/morph" to this file before the
-	// generated client folder morph, so the client is undefined at runtime.
-	legacyConfigFile = "morph.json"
-)
+// configFile is the Morph config file in the app root.
+const configFile = "morph.config.json"
 
 // basePathPattern matches the basePath values that morph.config.json accepts.
 var basePathPattern = regexp.MustCompile(`^(/[a-zA-Z0-9_-]+)*$`)
@@ -67,44 +60,8 @@ func noBasePath(config, base string) string {
 	return fmt.Sprintf(`%s sets "basePath": %q, but %s sets no basePath. The generated client calls the wrong URLs and they fail with 404. Remove "basePath" from %s and run morph generate.`, configFile, base, config, configFile)
 }
 
-// diagnosticError is an error with its own MORPH code and fix.
-type diagnosticError struct{ code, message, fix string }
-
-func (e diagnosticError) Error() string { return e.message }
-
-// legacyConfig checks for morph.json, the old name of the config file. Morph never reads it: an
-// app with only morph.json gets an error that asks to rename it, because in the root layout the
-// file breaks the import "@/morph" at runtime. Next to morph.config.json, it is a warning in the
-// src layout and an error in the root layout.
-func legacyConfig(root string) (warning string, err error) {
-	if _, err := os.Stat(filepath.Join(root, legacyConfigFile)); os.IsNotExist(err) {
-		return "", nil
-	} else if err != nil {
-		return "", err
-	}
-	_, err = os.Stat(filepath.Join(root, configFile))
-	switch {
-	case os.IsNotExist(err):
-		return "", diagnosticError{"MORPH501", legacyConfigFile + " is the old name of the Morph config file. Morph reads only " + configFile + ".", "Run " + initCommand(root) + " to rename " + legacyConfigFile + " to " + configFile + "."}
-	case err != nil:
-		return "", err
-	}
-	both := "Morph reads " + configFile + " and ignores " + legacyConfigFile + "."
-	fix := "Move the options that you need from " + legacyConfigFile + " to " + configFile + ", then delete " + legacyConfigFile + "."
-	// In the root layout the client folder is morph, next to the file.
-	if layout.Detect(root).Client == "morph" {
-		return "", diagnosticError{"MORPH501", both + ` Next.js resolves the import "@/morph" to ` + legacyConfigFile + " instead of the generated client in morph, so api is undefined at runtime.", fix}
-	}
-	return both + " " + fix, nil
-}
-
 // loadConfig reads morph.config.json in root. Without it, every option has its default value.
 func loadConfig(root string) (appConfig, error) {
-	return readConfig(root, configFile)
-}
-
-// readConfig reads the config file in root.
-func readConfig(root, file string) (appConfig, error) {
 	var cfg appConfig
 	var pkg struct {
 		packageJSON
@@ -123,7 +80,7 @@ func readConfig(root, file string) (appConfig, error) {
 		return cfg, err
 	}
 
-	data, err = os.ReadFile(filepath.Join(root, file))
+	data, err = os.ReadFile(filepath.Join(root, configFile))
 	if os.IsNotExist(err) {
 		return cfg, nil
 	}
@@ -132,45 +89,45 @@ func readConfig(root, file string) (appConfig, error) {
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(stripBOM(data), &fields); err != nil {
-		return cfg, fmt.Errorf("%s: %w", file, err)
+		return cfg, fmt.Errorf("%s: %w", configFile, err)
 	}
 	if fields == nil {
-		return cfg, fmt.Errorf("%s: expected a JSON object", file)
+		return cfg, fmt.Errorf("%s: expected a JSON object", configFile)
 	}
 	for key, value := range fields {
 		switch key {
 		case "basePath":
 			if string(value) == "null" || json.Unmarshal(value, &cfg.BasePath) != nil || !basePathPattern.MatchString(cfg.BasePath) {
-				return cfg, fmt.Errorf("%s: basePath must be an empty string or a prefix such as /docs without a trailing slash", file)
+				return cfg, fmt.Errorf("%s: basePath must be an empty string or a prefix such as /docs without a trailing slash", configFile)
 			}
 		case "trailingSlash":
 			if json.Unmarshal(value, &cfg.TrailingSlash) != nil || string(value) == "null" {
-				return cfg, fmt.Errorf("%s: trailingSlash must be true or false", file)
+				return cfg, fmt.Errorf("%s: trailingSlash must be true or false", configFile)
 			}
 		case "agentFiles":
 			var on bool
 			if json.Unmarshal(value, &on) != nil || string(value) == "null" {
-				return cfg, fmt.Errorf("%s: agentFiles must be true or false", file)
+				return cfg, fmt.Errorf("%s: agentFiles must be true or false", configFile)
 			}
 			cfg.NoAgentFiles = !on
 		case "adapters":
 			if json.Unmarshal(value, &cfg.Adapters) != nil || cfg.Adapters == nil {
-				return cfg, fmt.Errorf("%s: adapters must be an array of names", file)
+				return cfg, fmt.Errorf("%s: adapters must be an array of names", configFile)
 			}
 		default:
-			return cfg, fmt.Errorf("%s: unknown option %q", file, key)
+			return cfg, fmt.Errorf("%s: unknown option %q", configFile, key)
 		}
 	}
 	for i, name := range cfg.Adapters {
 		if !slices.Contains(supportedAdapters, name) {
-			return cfg, fmt.Errorf("%s: unknown adapter %q, choose tanstack or swr", file, name)
+			return cfg, fmt.Errorf("%s: unknown adapter %q, choose tanstack or swr", configFile, name)
 		}
 		if slices.Contains(cfg.Adapters[:i], name) {
-			return cfg, fmt.Errorf("%s: duplicate adapter %q", file, name)
+			return cfg, fmt.Errorf("%s: duplicate adapter %q", configFile, name)
 		}
 		dep := "@morphtools/" + name
 		if !pkg.has(dep) {
-			return cfg, fmt.Errorf("%s: adapter %q requires %s, install it in the app or remove %q from adapters", file, name, dep, name)
+			return cfg, fmt.Errorf("%s: adapter %q requires %s, install it in the app or remove %q from adapters", configFile, name, dep, name)
 		}
 	}
 	return cfg, nil

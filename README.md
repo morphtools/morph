@@ -88,7 +88,7 @@ Read [the operation specification](docs/spec.md) and [the type rules](docs/type-
 
 ### App configuration
 
-`pnpm morph init` creates `morph.config.json` next to the app's `go.mod` if it is missing. In an existing file, it keeps `basePath` and can set `trailingSlash` to match Next. Commit this file. If the file is absent, Morph uses an empty base path. Morph 0.1.0 and 0.1.1 used the name `morph.json`, which Next resolved before the `morph` client folder for `@/morph` in apps without `src/`. `init` renames an old `morph.json` and keeps its content. When both files exist, it asks you to merge them. The other commands fail with `MORPH501` while only `morph.json` exists.
+`pnpm morph init` creates `morph.config.json` next to the app's `go.mod` if it is missing. In an existing file, it keeps `basePath` and can set `trailingSlash` to match Next. Commit this file. If the file is absent, Morph uses an empty base path.
 
 If Next uses a base path, `init` copies a literal `basePath` into a new `morph.config.json`. If an existing value differs, `init` asks you to correct it and `morph check` warns. Both commands also warn when they cannot read the value or find it only in `morph.config.json`. Check shared configs and plugins too. Use the same prefix without a trailing slash in both files. After a manual change, run `pnpm morph generate`. When `init` sets `basePath` or `trailingSlash` and setup succeeds, it updates the client for existing Go routes in the same run. Supply only the origin to the server factory.
 
