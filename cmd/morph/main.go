@@ -307,16 +307,11 @@ func (w *watchState) retries() bool {
 func execute(root string, args []string, w *watchState) bool {
 	r := report{Version: 1, Operations: []contract.Operation{}}
 	if err := run(root, args, w, &r); err != nil {
-		var d diagnosticError
-		if errors.As(err, &d) {
-			r.Diagnostics = append(r.Diagnostics, contract.Diagnostic{Code: d.code, Message: d.message, Fix: d.fix})
-		} else {
-			fix := "Correct the issue and run morph generate."
-			if w.retries() {
-				fix = "Correct the issue. The watcher generates again after the next change."
-			}
-			r.Diagnostics = append(r.Diagnostics, contract.Diagnostic{Code: "MORPH500", Message: err.Error(), Fix: fix})
+		fix := "Correct the issue and run morph generate."
+		if w.retries() {
+			fix = "Correct the issue. The watcher generates again after the next change."
 		}
+		r.Diagnostics = append(r.Diagnostics, contract.Diagnostic{Code: "MORPH500", Message: err.Error(), Fix: fix})
 	}
 	if r.Diagnostics == nil {
 		r.Diagnostics = []contract.Diagnostic{}
@@ -360,12 +355,12 @@ func execute(root string, args []string, w *watchState) bool {
 				fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
 			}
 		}
-		// Only check and generate need a reminder. Config and package errors have their own fixes.
+		// Only check and generate need a reminder. A version mismatch (MORPH502) has its own fix.
 		// The watcher prints the line only with errors that it prints.
 		if w.retries() && len(errs) > 0 {
 			fmt.Fprintln(os.Stderr, "Bindings may be stale. Fix the errors and save to update them.")
 		} else if (args[0] == "generate" || args[0] == "check") && slices.ContainsFunc(errs, func(d contract.Diagnostic) bool {
-			return d.Code != "MORPH501" && d.Code != "MORPH502"
+			return d.Code != "MORPH502"
 		}) {
 			fmt.Fprintln(os.Stderr, "Bindings may be stale. Fix errors and run morph generate.")
 		}
@@ -411,13 +406,6 @@ func run(root string, args []string, w *watchState, r *report) error {
 	defer dir.Close()
 	if _, err := os.Stat(root + "/go.mod"); err != nil {
 		return fmt.Errorf("expected go.mod at the app root: %w", err)
-	}
-	warning, err := legacyConfig(root)
-	if err != nil {
-		return err
-	}
-	if warning != "" {
-		r.Warnings = append(r.Warnings, warning)
 	}
 	cfg, err := loadConfig(root)
 	if err != nil {
@@ -564,10 +552,6 @@ func (r *report) runRoutes(root string, cfg appConfig, args []string, w *watchSt
 	if err := output.Apply(root, changes); err != nil {
 		return regenerate(err)
 	}
-	// The ignores that init wrote for the 0.1.0 client do not cover the new client folder.
-	if l.Legacy != "" && slices.ContainsFunc(changes, func(c output.Change) bool { return c.Data == nil && strings.HasPrefix(c.Path, l.Legacy+"/") }) && ignoresOutdated(root) {
-		r.Warnings = append(r.Warnings, fmt.Sprintf("Morph moved the generated client from %s to %s. Run %s to update the linter and formatter ignores.", l.Legacy, l.Client, initCommand(root)))
-	}
 	return nil
 }
 
@@ -623,21 +607,6 @@ func urlSettingWarnings(root string, cfg appConfig) []string {
 		warnings = append(warnings, unknownURLSetting(name, "basePath"))
 	}
 	return warnings
-}
-
-// ignoresOutdated reports whether morph init would change the linter and formatter ignores, or
-// ask to change them by hand.
-func ignoresOutdated(root string) bool {
-	pkg, err := readPackage(root)
-	if err != nil {
-		return true
-	}
-	var r setupReport
-	err = ignores(root, pkg, &r, func(text string, _ func() error) error {
-		r.Changes = append(r.Changes, text)
-		return nil
-	})
-	return err != nil || len(r.Changes) > 0 || len(r.Manual) > 0
 }
 
 func (cfg appConfig) filterAdapters(files map[string][]byte, client string) {

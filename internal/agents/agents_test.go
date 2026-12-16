@@ -12,7 +12,7 @@ import (
 	"github.com/morphtools/morph/internal/layout"
 )
 
-var root = layout.Layout{App: "app", API: "app/api", Client: "morph", Unserved: "src/app/api", Legacy: "src/morph"}
+var root = layout.Layout{App: "app", API: "app/api", Client: "morph", Unserved: "src/app/api"}
 var src = layout.Layout{App: "src/app", API: "src/app/api", Client: "src/morph"}
 
 const nextBlock = "<!-- BEGIN:nextjs-agent-rules -->\n\n## This is NOT the Next.js you know\n\n<!-- END:nextjs-agent-rules -->\n"
@@ -512,22 +512,6 @@ func TestClaudeRawHTMLInContainers(t *testing.T) {
 	} {
 		if got, err := ApplyClaude([]byte(in)); err != nil || string(got) != in {
 			t.Errorf("redundant import after %q: %q, %v", in, got, err)
-		}
-	}
-}
-
-func TestLegacySection(t *testing.T) {
-	const heading = "## API routes with Morph"
-	const old = heading + "\n\nThe API routes in `src/app/api` are Go functions. Morph generates the Next.js\nroute files and the typed TypeScript client in `src/morph`.\nDocs: https://morphtools.dev/llms.txt"
-	for in, want := range map[string]bool{
-		nextBlock + "\n" + old + "\n\n" + Block(root):    true,
-		"\ufeff" + strings.ReplaceAll(old, "\n", "\r\n"): true,
-		heading + "\n\nMy routes":                        false,
-		"#" + old:                                        false,
-		Block(src):                                       false,
-	} {
-		if got := HasLegacySection([]byte(in)); got != want {
-			t.Errorf("HasLegacySection(%q) = %v, want %v", in, got, want)
 		}
 	}
 }

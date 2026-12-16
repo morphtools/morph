@@ -92,49 +92,22 @@ func TestCRLFCopyIsUnchanged(t *testing.T) {
 	}
 }
 
-// An app in the root layout that Morph 0.1.0 set up has its client in src/morph.
-func TestLegacyClient(t *testing.T) {
-	put := func(root, name string, data []byte) {
-		t.Helper()
+// In the root layout the client is in morph. Morph never touches files in src/morph, also
+// files with its header.
+func TestOtherClientFolder(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"app/page.tsx", "src/morph/index.ts"} {
 		path := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, data, 0644); err != nil {
+		if err := os.WriteFile(path, wrap([]byte("export {}\n")), 0644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	exists := func(root, name string) bool {
-		_, err := os.Stat(filepath.Join(root, name))
-		return err == nil
-	}
-	files := map[string][]byte{"morph/index.ts": []byte("export {}\n")}
-	for _, mine := range []bool{false, true} {
-		root := t.TempDir()
-		put(root, "app/page.tsx", nil)
-		put(root, "src/morph/index.ts", wrap([]byte("export {}\n")))
-		put(root, "src/morph/tanstack/server.ts", wrap([]byte("export {}\n")))
-		if mine {
-			put(root, "src/morph/mine.ts", []byte("export {}\n"))
-			put(root, "src/morph/edited.ts", []byte(Marker+"\n// edited\n"))
-		}
-		changes, err := Plan(root, files)
-		if err != nil || len(changes) != 3 {
-			t.Fatal(changes, err)
-		}
-		if err := Apply(root, changes); err != nil {
-			t.Fatal(err)
-		}
-		if !exists(root, "morph/index.ts") || exists(root, "src/morph/index.ts") || exists(root, "src/morph/tanstack") {
-			t.Fatal("the client did not move to morph")
-		}
-		// Morph keeps the files that it does not own, and the folders that hold them.
-		if exists(root, "src") != mine || mine && (!exists(root, "src/morph/mine.ts") || !exists(root, "src/morph/edited.ts")) {
-			t.Fatalf("mine=%v: wrong src folder", mine)
-		}
-		if c, err := Plan(root, files); err != nil || len(c) != 0 {
-			t.Fatal(c, err)
-		}
+	changes, err := Plan(root, map[string][]byte{"morph/index.ts": []byte("export {}\n")})
+	if err != nil || len(changes) != 1 || changes[0].Path != "morph/index.ts" {
+		t.Fatal(changes, err)
 	}
 }
 

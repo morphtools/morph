@@ -85,38 +85,9 @@ func setupApp(root string, opts setupOptions) (r setupReport, err error) {
 		record(text)
 		return nil
 	}
-	// Up to Morph 0.1.1 the config file was morph.json. A rename keeps its content byte for byte.
-	// A dry run does not rename it, so it reads the old file.
-	source := configFile
-	preserveConfig := false
-	if _, err := os.Stat(filepath.Join(root, legacyConfigFile)); err == nil {
-		preserveConfig = true
-		_, err := os.Stat(filepath.Join(root, configFile))
-		switch {
-		case os.IsNotExist(err):
-			source = legacyConfigFile
-		case err != nil:
-			return r, err
-		default:
-			r.Manual = append(r.Manual, fmt.Sprintf("%s and %s both exist. Morph reads %s and ignores %s. Move the options that you need from %s to %s, then delete %s.", legacyConfigFile, configFile, configFile, legacyConfigFile, legacyConfigFile, configFile, legacyConfigFile))
-		}
-	} else if !os.IsNotExist(err) {
-		return r, err
-	}
-	cfg, err := readConfig(root, source)
+	cfg, err := loadConfig(root)
 	if err != nil {
 		return r, err
-	}
-	if source == legacyConfigFile {
-		rename := func() error {
-			return os.Rename(filepath.Join(root, legacyConfigFile), filepath.Join(root, configFile))
-		}
-		if err := change("rename "+legacyConfigFile+" to "+configFile, rename); err != nil {
-			return r, err
-		}
-		if !opts.dryRun {
-			source = configFile
-		}
 	}
 	command := func(files []string, name string, args ...string) error {
 		var before map[string][sha256.Size]byte
@@ -261,7 +232,7 @@ func setupApp(root string, opts setupOptions) (r setupReport, err error) {
 	trailingSlash := settings.TrailingSlashKnown && settings.TrailingSlash
 	base, baseKnown := settings.BasePath, settings.BasePathKnown
 	previous := cfg
-	morphJSON, err := os.ReadFile(filepath.Join(root, source))
+	morphJSON, err := os.ReadFile(filepath.Join(root, configFile))
 	switch {
 	case os.IsNotExist(err):
 		unit := setup.Indent(raw)
@@ -301,10 +272,6 @@ func setupApp(root string, opts setupOptions) (r setupReport, err error) {
 			break
 		}
 		fix := fmt.Sprintf(`Set "trailingSlash": true in %s, because next.config sets trailingSlash: true.`, configFile)
-		if preserveConfig {
-			r.Manual = append(r.Manual, fix)
-			break
-		}
 		if updated, ok := setup.MorphTrailingSlash(morphJSON); !ok {
 			r.Manual = append(r.Manual, fix)
 		} else if err := writeChange(root, configFile, morphJSON, updated, fix, &r, change); err != nil {
@@ -457,9 +424,6 @@ func updateAgentFile(root, path string, r *setupReport, change func(string, func
 		return false, err
 	}
 	updated, err := update(raw)
-	if err == nil && agents.HasLegacySection(updated) {
-		r.Warnings = append(r.Warnings, fmt.Sprintf("%s contains instructions copied from Morph 0.1.0. Remove the old \"## API routes with Morph\" section after you check it for your own notes. Keep the section between the Morph markers.", name))
-	}
 	if err == nil && !bytes.Equal(raw, updated) {
 		err = agents.Writable(path)
 	}

@@ -126,12 +126,7 @@ func TestInitFixUsesAppPackageManager(t *testing.T) {
 			workspace := t.TempDir()
 			root := filepath.Join(workspace, "apps/web")
 			write(t, workspace, lock, "")
-			write(t, root, legacyConfigFile, "{}")
 			write(t, root, "node_modules/"+corePkg+"/package.json", `{"version":"0.1.1"}`)
-			_, err := legacyConfig(root)
-			if d, ok := err.(diagnosticError); !ok || d.code != "MORPH501" || !strings.HasPrefix(d.fix, "Run "+command+" to rename ") {
-				t.Fatalf("legacy config: %+v", err)
-			}
 			ds := (packageJSON{}).versionDiagnostics(root, "v0.1.2")
 			if len(ds) != 1 || ds[0].Code != "MORPH502" || ds[0].Fix != "Run "+command+" to install @morphtools/core@0.1.2." {
 				t.Fatal(ds)

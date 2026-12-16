@@ -170,7 +170,7 @@ Go routes need Turbopack. If the `dev` or `build` script has the option `--webpa
 
 `init` creates `morph.config.json`, the [Morph configuration file](/docs/cli#morphconfigjson). It also configures the Go extension of VS Code, because Go tools do not understand folder names such as `[id]` without help.
 
-If `next.config.ts` sets `trailingSlash: true` and Morph can read it, `init` also sets `"trailingSlash": true` in `morph.config.json`. If the app still has `morph.json`, `init` preserves the config and asks you to set `trailingSlash` by hand instead. With this setting, the generated client calls each URL with a slash at the end, as Next.js expects. A URL whose last segment looks like a file name, such as `/api/versions/v1.0`, gets no slash at the end, because Next.js redirects it to the URL without the slash. If you add `trailingSlash` to `next.config.ts` later, add it to `morph.config.json` too and run `npx morph generate`. `add`, `generate` and `check` warn you if you forget.
+If `next.config.ts` sets `trailingSlash: true` and Morph can read it, `init` also sets `"trailingSlash": true` in `morph.config.json`. With this setting, the generated client calls each URL with a slash at the end, as Next.js expects. A URL whose last segment looks like a file name, such as `/api/versions/v1.0`, gets no slash at the end, because Next.js redirects it to the URL without the slash. If you add `trailingSlash` to `next.config.ts` later, add it to `morph.config.json` too and run `npx morph generate`. `add`, `generate` and `check` warn you if you forget.
 
 When it creates `morph.config.json`, `init` copies `basePath` from `next.config.ts`. If the string contains unsupported characters such as `.` or `~`, `init` lists a manual step and exits with code 1.
 
@@ -179,8 +179,6 @@ Morph does not run `next.config.ts`. It reads `basePath` and `trailingSlash` onl
 If `morph.config.json` already exists, `init` does not change its `basePath`. When its `basePath` is different from the value in `next.config.ts`, or `next.config.ts` sets no `basePath`, `init` shows a step that you do by hand, and `npx morph check` shows a warning. When Morph cannot read `basePath`, keep the two values equal yourself. See [Base path](/docs/deployment#base-path).
 
 When `init` sets `basePath` or `trailingSlash` and setup succeeds, it updates the client for existing Go routes in the same run.
-
-Morph 0.1.0 and 0.1.1 named this file `morph.json`. If the app has a `morph.json` and no `morph.config.json`, `init` checks its options and adapter dependencies before it renames the file. The content stays the same. If validation fails, fix `morph.json` and run `init` again. If the app has both files, `init` changes neither of them and shows a step that you do by hand: copy your settings from `morph.json` to `morph.config.json` and delete `morph.json`. The commands that read the configuration, such as `add`, `generate`, `check`, `routes` and `dev`, stop with the error [`MORPH501`](/docs/diagnostics#commands) while the app has only a `morph.json`, and tell you to run `init` with the package manager of the app, for example `npx --no morph init` or `pnpm exec morph init`.
 
 In VS Code, run **Go: Restart Language Server** once. The driver of the editor setup runs `go tool morph`, which runs `go list`. Both need a Go build cache that they can write. If the default cache is read-only, for example in a sandbox, the driver fails at once with `failed to initialize build cache`: set `GOCACHE` to a writable folder in the environment of the editor.
 
@@ -211,7 +209,6 @@ Morph is new, so coding agents do not know it from their training data. The `@mo
 
 - If `AGENTS.md` does not exist, `init` creates it.
 - If it exists, `init` adds the section at the end. Next.js writes its own section to the same file, and both stay.
-- If `init` finds the original heading and opening paragraph from the Morph 0.1.0 instructions in either file, it warns you to review and remove the old copy. It leaves that text in place.
 - The section is between the lines `<!-- BEGIN:morph-agent-rules -->` and `<!-- END:morph-agent-rules -->`. In `AGENTS.md`, a new run of `init` and each start of `morph dev` replace only the text between these lines. So the section stays the same as the installed version of Morph.
 - If `CLAUDE.md` has its own Morph section between these lines, `init` does not change it. Only `morph dev` updates it, when it starts.
 - When `morph dev` updates a section, it prints a line such as `morph: updated the Morph section in AGENTS.md` on standard error.
@@ -244,6 +241,20 @@ In both layouts, `import { api } from "@/morph"` works with the default `@/*` al
 
 If your app uses the `app` folder in the root, do not put Go routes in `src/app/api`. Next.js does not serve them, and Morph reports [`MORPH110`](/docs/diagnostics#routes).
 
+If your `tsconfig.json` maps `"@/*": ["./src/*"]` and the app has an `app` folder in the root, `@/morph` points to `src/morph`, but the client is in `morph`. Map `@/morph` to the file `morph/index.ts`, or import `morph/index` with a relative path:
+
+```json title="tsconfig.json"
+{
+  "compilerOptions": {
+    "paths": {
+      "@/*": ["./src/*"],
+      "@/morph": ["./morph/index.ts"],
+      "@/morph/*": ["./morph/*"]
+    }
+  }
+}
+```
+
 Now create your first route in the [Quick start](/docs/quick-start).
 
 ## Upgrade Morph
@@ -263,14 +274,11 @@ Use the package manager of your lockfile. The examples use npm. With pnpm, Yarn 
 3. Run `npx --no morph init`. Follow any manual steps and run it again. It completes the [setup steps](#what-init-changes) that the app still needs.
 
    - Morph always needs `@morphtools/core`. If it is missing from `package.json`, `init` adds it. It updates core and any listed `@morphtools/swr` and `@morphtools/tanstack` adapters to match the Go tool. It never adds an unlisted adapter. A separate command with `-D` keeps development dependencies in `devDependencies`.
-   - It validates and renames a legacy `morph.json` when there is no `morph.config.json`.
-   - It adds the client folder, `morph` or `src/morph`, to the ignored files of your linter and formatter. Delete an old entry such as `src/morph/**` yourself if the client is now in `morph`.
+   - It adds the client folder, `morph` or `src/morph`, to the ignored files of your linter and formatter.
    - It updates the Morph section of `AGENTS.md` and [sets up the Claude Code import](#write-the-instructions-for-coding-agents) when needed.
    - If the app has Go routes, it generates the handlers, any required `params.go` files and the client with the new version. It lists changed and removed files. If your Go code has an error, `init` shows it and exits with code 1. Fix the error and run `npx --no morph generate`.
 
-4. Only for upgrades from 0.1.0 or 0.1.1, do the changes in [Changes for 0.1.0 and 0.1.1](#changes-for-010-and-011). Then run `npx --no morph generate`.
-
-5. Run `npx --no morph check --json`. Fix any errors and repeat the check until it exits with code 0.
+4. Run `npx --no morph check --json`. Fix any errors and repeat the check until it exits with code 0.
 
 The client checks the generated `contractVersion` when it creates the operations. This happens when you import `api` in the browser or call `createServerApi` on the server, before any request. If the version is missing or differs from the one that `@morphtools/core` expects, you get this error.
 
@@ -287,38 +295,3 @@ Different releases can use the same contract version. Run `npx --no morph check`
 If an installed Morph package differs from the Go tool, `check` and `generate` report [`MORPH502`](/docs/diagnostics#commands) even when the client is current. A package manager can keep an older version without an error, for example when pnpm uses `minimumReleaseAge`. If the release is too new for pnpm, wait until it meets the minimum age. Run `init` as in step 3 to install the exact version of the Go tool. If the package manager still keeps the old version, install the version from step 2 without the `v` yourself, for example `npm install @morphtools/core@X.Y.Z` or `pnpm add @morphtools/core@X.Y.Z`. Install each mismatched adapter at the same version. Use `-D` for packages in `devDependencies`. If you want to keep a newer npm version, use the `go get -tool` command in the diagnostic and repeat `init`. Run the check again.
 
 `init`, `generate` and `check` skip version comparisons for listed packages whose installed version they cannot read from `node_modules`, for example with Yarn Plug'n'Play. A local `replace` for `github.com/morphtools/morph` in `go.mod` also disables automatic version alignment and `MORPH502`. In these cases, keep the versions in sync yourself.
-
-### Changes for 0.1.0 and 0.1.1
-
-If the app used Morph 0.1.0 or 0.1.1, do these changes after step 3:
-
-- Review and remove any old `## API routes with Morph` section that you copied by hand. `init` warns about it. Keep the section between the Morph markers.
-- Rename Go fields such as `in.PostId` to `in.PostID` and `in.UserId` to `in.UserID`.
-- Change imports from `@/src/morph` to `@/morph`.
-
-The rest of this section explains why.
-
-Morph uses Go initialisms in the fields of `PathParams`. For example, `[postId]` becomes `PostID` and `[userId]` becomes `UserID`, like `[id]` already became `ID`. The TypeScript names stay the same. Until you update the Go fields, `init` and `generate` can stop with this error and leave the generated code unchanged.
-
-```text
-app/api/users/[userId]/byUserId.go:17:9 MORPH002 in.UserId undefined (type ByUserIdInput has no field or method UserId, but does have field UserID)
-The dynamic folder names set the fields of PathParams: UserID from [userId]. Use these field names, or rename the folder.
-```
-
-Morph 0.1.0 always put the TypeScript code in `src/morph`. Now, if your app has an `app` or `pages` folder in the root, the code is in `morph`. `generate` writes the code there and deletes the old files that Morph wrote in `src/morph`. If an ignore file of your linter or formatter does not have `morph` yet, `generate` also tells you to run `npx --no morph init`.
-
-Morph 0.1.0 and 0.1.1 named the configuration file `morph.json`. In an app with an `app` or `pages` folder in the root, that file is next to the `morph` folder of the client. Next.js then reads `@/morph` as the file `morph.json` and not as the folder, so `api` is `undefined` when the app runs. The new name `morph.config.json` fixes this. Step 3 renames the file for you.
-
-If your `tsconfig.json` maps `"@/*": ["./src/*"]` and the app has an `app` folder in the root, `@/morph` points to `src/morph`, which does not exist after the move. Map `@/morph` to the file `morph/index.ts`, or import `morph/index` with a relative path:
-
-```json title="tsconfig.json"
-{
-  "compilerOptions": {
-    "paths": {
-      "@/*": ["./src/*"],
-      "@/morph": ["./morph/index.ts"],
-      "@/morph/*": ["./morph/*"]
-    }
-  }
-}
-```

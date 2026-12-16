@@ -226,7 +226,7 @@ func TestIgnores(t *testing.T) {
 			t.Errorf("ignore file %q: %q", in, got)
 		}
 	}
-	// The root layout keeps the client in morph. The 0.1.0 entry for src/morph does not count.
+	// The root layout keeps the client in morph. An entry for src/morph does not cover it.
 	if got, ok := ESLint([]byte("export default [globalIgnores([\"src/morph/**\"])];\n"), "morph"); !ok || !strings.Contains(string(got), `globalIgnores(["morph/**", "src/morph/**"])`) {
 		t.Errorf("eslint root layout: %v %s", ok, got)
 	}

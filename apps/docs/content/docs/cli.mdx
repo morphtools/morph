@@ -460,7 +460,7 @@ Without `--json`, errors and warnings go to standard error, and everything else 
 | Option | Meaning |
 | --- | --- |
 | `basePath` | The same value as `basePath` in `next.config.ts`, for example `"/blog"`. No slash at the end. Each segment has only letters, digits, `_` and `-`. `init` copies the value from `next.config.ts` when it creates the file and can read the value. `add`, `generate` and `check` warn if the two values are different |
-| `trailingSlash` | `true` if `next.config.ts` sets `trailingSlash: true`. The generated client then adds a slash at the end of each URL. Without it, Next.js redirects each call and the call fails. The client adds no slash when the last segment of the URL looks like a file name, such as `v1.0` in `/api/versions/v1.0`, because Next.js redirects that URL to the URL without the slash. A segment that starts with a dot and has no other dot, such as `.env`, gets the slash. `init` sets it when it can read `trailingSlash: true`, except when `morph.json` exists. During migration, it asks you to set it by hand |
+| `trailingSlash` | `true` if `next.config.ts` sets `trailingSlash: true`. The generated client then adds a slash at the end of each URL. Without it, Next.js redirects each call and the call fails. The client adds no slash when the last segment of the URL looks like a file name, such as `v1.0` in `/api/versions/v1.0`, because Next.js redirects that URL to the URL without the slash. A segment that starts with a dot and has no other dot, such as `.env`, gets the slash. `init` sets it when it can read `trailingSlash: true` |
 | `adapters` | Extra TypeScript helpers: `"tanstack"` for [TanStack Query](/docs/tanstack-query), `"swr"` for [SWR](/docs/swr), or both. Install the npm package first |
 | `agentFiles` | `false` to stop `init` and `dev` from changing `AGENTS.md` and `CLAUDE.md`. The default is `true`. See [Installation](/docs/installation#write-the-instructions-for-coding-agents) |
 
@@ -490,7 +490,5 @@ Next.js reads `next.config.mts` only when Node.js supports TypeScript. Without t
 ```text
 warning: Next.js reads next.config.mts only when Node.js supports TypeScript, and ../next.config.mjs otherwise. The two files set pageExtensions, basePath or trailingSlash differently, so Morph cannot tell which values the app has and does not use them. Keep one of the files, or set the same values in both.
 ```
-
-Morph 0.1.0 and 0.1.1 named this file `morph.json`. If the app has only a `morph.json`, the commands that read the configuration, such as `add`, `generate`, `check`, `routes` and `dev`, stop with the error [`MORPH501`](/docs/diagnostics#commands). Run `npx --no morph init`, or `pnpm exec morph init` with pnpm, to validate and rename the file without changing its content. The fix text of the error uses the package manager of the app. See [Upgrade Morph](/docs/installation#upgrade-morph).
 
 If a command prints an error code that you do not know, look it up in [Diagnostics](/docs/diagnostics).

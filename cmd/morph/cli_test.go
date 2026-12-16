@@ -398,9 +398,9 @@ func TestFirstRunFailureWording(t *testing.T) {
 // A config error at the start stops morph watch too, as the docs say.
 func TestWatchStopsOnConfigError(t *testing.T) {
 	root := app(t)
-	write(t, root, legacyConfigFile, "{}\n")
+	write(t, root, configFile, "{\n")
 	_, stderr, code := cli(t, root, "watch")
-	if code != 1 || !strings.Contains(stderr, "MORPH501") {
+	if code != 1 || !strings.Contains(stderr, "MORPH500 morph.config.json: ") {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
 }
