@@ -5,6 +5,8 @@ description: Run Go code before every route in a folder, to check the caller, se
 
 This page shows how to run your own Go code before the routes in a folder.
 
+The file paths on this page are for an app with a `src` folder. If the root of your app has an `app` or `pages` folder, remove `src/` from each path: `src/app/...` becomes `app/...` and `src/lib/...` becomes `lib/...`. The imports stay the same. See [Folder layout](/docs/installation#folder-layout).
+
 A middleware is a Go function that gets each request before your route. It can stop the request with an error, or it can let the request continue. Use it for a check that all routes in a folder need, for example a signed-in user.
 
 ## Add a middleware to a folder

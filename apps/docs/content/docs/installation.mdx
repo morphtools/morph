@@ -214,7 +214,7 @@ Next.js serves your pages from `app` or from `src/app`. If the root of the app h
 | `app` or `pages` in the root | `app/api` | `morph` |
 | `src/app`, and no `app` or `pages` in the root | `src/app/api` | `src/morph` |
 
-In both layouts, `import { api } from "@/morph"` works with the default `@/*` alias of `create-next-app`. The examples in these docs use the `src` layout.
+In both layouts, `import { api } from "@/morph"` works with the default `@/*` alias of `create-next-app`. The examples in these docs use the `src` layout. In an app with an `app` or `pages` folder in the root, remove `src/` from the file paths of the examples, for example `app/api/posts/[id]/rename.go` and `lib/server-api.ts`. The imports stay the same.
 
 If your app uses the `app` folder in the root, do not put Go routes in `src/app/api`. Next.js does not serve them, and Morph reports [`MORPH110`](/docs/diagnostics#routes).
 

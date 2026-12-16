@@ -5,6 +5,8 @@ description: How to write a Go route, with path, query and body fields, status c
 
 This page shows everything you can put in a Go route: inputs, outputs, status codes, headers and cookies.
 
+The file paths on this page are for an app with a `src` folder. If the root of your app has an `app` or `pages` folder, remove `src/` from each path: `src/app/...` becomes `app/...` and `src/lib/...` becomes `lib/...`. The imports stay the same. See [Folder layout](/docs/installation#folder-layout).
+
 A route is a Go function with a comment that gives the HTTP method:
 
 ```go title="src/app/api/posts/[id]/rename.go"

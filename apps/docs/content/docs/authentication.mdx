@@ -5,6 +5,8 @@ description: Check who calls a Go route with middleware, and check what they can
 
 This page shows how to require a signed-in user for your Go routes.
 
+The file paths on this page are for an app with a `src` folder. If the root of your app has an `app` or `pages` folder, remove `src/` from each path: `src/app/...` becomes `app/...` and `src/lib/...` becomes `lib/...`. The imports stay the same. See [Folder layout](/docs/installation#folder-layout).
+
 Each Go route is a public URL. Anyone can call it with `curl`, without your React app. A check in a page, a layout or a Server Action does not protect it. Check every caller in Go.
 
 ## Check the user in one place
