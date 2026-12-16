@@ -32,12 +32,16 @@ const ranges = {
 	uint32: [0, 4294967295],
 } as const;
 
+const minInt64 = "-9223372036854775808";
+const maxInt64 = "9223372036854775807";
+const maxUint64 = "18446744073709551615";
+
 function decimal(text: unknown, signed: boolean): text is string {
 	if (typeof text !== "string" || !/^(?:0|-?[1-9]\d{0,19})$/.test(text)) return false;
 	const negative = text.startsWith("-");
 	if (negative && !signed) return false;
 	const digits = negative ? text.slice(1) : text;
-	const limit = !signed ? "18446744073709551615" : negative ? "9223372036854775808" : "9223372036854775807";
+	const limit = !signed ? maxUint64 : negative ? minInt64.slice(1) : maxInt64;
 	return digits.length < limit.length || (digits.length === limit.length && digits <= limit);
 }
 
@@ -135,25 +139,34 @@ export function convert(
 			break;
 		case "float64":
 			if (Number.isFinite(value)) return value;
-			break;
+			return fail("Expected a finite number (float64).");
 		case "float32":
 			if (typeof value === "number") {
 				const rounded = Math.fround(value);
 				if (Number.isFinite(rounded) && (value === 0 || rounded !== 0)) return value;
 			}
-			break;
+			return fail("Expected zero or a number that rounds to a finite, nonzero float32.");
 		case "int64":
 		case "uint64": {
-			// JSON.parse rounds an integer beyond 2^53-1, so a JSON number must be a safe integer.
+			const signed = type.kind === "int64";
 			if (!type.text) {
-				if (Number.isSafeInteger(value) && (type.kind === "int64" || (value as number) >= 0)) return value;
-				break;
+				const min = signed ? Number.MIN_SAFE_INTEGER : 0;
+				if (typeof value === "number" && Number.isSafeInteger(value) && value >= min) return value;
+				const rule = `Expected a safe integer between ${min} and ${Number.MAX_SAFE_INTEGER}`;
+				return fail(
+					encode
+						? rule + "."
+						: `${rule} (${type.kind}). For larger values, use ,string in Go and add morph:"bigint" for TypeScript bigint.`
+				);
 			}
 			const bigint = type.codec === "bigint";
 			if (encode && bigint && typeof value !== "bigint") return fail("Expected a bigint");
 			const text = encode && bigint ? String(value) : value;
-			if (decimal(text, type.kind === "int64")) return !encode && bigint ? BigInt(text) : text;
-			break;
+			if (decimal(text, signed)) return !encode && bigint ? BigInt(text) : text;
+			const expected = encode && bigint ? "a bigint" : "a decimal string";
+			return fail(
+				`Expected ${expected} between ${signed ? minInt64 : 0} and ${signed ? maxInt64 : maxUint64} (${type.kind}).`
+			);
 		}
 		case "time": {
 			if (encode && type.codec === "date") return validDate(value) ? value.toISOString() : fail("Invalid Date");
@@ -167,6 +180,7 @@ export function convert(
 			if (Object.hasOwn(ranges, type.kind)) {
 				const [min, max] = ranges[type.kind as keyof typeof ranges];
 				if (typeof value === "number" && Number.isInteger(value) && value >= min && value <= max) return value;
+				return fail(`Expected an integer between ${min} and ${max} (${type.kind}).`);
 			}
 	}
 	return fail(`Invalid ${type.kind} value`);

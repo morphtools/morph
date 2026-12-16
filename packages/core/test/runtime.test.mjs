@@ -245,6 +245,51 @@ test("float32 rejects underflow before fetch and sends signed zero as zero", asy
 	assert.equal(init.body, '{"f":0}');
 });
 
+test("numeric issues show the applicable range or rounding rule", async (t) => {
+	const model = struct(
+		field("count", { kind: "int64" }),
+		field("page", { kind: "uint64" }),
+		field("exact", { kind: "int64", text: true }),
+		field("big", { kind: "uint64", text: true, codec: "bigint" }),
+		field("small", { kind: "int8" }),
+		field("ratio", { kind: "float32" }),
+		field("amount", { kind: "float64" })
+	);
+	const op = operation({ ...write, path: "/api/test", input: model, output: model });
+	const bad = {
+		count: 2 ** 53,
+		page: -1,
+		exact: "9223372036854775808",
+		big: 2n ** 64n,
+		small: 128,
+		ratio: 1e-46,
+		amount: Infinity,
+	};
+	const { issues } = op.inputSchema["~standard"].validate(bad);
+	assert.deepEqual(issues, op.inputSchema.safeParse(bad).issues);
+	for (const issue of issues) assert.equal(issue.code, "invalid_type");
+	const messages = issues.map((issue) => issue.message);
+	assert.equal(messages.length, 7);
+	assert.match(messages[0], /safe integer between -9007199254740991 and 9007199254740991/);
+	assert.doesNotMatch(messages[0], /,string/);
+	assert.match(messages[1], /safe integer between 0 and 9007199254740991/);
+	assert.match(messages[2], /decimal string between -9223372036854775808 and 9223372036854775807/);
+	assert.match(messages[3], /bigint between 0 and 18446744073709551615/);
+	assert.match(messages[4], /integer between -128 and 127/);
+	assert.match(messages[5], /finite, nonzero float32/);
+	assert.match(messages[6], /finite number/);
+	await assert.rejects(op(bad), { kind: "input", issues });
+	t.mock.method(globalThis, "fetch", async () => Response.json({ ...bad, big: String(bad.big) }));
+	await assert.rejects(op({ count: 0, page: 0, exact: "0", big: 0n, small: 0, ratio: 0, amount: 0 }), (error) => {
+		assert.equal(error.kind, "decode");
+		assert.match(error.issues[0].message, /9007199254740991 .*int64.*,string.*morph:"bigint"/);
+		assert.match(error.issues[1].message, /0 and 9007199254740991 .*uint64/);
+		assert.equal(error.issues[2].message, messages[2]);
+		assert.match(error.issues[3].message, /decimal string between 0 and 18446744073709551615/);
+		return true;
+	});
+});
+
 test("issues identify nested fields and indices", () => {
 	const op = operation({ ...write, input: struct(field("authors", { kind: "slice", elem: struct(field("name")) })) });
 	const data = { authors: [{ name: "A" }, { Name: "B" }] };
