@@ -158,18 +158,18 @@ func TestSetupSecondApp(t *testing.T) {
 	const step = "../../.vscode/morph-packages is the Morph editor driver of the app in ../web. VS Code runs one such driver for each workspace folder, so morph init did not set up the editor for this app. For Go editor support in this app, run npx --no morph init --workspace . to set up the editor in this app folder, and open this folder as its own workspace folder in VS Code."
 	for _, dryRun := range []bool{true, false} {
 		r, err := setupApp(admin, setupOptions{workspace: repo, dryRun: dryRun})
-		if err != nil || !slices.Equal(r.Manual, []string{step}) || !slices.Contains(r.Changes, "eslint.config.mjs") || !slices.Contains(r.Changes, "AGENTS.md") || slices.ContainsFunc(r.Changes, func(c string) bool { return strings.Contains(c, ".vscode") }) {
-			t.Fatalf("dry run %v: %v %q %q", dryRun, err, r.Changes, r.Manual)
+		if err != nil || len(r.Manual) != 0 || !slices.Contains(r.Warnings, step) || !slices.Contains(r.Changes, "eslint.config.mjs") || !slices.Contains(r.Changes, "AGENTS.md") || slices.ContainsFunc(r.Changes, func(c string) bool { return strings.Contains(c, ".vscode") }) {
+			t.Fatalf("dry run %v: %v %q %q %q", dryRun, err, r.Changes, r.Manual, r.Warnings)
 		}
 	}
 	if !strings.Contains(read(t, admin, "eslint.config.mjs"), `"src/morph/**"`) || !exists(admin, "AGENTS.md") || read(t, repo, ".vscode/morph-packages") != driver {
 		t.Fatal("init skipped a step or changed the driver of the other app")
 	}
 	stdout, stderr, code := cli(t, admin, "init", "--workspace", repo)
-	if code != 1 || !strings.Contains(stdout, "morph init cannot finish the setup of Morph in") || !strings.Contains(stdout, "  - "+step) {
+	if code != 0 || !strings.Contains(stdout+stderr, step) {
 		t.Fatalf("%d %q %q", code, stdout, stderr)
 	}
-	// The fix of the step.
+	// The fix that the warning names.
 	if stdout, _, code := cli(t, admin, "init", "--workspace", "."); code != 0 || !exists(admin, ".vscode/morph-packages") {
 		t.Fatalf("%d %q", code, stdout)
 	}
@@ -181,8 +181,10 @@ func TestSetupSecondApp(t *testing.T) {
 	shop := newApp("shop")
 	write(t, shop, "go.mod", "module example.com/shop\n\ngo 1.27\n")
 	r, err := setupApp(shop, setupOptions{workspace: repo, dryRun: true, version: "v1.2.3"})
-	if err != nil || len(r.Manual) != 1 || !strings.HasPrefix(r.Manual[0], "../../.vscode/morph-packages is the Morph editor driver of the app in ../web.") {
-		t.Fatal(err, r.Manual)
+	if err != nil || len(r.Manual) != 0 || !slices.ContainsFunc(r.Warnings, func(w string) bool {
+		return strings.HasPrefix(w, "../../.vscode/morph-packages is the Morph editor driver of the app in ../web.")
+	}) {
+		t.Fatal(err, r.Manual, r.Warnings)
 	}
 }
 

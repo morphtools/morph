@@ -311,7 +311,7 @@ func setupApp(root string, opts setupOptions) (r setupReport, err error) {
 	}
 	// The other steps do not depend on the editor, so they go on.
 	if other, ok := errors.AsType[*editor.OtherAppError](err); ok {
-		r.Manual = append(r.Manual, otherAppEditor(root, other))
+		r.Warnings = append(r.Warnings, otherAppEditor(root, other))
 	} else if err != nil {
 		return r, err
 	}
@@ -355,7 +355,7 @@ func setupApp(root string, opts setupOptions) (r setupReport, err error) {
 	return r, err
 }
 
-// otherAppEditor is the step by hand when the editor workspace of the app already has the editor
+// otherAppEditor is the warning when the editor workspace of the app already has the editor
 // driver of another app, as in a monorepo with two Morph apps.
 func otherAppEditor(root string, other *editor.OtherAppError) string {
 	app := "another app"

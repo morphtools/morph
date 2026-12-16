@@ -65,7 +65,7 @@ With `--dry-run`, `init` lists the commands that it would run and the files that
 
 To find the editor folder, Morph looks for `.vscode`, `.git` or `pnpm-workspace.yaml` in the app folder and then in its parent folders. It stops at the Git root and never uses your home folder or a folder above it. If it finds nothing, it uses the app folder. If you run `init` again with another `--workspace`, it sets up the new folder and does not change the old one. Delete `.vscode/morph-packages` there, and the `GOPACKAGESDRIVER` setting in its `.vscode/settings.json`, yourself.
 
-One editor folder has one driver, for one app. If the editor folder already has the driver of another Morph app, as for a second app in a monorepo, `init` does every other step and shows a step by hand that names the other app: run `init --workspace .` in the second app and open its folder as its own workspace folder in VS Code. See [Installation](/docs/installation#create-morphconfigjson-and-set-up-vs-code).
+One editor folder has one driver, for one app. If the editor folder already has the driver of another Morph app, as for a second app in a monorepo, `init` does every other step, exits with code 0 and shows a warning that names the other app: run `init --workspace .` in the second app and open its folder as its own workspace folder in VS Code. See [Installation](/docs/installation#create-morphconfigjson-and-set-up-vs-code).
 
 ```json title="Output with --json, formatted"
 {

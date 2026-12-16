@@ -187,7 +187,7 @@ If `morph.config.json` already exists, `init` does not change its `basePath`. Wh
 
 When `init` sets `basePath` or `trailingSlash` and setup succeeds, it updates the client for existing Go routes in the same run.
 
-The editor setup is `.vscode/morph-packages`, a Go packages driver, and the `GOPACKAGESDRIVER` setting in `.vscode/settings.json` of the folder that you open in the editor. VS Code runs one driver for each workspace folder, and the driver serves one app. In a monorepo with two Morph apps, such as `apps/web` and `apps/admin`, the first `init` sets up the editor in the root folder of the repository for `apps/web`. `init` in `apps/admin` then does every other step, does not change the driver, and shows this step by hand:
+The editor setup is `.vscode/morph-packages`, a Go packages driver, and the `GOPACKAGESDRIVER` setting in `.vscode/settings.json` of the folder that you open in the editor. VS Code runs one driver for each workspace folder, and the driver serves one app. In a monorepo with two Morph apps, such as `apps/web` and `apps/admin`, the first `init` sets up the editor in the root folder of the repository for `apps/web`. `init` in `apps/admin` then does every other step, does not change the driver, and shows this warning. The app works without the editor driver, so `init` exits with code 0:
 
 ```text
 ../../.vscode/morph-packages is the Morph editor driver of the app in ../web. VS Code runs one such driver for each workspace folder, so morph init did not set up the editor for this app. For Go editor support in this app, run npx --no morph init --workspace . to set up the editor in this app folder, and open this folder as its own workspace folder in VS Code.
