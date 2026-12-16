@@ -23,6 +23,8 @@ Windows is not supported. The Morph CLI uses features of macOS and Linux and doe
 | The success status is 200 or 201 | Use another field in the result if the caller must know more |
 | A query field can appear only once, so `?tag=a&tag=b` is an error | Use one field with commas, or a JSON body |
 | A query parameter that is not in the input struct gives status 400, also `?utm_source=x` or a cache buster such as `?_=123`. See [What Morph checks for you](/docs/validation-and-errors#what-morph-checks-for-you) | Do not add other parameters to the URL of a route, or add them to the input struct as optional fields |
+| Path values can contain control characters, including NUL (`%00`) | Check for control characters before you use a path value as an ID or a file name |
+| Two catch-all routes that share a Go input type also share one set of sibling routes in the client | Use a separate input type for each route if their [siblings](/docs/writing-routes#catch-all-next-to-other-folders) differ |
 | One route returns one type | Create two routes, or one struct with optional fields |
 
 [Types](/docs/types#not-supported) lists the Go types that are not supported.

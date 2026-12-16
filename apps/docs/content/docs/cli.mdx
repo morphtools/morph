@@ -117,6 +117,8 @@ GET /api/docs/[...slug] api.docs.bySlug  src/app/api/docs/[...slug]/bySlug.go
 await api.docs.bySlug({ slug: ["example"] })
 ```
 
+If you already have a Morph route in `/docs/[id]`, the example uses two items, `["example", "path"]`. Next.js sends a URL with one item to `[id]`. See [Catch-all next to other folders](/docs/writing-routes#catch-all-next-to-other-folders).
+
 The new Go file contains the input struct and a function that returns status 501 until you write the code:
 
 ```go title="src/app/api/posts/[id]/rename.go"
@@ -400,6 +402,8 @@ This is one entry of `operations` from `routes --json`:
   }
 }
 ```
+
+For a catch-all path field, `siblings` lists the routes that Next.js tries first, relative to the parent folder. For example, `"siblings": ["[id]", "deep/[q]", "search"]`. The field is absent if there are no such routes.
 
 ## Exit codes
 

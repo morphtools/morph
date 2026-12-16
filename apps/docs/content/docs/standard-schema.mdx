@@ -40,7 +40,7 @@ Libraries use the Standard Schema method `schema["~standard"].validate(value)`. 
 
 ## What the schemas check
 
-The schemas use the same rules as the Go side, on TypeScript values:
+The schemas check these rules on TypeScript values.
 
 - Each required field is present. A field set to `undefined` is missing.
 - There are no unknown fields.
@@ -48,10 +48,10 @@ The schemas use the same rules as the Go side, on TypeScript values:
 - Numbers are in the range of their Go type. For example, an `int32` field rejects `1.5` and `3000000000`.
 - An enum field has one of the enum values.
 - An `int`, `int64`, `uint` or `uint64` field, in JSON or in a path or query field, is a whole number from -9,007,199,254,740,991 to 9,007,199,254,740,991, and not negative for `uint` and `uint64`. The issue message names this range. With `,string` in JSON, it is a base-10 integer string in the range of the Go type. With `morph:"bigint"`, it is a `bigint` in that range.
-- A `float32` field is a finite number that does not become infinite or 0 as a `float32`, so `1e39` and `1e-46` fail.
+- A `float32` field accepts zero and numbers that round to a finite, nonzero `float32`. Both `1e39` and `1e-46` fail.
 - A `time.Time` field is an RFC 3339 string, such as `"2026-12-14T09:30:00Z"`, or a valid `Date` with `morph:"date"`.
 - A fixed array, such as `[3]T`, has the correct length.
-- A path field is not empty, `.` or `..`. For a `[...slug]` field, the list has at least one item, and each item follows the same rule. For a `[[...slug]]` field, the list can be empty. Next to a `[id]` folder, a catch-all list cannot have exactly one item. See [Catch-all next to other folders](/docs/writing-routes#catch-all-next-to-other-folders).
+- A path field is not empty, `.` or `..`. For a `[...slug]` field, the list has at least one item, and each item follows the same rule. For a `[[...slug]]` field, the list can be empty. A catch-all list cannot match a sibling route. For example, a route in `[id]` rules out lists with one item. See [Catch-all next to other folders](/docs/writing-routes#catch-all-next-to-other-folders).
 - Text has no lone UTF-16 surrogate, such as `"\ud800"`. The Go route rejects them in a request.
 
 The schemas do not run your Go `Validate` method or other Go code. A schema cannot know that a title must not be empty, or that a post exists. Always handle the 422 error from the server too. See [Validation and errors](/docs/validation-and-errors#handle-errors-in-react).
@@ -63,7 +63,9 @@ Each issue has a `path`, a `code` and a `message`. The path has field names and 
 | `required` | A required field is missing |
 | `unknown_field` | The object has a field that is not in the Go struct |
 | `invalid_type` | The value has the wrong type, is out of range, is not an enum value or has a lone surrogate |
-| `invalid_path` | A path field is empty, `.` or `..` |
+| `invalid_path` | A segment is empty, `.` or `..`, a required catch-all list is empty, or a list matches a sibling route |
+
+For a required `[...slug]`, `{ slug: [] }` gives `Expected at least one path segment` at `["slug"]`. Omitting `slug` gives `required`.
 
 ## Use it in forms
 
