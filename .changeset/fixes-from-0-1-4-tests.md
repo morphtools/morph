@@ -10,6 +10,7 @@ Routes that Next.js prefers:
 - A catch-all next to a `[name]` route in the same folder now has the type `[string, string, ...string[]]`, because Next.js sends a URL with one item to `[name]`. An optional catch-all also accepts an empty list. After the upgrade, a call with one item or with a plain `string[]` variable does not compile. Pass two or more items, or give the variable the tuple type.
 - Routes in dot folders such as `.well-known`, in `vendor` and in `node_modules` also count. Only `_` folders are private.
 - Morph reads `pageExtensions` from the exported `next.config` object when the file states it plainly. A file such as `page.mdx` counts only when its extension is active. When Morph cannot be sure of the value, for example with a spread, a wrapper or a shared config, it warns and does not reject calls because of page or route files.
+- A linked `page.*` or `route.*` file counts only when its target is a regular file. Morph does not follow linked folders.
 - Morph finds the Next.js config file in the same order as Next.js: `next.config.js`, `.mjs`, `.ts`, then `.mts`, also in parent folders. It warns about config files that Next.js ignores, and about a choice that depends on the TypeScript support of Node.js.
 - MORPH105 also reports a Morph route that has the URL shape of a route that Morph does not manage, and `morph add` refuses such a path.
 - Intercepting folders such as `(.)[id]` match as Next.js matches them.
@@ -27,6 +28,7 @@ Numbers:
 CLI:
 
 - `morph init` generates the client for the existing routes, and exits 1 when a route has a generation error. A manual step for agent files no longer stops the generation.
+- `morph init` copies `basePath` and `trailingSlash` from `next.config` only when it can prove the values, and warns in other cases. When the config is fully known and sets no `basePath`, but `morph.config.json` sets one, `init` asks you to remove it and exits 1.
 - `morph generate` reports a version difference between `@morphtools/core` and the Go tool (MORPH502) before it writes files, and lists removed files.
 - `kill -9` of the package manager or of the launcher, also when it stays as a zombie, now stops `next dev` and `morph watch`. The launcher gives the CLI a pipe in `MORPH_LAUNCHER_FD` for this, so use the same Morph version in `package.json` and `go.mod`. To find a package manager above a shell, the launcher needs `ps`.
 - The editor driver works when its cache folder is read-only.
