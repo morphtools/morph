@@ -338,6 +338,27 @@ func TestNextRouteConflicts(t *testing.T) {
 		}
 	}
 
+	// Each other name gets one diagnostic that asks for the name with the most operations, the
+	// first in scan order on a tie.
+	root = fixture(t)
+	op(root, "teams/[a]", "GET", "one")
+	op(root, "teams/[b]", "GET", "two")
+	op(root, "teams/[b]/members", "GET", "members")
+	op(root, "teams/[c]", "GET", "three")
+	op(root, "teams/[c]/projects", "GET", "projects")
+	_, ds := Scan(root)
+	got := map[string]string{}
+	for _, d := range ds {
+		got[d.Source] = d.Message + " " + d.Fix
+	}
+	const fix = "Next.js does not allow different names for dynamic segments at the same level. Rename the folder "
+	if want := map[string]string{
+		"app/api/teams/[a]/one.go":   "Segment [a] conflicts with [b] in app/api/teams/[b]. " + fix + "[a] to [b], or move its routes. [b] has 2 operations and [a] has 1 operation.",
+		"app/api/teams/[c]/three.go": "Segment [c] conflicts with [b] in app/api/teams/[b]. " + fix + "[c] to [b], or move its routes. [b] has 2 operations and [c] has 2 operations.",
+	}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("%q", got)
+	}
+
 	for _, next := range []string{"route.ts", "route.js", "page.tsx"} {
 		root = fixture(t)
 		op(root, "x/[id]", "GET", "read")

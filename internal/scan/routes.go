@@ -100,6 +100,7 @@ func (s *scanState) collisions() {
 	prefixes := map[string]contract.Operation{}
 	urls := map[string]contract.Operation{}
 	segments := map[string]contract.Operation{}
+	renames := map[string]bool{}
 	dirs := map[string]bool{}
 	for _, op := range s.operations {
 		conflict := func(other contract.Operation, what, fix string) {
@@ -113,7 +114,7 @@ func (s *scanState) collisions() {
 		key := strings.Join(parts, "/")
 		if dir := path.Dir(op.Source); !dirs[dir] {
 			dirs[dir] = true
-			s.routeConflicts(op, key, urls, segments)
+			s.routeConflicts(op, key, urls, segments, renames)
 		}
 		key = op.Method + " " + key
 		// Operations in two folders for one URL already have a folder conflict.
@@ -140,8 +141,9 @@ func (s *scanState) collisions() {
 
 // routeConflicts reports directory layouts that Next rejects at build time.
 // It runs once for each route directory. key is the URL with the kind of each
-// dynamic segment in place of its name, see kind.
-func (s *scanState) routeConflicts(op contract.Operation, key string, urls, segments map[string]contract.Operation) {
+// dynamic segment in place of its name, see kind. renames records the names of dynamic segments
+// that already have a diagnostic.
+func (s *scanState) routeConflicts(op contract.Operation, key string, urls, segments map[string]contract.Operation, renames map[string]bool) {
 	dir := path.Dir(op.Source)
 	// Next requires one parameter name for each dynamic position and kind. One diagnostic is
 	// enough for a directory, even when the same URL or a later position also conflicts.
@@ -151,21 +153,26 @@ func (s *scanState) routeConflicts(op contract.Operation, key string, urls, segm
 			continue
 		}
 		prefix := strings.Join(normalized[:i+1], "/")
-		other, ok := segments[prefix]
-		if !ok {
+		if _, ok := segments[prefix]; !ok {
 			segments[prefix] = op
-		} else if name := strings.Split(other.Path, "/")[i]; name != part {
-			// Point at the name with fewer operations, usually the folder that was just added.
-			at, rename, keep := op, part, name
-			count, first := s.under(op.Path, i+1)
-			keepCount, keepFirst := s.under(other.Path, i+1)
-			if count > keepCount {
-				at, rename, keep = other, name, part
-				count, keepCount, keepFirst = keepCount, count, first
-			}
-			s.report(at.Location, "MORPH105", fmt.Sprintf("Segment %s conflicts with %s in %s.", rename, keep, path.Dir(keepFirst.Source)), fmt.Sprintf("Next.js does not allow different names for dynamic segments at the same level. Rename the folder %s to %s, or move its routes. %s has %s and %s has %s.", rename, keep, keep, operations(keepCount), rename, operations(count)))
-			return
 		}
+		// Every other name gets one diagnostic that points at it and asks for the name with the
+		// most operations, the first in scan order on a tie.
+		names, counts, first := s.segmentNames(prefix, i)
+		keep := names[0]
+		for _, name := range names[1:] {
+			if counts[name] > counts[keep] {
+				keep = name
+			}
+		}
+		if part == keep {
+			continue
+		}
+		if !renames[prefix+" "+part] {
+			renames[prefix+" "+part] = true
+			s.report(op.Location, "MORPH105", fmt.Sprintf("Segment %s conflicts with %s in %s.", part, keep, path.Dir(first[keep].Source)), fmt.Sprintf("Next.js does not allow different names for dynamic segments at the same level. Rename the folder %s to %s, or move its routes. %s has %s and %s has %s.", part, keep, keep, operations(counts[keep]), part, operations(counts[part])))
+		}
+		return
 	}
 	// A catch-all ends the URL. Next.js allows only one of [...name] and [[...name]] at a level.
 	parent, last := path.Split(key)
@@ -195,20 +202,32 @@ func (s *scanState) routeConflicts(op contract.Operation, key string, urls, segm
 	}
 }
 
-// under returns the number of operations whose URL path starts with the first n segments of p,
-// and the first of these operations.
-func (s *scanState) under(p string, n int) (int, contract.Operation) {
-	prefix := strings.Split(p, "/")[:n]
-	count, first := 0, contract.Operation{}
+// segmentNames returns the names of the dynamic segment at index i of the operations whose URL
+// path starts with prefix, with the kind of each dynamic segment in place of its name, see kind.
+// names are in scan order. counts has the number of operations for each name, and first the first
+// of these operations.
+func (s *scanState) segmentNames(prefix string, i int) (names []string, counts map[string]int, first map[string]contract.Operation) {
+	counts, first = map[string]int{}, map[string]contract.Operation{}
 	for _, op := range s.operations {
-		if parts := strings.Split(op.Path, "/"); len(parts) >= n && slices.Equal(parts[:n], prefix) {
-			if count == 0 {
-				first = op
-			}
-			count++
+		parts := strings.Split(op.Path, "/")
+		if len(parts) <= i {
+			continue
 		}
+		normalized := make([]string, i+1)
+		for j, part := range parts[:i+1] {
+			normalized[j] = kind(part)
+		}
+		if strings.Join(normalized, "/") != prefix {
+			continue
+		}
+		name := parts[i]
+		if counts[name] == 0 {
+			names = append(names, name)
+			first[name] = op
+		}
+		counts[name]++
 	}
-	return count, first
+	return names, counts, first
 }
 
 func operations(n int) string {
