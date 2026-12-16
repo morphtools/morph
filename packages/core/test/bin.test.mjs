@@ -38,9 +38,31 @@ test("keeps the CLI exit code and output of a usage error", () => {
 });
 
 test("explains how to set up Morph outside a module that declares the tool", (t) => {
-	const result = morph(["check"], { cwd: tempDir(t) });
+	const cwd = tempDir(t);
+	const result = morph(["check"], { cwd });
 	assert.equal(result.status, 2);
 	assert.match(result.stderr, /npx morph init/);
+	assert.equal(result.stdout, "");
+
+	// With --json, standard output has the JSON report of the command.
+	const check = morph(["check", "--json"], { cwd });
+	assert.equal(check.status, 2);
+	assert.match(check.stderr, /npx morph init/);
+	assert.deepEqual(JSON.parse(check.stdout), {
+		version: 1,
+		operations: [],
+		diagnostics: [
+			{
+				code: "MORPH500",
+				message: "The Morph tool is not declared here.",
+				fix: "Run morph from the root of the Next.js app. To set up Morph there, run npx morph init.",
+			},
+		],
+	});
+	for (const command of ["add", "generate", "routes"]) {
+		const report = JSON.parse(morph([command, "--json"], { cwd }).stdout);
+		assert.equal(report.diagnostics[0].message, "The Morph tool is not declared here.", command);
+	}
 });
 
 test("runs init from the Morph release when the app does not declare the tool", (t) => {
@@ -201,4 +223,54 @@ test("forwards a termination signal to the CLI", async () => {
 	await delay(300);
 	child.kill("SIGTERM");
 	assert.deepEqual(await exited, { code: 0, signal: null }, stderr);
+});
+
+// alive reports whether a process is running.
+function alive(pid) {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+// waitFor polls until check returns a truthy value and returns it.
+async function waitFor(check, message, timeout = 30_000) {
+	const started = Date.now();
+	for (;;) {
+		const value = check();
+		if (value) return value;
+		assert.ok(Date.now() - started < timeout, message);
+		await delay(100);
+	}
+}
+
+test("stops the CLI when the parent of the launcher dies", async (t) => {
+	// A shell starts the launcher, as npm does, and gets SIGKILL.
+	const parent = spawn("sh", ["-c", `"${process.execPath}" "${bin}" watch & wait`], { cwd: app, stdio: "ignore" });
+	const exited = new Promise((resolve) => parent.on("exit", resolve));
+	t.after(() => parent.kill("SIGKILL"));
+	const launcher = Number(await waitFor(() => children(parent.pid)[0], "the launcher did not start"));
+	const cli = Number(await waitFor(() => children(launcher).flatMap(children)[0], "the CLI did not start"));
+	t.after(() => {
+		for (const pid of [launcher, cli]) if (alive(pid)) process.kill(pid, "SIGKILL");
+	});
+	parent.kill("SIGKILL");
+	await exited;
+	await waitFor(() => !alive(launcher) && !alive(cli), "the launcher or the CLI is still running");
+});
+
+test("passes its PID to the CLI, which stops when the launcher dies", async (t) => {
+	const child = spawn(process.execPath, [bin, "watch"], { cwd: app, stdio: "ignore" });
+	const exited = new Promise((resolve) => child.on("exit", resolve));
+	t.after(() => child.kill("SIGKILL"));
+	const tool = Number(await waitFor(() => children(child.pid)[0], "go tool did not start"));
+	const cli = Number(await waitFor(() => children(tool)[0], "the CLI did not start"));
+	t.after(() => {
+		for (const pid of [tool, cli]) if (alive(pid)) process.kill(pid, "SIGKILL");
+	});
+	child.kill("SIGKILL");
+	await exited;
+	await waitFor(() => !alive(tool) && !alive(cli), "go tool or the CLI is still running");
 });

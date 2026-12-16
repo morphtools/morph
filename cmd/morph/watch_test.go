@@ -229,7 +229,11 @@ func TestWatchReportsRecovery(t *testing.T) {
 		t.Fatalf("watch did not write %q to %s", text, path)
 	}
 	waitFor("morph/operations.ts", "list")
-	write(t, root, "app/api/posts/list.go", strings.Replace(listPosts, "bool", "int", 1))
+	broken := strings.Replace(listPosts, "bool", "int", 1)
+	write(t, root, "app/api/posts/list.go", broken)
+	time.Sleep(2 * time.Second)
+	// A save that keeps the same errors prints nothing again.
+	write(t, root, "app/api/posts/list.go", broken+"\n")
 	time.Sleep(2 * time.Second)
 	write(t, root, "app/api/posts/list.go", listPosts)
 	waitFor("stdout", "Errors fixed. Bindings are up to date.")
@@ -238,7 +242,7 @@ func TestWatchReportsRecovery(t *testing.T) {
 	}
 	// The watcher prints a warning once, and it never asks to run morph generate.
 	b, _ := os.ReadFile(filepath.Join(logs, "stderr"))
-	if log := string(b); strings.Count(log, "Middleware runs for no route") != 1 || strings.Contains(log, "morph generate") || !strings.Contains(log, "Bindings may be stale. Fix the errors and save to update them.") {
+	if log := string(b); strings.Count(log, "Middleware runs for no route") != 1 || strings.Contains(log, "morph generate") || strings.Count(log, "Bindings may be stale. Fix the errors and save to update them.") != 1 {
 		t.Fatal(log)
 	}
 }
@@ -258,20 +262,29 @@ func TestDevStopsNextWhenKilled(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	var pids []int
 	t.Cleanup(func() {
 		cmd.Process.Kill()
 		cmd.Wait()
-		for _, pid := range pids {
-			syscall.Kill(pid, syscall.SIGKILL)
-		}
 	})
-	for until := time.Now().Add(20 * time.Second); len(pids) < 2; time.Sleep(50 * time.Millisecond) {
+	pids := waitPIDs(t, root, "pid", "route")
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Wait()
+	waitStopped(t, pids...)
+}
+
+// waitPIDs waits until the files in root have a PID each, as a fake next writes them, and
+// returns the PIDs. The test kills the processes at the end.
+func waitPIDs(t *testing.T, root string, names ...string) []int {
+	t.Helper()
+	var pids []int
+	for until := time.Now().Add(20 * time.Second); len(pids) < len(names); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(until) {
-			t.Fatal("next did not start")
+			t.Fatalf("processes %v did not start", names)
 		}
 		pids = pids[:0]
-		for _, name := range []string{"pid", "route"} {
+		for _, name := range names {
 			var pid int
 			if b, err := os.ReadFile(filepath.Join(root, name)); err == nil && strings.HasSuffix(string(b), "\n") {
 				if _, err := fmt.Sscan(string(b), &pid); err == nil {
@@ -280,10 +293,17 @@ func TestDevStopsNextWhenKilled(t *testing.T) {
 			}
 		}
 	}
-	if err := cmd.Process.Kill(); err != nil {
-		t.Fatal(err)
-	}
-	cmd.Wait()
+	t.Cleanup(func() {
+		for _, pid := range pids {
+			syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+	return pids
+}
+
+// waitStopped fails the test if a process is still running after a few seconds.
+func waitStopped(t *testing.T, pids ...int) {
+	t.Helper()
 	for _, pid := range pids {
 		for until := time.Now().Add(15 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(50 * time.Millisecond) {
 			if time.Now().After(until) {
@@ -291,6 +311,78 @@ func TestDevStopsNextWhenKilled(t *testing.T) {
 			}
 		}
 	}
+}
+
+// When the process that started morph dev dies without stopping it, as on a SIGKILL of go tool,
+// morph dev gets another parent and stops next dev as on SIGTERM.
+func TestDevStopsWhenParentDies(t *testing.T) {
+	root := app(t)
+	bin := t.TempDir()
+	write(t, bin, "next", "#!/bin/sh\nsleep 60 &\necho $! > route\necho $$ > pid\nwait\n")
+	if err := os.Chmod(filepath.Join(bin, "next"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	parent := exec.Command("sh", "-c", `"$0" dev & echo $! > morph; wait`, os.Args[0])
+	parent.Dir = root
+	parent.Env = append(os.Environ(), "MORPH_TEST_MAIN=1", "PATH="+bin+":"+os.Getenv("PATH"))
+	if err := parent.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		parent.Process.Kill()
+		parent.Wait()
+	})
+	pids := waitPIDs(t, root, "morph", "pid", "route")
+	if err := parent.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	parent.Wait()
+	waitStopped(t, pids...)
+}
+
+// The npm launcher runs go tool, which runs morph dev. When the launcher dies, go tool stays
+// alive, so morph dev also stops when the process in MORPH_LAUNCHER_PID dies.
+func TestDevStopsWhenLauncherDies(t *testing.T) {
+	root := app(t)
+	bin := t.TempDir()
+	write(t, bin, "next", "#!/bin/sh\nsleep 60 &\necho $! > route\necho $$ > pid\nwait\n")
+	if err := os.Chmod(filepath.Join(bin, "next"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	launcher := exec.Command("sleep", "60")
+	if err := launcher.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		launcher.Process.Kill()
+		launcher.Wait()
+	})
+	cmd := exec.Command(os.Args[0], "dev")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "MORPH_TEST_MAIN=1", "PATH="+bin+":"+os.Getenv("PATH"), fmt.Sprintf("%s=%d", launcherEnv, launcher.Process.Pid))
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	t.Cleanup(func() {
+		cmd.Process.Kill()
+		<-exited
+	})
+	pids := waitPIDs(t, root, "pid", "route")
+	// The launcher is reaped at once, as npm reaps it.
+	launcher.Process.Kill()
+	launcher.Wait()
+	select {
+	case err := <-exited:
+		exited <- err
+		if err != nil {
+			t.Fatalf("morph dev: %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("morph dev is still running")
+	}
+	waitStopped(t, pids...)
 }
 
 // The helper of morph dev prints no error when next ends by the signals that stop morph dev.
@@ -303,5 +395,59 @@ func TestStopSignal(t *testing.T) {
 	}
 	if err := exec.Command("sh", "-c", "exit 1").Run(); stopSignal(err) {
 		t.Error("exit 1 is not a stop signal")
+	}
+}
+
+// A folder or file that disappears while the snapshot walks, as in a folder deletion, is not an
+// error: the next snapshot sees the deletion.
+func TestSnapshotIgnoresDeletions(t *testing.T) {
+	root := app(t)
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			dir := filepath.Join(root, "src/app/api/gone", fmt.Sprint(i%3))
+			os.MkdirAll(filepath.Join(dir, "a/b"), 0755)
+			os.WriteFile(filepath.Join(dir, "a/b/list.go"), []byte("package route\n"), 0644)
+			os.RemoveAll(dir)
+		}
+	}()
+	defer func() {
+		close(stop)
+		<-done
+	}()
+	for until := time.Now().Add(time.Second); time.Now().Before(until); {
+		if _, err := snapshot(root, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// morph dev finds next in node_modules/.bin of the app or of a parent folder without npm run,
+// which puts that folder in PATH.
+func TestNextPath(t *testing.T) {
+	root := t.TempDir()
+	app := filepath.Join(root, "apps/web")
+	write(t, root, "node_modules/.bin/next", "#!/bin/sh\n")
+	if err := os.MkdirAll(app, 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(app)
+	if got := nextPath(); got != filepath.Join(root, "node_modules/.bin/next") {
+		t.Fatal(got)
+	}
+	write(t, app, "node_modules/.bin/next", "#!/bin/sh\n")
+	if got := nextPath(); got != filepath.Join(app, "node_modules/.bin/next") {
+		t.Fatal(got)
+	}
+	t.Chdir(t.TempDir())
+	if got := nextPath(); got != "next" {
+		t.Fatal(got)
 	}
 }

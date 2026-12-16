@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -47,7 +48,9 @@ func snapshot(root string, packages []string) ([]byte, error) {
 			return nil
 		}
 		b, err := os.ReadFile(path)
-		if errors.Is(err, fs.ErrPermission) {
+		// A file can disappear after the walk found it, as in a folder deletion. The next snapshot
+		// sees the deletion.
+		if errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 		if err != nil {
@@ -63,8 +66,9 @@ func snapshot(root string, packages []string) ([]byte, error) {
 	}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
-			// Skip what the user cannot read, such as the data folder of a database container.
-			if path != root && errors.Is(err, fs.ErrPermission) {
+			// Skip what the user cannot read, such as the data folder of a database container, and
+			// what disappeared after the walk found it.
+			if path != root && (errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrNotExist)) {
 				if d != nil && d.IsDir() {
 					return filepath.SkipDir
 				}
@@ -179,23 +183,54 @@ func settle(root string, now []byte, old, packages []string) ([]byte, bool) {
 	return after, true
 }
 
+// launcherEnv names the variable in which the npm launcher passes its PID. go tool runs between
+// the launcher and this process, and it stays alive when the launcher gets SIGKILL.
+const launcherEnv = "MORPH_LAUNCHER_PID"
+
+// parents records the processes that started this one, so that the watcher can stop as on
+// SIGTERM when they die without stopping it, as on SIGKILL.
+type parents struct{ ppid, launcher int }
+
+func currentParents() parents {
+	p := parents{ppid: os.Getppid()}
+	// A launcher that is already gone is not this process's: the variable came from elsewhere.
+	if pid, err := strconv.Atoi(os.Getenv(launcherEnv)); err == nil && pid > 1 && alive(pid) {
+		p.launcher = pid
+	}
+	return p
+}
+
+// gone reports whether the parent died, so that this process now has another parent, or the
+// launcher died.
+func (p parents) gone() bool {
+	return os.Getppid() != p.ppid || p.launcher != 0 && !alive(p.launcher)
+}
+
+func alive(pid int) bool {
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
 func watch(ctx context.Context, root string, args []string) error {
+	started := currentParents()
 	// Before the first run, the imports of the routes are unknown, so the snapshot only walks.
 	before, err := snapshot(root, nil)
 	if err != nil {
 		return err
 	}
-	// morph dev stops when its first run fails, so that run has the output of morph generate.
-	state := &watchState{final: args[0] == "dev"}
-	ok := execute(root, []string{"generate"}, state)
+	// The watcher stops when its first run fails, so that run has the output of morph generate.
+	state := &watchState{final: true}
+	if !execute(root, []string{"generate"}, state) {
+		if args[0] == "dev" {
+			return errors.New("morph dev did not start next dev because of the errors above. Fix them and start it again")
+		}
+		return errors.New("morph watch stopped because of the errors above. Fix them and start it again")
+	}
 	state.final = false
-	failed := !ok
+	var failed bool
 	prev, _ := settle(root, before, nil, state.packages)
 	var done chan error
 	if args[0] == "dev" {
-		if !ok {
-			return fmt.Errorf("generation failed before next dev")
-		}
 		// Like next dev with its own section, keep the Morph section of AGENTS.md in step with the
 		// installed version. A failure here must not stop the dev server.
 		if cfg, err := loadConfig(root); err == nil && !cfg.NoAgentFiles {
@@ -257,6 +292,9 @@ func watch(ctx context.Context, root string, args []string) error {
 			close(done)
 			return err
 		case <-tick.C:
+			if started.gone() {
+				return nil
+			}
 			now, err := snapshot(root, state.packages)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
@@ -301,7 +339,7 @@ func runNext(args []string) {
 	// handled signal, unlike an ignored one, has its default action again in next.
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-	cmd := exec.Command("next", args...)
+	cmd := exec.Command(nextPath(), args...)
 	cmd.Stdout, cmd.Stderr, cmd.Stdin = os.Stdout, os.Stderr, os.Stdin
 	done := make(chan error, 1)
 	if err := cmd.Start(); err != nil {
@@ -344,6 +382,25 @@ func runNext(args []string) {
 		_ = syscall.Kill(0, syscall.SIGKILL)
 		os.Exit(1)
 	}
+}
+
+// nextPath returns node_modules/.bin/next in the app folder or in the nearest parent folder that
+// has it, as npm run finds it, so that morph dev works without npm too. Otherwise it returns next,
+// which exec looks up in PATH.
+func nextPath() string {
+	dir, err := os.Getwd()
+	for err == nil {
+		path := filepath.Join(dir, "node_modules", ".bin", "next")
+		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+			return path
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return "next"
 }
 
 // stopSignal reports whether a process ended by err was stopped by SIGTERM, SIGINT or SIGHUP, the
