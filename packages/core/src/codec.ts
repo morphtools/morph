@@ -143,8 +143,8 @@ export function convert(
 					if (!field.optional) issues.push({ path: child, code: "required", message: "Required field" });
 					continue;
 				}
-				const place = field.source === "json" ? "json" : "url";
-				const converted = convert(field.type, item, direction, issues, child, place);
+				const at = field.source === "json" ? "json" : "url";
+				const converted = convert(field.type, item, direction, issues, child, at);
 				if (field.source === "path" && converted !== undefined) checkPath(field, converted, child, issues);
 				result[key] = converted;
 			}
@@ -188,10 +188,13 @@ export function convert(
 				const min = signed ? Number.MIN_SAFE_INTEGER : 0;
 				if (typeof value === "number" && Number.isSafeInteger(value) && value >= min) return value;
 				const rule = `Expected a safe integer between ${min} and ${Number.MAX_SAFE_INTEGER}`;
+				// Only an integer outside the range is a range issue. A fraction or another type is a
+				// wrong type, which a stale client can cause, so it gets no hint about larger values.
+				const range = Number.isInteger(value);
 				// An input form shows the message of a JSON field, so it stays short there. A path or
 				// query value comes from the URL, so the Go change helps more than the range alone.
-				const plain = encode && place !== "url";
-				return fail(plain ? rule + "." : `${rule} (${type.kind}). ${largeIntegers[place]}`, typeof value === "number");
+				if (encode && place !== "url") return fail(rule + ".", range);
+				return fail(range ? `${rule} (${type.kind}). ${largeIntegers[place]}` : `${rule} (${type.kind}).`, range);
 			}
 			const bigint = type.codec === "bigint";
 			if (encode && bigint && typeof value !== "bigint") return fail("Expected a bigint");
@@ -200,7 +203,8 @@ export function convert(
 			const expected = encode && bigint ? "a bigint" : "a decimal string";
 			return fail(
 				`Expected ${expected} between ${signed ? minInt64 : 0} and ${signed ? maxInt64 : maxUint64} (${type.kind}).`,
-				typeof text === "string" && /^-?\d+$/.test(text)
+				// Canonical decimal text outside the range. Other text, such as 01 or 1.5, is a wrong type.
+				typeof text === "string" && /^(?:0|-?[1-9]\d*)$/.test(text)
 			);
 		}
 		case "time": {
@@ -215,7 +219,7 @@ export function convert(
 			if (Object.hasOwn(ranges, type.kind)) {
 				const [min, max] = ranges[type.kind as keyof typeof ranges];
 				if (typeof value === "number" && Number.isInteger(value) && value >= min && value <= max) return value;
-				return fail(`Expected an integer between ${min} and ${max} (${type.kind}).`, typeof value === "number");
+				return fail(`Expected an integer between ${min} and ${max} (${type.kind}).`, Number.isInteger(value));
 			}
 	}
 	return fail(`Invalid ${type.kind} value`);

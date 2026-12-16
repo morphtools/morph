@@ -350,6 +350,34 @@ test("decode errors suggest generating again only for a possibly stale client", 
 	});
 });
 
+test("a fraction or malformed decimal text for an integer is a wrong type, not a range issue", async (t) => {
+	const stale = "Invalid response. If the Go route changed, run morph generate.";
+	const range = "Invalid response: a value is outside the range of its type. See the issues.";
+	const cases = [
+		// A route that now returns float64 1.5 to a client generated for int64.
+		[{ kind: "int64" }, 1.5, stale],
+		[{ kind: "uint64" }, 1.5, stale],
+		[{ kind: "int8" }, 1.5, stale],
+		[{ kind: "int64", text: true }, "01", stale],
+		[{ kind: "int64", text: true }, "1.5", stale],
+		[{ kind: "uint64", text: true, codec: "bigint" }, "-0", stale],
+		// A canonical integer outside the range stays a range issue.
+		[{ kind: "uint64" }, -1, range],
+		[{ kind: "int64", text: true }, "9223372036854775808", range],
+		[{ kind: "uint64", text: true }, "-1", range],
+	];
+	for (const [output, body, message] of cases) {
+		const op = operation({ ...hello, output });
+		t.mock.method(globalThis, "fetch", async () => Response.json(body));
+		await assert.rejects(op(), (error) => {
+			assert.equal(error.kind, "decode");
+			assert.equal(error.message, message, `${output.kind} ${body}`);
+			assert.doesNotMatch(error.issues[0].message, message === stale ? /larger/ : /^$/);
+			return true;
+		});
+	}
+});
+
 test("an unsafe path or query integer names the Go change", () => {
 	const op = operation({
 		...hello,
