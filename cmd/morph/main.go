@@ -311,6 +311,13 @@ func execute(root string, args []string, w *watchState) bool {
 		if w.retries() {
 			fix = "Correct the issue. The watcher generates again after the next change."
 		}
+		// A refused link has its own fix, such as replacing the link with a regular folder.
+		if link, ok := errors.AsType[*output.LinkError](err); ok {
+			fix = link.Fix + " Then run morph generate."
+			if w.retries() {
+				fix = link.Fix + " The watcher generates again after the next change."
+			}
+		}
 		r.Diagnostics = append(r.Diagnostics, contract.Diagnostic{Code: "MORPH500", Message: err.Error(), Fix: fix})
 	}
 	if r.Diagnostics == nil {
@@ -337,8 +344,12 @@ func execute(root string, args []string, w *watchState) bool {
 		for _, op := range r.Operations {
 			fmt.Printf("%-6s %s  api.%s  %s:%d\n", op.Method, op.Path, op.Name, op.Source, op.Line)
 		}
-		for _, path := range r.Changes {
-			fmt.Println(path)
+		// check lists each stale file in its MORPH301 or MORPH302 diagnostic, so it prints no
+		// unlabeled path. The other commands print the files that they write.
+		if args[0] != "check" {
+			for _, path := range r.Changes {
+				fmt.Println(path)
+			}
 		}
 		for _, path := range r.Removed {
 			fmt.Println("Removed", path)
@@ -461,7 +472,7 @@ func (r *report) runRoutes(root string, cfg appConfig, args []string, w *watchSt
 		// The new route can change the warnings, for example a Middleware that now has a route.
 		scanned = scan.Analyze(root, result.Source, result.Code)
 		ops, edits, ds = scanned.Operations, scanned.Edits, scanned.Diagnostics
-		r.Warnings = append(configWarnings, scanned.Warnings...)
+		r.Warnings = append(append(configWarnings, scanned.Warnings...), result.Warnings...)
 		r.packages = scanned.Packages
 		if len(ds) > 0 {
 			r.Diagnostics = append(r.Diagnostics, ds...)

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/morphtools/morph/internal/contract"
 )
 
 // TestMain runs the command itself when a test starts the test binary as morph.
@@ -466,6 +468,65 @@ func TestGenerateReportsRemovals(t *testing.T) {
 		} else if !strings.Contains(out, "Removed "+removed+"\n") || !strings.Contains(out, "morph/operations.ts\n") || strings.Count(out, removed) != 1 {
 			t.Fatal(out)
 		}
+	}
+}
+
+// The text output of check names each stale file only in its diagnostic, never on a bare line.
+func TestCheckTextNamesStaleFilesInDiagnostics(t *testing.T) {
+	root := rootApp(t)
+	write(t, root, "app/api/posts/list.go", listPosts)
+	stdout, stderr, code := cli(t, root, "check")
+	if code != 1 || stdout != "" || !strings.Contains(stderr, "morph/operations.ts:1:1 MORPH301 Generated output is stale.\n") {
+		t.Fatalf("exit %d %q %q", code, stdout, stderr)
+	}
+}
+
+// A link to a file that Morph never writes does not stop generation. A refused link gets a fix
+// that says what to do with it.
+func TestLinksInTheAPIFolder(t *testing.T) {
+	root := rootApp(t)
+	write(t, root, "app/api/posts/list.go", listPosts)
+	write(t, root, "shared/README.md", "notes\n")
+	write(t, root, "shared/folder/notes.md", "notes\n")
+	for name, target := range map[string]string{"app/api/posts/README.md": "../../../shared/README.md", "app/api/posts/layout.tsx": "missing.tsx"} {
+		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	invoke(t, root, "generate")
+	if err := os.Symlink("../../shared/folder", filepath.Join(root, "app/api/alias")); err != nil {
+		t.Fatal(err)
+	}
+	stdout, _, code := cli(t, root, "check", "--json")
+	var r report
+	if err := json.Unmarshal([]byte(stdout), &r); err != nil || code != 1 || len(r.Diagnostics) != 1 {
+		t.Fatalf("exit %d %q", code, stdout)
+	}
+	want := contract.Diagnostic{
+		Code:    "MORPH500",
+		Message: "app/api/alias is a symbolic link to a folder. Morph does not follow links in app/api, so it cannot see the Go routes and the generated files in that folder.",
+		Fix:     "Replace the link with a regular folder, or move the link out of app/api. Then run morph generate.",
+	}
+	if r.Diagnostics[0] != want {
+		t.Fatalf("%+v", r.Diagnostics[0])
+	}
+}
+
+// add reuses the integer type of a path parameter and warns when a static route takes a name from
+// a catch-all route. The generated route compiles and check passes.
+func TestAddPathTypesAndCatchAllWarning(t *testing.T) {
+	root := rootApp(t)
+	write(t, root, "app/api/posts/[id]/byId.go", "package route\nimport \"net/http\"\ntype ByIdInput struct{ ID int `path:\"id\"` }\n// morph:GET\nfunc byId(r *http.Request, in ByIdInput)(bool,error){return true,nil}\n")
+	write(t, root, "app/api/files/[[...path]]/byPath.go", "package route\nimport \"net/http\"\ntype ByPathInput struct{ PathParams }\n// morph:GET\nfunc byPath(r *http.Request, in ByPathInput)(bool,error){return true,nil}\n")
+	invoke(t, root, "generate")
+	r := invoke(t, root, "add", "DELETE", "/posts/[id]")
+	if r.Add.Example != "await api.posts.remove({ id: 1 })" || !strings.Contains(read(t, root, "app/api/posts/[id]/remove.go"), "ID int64 `path:\"id\"`") {
+		t.Fatalf("%+v", r.Add)
+	}
+	invoke(t, root, "check")
+	r = invoke(t, root, "add", "GET", "/files/archive", "--name", "list", "--dry-run")
+	if len(r.Warnings) != 1 || !strings.HasPrefix(r.Warnings[0], `/api/files/archive takes the name "archive" from the catch-all /api/files/[[...path]]`) {
+		t.Fatal(r.Warnings)
 	}
 }
 

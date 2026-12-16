@@ -624,11 +624,19 @@ func (s *scanState) pathParamsHint(ds []contract.Diagnostic, r *route, params []
 		}
 	}
 	rel := s.location(r.dir, 0, 0).Source + "/"
+	// The hint goes once per folder, on the error that comes first in the sorted report. The other
+	// errors for the same rename keep their own fix.
+	first := -1
 	for i, d := range ds {
 		m := missingMember.FindStringSubmatch(d.Message)
 		if d.Code == "MORPH002" && strings.HasPrefix(d.Source, rel) && !strings.Contains(d.Source[len(rel):], "/") && m != nil && types[m[1]] {
-			ds[i].Fix = fmt.Sprintf("The dynamic folder names set the fields of PathParams: %s. Use these field names, or rename the folder.", strings.Join(fields, ", "))
+			if first < 0 || cmp.Or(cmp.Compare(d.Source, ds[first].Source), cmp.Compare(d.Line, ds[first].Line), cmp.Compare(d.Column, ds[first].Column)) < 0 {
+				first = i
+			}
 		}
+	}
+	if first >= 0 {
+		ds[first].Fix = fmt.Sprintf("The dynamic folder names set the fields of PathParams: %s. Use these field names, or rename the folder.", strings.Join(fields, ", "))
 	}
 }
 

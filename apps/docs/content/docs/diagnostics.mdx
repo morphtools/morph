@@ -60,7 +60,7 @@ For a struct field, a `MORPH201` message starts with a name such as `Post.ID`. T
 | `MORPH102` | `Path field "slug" of bySlug does not match the segment [...slug].` | `Use a []string field with path:"slug", or embed PathParams.` For a `[id]` folder: `Use a string, enum, int, int64, uint or uint64 field.` |
 | `MORPH103` | `ParamValues conflicts with the helper that Next.js generates in each route package.` | `Rename the declaration. Call ParamValues to read route parameters.` |
 | `MORPH104` | `Invalid parameter [[...toString]]: toString is a reserved JavaScript name.` | `Rename the folder to [[...slug]] or another ASCII identifier that is not a reserved JavaScript name.` |
-| `MORPH104` | `catch-all segment "[...slug]" must be the last URL segment` | `Use static kebab-case segments, groups, [param], and [...param] or [[...param]] as the last segment.` |
+| `MORPH104` | `catch-all segment "[...slug]" must be the last URL segment` | `Next.js requires a catch-all folder to be the last folder of the URL. Move edit out of [...slug]: before it, as in /api/docs/edit/[...slug], or next to it, as in /api/docs/edit.` |
 | `MORPH105` | `Segment [[...slug]] conflicts with [...slug] in src/app/api/docs/[...slug].` | `Next.js does not allow a catch-all and an optional catch-all at the same level: next dev and next start stop with an error, also when next build passes. Keep one of the two folders.` |
 | `MORPH105` | `Directory src/app/api/docs/[[...slug]] also serves /api/docs, the URL of src/app/api/docs.` | `Next.js does not allow a route at the URL of an optional catch-all. Use [...name] for the catch-all, or move one of the routes.` |
 | `MORPH201` | `BySlugInput.Slug: invalid catch-all path type.` | `Use []string.` |

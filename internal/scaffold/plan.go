@@ -16,6 +16,9 @@ type plan struct {
 	dir, symbol string
 	context     bool
 	fields      []contract.Field
+	// explicitPath writes each path field in the input in place of PathParams, because one of them
+	// reuses the integer type of an existing operation. See reusePathTypes.
+	explicitPath bool
 }
 
 var (
@@ -102,7 +105,8 @@ func parse(args []string) (plan, error) {
 				continue
 			}
 			if catchAll != "" {
-				return p, fmt.Errorf("catch-all segment %q must be the last URL segment", catchAll)
+				problem := fmt.Sprintf("catch-all segment %q must be the last URL segment", catchAll)
+				return p, &FixError{problem, contract.CatchAllLastFix(strings.TrimPrefix(p.Path, "/api"), part)}
 			}
 			p.Path += "/" + part
 			if param, ok := contract.ParseSegment(part); ok {

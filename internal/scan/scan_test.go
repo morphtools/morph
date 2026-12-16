@@ -392,6 +392,9 @@ func TestNextRouteConflicts(t *testing.T) {
 	root = fixture(t)
 	op(root, "docs/[...slug]/(group)/edit", "PATCH", "edit")
 	check(root, "app/api/docs/[...slug]/(group)/edit/edit.go", "MORPH104", `catch-all segment "[...slug]" must be the last URL segment`)
+	if _, _, ds, _ := Plan(root, "", nil); len(ds) != 1 || ds[0].Fix != "Next.js requires a catch-all folder to be the last folder of the URL. Move edit out of [...slug]: before it, as in /api/docs/edit/[...slug], or next to it, as in /api/docs/edit." {
+		t.Fatal(ds)
+	}
 
 	root = fixture(t)
 	op(root, "docs/[...slug]", "GET", "read")
@@ -713,9 +716,11 @@ func bySlug(r *http.Request, in In) (string, error) { return strings.Join(in.Slu
 	if len(ds) != 2 {
 		t.Fatalf("%+v", ds)
 	}
-	for _, d := range ds {
-		if d.Code != "MORPH002" || d.Fix != "The dynamic folder names set the fields of PathParams: Path from [...path]. Use these field names, or rename the folder." {
-			t.Fatalf("%+v", d)
+	// The hint comes once per folder, on the first error. Each use of an old field is an error.
+	for i, d := range ds {
+		hint := d.Fix == "The dynamic folder names set the fields of PathParams: Path from [...path]. Use these field names, or rename the folder."
+		if d.Code != "MORPH002" || hint != (i == 0) {
+			t.Fatalf("%+v", ds)
 		}
 	}
 
@@ -937,6 +942,9 @@ func TestOperationFilenameDiagnostics(t *testing.T) {
 		write(t, root, "app/api/items/"+name+".go", "package route\nimport \"net/http\"\n// morph:GET\nfunc hello(*http.Request)(bool,error){return true,nil}")
 		if _, edits, ds, _ := Plan(root, "", nil); len(ds) == 0 || ds[0].Code != "MORPH104" || !strings.Contains(ds[0].Message, message) || len(edits) != 0 {
 			t.Fatal(name, edits, ds)
+		} else if name == "params" != strings.Contains(ds[0].Fix, "params.operation.go") {
+			// Only params.go can keep its name with the .operation suffix. A keyword cannot.
+			t.Fatal(name, ds[0].Fix)
 		}
 	}
 	root := fixture(t)
@@ -1043,6 +1051,30 @@ func get(*http.Request,Input)(string,error){panic(0)}
 				}
 			})
 		}
+	}
+}
+
+func TestURLOptionDiagnostics(t *testing.T) {
+	for _, tc := range []struct{ field, message, fix string }{
+		{"A *int64 §query:\"a,string\"§", `Input.A: invalid or duplicate query option "string"`, `Remove the option: a query tag takes only the name. For integers above 2^53-1, add morph:"bigint" (TypeScript bigint) or use a Go string field.`},
+		{"A int64 §path:\"a,string\"§", `Input.A: invalid or duplicate path option "string"`, `Remove the option: a path tag takes only the name. For integers above 2^53-1, add morph:"bigint"`},
+		{"A *string §query:\"a,omitempty\"§", `invalid or duplicate query option "omitempty"`, "For an optional query field, use a pointer."},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			root := fixture(t)
+			write(t, root, "app/api/[a]/op.go", `package route
+import "net/http"
+type Input struct{ `+tc.field+` }
+// morph:GET
+func get(*http.Request,Input)(string,error){panic(0)}
+`)
+			_, ds := Scan(root)
+			if !slices.ContainsFunc(ds, func(d contract.Diagnostic) bool {
+				return d.Code == "MORPH203" && strings.Contains(d.Message, tc.message) && strings.Contains(d.Fix, tc.fix)
+			}) {
+				t.Fatalf("%+v", ds)
+			}
+		})
 	}
 }
 

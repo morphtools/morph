@@ -194,7 +194,7 @@ A named string alone stays open. Opt into a closed set with `// morph:enum` on a
 
 Generate the field union for validation errors from top-level public input names. Only expose it after the operation's guard checks the actual payload. Keep business codes as strings in v0. A scan of literal `morph.Fail` calls cannot prove which errors may arrive from helpers, middleware or upstream responses. A later explicit error catalog could add typed known codes while preserving an unknown branch.
 
-Each generated operation carries `contractVersion`, the descriptor format version. When the runtime creates the operation, a missing or different format version throws `The generated Morph client is out of date or @morphtools/core and the Go tool have different versions. Run npx --no morph check. Match the versions, then run npx --no morph generate.` Releases that share the same format pass this check.
+Each generated operation carries `contractVersion`, the descriptor format version. When the runtime creates the operation, a missing or different format version throws `The generated Morph client is out of date or @morphtools/core and the Go tool have different versions. Run morph check with your package manager, such as npx morph check. Match the versions, then run morph generate.` Releases that share the same format pass this check.
 
 Reject incompatible requests with 400 before the operation runs. Reject unknown request fields. For responses, validate every declared field and ignore additional fields to allow additive deployments. Construct the typed result from declared fields only. Missing required keys, invalid literals, unsafe numeric representations or malformed dates cause a decoding error, never a partial success.
 

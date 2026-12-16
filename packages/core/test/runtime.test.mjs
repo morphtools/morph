@@ -31,7 +31,7 @@ test("stale generated clients fail when creating operations", () => {
 	for (const spec of [old, { ...old, contractVersion: 2 }]) {
 		assert.throws(
 			() => operation(spec),
-			/out of date.*@morphtools\/core.*Go tool.*different versions.*npx --no morph check.*npx --no morph generate/
+			/out of date.*@morphtools\/core.*Go tool.*different versions.*Run morph check with your package manager.*run morph generate\.$/
 		);
 	}
 });
@@ -294,14 +294,14 @@ test("numeric issues show the applicable range or rounding rule", async (t) => {
 	assert.match(messages[2], /decimal string between -9223372036854775808 and 9223372036854775807/);
 	assert.match(messages[3], /bigint between 0 and 18446744073709551615/);
 	assert.match(messages[4], /integer between -128 and 127/);
-	assert.match(messages[5], /finite, nonzero float32/);
+	assert.equal(messages[5], "Expected 0 or a number with a magnitude from about 1.4e-45 to 3.4028235e38 (float32).");
 	assert.match(messages[6], /finite number/);
 	await assert.rejects(op(bad), { kind: "input", issues });
 	t.mock.method(globalThis, "fetch", async () => Response.json({ ...bad, big: String(bad.big) }));
 	await assert.rejects(op({ count: 0, page: 0, exact: "0", big: 0n, small: 0, ratio: 0, amount: 0 }), (error) => {
 		assert.equal(error.kind, "decode");
-		// A stale client after a change of the Go route is a common cause.
-		assert.equal(error.message, "Invalid response. If the Go route changed, run npx --no morph generate.");
+		// JSON writes Infinity as null, a wrong type that a stale client can cause.
+		assert.equal(error.message, "Invalid response. If the Go route changed, run morph generate.");
 		assert.match(error.issues[0].message, /9007199254740991 .*int64.*,string.*morph:"bigint"/);
 		assert.match(error.issues[1].message, /0 and 9007199254740991 .*uint64/);
 		assert.equal(error.issues[2].message, messages[2]);
@@ -310,15 +310,61 @@ test("numeric issues show the applicable range or rounding rule", async (t) => {
 	});
 });
 
-test("unsafe integer elements suggest a tagged Go struct field", async (t) => {
-	const op = operation({ ...hello, output: { kind: "slice", elem: { kind: "int64" } } });
-	t.mock.method(globalThis, "fetch", async () => Response.json([2 ** 53]));
-	await assert.rejects(op(), (error) => {
-		assert.equal(error.kind, "decode");
-		assert.deepEqual(error.issues[0].path, [0]);
-		assert.match(error.issues[0].message, /Go struct field.*json:"id,string".*morph:"bigint"/);
-		return true;
+test("unsafe integers suggest the Go change that fits their place", async (t) => {
+	const int64 = { kind: "int64" };
+	const cases = [
+		// A json tag cannot change slice items, so they need []string or a slice of structs.
+		[{ kind: "slice", elem: int64 }, [2 ** 53], [0], /\(int64\)\. For larger items, use \[\]string .*slice of structs/],
+		[
+			int64,
+			2 ** 53,
+			[],
+			/\(int64\)\. For larger values, return a struct with a field tagged json:"id,string", or a Go string\.$/,
+		],
+		[struct(field("id", int64)), { id: 2 ** 53 }, ["id"], /Go struct field tagged json:"id,string".*morph:"bigint"/],
+	];
+	for (const [output, body, path, message] of cases) {
+		const op = operation({ ...hello, output });
+		t.mock.method(globalThis, "fetch", async () => Response.json(body));
+		await assert.rejects(op(), (error) => {
+			assert.equal(error.kind, "decode");
+			assert.deepEqual(error.issues[0].path, path);
+			assert.match(error.issues[0].message, message);
+			assert.doesNotMatch(error.message, /generate/);
+			return true;
+		});
+	}
+});
+
+test("decode errors suggest generating again only for a possibly stale client", async (t) => {
+	const op = operation({ ...hello, output: struct(field("count", { kind: "int8" })) });
+	t.mock.method(globalThis, "fetch", async () => Response.json({ count: "1" }));
+	await assert.rejects(op(), {
+		kind: "decode",
+		message: "Invalid response. If the Go route changed, run morph generate.",
 	});
+	t.mock.method(globalThis, "fetch", async () => Response.json({ count: 300 }));
+	await assert.rejects(op(), {
+		kind: "decode",
+		message: "Invalid response: a value is outside the range of its type. See the issues.",
+	});
+});
+
+test("an unsafe path or query integer names the Go change", () => {
+	const op = operation({
+		...hello,
+		path: "/api/items/[id]",
+		input: struct(field("id", { kind: "int64" }, "path"), field("after", { kind: "uint64" }, "query")),
+	});
+	const { issues } = op.inputSchema.safeParse({ id: 2 ** 53, after: -1 });
+	const hint = 'For larger values, add morph:"bigint" to the Go field for TypeScript bigint, or use a Go string field.';
+	assert.deepEqual(
+		issues.map((issue) => issue.message),
+		[
+			`Expected a safe integer between -9007199254740991 and 9007199254740991 (int64). ${hint}`,
+			`Expected a safe integer between 0 and 9007199254740991 (uint64). ${hint}`,
+		]
+	);
 });
 
 test("issues identify nested fields and indices", () => {

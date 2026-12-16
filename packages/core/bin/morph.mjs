@@ -37,7 +37,9 @@ function printReport(error, fix) {
 			error,
 		};
 	} else if (["add", "generate", "routes", "check"].includes(args[0])) {
-		report = { version: 1, operations: [], diagnostics: [{ code: "MORPH500", message: error, fix }] };
+		// The same fields as a diagnostic of the Go CLI. An error without a location has empty ones.
+		const diagnostic = { source: "", line: 0, column: 0, code: "MORPH500", message: error, fix };
+		report = { version: 1, operations: [], diagnostics: [diagnostic] };
 	}
 	console.log(JSON.stringify(report));
 }

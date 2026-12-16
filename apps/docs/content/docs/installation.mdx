@@ -283,7 +283,7 @@ Use the package manager of your lockfile. The examples use npm. With pnpm, Yarn 
 The client checks the generated `contractVersion` when it creates the operations. This happens when you import `api` in the browser or call `createServerApi` on the server, before any request. If the version is missing or differs from the one that `@morphtools/core` expects, you get this error.
 
 ```text
-The generated Morph client is out of date or @morphtools/core and the Go tool have different versions. Run npx --no morph check. Match the versions, then run npx --no morph generate.
+The generated Morph client is out of date or @morphtools/core and the Go tool have different versions. Run morph check with your package manager, such as npx morph check. Match the versions, then run morph generate.
 ```
 
 If TypeScript reports that `contractVersion` does not exist in `Spec` (TS2353), the installed core package is too old for the generated client. [Match the versions](#match-package-versions) and generate again.

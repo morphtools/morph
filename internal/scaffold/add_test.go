@@ -3,6 +3,7 @@ package scaffold
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -249,6 +250,8 @@ func TestArgumentFix(t *testing.T) {
 		"GET /x --query valueOf:string": "Use an ASCII identifier that is not a reserved JavaScript name, such as limit.",
 		"GET /constructor":              "Choose another path segment.",
 		"POST /x --body opt?:string":    "Use --body opt:string, then make the field a pointer with omitempty in the Go file.",
+		"GET /docs/[...slug]/x":         "Next.js requires a catch-all folder to be the last folder of the URL. Move x out of [...slug]: before it, as in /docs/x/[...slug], or next to it, as in /docs/x.",
+		"GET /[[...rest]]/(g)/edit":     "Next.js requires a catch-all folder to be the last folder of the URL. Move edit out of [[...rest]]: before it, as in /edit/[[...rest]], or next to it, as in /edit.",
 	} {
 		problem, got := Explain(Check(strings.Fields(command)))
 		if got != fix || strings.Contains(problem, fix) {
@@ -468,5 +471,67 @@ func TestDynamicSegmentConflict(t *testing.T) {
 	_, ds := Plan(t.TempDir(), []string{"GET", "/posts/[postId]/comments"}, []contract.Operation{op}, nil)
 	if len(ds) != 1 || ds[0].Code != "MORPH401" || ds[0].Source != op.Source || !strings.Contains(ds[0].Message, "[postId]") || !strings.Contains(ds[0].Message, "dynamic segment") || !strings.Contains(ds[0].Fix, "Use [id]") {
 		t.Fatalf("%+v", ds)
+	}
+}
+
+// A new operation reuses the integer type of a path parameter that an existing operation in the
+// same folder gives it, so the client has one type for one URL. Every path field is then written
+// in the input, because PathParams has only strings.
+func TestReusePathTypes(t *testing.T) {
+	op := func(path, name string, fields ...contract.Field) contract.Operation {
+		return contract.Operation{Location: contract.Location{Source: "src/app" + path + "/" + name + ".go"}, Name: name, Method: "GET", Path: path, Input: &contract.Type{Kind: "struct", Fields: fields}}
+	}
+	id := contract.Field{Name: "id", Source: "path", Type: contract.Type{Kind: "int64"}}
+	big := contract.Field{Name: "id", Source: "path", Type: contract.Type{Kind: "uint64", Codec: "bigint", Text: true}}
+	slug := contract.Field{Name: "slug", Source: "path", Type: contract.Type{Kind: "slice", Elem: &contract.Type{Kind: "string"}}}
+	for _, tc := range []struct {
+		command  string
+		existing contract.Operation
+		input    string
+		example  string
+	}{
+		{"DELETE /posts/[id]", op("/api/posts/[id]", "posts.byId", id), "type RemoveInput struct {\n\tID int64 `path:\"id\"`\n}", "await api.posts.remove({ id: 1 })"},
+		{"DELETE /posts/[id]", op("/api/posts/[id]", "posts.byId", big), "type RemoveInput struct {\n\tID uint64 `path:\"id\" morph:\"bigint\"`\n}", "await api.posts.remove({ id: BigInt(1) })"},
+		// A deeper route keeps the type of the parent folder and writes the other path fields too.
+		{"POST /posts/[id]/files/[...slug] --body title:string", op("/api/posts/[id]", "posts.byId", id), "type CreateInput struct {\n\tID    int64    `path:\"id\"`\n\tSlug  []string `path:\"slug\"`\n\tTitle string   `json:\"title\"`\n}", `await api.posts.files.create({ id: 1, slug: ["example"], title: "example" })`},
+		// A string parameter, or one of another folder, keeps PathParams.
+		{"DELETE /posts/[id]", op("/api/posts/[id]", "posts.byId", contract.Field{Name: "id", Source: "path", Type: contract.Type{Kind: "string"}}), "type RemoveInput struct {\n\tPathParams\n}", `await api.posts.remove({ id: "example" })`},
+		{"DELETE /posts/[id]", op("/api/users/[id]", "users.byId", id), "type RemoveInput struct {\n\tPathParams\n}", `await api.posts.remove({ id: "example" })`},
+		{"DELETE /docs/[...slug]", op("/api/docs/[...slug]", "docs.bySlug", slug), "type RemoveInput struct {\n\tPathParams\n}", `await api.docs.remove({ slug: ["example"] })`},
+	} {
+		root := t.TempDir()
+		got := add(t, root, tc.command, tc.existing)
+		if code := read(t, root, got.Source); !strings.Contains(code, tc.input) || got.Example != tc.example {
+			t.Errorf("%s with %s: %q\n%s", tc.command, tc.existing.Path, got.Example, code)
+		}
+	}
+	// A repeat of the same route with the reused type is the existing operation.
+	root := t.TempDir()
+	first := add(t, root, "DELETE /posts/[id]", op("/api/posts/[id]", "posts.byId", id))
+	removed := contract.Operation{Location: contract.Location{Source: first.Source}, Name: first.Name, Method: "DELETE", Path: first.Path, Input: &contract.Type{Kind: "struct", Fields: []contract.Field{id}}}
+	if again := add(t, root, "DELETE /posts/[id]", op("/api/posts/[id]", "posts.byId", id), removed); !again.Existing {
+		t.Fatalf("%+v", again)
+	}
+}
+
+// A static route that takes a name from a catch-all route gets a warning that names both.
+func TestStaticRouteNextToCatchAll(t *testing.T) {
+	byPath := contract.Operation{Location: contract.Location{Source: "src/app/api/files/[[...path]]/byPath.go"}, Name: "files.byPath", Method: "GET", Path: "/api/files/[[...path]]"}
+	for _, tc := range []struct {
+		command string
+		ops     []contract.Operation
+		routes  []string
+		want    []string
+	}{
+		{"GET /files/archive --name list --dry-run", []contract.Operation{byPath}, nil, []string{`/api/files/archive takes the name "archive" from the catch-all /api/files/[[...path]]: Next.js now sends /api/files/archive to the new route, and the client rejects files.byPath with path: ["archive"]. If the catch-all needs this name, choose another path.`}},
+		{"POST /docs/a/b", nil, []string{"/api/docs/[...slug]"}, []string{`/api/docs/a/b takes the name "a/b" from the catch-all /api/docs/[...slug]: Next.js now sends /api/docs/a/b to the new route instead of the catch-all. If the catch-all needs this name, choose another path.`}},
+		// A [name] route next to the catch-all and a route elsewhere get no warning.
+		{"GET /files/[id]", []contract.Operation{byPath}, nil, nil},
+		{"GET /other", []contract.Operation{byPath}, nil, nil},
+	} {
+		r, ds := Plan(t.TempDir(), strings.Fields(tc.command), tc.ops, tc.routes)
+		if len(ds) != 0 || !slices.Equal(r.Warnings, tc.want) {
+			t.Errorf("%s: %q %+v", tc.command, r.Warnings, ds)
+		}
 	}
 }
