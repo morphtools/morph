@@ -72,7 +72,12 @@ func setupApp(root string, opts setupOptions) (r setupReport, err error) {
 	if err := checkNext(root, pkg); err != nil {
 		return r, err
 	}
-	record := func(text string) {
+	// A refused link can also set the wrong layout, as a root app link without a target does in a
+	// src app, so init checks the links before it writes files that depend on the layout.
+	if err := output.CheckLinks(root); err != nil {
+		return r, err
+	}
+	record :=func(text string) {
 		if !slices.Contains(r.Changes, text) {
 			r.Changes = append(r.Changes, text)
 		}

@@ -660,6 +660,29 @@ func TestDanglingBaseLinks(t *testing.T) {
 	}
 }
 
+// init refuses a link without a target in place of the root app folder of a src app before it
+// writes any file: such a link sets the root layout, and the ESLint ignore and the AGENTS.md section
+// of that layout are wrong for the app.
+func TestInitLinkBeforeWrites(t *testing.T) {
+	root := readyApp(t, app(t))
+	write(t, root, "morph.config.json", "{}")
+	const eslint = "export default defineConfig([\n  globalIgnores([\n    \".next/**\",\n  ]),\n]);\n"
+	write(t, root, "eslint.config.mjs", eslint)
+	if err := os.Symlink("missing", filepath.Join(root, "app")); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "--dry-run", "--json"}, {"init", "--json"}} {
+		stdout, _, code := cli(t, root, args...)
+		var r setupReport
+		if err := json.Unmarshal([]byte(stdout), &r); err != nil || code != 1 || len(r.Changes) != 0 || len(r.Diagnostics) != 1 || r.Diagnostics[0].Code != "MORPH500" {
+			t.Fatalf("%v: exit %d %q", args, code, stdout)
+		}
+	}
+	if read(t, root, "eslint.config.mjs") != eslint || exists(root, "AGENTS.md") {
+		t.Fatal("init wrote files for the root layout")
+	}
+}
+
 // In a root app, a link in place of src or src/app is refused before init removes generated files,
 // also when src/app/api does not exist behind it: without a target, or with a target folder that
 // has no api folder.
