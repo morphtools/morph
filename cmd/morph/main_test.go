@@ -892,6 +892,27 @@ func TestInitFallbackWarnsOnce(t *testing.T) {
 	}
 }
 
+// generate and check give one warning when next.config.mts sets a literal basePath and the parent
+// config that Next.js reads without TypeScript support sets another: the warning of the scan, with
+// the real reason, and not a second one that says that Morph cannot read the file.
+func TestGenerateFallbackWarnsOnce(t *testing.T) {
+	root := app(t)
+	write(t, filepath.Dir(root), "next.config.mjs", "export default { basePath: \"/a\" };\n")
+	write(t, root, "next.config.mts", "export default { basePath: \"/b\" };\n")
+	write(t, root, "morph.config.json", "{\"basePath\": \"/b\"}\n")
+	for _, cmd := range []string{"generate", "check"} {
+		r := invoke(t, root, cmd)
+		if len(r.Warnings) != 1 || !strings.HasPrefix(r.Warnings[0], "Next.js reads next.config.mts only when Node.js supports TypeScript, and ../next.config.mjs otherwise.") {
+			t.Fatalf("%s: %q", cmd, r.Warnings)
+		}
+	}
+	// A file that Morph cannot read still gets the warning.
+	write(t, root, "next.config.mts", "export default withX({ basePath: \"/b\" });\n")
+	if r := invoke(t, root, "generate"); len(r.Warnings) != 1 || !strings.HasPrefix(r.Warnings[0], "Morph cannot read basePath in next.config.mts") {
+		t.Fatalf("%q", r.Warnings)
+	}
+}
+
 func TestSetupOldNext(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "package.json", `{"scripts":{"dev":"next dev"},"dependencies":{"next":"^16.5.1"}}`)

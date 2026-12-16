@@ -15,7 +15,7 @@ next.config:
 - `goRoutes` in a regular expression or an array after `if (...)` or after a function declaration no longer hides the step by hand. A `/` right after a `}` makes the file unreadable, because Morph does not tell a division from a regular expression there.
 - A trailing comma after the only argument of a plugin call, as in `withPlugin(nextConfig,)`, no longer gives the step by hand.
 - `init` warns when the app folder, or the folder of the config file that Next.js reads, has `next.config.cjs` or `next.config.cts`, which Next.js does not read.
-- When `next.config.mts` and a parent config set different `basePath` values, `init` now gives one warning, which names the real reason: Next.js reads `next.config.mts` only when Node.js supports TypeScript.
+- When `next.config.mts` and a parent config set different `basePath` values, `init`, `generate` and `check` now give one warning, which names the real reason: Next.js reads `next.config.mts` only when Node.js supports TypeScript.
 
 CLI:
 

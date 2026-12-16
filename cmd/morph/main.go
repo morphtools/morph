@@ -609,11 +609,15 @@ func urlSettingWarnings(root string, cfg appConfig) []string {
 	}
 	name := cmp.Or(config.Name, "next.config")
 	next := config.Settings()
+	// When the file sets a literal that only its fallback can change, the scan already gives the
+	// real reason: Next.js reads next.config.mts only when Node.js supports TypeScript.
+	own := setup.ReadNextSettings(config.Source)
+	fallback := config.Fallback != nil
 	var warnings []string
 	switch {
 	case next.TrailingSlashKnown && next.TrailingSlash && !cfg.TrailingSlash:
 		warnings = append(warnings, name+" sets trailingSlash: true, but "+configFile+" does not. Next.js redirects client requests without a trailing slash and the calls fail. Set \"trailingSlash\": true in "+configFile+" and run morph generate.")
-	case !next.TrailingSlashKnown && config.Mentions("trailingSlash"):
+	case !next.TrailingSlashKnown && !(fallback && own.TrailingSlashKnown) && config.Mentions("trailingSlash"):
 		warnings = append(warnings, unknownURLSetting(name, "trailingSlash"))
 	}
 	switch base := next.BasePath; {
@@ -623,7 +627,7 @@ func urlSettingWarnings(root string, cfg appConfig) []string {
 		warnings = append(warnings, noBasePath(name, cfg.BasePath))
 	case next.BasePathKnown && base != cfg.BasePath:
 		warnings = append(warnings, fmt.Sprintf("%s sets basePath: %q, but %s sets \"basePath\": %q. The generated client calls the wrong URLs and they fail with 404. Set \"basePath\": %q in %s and run morph generate.", name, base, configFile, cfg.BasePath, base, configFile))
-	case !next.BasePathKnown && (cfg.BasePath != "" || config.Mentions("basePath")):
+	case !next.BasePathKnown && !(fallback && own.BasePathKnown) && (cfg.BasePath != "" || config.Mentions("basePath")):
 		warnings = append(warnings, unknownURLSetting(name, "basePath"))
 	}
 	return warnings
