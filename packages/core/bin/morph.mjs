@@ -93,6 +93,14 @@ function alive(pid) {
 	}
 }
 
+// anyZombie reports whether ps shows one of pids as a zombie: a process that ended, but that its
+// parent has not collected yet. kill(pid, 0) still succeeds for it. Without a usable ps, it
+// reports false.
+function anyZombie(pids) {
+	const ps = spawnSync("ps", ["-o", "stat=", "-p", pids.join(",")], { encoding: "utf8" });
+	return ps.stdout?.split("\n").some((stat) => stat.trim().startsWith("Z")) ?? false;
+}
+
 // start runs a child process with the signals forwarded to it, and calls done once with
 // { code, signal } when it exits or with { error } when it cannot start. "close" comes after
 // "exit", when a piped standard error has no more data.
@@ -111,8 +119,13 @@ function start(program, command, options, done) {
 	let orphaned;
 	if (runsUntilStopped) {
 		const [parent, ...ancestors] = watchedParents();
+		// When the parent of this process ends, this process gets a new parent at once. An ancestor
+		// above a shell can end and stay a zombie, so ps checks its state, once a second because ps
+		// costs more than the other checks.
+		let ticks = 0;
 		orphaned = setInterval(() => {
-			if (process.ppid === parent && ancestors.every(alive)) return;
+			const checkZombies = ancestors.length > 0 && ++ticks % 5 === 0;
+			if (process.ppid === parent && ancestors.every(alive) && !(checkZombies && anyZombie(ancestors))) return;
 			clearInterval(orphaned);
 			child.kill("SIGTERM");
 		}, 200);
