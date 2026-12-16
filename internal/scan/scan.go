@@ -133,7 +133,7 @@ func analyze(root, source string, code []byte, previewMod string) Result {
 		// A page or route file next to an operation still conflicts with it: these are the
 		// extensions of almost every app.
 		s.pageExtensions = setup.DefaultPageExtensions
-		s.warnings = append(s.warnings, fmt.Sprintf("Morph cannot read pageExtensions in %s, so it does not check client calls against the page and route files of the app. Next.js can serve some of those calls with one of these routes. Set pageExtensions to an array of string literals.", config))
+		s.warnings = append(s.warnings, fmt.Sprintf("Morph cannot read pageExtensions in %s, so it does not check client calls against the page and route files of the app. Next.js can serve some of those calls with one of these routes. Set pageExtensions to an array of string literals in the config object that the file exports.", config))
 	}
 	s.unserved(l)
 	s.scanRoutes(l.API, source, code)
