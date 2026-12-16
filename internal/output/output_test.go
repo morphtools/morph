@@ -210,9 +210,10 @@ func TestLinkedRouteFiles(t *testing.T) {
 			"app/api/probe/types.go is a symbolic link. Morph reads the Go files in app/api and generates route.go and params.go there, and it does not read or write Go files through a link",
 			"Replace the link with a regular copy of its target.",
 		},
+		// A link without a target has no target to copy.
 		"app/api/probe/probe_test.go": {
 			"app/api/probe/probe_test.go is a symbolic link. Morph reads the Go files in app/api and generates route.go and params.go there, and it does not read or write Go files through a link",
-			"Replace the link with a regular copy of its target.",
+			"Remove the link, which has no target, or replace it with a regular file.",
 		},
 		"morph/route.ts": {
 			"morph/route.ts is a symbolic link. Morph generates the .ts files in morph and does not write through a link",
@@ -330,7 +331,11 @@ func TestLinkedUnservedParents(t *testing.T) {
 			t.Skip(err)
 		}
 		problem := tc.link + " is a symbolic link, and Morph does not read or write the Go routes in src/app/api through a link"
-		if e, ok := CheckLinks(root).(*LinkError); !ok || e.Problem != problem {
+		fix := "Replace the link with the folder that it points to."
+		if tc.target == "missing" {
+			fix = "Remove the link, which has no target, or replace it with a regular folder."
+		}
+		if e, ok := CheckLinks(root).(*LinkError); !ok || e.Problem != problem || e.Fix != fix {
 			t.Errorf("%s -> %s: %v", tc.link, tc.folder, e)
 		}
 		if _, err := Plan(root, nil); err == nil {
