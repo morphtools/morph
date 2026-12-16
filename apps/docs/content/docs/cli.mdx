@@ -194,6 +194,7 @@ All options go to `next dev`:
 - When it starts, it updates the Morph section of `AGENTS.md` or `CLAUDE.md` to the installed version, and prints the name of the file. It only replaces a section that is there. It never adds one. `"agentFiles": false` in `morph.config.json` turns this off.
 - It skips folders that it cannot read, such as the data folder of a database container.
 - After an error, it prints `Errors fixed. Bindings are up to date.` when your next save fixes the error.
+- Next.js watches your files too, and it can react to a save before Morph does. So a short error can show in dev and go away without action. After you change a Go type that a route returns, an open page can get one `MorphError` of kind `decode`, because the Go process of the route still sends the old type. Reload the page. After you delete a route file, Next.js can show one `Go compiler error` for the old `route.go`, until Morph writes the new one.
 - When `next dev` stops, `dev` stops with the same exit code.
 - After each change, it prints only the warnings that the run before did not have. A warning that stays is not printed again. A warning that goes away and comes back later is printed again.
 - Stop it with Ctrl+C, `SIGTERM` or `SIGKILL`. In all cases, `next dev` and the Go processes of your routes stop too.
