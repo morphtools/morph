@@ -39,8 +39,9 @@ func Imports(src []byte, path string) (bool, error) {
 }
 
 const (
-	quoteMarker = ` {0,3}>[ \t]?`
-	listMarker  = ` {0,3}(?:[-*+]|\d+[.)])[ \t]`
+	quoteMarker  = ` {0,3}>[ \t]?`
+	listMarker   = ` {0,3}(?:[-*+]|\d+[.)])[ \t]`
+	thematicRule = `^ {0,3}(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$`
 )
 
 var (
@@ -54,6 +55,11 @@ var (
 	codeFence       = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})")
 	headingOrBreak  = regexp.MustCompile(`^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:=+|-+|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})\s*$)`)
 	inlineDelimiter = regexp.MustCompile("<!--|-->|`+")
+	// Claude Code ends a list item at a line with less indent that starts one of these blocks.
+	// Another such line continues the item, see rawContent.
+	newBlock = regexp.MustCompile("^ {0,3}(?:#|```|~~~|(?:[-*+]|\\d{1,9}[.)])(?:[ \t]|$)|<(?:[a-zA-Z].*>|!--))|" + thematicRule)
+	// After such a line in a list item, Claude Code ends the item at a line with less indent.
+	lazyEnd = regexp.MustCompile("^(?: {0,3}(?:#|```|~~~)|    )|" + thematicRule)
 )
 
 // Unlike ordinary HTML blocks, these blocks continue across blank lines.
@@ -81,7 +87,12 @@ func rawHTMLEnd(line string) string {
 // reports whether line still belongs to them. prefix holds quote markers, list
 // markers and the indent of a list item that a later line continues. A new list
 // item ends the previous one. Its indented content can span blank lines.
-func rawContent(line, prefix string) (string, bool) {
+//
+// When lazy is true, a line with less indent that does not start a new block
+// stays in the list item. Claude Code reads it as a lazy continuation of the
+// item, also inside an open fence or HTML block, where CommonMark ends the item.
+// Then the whole line is the content.
+func rawContent(line, prefix string, lazy bool) (string, bool) {
 	for prefix != "" {
 		if quote := quotePrefix.FindString(prefix); quote != "" {
 			next := quotePrefix.FindString(line)
@@ -98,8 +109,11 @@ func rawContent(line, prefix string) (string, bool) {
 		if strings.TrimSpace(line) == "" {
 			return "", true
 		}
-		if width == 0 || len(line)-len(strings.TrimLeft(line, " \t")) < width {
+		if width == 0 {
 			return "", false
+		}
+		if len(line)-len(strings.TrimLeft(line, " \t")) < width {
+			return line, lazy && !newBlock.MatchString(line)
 		}
 		line, prefix = line[width:], prefix[width:]
 	}
@@ -180,12 +194,23 @@ func claudeImport(text, path string) (bool, error) {
 	var comment, html, paragraph bool
 	var items []int
 	var quotes int
+	// loose reports a blank line since the start of the outermost list item, and last holds the
+	// previous line in an open fence or HTML block, without its containers. Both decide whether a
+	// line with less indent continues the list item, see rawContent.
+	var loose bool
+	var last string
 	for line := range strings.SplitSeq(text, "\n") {
 		line = expandTabs(line)
 		continuation := paragraph
 		paragraph = false
+		rest := line[len(quotesPrefix.FindString(line)):]
+		if strings.TrimSpace(rest) == "" {
+			loose = true
+		}
+		lazy := !loose && !lazyEnd.MatchString(last)
 		if rawEnd != "" {
-			if content, inside := rawContent(line, rawPrefix); inside {
+			if content, inside := rawContent(line, rawPrefix, lazy); inside {
+				last = content
 				if strings.Contains(strings.ToLower(content), rawEnd) {
 					rawEnd = ""
 				}
@@ -196,7 +221,8 @@ func claudeImport(text, path string) (bool, error) {
 		if fence != "" {
 			// The example ends with its closing fence, or with the quote or
 			// list item that contains it.
-			if content, inside := rawContent(line, fencePrefix); inside {
+			if content, inside := rawContent(line, fencePrefix, lazy); inside {
+				last = content
 				end := strings.TrimSpace(content)
 				indent := len(content) - len(strings.TrimLeft(content, " \t"))
 				if indent <= 3 && strings.HasPrefix(end, fence) && strings.Trim(end, fence[:1]) == "" {
@@ -210,14 +236,19 @@ func claudeImport(text, path string) (bool, error) {
 			// Other HTML blocks end at a blank line, or with the quote or list
 			// item that contains them. Until then, a line such as "> quote" or
 			// "- item" is part of the block.
-			if content, inside := rawContent(line, htmlPrefix); inside && strings.TrimSpace(content) != "" {
+			if content, inside := rawContent(line, htmlPrefix, lazy); inside && strings.TrimSpace(content) != "" {
+				last = content
 				continue
 			}
 			html = false
 		}
 		// Quotes and list items can contain fenced examples and HTML blocks.
 		prefix := containerPrefix(line, &items, &quotes)
+		if len(items) == 1 && listPrefix.MatchString(rest) {
+			loose = false
+		}
 		line = line[len(prefix):]
+		last = line
 		if !comment {
 			if end := rawHTMLEnd(line); end != "" {
 				span = ""

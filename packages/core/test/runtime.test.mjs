@@ -343,11 +343,38 @@ test("decode errors suggest generating again only for a possibly stale client", 
 		kind: "decode",
 		message: "Invalid response. If the Go route changed, run morph generate.",
 	});
-	t.mock.method(globalThis, "fetch", async () => Response.json({ count: 300 }));
-	await assert.rejects(op(), {
+	const wide = operation({ ...hello, output: struct(field("count", { kind: "int64" })) });
+	t.mock.method(globalThis, "fetch", async () => Response.json({ count: 2 ** 53 }));
+	await assert.rejects(wide(), {
 		kind: "decode",
 		message: "Invalid response: a value is outside the range of its type. See the issues.",
 	});
+});
+
+test("a value outside a range that Go cannot send means a stale client", async (t) => {
+	const stale = "Invalid response. If the Go route changed, run morph generate.";
+	// Go widened the field, for example int32 to int64, and the client was not generated again.
+	const cases = [
+		[{ kind: "int8" }, "300"],
+		[{ kind: "uint8" }, "-1"],
+		[{ kind: "int32" }, "3000000000"],
+		[{ kind: "uint32" }, "4294967296"],
+		[{ kind: "float32" }, "1e39"],
+		[{ kind: "float64" }, "1e400"],
+		[{ kind: "int64", text: true }, '"9223372036854775808"'],
+		[{ kind: "uint64", text: true }, '"-1"'],
+		// Go changed uint64 to int64: a negative value is safe, but uint64 cannot hold it.
+		[{ kind: "uint64" }, "-1"],
+	];
+	for (const [output, body] of cases) {
+		const op = operation({ ...hello, output });
+		t.mock.method(globalThis, "fetch", async () => new Response(body));
+		await assert.rejects(op(), (error) => {
+			assert.equal(error.kind, "decode");
+			assert.equal(error.message, stale, `${output.kind} ${body}`);
+			return true;
+		});
+	}
 });
 
 test("a fraction or malformed decimal text for an integer is a wrong type, not a range issue", async (t) => {
@@ -361,10 +388,9 @@ test("a fraction or malformed decimal text for an integer is a wrong type, not a
 		[{ kind: "int64", text: true }, "01", stale],
 		[{ kind: "int64", text: true }, "1.5", stale],
 		[{ kind: "uint64", text: true, codec: "bigint" }, "-0", stale],
-		// A canonical integer outside the range stays a range issue.
-		[{ kind: "uint64" }, -1, range],
-		[{ kind: "int64", text: true }, "9223372036854775808", range],
-		[{ kind: "uint64", text: true }, "-1", range],
+		// An integer outside the safe range stays a range issue.
+		[{ kind: "uint64" }, 2 ** 53, range],
+		[{ kind: "int64" }, -(2 ** 53), range],
 	];
 	for (const [output, body, message] of cases) {
 		const op = operation({ ...hello, output });
@@ -733,4 +759,88 @@ test("an optional catch-all without segments leaves out its segment", async (t) 
 	// An absent optional catch-all never reads a member of Object.prototype.
 	const named = struct(field("toString", segments, "path", true));
 	assert.equal(operation({ ...base, path: "/api/docs/[[...toString]]", input: named }).readKey({})[3], "/api/docs");
+});
+
+test("an optional JSON list is left out when undefined and is never null", async (t) => {
+	const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ title: "a" }));
+	const list = { kind: "slice", nullable: true, elem: string };
+	const note = struct(field("tags", list, "json", true));
+	const input = struct(
+		field("id", string, "path"),
+		field("tags", list, "json", true),
+		field("notes", { kind: "slice", elem: note })
+	);
+	const output = struct(field("title"), field("tags", list, "json", true));
+	const op = operation({ ...write, input, output }, config);
+	for (const [value, body] of [
+		[{ id: "1", notes: [] }, { notes: [] }],
+		[{ id: "1", tags: undefined, notes: [{}] }, { notes: [{}] }],
+		[
+			{ id: "1", tags: [], notes: [{ tags: [] }] },
+			{ tags: [], notes: [{ tags: [] }] },
+		],
+		[
+			{ id: "1", tags: ["b", "a"], notes: [] },
+			{ tags: ["b", "a"], notes: [] },
+		],
+	]) {
+		assert.equal(op.inputSchema.safeParse(value).success, true);
+		assert.deepEqual(await op(value), { title: "a" });
+		assert.deepEqual(JSON.parse(fetch.mock.calls.at(-1).arguments[1].body), body);
+	}
+	const calls = fetch.mock.callCount();
+	for (const [value, path] of [
+		[{ id: "1", tags: null, notes: [] }, ["tags"]],
+		[{ id: "1", tags: [null], notes: [] }, ["tags", 0]],
+		[{ id: "1", notes: [{ tags: null }] }, ["notes", 0, "tags"]],
+	]) {
+		const result = op.inputSchema.safeParse(value);
+		assert.deepEqual(
+			result.issues.map((issue) => [issue.path, issue.code]),
+			[[path, "invalid_type"]]
+		);
+		await assert.rejects(op(value), { kind: "input" });
+	}
+	assert.equal(fetch.mock.callCount(), calls);
+	// Go omits a nil or empty list with omitempty, so a response without it is valid and null is not.
+	fetch.mock.mockImplementation(async () => Response.json({ title: "a", tags: null }));
+	await assert.rejects(op({ id: "1", notes: [] }), (error) => {
+		assert.equal(error.kind, "decode");
+		assert.deepEqual(error.issues[0].path, ["tags"]);
+		return true;
+	});
+	assert.equal(op.outputSchema.safeParse({ title: "a", tags: null }).success, false);
+	assert.equal(op.outputSchema.safeParse({ title: "a" }).success, true);
+});
+
+test("a query list repeats its key once per item, in order", async (t) => {
+	const fetch = t.mock.method(globalThis, "fetch", async () => Response.json("ok"));
+	const input = struct(
+		field("tag", { kind: "slice", elem: string }, "query", true),
+		field("id", { kind: "slice", elem: { kind: "int64" } }, "query", true),
+		field("a", string, "query", true)
+	);
+	const op = operation({ ...hello, input }, config);
+	for (const [value, path] of [
+		[{}, "/api/hello"],
+		[{ tag: undefined, id: [] }, "/api/hello"],
+		[{ tag: [""] }, "/api/hello?tag="],
+		[{ tag: ["b", "a b", "b"], id: [-1, 2], a: "x" }, "/api/hello?a=x&id=-1&id=2&tag=b&tag=a+b&tag=b"],
+	]) {
+		assert.deepEqual(op.readKey(value), ["morph", "read", hello.name, path]);
+		assert.equal(op.inputSchema.safeParse(value).success, true);
+		await op(value);
+		assert.equal(fetch.mock.calls.at(-1).arguments[0], "https://example.org" + path);
+	}
+	for (const [value, path] of [
+		[{ tag: null }, ["tag"]],
+		[{ tag: "a" }, ["tag"]],
+		[{ tag: [1] }, ["tag", 0]],
+		[{ id: [2 ** 53] }, ["id", 0]],
+	]) {
+		assert.deepEqual(
+			op.inputSchema.safeParse(value).issues.map((issue) => issue.path),
+			[path]
+		);
+	}
 });

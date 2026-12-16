@@ -140,6 +140,40 @@ For an optional body field, use a pointer and `omitempty`:
 Title *string `json:"title,omitempty"`
 ```
 
+### Optional lists
+
+For an optional list in the body, use a slice with `omitempty`. A pointer is not necessary: a `nil` slice means that the caller did not send the list.
+
+```go title="src/app/api/bookmarks/create.go"
+type CreateInput struct {
+	URL   string   `json:"url"`
+	Title string   `json:"title"`
+	Tags  []string `json:"tags,omitempty"`
+}
+```
+
+```ts
+await api.bookmarks.create({ url, title }); // in.Tags is nil
+await api.bookmarks.create({ url, title, tags: [] }); // in.Tags is empty, not nil
+await api.bookmarks.create({ url, title, tags: ["go", "web"] });
+```
+
+The TypeScript property is `tags?: Array<string> | undefined`. `null` is an error. In a `PATCH` route, `nil` means "do not change" and `[]` means "remove all the items". See [Optional and nullable fields](/docs/types#optional-and-nullable-fields).
+
+A query field can also be a list. The client repeats the key once for each item, in order. A missing key gives `nil`:
+
+```go title="src/app/api/bookmarks/list.go"
+type ListInput struct {
+	Tags []string `query:"tag"`
+}
+```
+
+```ts
+await api.bookmarks.list({ tag: ["go", "web"] }); // GET /api/bookmarks?tag=go&tag=web
+```
+
+A query list is always optional. An empty list sends no key, so Go gets `nil`, not an empty slice. A key with no value, as in `?tag=`, gives an empty string item: `[""]`. Each item is a single value, such as a `string`, an enum or an `int64`.
+
 ### Catch-all folders
 
 A `[...slug]` folder matches one or more segments of the URL. A `[[...slug]]` folder also matches the URL without them. Each segment is one item of a `[]string` field in `PathParams`:
@@ -267,7 +301,7 @@ warning: Next.js reads next.config.js and ignores next.config.ts. Morph reads th
 Morph reads `pageExtensions` only when the text of the config file proves the value, as an array of string literals such as `pageExtensions: ["tsx", "ts", "mdx"]` in a plain object that the file exports. See [Values from next.config](/docs/cli#values-from-nextconfig). If Morph cannot read the value, for example when it is a variable, or when a plugin such as `withMDX(...)` wraps the config, Morph does not count the page and route files of the app, except your own `route.go` files. The client then checks calls only against Morph routes and your own `route.go` files, and it does not reject a call that Next.js can serve with a page or route file. If such a file can take URLs of an operation, `generate` prints this warning once:
 
 ```text
-warning: Morph cannot read pageExtensions in next.config.ts, so it cannot tell whether Next.js serves app/api/posts/[slug]/page.mdx, which can take URLs of posts.read. The client does not reject calls because of such files. Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call, condition, template substitution or other change of the object. Code outside strings, template literals, regular expressions and comments must be ASCII, with no backslash, and U+2028 and U+2029 can appear only in strings and template literals.
+warning: Morph cannot read pageExtensions in next.config.ts, so it cannot tell whether Next.js serves app/api/posts/[slug]/page.mdx, which can take URLs of posts.read. The client does not reject calls because of such files. Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call, condition, template substitution or other change of the object. Code outside strings, template literals, regular expressions and comments must be ASCII, with no backslash, and U+2028 and U+2029 can appear only in strings and template literals. A slash right after }, !, of, await or yield makes the file unreadable, because it can be a division or start a regular expression.
 ```
 
 A file such as `page.tsx` or `route.ts` in the folder of an operation gives a warning, not the error [`MORPH103`](/docs/diagnostics#routes), because Morph cannot tell whether Next.js serves it.
@@ -400,6 +434,10 @@ func byId(r *http.Request, in ByIdInput) (posts.Post, error) {
 `posts.Find` is your own function. TypeScript gets one `Post` type for all the routes that use it.
 
 Do not copy the same struct into two folders. Two structs with the name `Post` can stop Morph with error [`MORPH312`](/docs/diagnostics#types).
+
+<Callout type="warn" title="Share code, not Go variables, in dev">
+  In `next dev`, each route folder runs as its own Go process. A package-level variable in `internal/posts`, such as an in-memory store, has a separate copy in each folder. So a post that `POST /api/posts` creates is not visible to `DELETE /api/posts/[id]` in dev. In production, one Go program serves all routes. For data that more than one folder uses, use a file, SQLite or an external store such as a database. See [Go processes in dev and in production](/docs/how-it-works#go-processes-in-dev-and-in-production).
+</Callout>
 
 ## Rename a route
 

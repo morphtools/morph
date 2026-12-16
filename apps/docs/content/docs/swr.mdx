@@ -15,7 +15,7 @@ Install the packages:
 npm install @morphtools/swr swr
 ```
 
-With pnpm, the setting `minimumReleaseAge` can skip a new release and install the placeholder version `0.0.0`. Then `generate` and `check` report [`MORPH502`](/docs/diagnostics#commands), and `init` installs the version of the Go tool, as in `pnpm exec morph init`. See [Match package versions](/docs/installation#match-package-versions).
+With pnpm, the setting `minimumReleaseAge` can skip new releases and install an older release, or the placeholder version `0.0.0`. Then `check`, `generate`, `dev` and `watch` stop with [`MORPH502`](/docs/diagnostics#commands). The fix that they print, `pnpm exec morph init`, installs the version of the Go tool, so the versions match again. See [Match package versions](/docs/installation#match-package-versions).
 
 Add the adapter to `morph.config.json`:
 

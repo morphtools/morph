@@ -75,6 +75,16 @@ For a struct field, a `MORPH201` message starts with a name such as `Post.ID`. T
 
 For `morph:"bigint"` on the wrong type in a path or query, the fix is `Remove the tag, or change the field type to int64 or uint64.`
 
+### Messages for optional fields and lists
+
+| Code | Message | Fix |
+| --- | --- | --- |
+| `MORPH201` | `CreateInput.Tags: omitempty requires a pointer or a slice.` | `Use a single pointer such as *string, a slice such as []string, or remove omitempty.` |
+| `MORPH201` | `CreateInput.Tags: pointer to slice.` | ``Use the slice without the pointer. For an optional JSON list, add omitempty, such as []string with json:"tags,omitempty".`` For a query field: `Use the slice without the pointer. A query list is always optional.` |
+| `MORPH201` | `ListInput.Tags: invalid query list item type.` | `Use a slice of a supported scalar, such as []string or []int64.` |
+| `MORPH201` | `ListInput.After: invalid query type.` | `Use a supported scalar, or a slice of one, such as []string.` |
+| `MORPH201` | `ListInput.IDs: conversion bigint does not apply to elements.` | For a query list: `Remove the tag. For items above 2^53-1, use []string with decimal text.` |
+
 ## Generated files
 
 | Code | Meaning | Fix |
@@ -89,8 +99,8 @@ For `morph:"bigint"` on the wrong type in a path or query, the fix is `Remove th
 | Code | Meaning | Fix |
 | --- | --- | --- |
 | `MORPH401` | `add` cannot create the route because an argument is wrong, the route conflicts with an existing route, or Next.js sends every URL of the route to [other routes](/docs/writing-routes#routes-that-nextjs-tries-first), so the route is unreachable. An identical repeat succeeds. When no URL reaches the existing route, every command prints a warning, also this repeat. For a wrong parameter name, the message names the cause, as for `MORPH104` | Follow the fix. Run `npx morph routes` to see the existing routes. Wrong arguments exit with code 2. With `--json`, the report has this diagnostic |
-| `MORPH500` | Another problem, such as a wrong `morph.config.json`, a missing `go.mod`, a generated file that was edited, or a symbolic link that Morph refuses: a link to a folder or to a Go file in the route folder, `app/api` or `src/app/api`, a link to a folder or to a `.ts` file in the client folder, or a link in place of `app`, the route folder or the client folder | Follow the message. Replace the link with a regular file or folder, see [Limits](/docs/limits#routes) |
-| `MORPH502` | An installed Morph npm package has a different version from the Go tool in `go.mod` | Install the app dependencies, then run `init` to match core and listed adapters to the Go tool. The message gives the command for the package manager of the app, for example `npx --no morph init`, `pnpm exec morph init`, `yarn morph init` or `bun run morph init`. If the npm package is newer, you can instead run the suggested `go get -tool` command to update the Morph Go tool. See [Match package versions](/docs/installation#match-package-versions) |
+| `MORPH500` | Another problem, such as a wrong `morph.config.json`, a missing `go.mod`, a generated file that was edited, or a symbolic link that Morph refuses: a link to a folder or to a Go file in the route folder, `app/api` or `src/app/api`, a link to a folder or to a `.ts` file in the client folder, or a link in place of `app`, the route folder or the client folder | Follow the message. Replace the link with a regular file or folder, or remove a link without a target, see [Limits](/docs/limits#routes) |
+| `MORPH502` | An installed Morph npm package has a different version from the Go tool in `go.mod` | Install the app dependencies, then run `init` to match core and listed adapters to the Go tool. The message gives the command for the package manager of the app, for example `npx --no morph init`, `pnpm exec morph init`, `yarn morph init` or `bun run morph init`. If the npm package is newer, you can instead run the suggested `go get -tool` command to update the Morph Go tool. When `@morphtools/core` is newer, the `morph` command reports it for core before it starts the Go tool. See [Match package versions](/docs/installation#match-package-versions) |
 
 For example, `npx morph add GET '/docs/[...toString]' --json` gives `MORPH401` with this message and fix. An argument error without a specific fix has the fix `Run morph add --help.`
 

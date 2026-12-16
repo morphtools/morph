@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
@@ -43,17 +53,26 @@ test("keeps the CLI exit code and output of a usage error", () => {
 	assert.doesNotMatch(result.stderr, /not declared/);
 });
 
+// npmEnv is the environment of a launcher that npm or npx started.
+const npmEnv = () => {
+	const env = { ...process.env };
+	delete env.npm_config_user_agent;
+	return env;
+};
+
 test("explains how to set up Morph outside a module that declares the tool", (t) => {
 	const cwd = tempDir(t);
-	const result = morph(["check"], { cwd });
+	const env = npmEnv();
+	const result = morph(["check"], { cwd, env });
 	assert.equal(result.status, 2);
-	assert.match(result.stderr, /npx morph init/);
+	// `npx morph` without @morphtools/core installed can run an unrelated npm package named morph.
+	assert.ok(result.stderr.includes("\n  npx @morphtools/core@latest init\n"), result.stderr);
 	assert.equal(result.stdout, "");
 
 	// With --json, standard output has the JSON report of the command.
-	const check = morph(["check", "--json"], { cwd });
+	const check = morph(["check", "--json"], { cwd, env });
 	assert.equal(check.status, 2);
-	assert.match(check.stderr, /npx morph init/);
+	assert.ok(check.stderr.includes("npx @morphtools/core@latest init"), check.stderr);
 	// The keys and their order are those of a Go diagnostic.
 	assert.deepEqual(Object.keys(JSON.parse(check.stdout).diagnostics[0]), [
 		"source",
@@ -73,14 +92,64 @@ test("explains how to set up Morph outside a module that declares the tool", (t)
 				column: 0,
 				code: "MORPH500",
 				message: "The Morph tool is not declared here.",
-				fix: "Run morph from the root of the Next.js app. To set up Morph there, run npx morph init.",
+				fix: "Run morph from the root of the Next.js app. To set up Morph there, run npx @morphtools/core@latest init.",
 			},
 		],
 	});
 	for (const command of ["add", "generate", "routes"]) {
-		const report = JSON.parse(morph([command, "--json"], { cwd }).stdout);
+		const report = JSON.parse(morph([command, "--json"], { cwd, env }).stdout);
 		assert.equal(report.diagnostics[0].message, "The Morph tool is not declared here.", command);
 	}
+});
+
+test("gives the setup command of the package manager that runs the launcher", (t) => {
+	const cwd = tempDir(t);
+	for (const [agent, command] of [
+		["pnpm/10.20.0 npm/? node/v26.0.0 darwin arm64", "pnpm dlx @morphtools/core@latest init"],
+		["yarn/4.10.0 npm/? node/v26.0.0 darwin arm64", "yarn dlx @morphtools/core@latest init"],
+		["bun/1.3.0 npm/? node/v26.0.0 darwin arm64", "bunx @morphtools/core@latest init"],
+		["npm/11.6.0 node/v26.0.0 darwin arm64 workspaces/false", "npx @morphtools/core@latest init"],
+	]) {
+		const env = { ...process.env, npm_config_user_agent: agent };
+		const result = morph(["check"], { cwd, env });
+		assert.ok(result.stderr.includes(`\n  ${command}\n`), result.stderr);
+		const report = JSON.parse(morph(["check", "--json"], { cwd, env }).stdout);
+		assert.ok(report.diagnostics[0].fix.endsWith(`run ${command}.`), report.diagnostics[0].fix);
+	}
+});
+
+test("explains a Go workspace that does not use the app module", (t) => {
+	// A go.work in a parent folder lists only the Go backend, and the app module declares the tool.
+	const root = tempDir(t);
+	const cwd = join(root, "web");
+	mkdirSync(cwd);
+	writeFileSync(join(root, "go.mod"), "module example.test/backend\n\ngo 1.27\n");
+	writeFileSync(join(root, "go.work"), "go 1.27\n\nuse .\n");
+	writeFileSync(
+		join(cwd, "go.mod"),
+		`module example.test/web\n\ngo 1.27\n\nrequire github.com/morphtools/morph v${version} // indirect\n\ntool (\n\tgithub.com/morphtools/morph/cmd/morph\n)\n`
+	);
+	const env = { ...npmEnv(), GOWORK: "", GOFLAGS: "" };
+	const work = spawnSync("go", ["env", "GOWORK"], { cwd, env, encoding: "utf8" }).stdout.trim();
+	assert.ok(work.endsWith("go.work"), work);
+	const result = morph(["check"], { cwd, env });
+	assert.equal(result.status, 2);
+	assert.ok(result.stderr.includes(work), result.stderr);
+	assert.match(result.stderr, /go work use \./);
+	assert.match(result.stderr, /GOWORK=off/);
+	assert.doesNotMatch(result.stderr, /not declared|init/);
+
+	const check = morph(["check", "--json"], { cwd, env });
+	assert.equal(check.status, 2);
+	const [diagnostic] = JSON.parse(check.stdout).diagnostics;
+	assert.equal(diagnostic.code, "MORPH500");
+	assert.ok(diagnostic.message.includes(work), diagnostic.message);
+	assert.match(diagnostic.fix, /go work use \..*GOWORK=off/);
+
+	// init cannot help: it finds the tool in go.mod and reports that Morph is already set up.
+	const init = morph(["init", "--json"], { cwd, env });
+	assert.equal(init.status, 2);
+	assert.ok(JSON.parse(init.stdout).error.includes(work), init.stdout);
 });
 
 test("runs init from the Morph release when the app does not declare the tool", (t) => {
@@ -479,4 +548,125 @@ test("stops the CLI when a package manager behind a shell dies and its parent do
 	await waitFor(zombie, "the package manager is not a zombie");
 	await waitFor(() => !alive(launcher) && !alive(cli), "the launcher or the CLI is still running");
 	assert.ok(zombie(), "perl collected the package manager");
+});
+
+// launcherOf copies the launcher into a new package folder with the given version, and returns a
+// function that runs it.
+function launcherOf(t, packageVersion) {
+	const pkg = tempDir(t);
+	mkdirSync(join(pkg, "bin"));
+	copyFileSync(bin, join(pkg, "bin/morph.mjs"));
+	writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@morphtools/core", version: packageVersion }));
+	return (args, options) =>
+		spawnSync(process.execPath, [join(pkg, "bin/morph.mjs"), ...args], { encoding: "utf8", ...options });
+}
+
+// appWith returns a new folder with the given go.mod.
+function appWith(t, goMod) {
+	const dir = tempDir(t);
+	writeFileSync(join(dir, "go.mod"), goMod);
+	return dir;
+}
+
+const toolLine = "tool github.com/morphtools/morph/cmd/morph\n";
+// requiring is a go.mod that requires the given Morph version and declares the tool.
+const requiring = (required) =>
+	`module web\n\ngo 1.27\n\nrequire github.com/morphtools/morph ${required}\n\n${toolLine}`;
+
+test("leaves other Go errors to Go when the workspace lists the app module", (t) => {
+	// go.work lists the app, but its go line is older than the go line of the app module, so Go fails
+	// for a reason that has nothing to do with the use directives.
+	const root = tempDir(t);
+	const cwd = join(root, "web");
+	mkdirSync(cwd);
+	writeFileSync(join(root, "go.work"), "go 1.21\n\nuse ./web\n");
+	writeFileSync(
+		join(cwd, "go.mod"),
+		`module example.test/web\n\ngo 1.27\n\nrequire github.com/morphtools/morph v${version} // indirect\n\ntool github.com/morphtools/morph/cmd/morph\n`
+	);
+	const env = { ...npmEnv(), GOWORK: "", GOFLAGS: "", GOTOOLCHAIN: "local", GOPROXY: "off" };
+	for (const command of ["check", "init"]) {
+		const result = morph([command], { cwd, env });
+		assert.notEqual(result.status, 0, command);
+		assert.doesNotMatch(result.stderr, /does not list this module|not declared/, command);
+	}
+});
+
+test("stops with MORPH502 when the npm package is newer than the Go tool in go.mod", (t) => {
+	// The Go tool of an older release may not compare the versions, so the launcher does it before
+	// it runs Go. The fake go reports that it ran.
+	const { env: fake } = fakeTool(t, "echo go ran");
+	const env = { ...fake };
+	delete env.npm_config_user_agent;
+	const run = launcherOf(t, "0.1.7");
+	const cwd = appWith(
+		t,
+		`module web\n\ngo 1.27\n\nrequire github.com/morphtools/morph v0.1.6 // indirect\n\n${toolLine}`
+	);
+	const message = "@morphtools/core 0.1.7 is installed, but go.mod requires Morph v0.1.6.";
+	const fix =
+		"Run npx --no morph init to install @morphtools/core@0.1.6. Or run go get -tool github.com/morphtools/morph/cmd/morph@v0.1.7 to update the Go tool.";
+	for (const command of ["dev", "watch", "generate", "check", "routes", "add"]) {
+		const result = run([command], { cwd, env });
+		assert.equal(result.status, 1, command);
+		assert.equal(result.stdout, "", command);
+		assert.equal(result.stderr, `MORPH502 ${message}\n${fix}\n`, command);
+	}
+	// The JSON report of a command with diagnostics has the diagnostic of the Go CLI.
+	const check = run(["check", "--json"], { cwd, env });
+	assert.equal(check.status, 1);
+	assert.deepEqual(JSON.parse(check.stdout), {
+		version: 1,
+		operations: [],
+		diagnostics: [{ source: "", line: 0, column: 0, code: "MORPH502", message, fix }],
+	});
+	// init aligns the versions, and help and version do not use them.
+	for (const args of [["init"], ["version"], ["--version"], ["help"], ["--help"], ["check", "--help"], []]) {
+		assert.equal(run(args, { cwd, env }).stdout, "go ran\n", args.join(" "));
+	}
+	// The fix uses the package manager of the app.
+	writeFileSync(join(cwd, "pnpm-lock.yaml"), "");
+	assert.match(run(["dev"], { cwd, env }).stderr, /^Run pnpm exec morph init to install/m);
+});
+
+test("leaves other version differences to the Go tool", (t) => {
+	const { env } = fakeTool(t, "echo go ran");
+	for (const [launcher, goMod] of [
+		// The same release.
+		["0.1.6", requiring("v0.1.6")],
+		// The Go tool is newer and reports MORPH502 itself, with the adapters too.
+		["0.1.6", requiring("v0.1.7")],
+		["0.1.7-rc.1", requiring("v0.1.7")],
+		// A pseudo version, a local replacement and a module without the require have no release to compare.
+		["0.1.7", requiring("v0.1.7-0.20260101120000-0123456789ab")],
+		["0.1.7", `${requiring("v0.1.6")}\nreplace github.com/morphtools/morph => ../morph\n`],
+		["0.1.7", `${requiring("v0.1.6")}\nreplace (\n\tgithub.com/morphtools/morph v0.1.6 => ../morph\n)\n`],
+		["0.1.7", `module web\n\ngo 1.27\n\n${toolLine}`],
+		// The version of the package inside the Morph repository.
+		["0.0.0", requiring("v0.1.6")],
+	]) {
+		const result = launcherOf(t, launcher)(["dev"], { cwd: appWith(t, goMod), env });
+		assert.equal(result.stdout, "go ran\n", `${launcher}: ${goMod}`);
+	}
+	// Without go.mod in the folder, Go explains the problem.
+	assert.equal(launcherOf(t, "0.1.7")(["check"], { cwd: tempDir(t), env }).stdout, "go ran\n");
+});
+
+test("compares prereleases and require blocks as Go does", (t) => {
+	const { env } = fakeTool(t, "echo go ran");
+	for (const [launcher, required] of [
+		["0.1.7-rc.1", "v0.1.6"],
+		["0.1.7", "v0.1.7-rc.1"],
+		["0.1.7-rc.10", "v0.1.7-rc.9"],
+		["0.1.7-rc.1", "v0.1.7-1"],
+		["0.1.7-rc.1.1", "v0.1.7-rc.1"],
+	]) {
+		const goMod = `module web\n\ngo 1.27\n\nrequire (\n\texample.com/other v1.0.0\n\tgithub.com/morphtools/morph ${required} // indirect\n)\n\n${toolLine}`;
+		const result = launcherOf(t, launcher)(["check"], { cwd: appWith(t, goMod), env });
+		assert.equal(result.status, 1, `${launcher} ${required}`);
+		assert.match(result.stderr, new RegExp(`^MORPH502 @morphtools/core ${launcher} is installed`), launcher);
+	}
+	// Go also accepts a block without a space before the parenthesis.
+	const goMod = `module web\n\ngo 1.27\n\nrequire(\n\tgithub.com/morphtools/morph v0.1.6 // indirect\n)\n\n${toolLine}`;
+	assert.equal(launcherOf(t, "0.1.7")(["check"], { cwd: appWith(t, goMod), env }).status, 1);
 });

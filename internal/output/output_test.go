@@ -111,10 +111,20 @@ func TestOtherClientFolder(t *testing.T) {
 	}
 }
 
+// Removing the generated files of the last route of a folder removes the folders that it leaves
+// empty, up to the API folder, but no folder with another file.
 func TestRemoveEmptyRouteFolder(t *testing.T) {
-	for _, keep := range []bool{false, true} {
+	for _, tc := range []struct {
+		api, keep string // keep is a file that the user added, relative to the API folder.
+		stays     string // The deepest folder that stays.
+	}{
+		{"app/api", "", "app/api"},
+		{"src/app/api", "", "src/app/api"},
+		{"app/api", "posts/[id]/.keep", "app/api/posts/[id]"},
+		{"app/api", "posts/README.md", "app/api/posts"},
+	} {
 		root := t.TempDir()
-		const dir = "app/api/posts/[id]"
+		dir := tc.api + "/posts/[id]"
 		files := map[string][]byte{dir + "/params.go": []byte("package route\n"), dir + "/route.go": []byte("package route\n")}
 		changes, err := Plan(root, files)
 		if err != nil {
@@ -123,25 +133,23 @@ func TestRemoveEmptyRouteFolder(t *testing.T) {
 		if err := Apply(root, changes); err != nil {
 			t.Fatal(err)
 		}
+		if tc.keep != "" {
+			if err := os.WriteFile(filepath.Join(root, tc.api, tc.keep), nil, 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
 		changes, err = Plan(root, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		path := filepath.Join(root, dir)
-		if keep {
-			if err := os.WriteFile(filepath.Join(path, ".keep"), nil, 0644); err != nil {
-				t.Fatal(err)
-			}
-		}
 		if err := Apply(root, changes); err != nil {
 			t.Fatal(err)
 		}
-		entries, err := os.ReadDir(path)
-		if keep && (err != nil || len(entries) != 1 || entries[0].Name() != ".keep") || !keep && !os.IsNotExist(err) {
-			t.Fatalf("keep=%v: %v %v", keep, entries, err)
-		}
-		if _, err := os.Stat(filepath.Dir(path)); err != nil {
-			t.Fatal(err)
+		for p := dir; p != "."; p = filepath.Dir(p) {
+			_, err := os.Stat(filepath.Join(root, p))
+			if kept := len(p) <= len(tc.stays); kept != (err == nil) {
+				t.Errorf("%v: %s: %v", tc, p, err)
+			}
 		}
 	}
 }
@@ -210,9 +218,10 @@ func TestLinkedRouteFiles(t *testing.T) {
 			"app/api/probe/types.go is a symbolic link. Morph reads the Go files in app/api and generates route.go and params.go there, and it does not read or write Go files through a link",
 			"Replace the link with a regular copy of its target.",
 		},
+		// A link without a target has no target to copy.
 		"app/api/probe/probe_test.go": {
 			"app/api/probe/probe_test.go is a symbolic link. Morph reads the Go files in app/api and generates route.go and params.go there, and it does not read or write Go files through a link",
-			"Replace the link with a regular copy of its target.",
+			"Remove the link, which has no target, or replace it with a regular file.",
 		},
 		"morph/route.ts": {
 			"morph/route.ts is a symbolic link. Morph generates the .ts files in morph and does not write through a link",
@@ -330,7 +339,11 @@ func TestLinkedUnservedParents(t *testing.T) {
 			t.Skip(err)
 		}
 		problem := tc.link + " is a symbolic link, and Morph does not read or write the Go routes in src/app/api through a link"
-		if e, ok := CheckLinks(root).(*LinkError); !ok || e.Problem != problem {
+		fix := "Replace the link with the folder that it points to."
+		if tc.target == "missing" {
+			fix = "Remove the link, which has no target, or replace it with a regular folder."
+		}
+		if e, ok := CheckLinks(root).(*LinkError); !ok || e.Problem != problem || e.Fix != fix {
 			t.Errorf("%s -> %s: %v", tc.link, tc.folder, e)
 		}
 		if _, err := Plan(root, nil); err == nil {

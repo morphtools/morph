@@ -111,8 +111,9 @@ func TestScaffoldAndCheck(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, dir+"params.go")); !os.IsNotExist(err) {
 		t.Fatal("stale path parameters")
 	}
-	if exists(root, dir) || !exists(root, "src/app/api/posts") {
-		t.Fatal("generate should remove only the empty route folder")
+	// The parents that the route folder leaves empty go too, up to the API folder.
+	if exists(root, dir) || exists(root, "src/app/api/posts") || !exists(root, "src/app/api") {
+		t.Fatal("generate should remove the empty route folder and its empty parents only")
 	}
 	if read(t, root, "src/app/api/hello/route.go") != "package route\n" {
 		t.Fatal("unmanaged file changed")
@@ -750,7 +751,7 @@ func TestNextConfigUnreadable(t *testing.T) {
 	}
 	write(t, root, "next.config.js", "module.exports = {\u00a0reactStrictMode: true };\n")
 	r = setupReport{}
-	if err := nextConfig(root, &r, change); err != nil || r.Warnings != nil || !slices.Equal(r.Manual, []string{"Add experimental: { goRoutes: true } to the configuration in next.config.js."}) {
+	if err := nextConfig(root, &r, change); err != nil || r.Warnings != nil || !slices.Equal(r.Manual, []string{"Add experimental: { goRoutes: true } to the configuration in next.config.js. Morph cannot read next.config.js: line 1 has a character that is not ASCII outside strings, template literals, regular expressions and comments."}) {
 		t.Fatal(err, r.Manual, r.Warnings)
 	}
 	if read(t, root, "next.config.js") != "module.exports = {\u00a0reactStrictMode: true };\n" {
@@ -762,39 +763,50 @@ func TestNextConfigUnreadable(t *testing.T) {
 // setting. In any other shape it asks for the step by hand, or warns when the code names goRoutes.
 func TestNextConfigExportedObject(t *testing.T) {
 	const fix = "Add experimental: { goRoutes: true } to the configuration in next.config.mjs."
+	step := func(why string) string {
+		return fix + " Morph cannot prove which settings Next.js receives from next.config.mjs: " + why + ". " + unknownGoRoutes
+	}
+	const unknown = " So morph init cannot tell whether the file sets experimental: { goRoutes: true }, and does not change it. If it does not, add it by hand."
+	warn := func(why string) string {
+		return "Morph cannot prove which settings Next.js receives from next.config.mjs: " + why + "." + unknown
+	}
+	warnRead := func(why string) string { return "Morph cannot read next.config.mjs: " + why + "." + unknown }
 	for _, tc := range []struct{ name, in, want, manual, warning string }{
 		{"unrelated object", "const sample = { experimental: { goRoutes: true } };\nconst nextConfig = {};\nexport default nextConfig;\n", "const sample = { experimental: { goRoutes: true } };\nconst nextConfig = { experimental: { goRoutes: true } };\nexport default nextConfig;\n", "", ""},
-		{"spread", "import shared from \"./shared.mjs\";\nexport default { ...shared };\n", "", fix + " " + unknownGoRoutes, ""},
-		{"conditional export", "const c = { basePath: \"/base\" };\nif (process.env.X) module.exports = { basePath: \"/x\" };\nelse module.exports = c;\n", "", fix + " " + unknownGoRoutes, ""},
-		{"inline plugin object", "export default withBundleAnalyzer({ basePath: \"/base\" });\n", "", fix + " " + unknownGoRoutes, ""},
-		{"spread after goRoutes", "export default { experimental: { goRoutes: true }, ...shared };\n", "", "", "Morph cannot tell which object next.config.mjs exports, so init cannot tell whether it sets experimental: { goRoutes: true }, and does not change it. If it does not, add it by hand."},
-		{"unreadable with a string", "const città = \"goRoutes: true\";\nexport default {};\n", "", fix, ""},
-		{"unreadable with code", "const città = 1;\nexport default { experimental: { goRoutes: true } };\n", "", "", "Morph cannot read next.config.mjs, so init cannot tell whether it sets experimental: { goRoutes: true }, and does not change it. If it does not, add it by hand."},
+		{"spread", "import shared from \"./shared.mjs\";\nexport default { ...shared };\n", "", step("the spread on line 2 can set experimental, and a setting before it does not override it"), ""},
+		{"conditional export", "const c = { basePath: \"/base\" };\nif (process.env.X) module.exports = { basePath: \"/x\" };\nelse module.exports = c;\n", "", step("the export on line 2 does not start a statement that always runs, as after if or in an expression"), ""},
+		{"inline plugin object", "export default withBundleAnalyzer({ basePath: \"/base\" });\n", "", step("the plugin call on line 1 has the config object written inside it"), ""},
+		{"spread after goRoutes", "export default { experimental: { goRoutes: true }, ...shared };\n", "", "", warn("the spread on line 1 comes after experimental and can override it")},
+		{"unreadable with a string", "const città = \"goRoutes: true\";\nexport default {};\n", "", fix + " Morph cannot read next.config.mjs: line 1 has a character that is not ASCII outside strings, template literals, regular expressions and comments.", ""},
+		{"unreadable with code", "const città = 1;\nexport default { experimental: { goRoutes: true } };\n", "", "", warnRead("line 1 has a character that is not ASCII outside strings, template literals, regular expressions and comments")},
 		// The repros of the review: plugin options, factory inputs and Object.assign arguments are
 		// not the config.
-		{"plugin options const", "const withPlugin = (cfg, opts) => cfg;\nconst options = {};\nexport default withPlugin({reactStrictMode: true}, options);\n", "", fix + " " + unknownGoRoutes, ""},
-		{"plugin factory input", "const makePlugin = opts => config => config;\nconst options = {silent: true};\nexport default makePlugin(options)({reactStrictMode: true});\n", "", fix + " " + unknownGoRoutes, ""},
-		{"Object.assign", "const base = {reactStrictMode: true};\nexport default Object.assign({}, base, {experimental: {typedEnv: true}});\n", "", fix + " " + unknownGoRoutes, ""},
-		{"curried plugin with inline config", "const withPWAInit = (options) => (config) => ({ ...config });\nconst pwaOptions = { dest: \"public\" };\nexport default withPWAInit(pwaOptions)({ reactStrictMode: true });\n", "", fix + " " + unknownGoRoutes, ""},
-		{"plugin with options", "const nextConfig = {};\nexport default withSentryConfig(nextConfig, { silent: true });\n", "", fix + " " + unknownGoRoutes, ""},
+		{"plugin options const", "const withPlugin = (cfg, opts) => cfg;\nconst options = {};\nexport default withPlugin({reactStrictMode: true}, options);\n", "", step("the plugin call on line 3 has more than one argument, so Morph cannot tell which one is the config"), ""},
+		{"plugin factory input", "const makePlugin = opts => config => config;\nconst options = {silent: true};\nexport default makePlugin(options)({reactStrictMode: true});\n", "", step("the plugin call on line 3 has the config object written inside it"), ""},
+		{"Object.assign", "const base = {reactStrictMode: true};\nexport default Object.assign({}, base, {experimental: {typedEnv: true}});\n", "", step("the plugin call on line 2 has more than one argument, so Morph cannot tell which one is the config"), ""},
+		{"curried plugin with inline config", "const withPWAInit = (options) => (config) => ({ ...config });\nconst pwaOptions = { dest: \"public\" };\nexport default withPWAInit(pwaOptions)({ reactStrictMode: true });\n", "", step("the plugin call on line 3 has the config object written inside it"), ""},
+		{"plugin with options", "const nextConfig = {};\nexport default withSentryConfig(nextConfig, { silent: true });\n", "", step("the plugin call on line 2 has more than one argument, so Morph cannot tell which one is the config"), ""},
 		{"only argument", "const nextConfig = {};\nexport default withA(withB(nextConfig));\n", "const nextConfig = { experimental: { goRoutes: true } };\nexport default withA(withB(nextConfig));\n", "", ""},
-		{"exported function", "const withMDX = () => (config) => config;\nconst nextConfig = { reactStrictMode: true };\nexport default function config(phase) {\n  if (phase === \"phase-production-build\") return {};\n  return withMDX()(nextConfig);\n}\n", "", fix + " " + unknownGoRoutes, ""},
-		{"template substitution", "const config = {experimental: {typedEnv: true}};\nconst x = `${delete config.experimental}`;\nexport default config;\n", "", fix + " " + unknownGoRoutes, ""},
+		{"exported function", "const withMDX = () => (config) => config;\nconst nextConfig = { reactStrictMode: true };\nexport default function config(phase) {\n  if (phase === \"phase-production-build\") return {};\n  return withMDX()(nextConfig);\n}\n", "", step("line 3 exports a function, and Morph cannot tell which object it returns"), ""},
+		{"template substitution", "const config = {experimental: {typedEnv: true}};\nconst x = `${delete config.experimental}`;\nexport default config;\n", "", step("the template literal on line 2 has a substitution, whose code can change the object"), ""},
 		// Text is not code: only code that names goRoutes turns the step into a warning.
-		{"array string", "const labels = [\"goRoutes\"];\nexport default () => ({});\n", "", fix + " " + unknownGoRoutes, ""},
-		{"regular expression", "const re = /goRoutes/;\nexport default () => ({});\n", "", fix + " " + unknownGoRoutes, ""},
-		{"template", "const t = `goRoutes`;\nexport default () => ({});\n", "", fix + " " + unknownGoRoutes, ""},
-		{"conditional string", "const label = process.env.X ? \"goRoutes\" : \"test\";\nexport default () => ({});\n", "", fix + " " + unknownGoRoutes, ""},
-		{"template with spread", "import shared from \"./shared.mjs\"; const note = `goRoutes`; export default { ...shared };\n", "", fix + " " + unknownGoRoutes, ""},
-		{"function with code", "export default () => ({ experimental: { goRoutes: true } });\n", "", "", "Morph cannot tell which object next.config.mjs exports, so init cannot tell whether it sets experimental: { goRoutes: true }, and does not change it. If it does not, add it by hand."},
+		{"array string", "const labels = [\"goRoutes\"];\nexport default () => ({});\n", "", step("line 2 exports a function, and Morph cannot tell which object it returns"), ""},
+		{"regular expression", "const re = /goRoutes/;\nexport default () => ({});\n", "", step("line 2 exports a function, and Morph cannot tell which object it returns"), ""},
+		{"template", "const t = `goRoutes`;\nexport default () => ({});\n", "", step("line 2 exports a function, and Morph cannot tell which object it returns"), ""},
+		{"conditional string", "const label = process.env.X ? \"goRoutes\" : \"test\";\nexport default () => ({});\n", "", step("line 2 exports a function, and Morph cannot tell which object it returns"), ""},
+		{"template with spread", "import shared from \"./shared.mjs\"; const note = `goRoutes`; export default { ...shared };\n", "", step("the spread on line 1 can set experimental, and a setting before it does not override it"), ""},
+		{"function with code", "export default () => ({ experimental: { goRoutes: true } });\n", "", "", warn("line 1 exports a function, and Morph cannot tell which object it returns")},
+		// A type and a label are not an object literal.
+		{"parameter type", "export default (c: { goRoutes: boolean }) => ({});\n", "", step("line 1 exports a function, and Morph cannot tell which object it returns"), ""},
+		{"label after a ternary", "const flag = process.env.X ? 1 : 0\nouter: { goRoutes: for (;;) break goRoutes }\nexport default () => ({});\n", "", step("line 3 exports a function, and Morph cannot tell which object it returns"), ""},
 		// An early return in a block ends a CommonJS file before the export.
-		{"early return", "if (process.env.NODE_ENV === \"production\") {\n  return;\n}\nmodule.exports = {};\n", "", fix + " " + unknownGoRoutes, ""},
+		{"early return", "if (process.env.NODE_ENV === \"production\") {\n  return;\n}\nmodule.exports = {};\n", "", step("line 1 has top-level code at \"if\" that is not an import, the export or a const, type or interface declaration, and such code can skip the export or change the object"), ""},
 		// A statement follows the condition of if and a function declaration: the name in a regular
 		// expression or an array there is text.
-		{"regular expression after if", "if (process.env.DEBUG) /goRoutes/.test(\"x\");\nexport default () => ({});\n", "", fix + " " + unknownGoRoutes, ""},
-		{"array after if", "if (process.env.DEBUG) [\"goRoutes\"].forEach(console.log);\nexport default () => ({});\n", "", fix + " " + unknownGoRoutes, ""},
-		{"array after a function declaration", "function f() {}\n[\"goRoutes\"].forEach(console.log);\nexport default () => ({});\n", "", fix + " " + unknownGoRoutes, ""},
-		{"regular expression after a function declaration", "function f() {}\n/goRoutes/.test(\"x\");\nexport default () => ({});\n", "", fix, ""},
+		{"regular expression after if", "if (process.env.DEBUG) /goRoutes/.test(\"x\");\nexport default () => ({});\n", "", step("line 2 exports a function, and Morph cannot tell which object it returns"), ""},
+		{"array after if", "if (process.env.DEBUG) [\"goRoutes\"].forEach(console.log);\nexport default () => ({});\n", "", step("line 2 exports a function, and Morph cannot tell which object it returns"), ""},
+		{"array after a function declaration", "function f() {}\n[\"goRoutes\"].forEach(console.log);\nexport default () => ({});\n", "", step("line 3 exports a function, and Morph cannot tell which object it returns"), ""},
+		{"regular expression after a function declaration", "function f() {}\n/goRoutes/.test(\"x\");\nexport default () => ({});\n", "", fix + " Morph cannot read next.config.mjs: the slash after } on line 2 can be a division or start a regular expression.", ""},
 		{"plugin call with a trailing comma", "const withPlugin = config => config;\nconst nextConfig = {};\nexport default withPlugin(\n  nextConfig,\n);\n", "const withPlugin = config => config;\nconst nextConfig = { experimental: { goRoutes: true } };\nexport default withPlugin(\n  nextConfig,\n);\n", "", ""},
 	} {
 		root := t.TempDir()
@@ -1228,7 +1240,7 @@ func TestSetupBasePath(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, root, "next.config.mjs", "export default {\n  basePath: process.env.BASE_PATH,\n  experimental: { goRoutes: true },\n};\n")
-	const unreadable = `Morph cannot read basePath in next.config.mjs, so init does not copy it to morph.config.json. If Next.js uses a basePath, set the same "basePath" in morph.config.json by hand and run morph generate. Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call, condition, template substitution or other change of the object. The only other top-level statements can be imports and const, type and interface declarations. Code outside strings, template literals, regular expressions and comments must be ASCII, with no backslash, and U+2028 and U+2029 can appear only in strings and template literals.`
+	const unreadable = `Morph cannot read basePath in next.config.mjs, so init does not copy it to morph.config.json. If Next.js uses a basePath, set the same "basePath" in morph.config.json by hand and run morph generate. Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call, condition, template substitution or other change of the object. The only other top-level statements can be imports and const, type and interface declarations. Code outside strings, template literals, regular expressions and comments must be ASCII, with no backslash, and U+2028 and U+2029 can appear only in strings and template literals. A slash right after }, !, of, await or yield makes the file unreadable, because it can be a division or start a regular expression.`
 	for range 2 {
 		r, err = setupApp(root, setupOptions{workspace: root})
 		if err != nil || len(r.Manual) != 0 || !slices.Equal(r.Warnings, []string{unreadable}) {
@@ -1248,7 +1260,7 @@ func TestSetupBasePath(t *testing.T) {
 	if err != nil || !slices.Equal(r.Manual, []string{`Remove "basePath" from morph.config.json, because next.config.mjs sets no basePath.`}) || len(r.Warnings) != 0 {
 		t.Fatal(err, r.Manual, r.Warnings)
 	}
-	const hidden = `Morph cannot read basePath and trailingSlash in next.config.mjs, so init does not copy them to morph.config.json. If Next.js uses a basePath or trailingSlash: true, set the same "basePath" and "trailingSlash" in morph.config.json by hand and run morph generate. Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call, condition, template substitution or other change of the object. The only other top-level statements can be imports and const, type and interface declarations. Code outside strings, template literals, regular expressions and comments must be ASCII, with no backslash, and U+2028 and U+2029 can appear only in strings and template literals.`
+	const hidden = `Morph cannot read basePath and trailingSlash in next.config.mjs, so init does not copy them to morph.config.json. If Next.js uses a basePath or trailingSlash: true, set the same "basePath" and "trailingSlash" in morph.config.json by hand and run morph generate. Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call, condition, template substitution or other change of the object. The only other top-level statements can be imports and const, type and interface declarations. Code outside strings, template literals, regular expressions and comments must be ASCII, with no backslash, and U+2028 and U+2029 can appear only in strings and template literals. A slash right after }, !, of, await or yield makes the file unreadable, because it can be a division or start a regular expression.`
 	write(t, root, "next.config.mjs", "import base from \"./base.mjs\";\nexport default {\n  ...base,\n  experimental: { goRoutes: true },\n};\n")
 	for range 2 {
 		r, err = setupApp(root, setupOptions{workspace: root})

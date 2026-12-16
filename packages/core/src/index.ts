@@ -272,7 +272,10 @@ export function operation<I, O, M extends string>(spec: Spec<M>, config?: Server
 		for (const { name, source } of fields) {
 			if (!Object.hasOwn(data, name)) continue;
 			const value = data[name];
-			if (source === "query") query.set(name, String(value));
+			// A query list repeats its key once per item. An empty list sends no key.
+			if (source === "query") {
+				for (const item of Array.isArray(value) ? value : [value]) query.append(name, String(item));
+			}
 			if (source === "json") body[name] = value;
 		}
 		query.sort();
@@ -316,8 +319,8 @@ export function operation<I, O, M extends string>(spec: Spec<M>, config?: Server
 		const issues: Issue[] = [];
 		const output = convert(spec.output, payload, "decode", issues);
 		if (issues.length) {
-			// A common cause is a client that was generated before a change of the Go route. A value
-			// outside the range of its Go type comes from the route itself, and the issues say why.
+			// A common cause is a client that was generated before a change of the Go route. An integer
+			// outside the safe range of a 64-bit field comes from the route itself, and the issues say why.
 			const message = issues.every(outOfRange)
 				? "Invalid response: a value is outside the range of its type. See the issues."
 				: "Invalid response. If the Go route changed, run morph generate.";

@@ -248,7 +248,7 @@ func TestCheckBasePath(t *testing.T) {
 	// A value that check cannot read cannot be compared.
 	write(t, root, "next.config.ts", "export default { basePath: process.env.BASE_PATH };\n")
 	write(t, root, "morph.config.json", `{}`)
-	if r := invoke(t, root, "check"); len(r.Warnings) != 1 || r.Warnings[0] != `Morph cannot read basePath in next.config.ts, so it cannot compare it with "basePath" in morph.config.json. Keep both equal: if they differ, the generated client calls the wrong URLs and they fail with 404. Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call, condition, template substitution or other change of the object. The only other top-level statements can be imports and const, type and interface declarations. Code outside strings, template literals, regular expressions and comments must be ASCII, with no backslash, and U+2028 and U+2029 can appear only in strings and template literals.` {
+	if r := invoke(t, root, "check"); len(r.Warnings) != 1 || r.Warnings[0] != `Morph cannot read basePath in next.config.ts, so it cannot compare it with "basePath" in morph.config.json. Keep both equal: if they differ, the generated client calls the wrong URLs and they fail with 404. Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call, condition, template substitution or other change of the object. The only other top-level statements can be imports and const, type and interface declarations. Code outside strings, template literals, regular expressions and comments must be ASCII, with no backslash, and U+2028 and U+2029 can appear only in strings and template literals. A slash right after }, !, of, await or yield makes the file unreadable, because it can be a division or start a regular expression.` {
 		t.Fatal(r.Warnings)
 	}
 	// A base path in morph.config.json only.
@@ -657,6 +657,29 @@ func TestDanglingBaseLinks(t *testing.T) {
 	var r report
 	if err := json.Unmarshal([]byte(stdout), &r); err != nil || code != 1 || len(r.Diagnostics) != 1 || r.Diagnostics[0].Message != "app is a symbolic link, and Morph does not read or write the Go routes in app/api through a link." || exists(root, "src/app/api/x") {
 		t.Fatalf("add: exit %d %q", code, stdout)
+	}
+}
+
+// init refuses a link without a target in place of the root app folder of a src app before it
+// writes any file: such a link sets the root layout, and the ESLint ignore and the AGENTS.md section
+// of that layout are wrong for the app.
+func TestInitLinkBeforeWrites(t *testing.T) {
+	root := readyApp(t, app(t))
+	write(t, root, "morph.config.json", "{}")
+	const eslint = "export default defineConfig([\n  globalIgnores([\n    \".next/**\",\n  ]),\n]);\n"
+	write(t, root, "eslint.config.mjs", eslint)
+	if err := os.Symlink("missing", filepath.Join(root, "app")); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "--dry-run", "--json"}, {"init", "--json"}} {
+		stdout, _, code := cli(t, root, args...)
+		var r setupReport
+		if err := json.Unmarshal([]byte(stdout), &r); err != nil || code != 1 || len(r.Changes) != 0 || len(r.Diagnostics) != 1 || r.Diagnostics[0].Code != "MORPH500" {
+			t.Fatalf("%v: exit %d %q", args, code, stdout)
+		}
+	}
+	if read(t, root, "eslint.config.mjs") != eslint || exists(root, "AGENTS.md") {
+		t.Fatal("init wrote files for the root layout")
 	}
 }
 

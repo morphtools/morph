@@ -15,7 +15,7 @@ Before your function runs, Morph checks the request against your input struct. I
 - a field with the wrong type, such as `"abc"` for an `int32`
 - a field that is not in the struct
 - `null`, unless the field allows it
-- a query field that appears twice
+- a single-value query field that appears twice (a `[]T` query list accepts repeated keys)
 - a number that JSON does not allow, such as `.5`, `+1` or `01`, or a number that is too large or too small for a `float64`, such as `1e400` or `1e-400`
 - a number with a fraction, an exponent or a minus sign on zero in an integer field, such as `1.0`, `1e3` or `-0`, although JSON allows these forms
 - a number above 9,007,199,254,740,991 or below -9,007,199,254,740,991 for an `int`, `int64`, `uint` or `uint64` field: in JSON without `,string`, and in a path or query field without `morph:"bigint"`. See [Integers](/docs/types#integers)

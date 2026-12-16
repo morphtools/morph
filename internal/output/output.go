@@ -4,6 +4,7 @@ package output
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -142,7 +143,7 @@ func CheckLinks(root string) error {
 		for p := base; p != "."; p = path.Dir(p) {
 			info, err := os.Lstat(filepath.Join(root, p))
 			if err == nil && info.Mode()&os.ModeSymlink != 0 {
-				return baseLink(p, bases, l.Client)
+				return baseLink(root, p, bases, l.Client)
 			}
 		}
 	}
@@ -176,7 +177,7 @@ func exists(root, name string) bool {
 
 // baseLink is the error for a link in place of name, one of the folders bases or a parent folder of
 // one of them.
-func baseLink(name string, bases []string, client string) error {
+func baseLink(root, name string, bases []string, client string) error {
 	var held []string
 	for _, base := range bases {
 		if base != name && !strings.HasPrefix(base, name+"/") {
@@ -188,10 +189,20 @@ func baseLink(name string, bases []string, client string) error {
 			held = append(held, "the Go routes in "+base)
 		}
 	}
+	fix := "Replace the link with the folder that it points to."
+	if dangling(filepath.Join(root, name)) {
+		fix = "Remove the link, which has no target, or replace it with a regular folder."
+	}
 	return &LinkError{
 		Problem: fmt.Sprintf("%s is a symbolic link, and Morph does not read or write %s through a link", name, strings.Join(held, " or ")),
-		Fix:     "Replace the link with the folder that it points to.",
+		Fix:     fix,
 	}
+}
+
+// dangling reports whether the symbolic link at path has no target.
+func dangling(path string) bool {
+	_, err := os.Stat(path)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // checkLink decides about a symbolic link at path in base, an API folder or the client folder.
@@ -212,9 +223,13 @@ func checkLink(root, base, path string, client bool) error {
 	}
 	switch {
 	case !client && strings.HasSuffix(name, ".go"):
+		fix := "Replace the link with a regular copy of its target."
+		if dangling(path) {
+			fix = "Remove the link, which has no target, or replace it with a regular file."
+		}
 		return &LinkError{
 			Problem: fmt.Sprintf("%s is a symbolic link. Morph reads the Go files in %s and generates route.go and params.go there, and it does not read or write Go files through a link", rel(root, path), where),
-			Fix:     "Replace the link with a regular copy of its target.",
+			Fix:     fix,
 		}
 	case client && strings.HasSuffix(name, ".ts"):
 		return &LinkError{
@@ -244,8 +259,7 @@ func Apply(root string, changes []Change) error {
 			if strings.HasSuffix(c.Path, ".ts") {
 				prune(root, c.Path)
 			} else if name := filepath.Base(path); name == "route.go" || name == "params.go" {
-				// Only the route folder itself. Remove leaves a nonempty folder intact.
-				os.Remove(filepath.Dir(path))
+				pruneRoute(root, c.Path)
 			}
 			continue
 		}
@@ -259,6 +273,17 @@ func Apply(root string, changes []Change) error {
 // prune removes the folders that the removal of a client file left empty, such as morph/tanstack.
 func prune(root, name string) {
 	for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
+		if os.Remove(filepath.Join(root, dir)) != nil {
+			return
+		}
+	}
+}
+
+// pruneRoute removes the route folder of name, a route.go or params.go file, and the parents that
+// it leaves empty, as app/api/posts for app/api/posts/[id], up to the API folder. Remove leaves a
+// nonempty folder intact.
+func pruneRoute(root, name string) {
+	for dir := path.Dir(name); dir != "app/api" && dir != "src/app/api" && dir != "."; dir = path.Dir(dir) {
 		if os.Remove(filepath.Join(root, dir)) != nil {
 			return
 		}

@@ -2,11 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/morphtools/morph/internal/editor"
 )
 
 // readyApp is an app that init has nothing left to install in.
@@ -123,5 +126,76 @@ func TestJSONPreservesMarkers(t *testing.T) {
 	stdout, _, code = cli(t, root, "check", "--json", "<a&b>")
 	if code != 2 || !json.Valid([]byte(stdout)) || !strings.Contains(stdout, "<a&b>") {
 		t.Fatalf("%d %q", code, stdout)
+	}
+}
+
+// A second Morph app in a workspace whose editor driver serves another app: init does every other
+// step and asks for the editor setup by hand, with the reason and the fix. The dry run agrees, also
+// before go.mod declares the tool.
+func TestSetupSecondApp(t *testing.T) {
+	// The real path, as morph sees its working folder.
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sdk, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mod := "module example.com/%s\n\ngo 1.27\n\nrequire github.com/morphtools/morph v0.0.0\nreplace github.com/morphtools/morph => " + sdk + "\n"
+	newApp := func(name string) string {
+		root := filepath.Join(repo, "apps", name)
+		write(t, root, "go.mod", fmt.Sprintf(mod, name))
+		readyApp(t, root)
+		write(t, root, "eslint.config.mjs", "export default defineConfig([\n  globalIgnores([\n    \".next/**\",\n  ]),\n]);\n")
+		return root
+	}
+	web, admin := newApp("web"), newApp("admin")
+	if _, err := editor.Init(web, repo, true); err != nil {
+		t.Fatal(err)
+	}
+	driver := read(t, repo, ".vscode/morph-packages")
+	const step = "../../.vscode/morph-packages is the Morph editor driver of the app in ../web. VS Code runs one such driver for each workspace folder, so morph init did not set up the editor for this app. For Go editor support in this app, run npx --no morph init --workspace . to set up the editor in this app folder, and open this folder as its own workspace folder in VS Code."
+	for _, dryRun := range []bool{true, false} {
+		r, err := setupApp(admin, setupOptions{workspace: repo, dryRun: dryRun})
+		if err != nil || len(r.Manual) != 0 || !slices.Contains(r.Warnings, step) || !slices.Contains(r.Changes, "eslint.config.mjs") || !slices.Contains(r.Changes, "AGENTS.md") || slices.ContainsFunc(r.Changes, func(c string) bool { return strings.Contains(c, ".vscode") }) {
+			t.Fatalf("dry run %v: %v %q %q %q", dryRun, err, r.Changes, r.Manual, r.Warnings)
+		}
+	}
+	if !strings.Contains(read(t, admin, "eslint.config.mjs"), `"src/morph/**"`) || !exists(admin, "AGENTS.md") || read(t, repo, ".vscode/morph-packages") != driver {
+		t.Fatal("init skipped a step or changed the driver of the other app")
+	}
+	stdout, stderr, code := cli(t, admin, "init", "--workspace", repo)
+	if code != 0 || !strings.Contains(stdout+stderr, step) {
+		t.Fatalf("%d %q %q", code, stdout, stderr)
+	}
+	// The fix that the warning names.
+	if stdout, _, code := cli(t, admin, "init", "--workspace", "."); code != 0 || !exists(admin, ".vscode/morph-packages") {
+		t.Fatalf("%d %q", code, stdout)
+	}
+	if stdout, _, code := cli(t, admin, "init"); code != 0 || !strings.Contains(stdout, "Morph is already set up in") {
+		t.Fatalf("%d %q", code, stdout)
+	}
+	// Before go.mod declares the tool, the dry run cannot run the editor setup, but it checks the
+	// driver.
+	shop := newApp("shop")
+	write(t, shop, "go.mod", "module example.com/shop\n\ngo 1.27\n")
+	r, err := setupApp(shop, setupOptions{workspace: repo, dryRun: true, version: "v1.2.3"})
+	if err != nil || len(r.Manual) != 0 || !slices.ContainsFunc(r.Warnings, func(w string) bool {
+		return strings.HasPrefix(w, "../../.vscode/morph-packages is the Morph editor driver of the app in ../web.")
+	}) {
+		t.Fatal(err, r.Manual, r.Warnings)
+	}
+}
+
+// When Morph cannot tell whether Next.js receives goRoutes: true, init warns and exits with 0, and
+// its headline does not say that Morph is set up.
+func TestInitUnprovenGoRoutes(t *testing.T) {
+	root := readyApp(t, app(t))
+	write(t, root, "next.config.mjs", "import shared from \"./shared.mjs\";\nexport default { experimental: { goRoutes: true }, ...shared };\n")
+	cli(t, root, "init", "--no-agent-files")
+	stdout, stderr, code := cli(t, root, "init", "--no-agent-files")
+	if code != 0 || strings.Contains(stdout, "already set up") || !strings.Contains(stdout, "morph init changed nothing in") || !strings.Contains(stdout, "but it cannot tell whether Next.js receives experimental: { goRoutes: true }. See the warning below.") || !strings.Contains(stderr, "warning: Morph cannot prove which settings Next.js receives from next.config.mjs: the spread on line 2 comes after experimental and can override it.") {
+		t.Fatalf("%d %q %q", code, stdout, stderr)
 	}
 }

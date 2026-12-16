@@ -91,6 +91,23 @@ const mixedFiles = operation<MixedFiles, string, "GET">({
 	input: { kind: "struct", fields: [{ name: "path", source: "path", optional: true, type: segments }] },
 	output: { kind: "string" },
 });
+// An optional JSON or query list is `?: Array<T> | undefined`, never null.
+type Bookmark = { url: string; tags?: Array<string> | undefined; ids?: Array<number> | undefined };
+const create = operation<Bookmark, string, "POST">({
+	contractVersion: 1,
+	name: "bookmarks.create",
+	method: "POST",
+	path: "/api/bookmarks",
+	input: {
+		kind: "struct",
+		fields: [
+			{ name: "url", source: "json", type: { kind: "string" } },
+			{ name: "tags", source: "json", optional: true, type: { kind: "slice", elem: { kind: "string" } } },
+			{ name: "ids", source: "query", optional: true, type: { kind: "slice", elem: { kind: "int64" } } },
+		],
+	},
+	output: { kind: "string" },
+});
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 type Assert<T extends true> = T;
 update.inputSchema satisfies StandardSchemaV1<Input>;
@@ -112,6 +129,7 @@ export type Checks = [
 	Assert<Equal<Extract<ReturnType<typeof update.inputSchema.safeParse>, { success: false }>["issues"], Issue[]>>,
 	Assert<Equal<InputOf<typeof page>, Page>>,
 	Assert<Equal<InputOf<typeof files>, Files>>,
+	Assert<Equal<InputOf<typeof create>, Bookmark>>,
 ];
 
 const descriptor: Descriptor = { kind: "slice", elem: { kind: "string" } };
@@ -176,6 +194,13 @@ export function check(value: unknown, signal: AbortSignal) {
 	files({ path: [] });
 	// @ts-expect-error not nullable
 	files({ path: null });
+	create({ url: "u" });
+	create({ url: "u", tags: undefined, ids: undefined });
+	create({ url: "u", tags: [], ids: [1, 2] });
+	// @ts-expect-error not nullable
+	create({ url: "u", tags: null });
+	// @ts-expect-error a list
+	create({ url: "u", tags: "a,b" });
 	if (page.isValidationError(value)) value.field satisfies "slug" | "lang";
 	if (value instanceof MorphError) value.status satisfies number | undefined;
 	if (update.isValidationError(value)) {

@@ -74,19 +74,11 @@ func Init(app, root string, write bool) ([]string, error) {
 	if !found {
 		return nil, fmt.Errorf("declare github.com/morphtools/morph/cmd/morph as a Go tool in the app module first")
 	}
-	dir := filepath.Join(root, ".vscode")
-	if info, err := os.Lstat(dir); err == nil && !info.IsDir() || err != nil && !os.IsNotExist(err) {
-		return nil, fmt.Errorf("expected a regular .vscode directory")
-	}
-	launcher := filepath.Join(dir, "morph-packages")
-	settings := filepath.Join(dir, "settings.json")
-	previous, err := os.ReadFile(launcher)
-	if err != nil && !os.IsNotExist(err) {
+	dir, launcher, previous, err := driver(root, rel)
+	if err != nil {
 		return nil, err
 	}
-	if err == nil && !bytes.HasPrefix(previous, []byte("#!/bin/sh\n"+marker+"\n")) {
-		return nil, fmt.Errorf("refusing to overwrite %s", launcher)
-	}
+	settings := filepath.Join(dir, "settings.json")
 	raw, err := os.ReadFile(settings)
 	if os.IsNotExist(err) {
 		raw = []byte("{}\n")
@@ -97,18 +89,10 @@ func Init(app, root string, write bool) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", settings, err)
 	}
-	script := []byte("#!/bin/sh\n" + marker + "\n" + `set -eu
-workspace=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-cwd=$PWD
-cd "$workspace"/'` + strings.ReplaceAll(rel, "'", "'\\''") + `'
-exec go tool morph packages --workspace "$workspace" --cwd "$cwd" "$@"
-`)
-	if len(previous) > 0 && !bytes.Equal(previous, script) {
-		return nil, fmt.Errorf("existing %s differs, check its app path before replacing it", launcher)
-	}
+	script := launcherScript(rel)
 	var changes []string
 	info, err := os.Lstat(launcher)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 || !bytes.Equal(previous, script) {
 		changes = append(changes, launcher)
 		if write {
 			if err := os.MkdirAll(dir, 0755); err != nil {
@@ -128,6 +112,84 @@ exec go tool morph packages --workspace "$workspace" --cwd "$cwd" "$@"
 		}
 	}
 	return changes, nil
+}
+
+// OtherAppError means that the editor workspace already has the Morph packages driver of another
+// app. VS Code runs one GOPACKAGESDRIVER for a workspace folder, and the driver serves one app.
+type OtherAppError struct {
+	Launcher string // The driver script, in the .vscode folder of the workspace.
+	App      string // The folder of the other app, or "" when Morph cannot read it from the script.
+}
+
+func (e *OtherAppError) Error() string {
+	if e.App == "" {
+		return fmt.Sprintf("%s already serves another app", e.Launcher)
+	}
+	return fmt.Sprintf("%s already serves the app in %s", e.Launcher, e.App)
+}
+
+// Check reports the error that Init gives for the driver script in the workspace root, such as an
+// *OtherAppError, without reading go.mod. init --dry-run uses it before go.mod declares the tool.
+func Check(app, root string) error {
+	rel, err := filepath.Rel(root, app)
+	if err != nil || !filepath.IsLocal(rel) {
+		return fmt.Errorf("the workspace must contain the Next app")
+	}
+	_, _, _, err = driver(root, rel)
+	return err
+}
+
+// driver returns the .vscode folder of the workspace root, the path of the driver script in it and
+// the script that is there now, if any. The script must be one that Morph wrote for the app in rel,
+// the app folder relative to root. Morph replaces a script that it wrote for that app, such as one
+// of an older release, but not the script of another app.
+func driver(root, rel string) (dir, launcher string, previous []byte, err error) {
+	dir = filepath.Join(root, ".vscode")
+	if info, err := os.Lstat(dir); err == nil && !info.IsDir() || err != nil && !os.IsNotExist(err) {
+		return "", "", nil, fmt.Errorf("expected a regular .vscode directory")
+	}
+	launcher = filepath.Join(dir, "morph-packages")
+	previous, err = os.ReadFile(launcher)
+	if os.IsNotExist(err) {
+		return dir, launcher, nil, nil
+	}
+	if err != nil {
+		return "", "", nil, err
+	}
+	if !bytes.HasPrefix(previous, []byte("#!/bin/sh\n"+marker+"\n")) {
+		return "", "", nil, fmt.Errorf("refusing to overwrite %s", launcher)
+	}
+	if other, ok := scriptApp(previous); !ok || other != rel {
+		e := &OtherAppError{Launcher: launcher}
+		if ok {
+			e.App = filepath.Join(root, other)
+		}
+		return "", "", nil, e
+	}
+	return dir, launcher, previous, nil
+}
+
+const appLine = `cd "$workspace"/'`
+
+// launcherScript is the driver script for the app in rel, relative to the workspace root.
+func launcherScript(rel string) []byte {
+	return []byte("#!/bin/sh\n" + marker + "\n" + `set -eu
+workspace=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cwd=$PWD
+` + appLine + strings.ReplaceAll(rel, "'", `'\''`) + `'
+exec go tool morph packages --workspace "$workspace" --cwd "$cwd" "$@"
+`)
+}
+
+// scriptApp reads the app folder, relative to the workspace root, from a driver script that Morph
+// wrote, see launcherScript.
+func scriptApp(script []byte) (string, bool) {
+	for line := range strings.Lines(string(script)) {
+		if quoted, ok := strings.CutPrefix(strings.TrimSuffix(line, "\n"), appLine); ok && strings.HasSuffix(quoted, "'") {
+			return filepath.Clean(strings.ReplaceAll(strings.TrimSuffix(quoted, "'"), `'\''`, "'")), true
+		}
+	}
+	return "", false
 }
 
 func install(path string, data []byte, mode os.FileMode) error {

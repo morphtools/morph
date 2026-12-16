@@ -87,7 +87,7 @@ type NextSettings struct {
 }
 
 // ReadableSettings explains, for a warning, which settings of a Next.js config Morph can read.
-const ReadableSettings = "Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call, condition, template substitution or other change of the object. The only other top-level statements can be imports and const, type and interface declarations. Code outside strings, template literals, regular expressions and comments must be ASCII, with no backslash, and U+2028 and U+2029 can appear only in strings and template literals."
+const ReadableSettings = "Morph reads a setting only as a literal in a plain object literal that the file exports, directly or through a const that the file uses nowhere else, with no spread, plugin call, condition, template substitution or other change of the object. The only other top-level statements can be imports and const, type and interface declarations. Code outside strings, template literals, regular expressions and comments must be ASCII, with no backslash, and U+2028 and U+2029 can appear only in strings and template literals. A slash right after }, !, of, await or yield makes the file unreadable, because it can be a division or start a regular expression."
 
 // ReadNextSettings returns the settings of the source of a Next.js config. Morph knows a setting
 // only when it knows the whole exported config object, see readConfig, and the object leaves the
@@ -271,11 +271,12 @@ func (f NextConfigFile) NamesProperty(name string) bool {
 
 // objectBrace reports whether the brace at tokens[open] starts an object literal for sure: it comes
 // where only an expression can, after =, (, [, ?, ||, &&, ??, ..., after return on the same line or
-// after export default, after the colon of a conditional expression, or after a comma or a colon
-// in parentheses, in square brackets or in another object literal. A brace after =>, ), a semicolon or another brace, or after a colon or a
-// comma at the top level or in a block, can be a block, as in () => { name: 1 } or label: { }, and
-// the braces of an import or an export and the body of a type are not an object. Such a brace does
-// not count.
+// after export default, after the colon of a conditional expression, after a comma in the
+// parentheses of a call, or after a comma or a colon in square brackets or in another object
+// literal. A brace after =>, ), a semicolon or another brace, or after a colon or a comma at the
+// top level or in a block, can be a block, as in () => { name: 1 } or label: { }, and the braces of
+// an import or an export, the body of a type, a type in parameters, as in (c: { name: boolean }),
+// and a destructured parameter are not an object. Such a brace does not count.
 func objectBrace(tokens []token, open int) bool {
 	if open < 1 || !tokens[open].is("{") {
 		return false
@@ -295,7 +296,16 @@ func objectBrace(tokens []token, open int) bool {
 		return true
 	case prev.is(","), prev.is(":"):
 		outer := enclosing(tokens, open-1)
-		return outer >= 0 && (!tokens[outer].is("{") || objectBrace(tokens, outer))
+		switch {
+		case outer < 0:
+			return false
+		case tokens[outer].is("("):
+			// In parentheses, a colon that does not belong to a conditional starts a type, as in
+			// (c: { name: boolean }) =>, and a comma in parameters comes before another parameter,
+			// as in (a, { name }) =>.
+			return prev.is(",") && !parameters(tokens, outer)
+		}
+		return !tokens[outer].is("{") || objectBrace(tokens, outer)
 	}
 	return false
 }
@@ -322,7 +332,9 @@ func typeAlias(tokens []token, eq int) bool {
 // parameters reports whether the parenthesis at tokens[open] holds the parameters of a function:
 // an arrow function, as in (a) =>, or a function expression or declaration, as in function f(a).
 func parameters(tokens []token, open int) bool {
-	if end := closing(tokens, open); end+1 < len(tokens) && (tokens[end+1].is("=>") || tokens[end+1].is(":")) {
+	// A colon after the parenthesis starts a return type, as in (a): T =>, unless it is the colon of
+	// a conditional, as in x ? f(a) : b.
+	if end := closing(tokens, open); end+1 < len(tokens) && (tokens[end+1].is("=>") || tokens[end+1].is(":") && !conditional(tokens, end+1)) {
 		return true
 	}
 	prev := open - 1
@@ -340,16 +352,24 @@ func pattern(tokens []token, open int) bool {
 }
 
 // conditional reports whether the colon at tokens[colon] is the colon of a conditional expression,
-// as in a ? b : { name: 1 }: the statement has a ? before it, in the same brackets.
+// as in a ? b : { name: 1 }: the statement has a ? before it, in the same brackets, that no other
+// colon answers. In a ? 1 : 0 followed by label: { } on the next line, the ? belongs to the first
+// colon, so the colon of the label does not count.
 func conditional(tokens []token, colon int) bool {
+	open := 0 // The colons after j that wait for their ?.
 	for j := colon - 1; j >= 0 && tokens[j].depth >= tokens[colon].depth; j-- {
 		switch {
 		case tokens[j].depth > tokens[colon].depth:
 		case tokens[j].is(";"):
 			return false
+		case tokens[j].is(":") && (j == 0 || !tokens[j-1].is("?")):
+			open++
 		case tokens[j].is("?") && !tokens[j+1].is(":"):
 			// A ? directly before a colon marks an optional property of a type, as in { name?: T }.
-			return true
+			if open == 0 {
+				return true
+			}
+			open--
 		}
 	}
 	return false

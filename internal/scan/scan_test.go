@@ -242,12 +242,14 @@ func TestInvalidFields(t *testing.T) {
 	cases := []string{
 		"A uintptr", "A complex128", "A []uintptr", "A map[string]int", "A any", "A []byte", "A []B", "A [33]string", "A **string", "A *[]string", "A *Input",
 		"A int64 §json:\"x\" morph:\"bigint\"§", "A []uint64 §json:\"x,string\"§", "A float32 §json:\"x,string\"§", "A int8 §json:\"x,string\"§",
-		"A float32 §path:\"x\"§", "A int32 §path:\"x\"§", "A []int §query:\"x\"§",
-		"A string §json:\"x,string\"§", "A string §json:\"x,omitempty\"§", "A *string §json:\"x,omitzero\"§",
+		"A float32 §path:\"x\"§", "A int32 §path:\"x\"§", "A [2]int §query:\"x\"§", "A []time.Time §query:\"x\"§",
+		"A [][]string §query:\"x\"§", "A []*string §query:\"x\"§", "A []struct{} §query:\"x\"§", "A *[]string §query:\"x\"§",
+		"A []int64 §query:\"x\" morph:\"bigint\"§", "A [2]string §json:\"x,omitempty\"§", "A *[]string §json:\"x,omitempty\"§",
+		"A string §json:\"x,string\"§", "A string §json:\"x,omitempty\"§", "A *string §json:\"x,omitzero\"§", "A []string §json:\"x,omitzero\"§",
 		"A string §json:\"x\" morph:\"date\"§", "A string §json:\"x\" morph:\"bigint\"§",
 		"A uint64 §json:\"x,string\" morph:\"bigint\" morph:\"bigint\"§",
 		"A string §json:\"x\" query:\"y\"§", "A string §json:\"\"§", "A string §json:\"x\"§; B bool §query:\"x\"§",
-		"A string §query:\"x,optional\"§", "A []string §query:\"x\"§", "A *int64 §path:\"x\"§", "A bool §path:\"x\"§",
+		"A string §query:\"x,optional\"§", "A []string §query:\"x,omitempty\"§", "A *int64 §path:\"x\"§", "A bool §path:\"x\"§",
 		"A string §json:\"constructor\"§", "A string §other:\"x\"§", "A string §json:\"x\" json:\"x\"§", "A string §json:x§",
 		"A struct{ X bool §query:\"x\"§ } §json:\"a\"§", "B",
 	}
@@ -256,7 +258,8 @@ func TestInvalidFields(t *testing.T) {
 			c += " §json:\"a\"§"
 		}
 		write(t, root, fmt.Sprintf("app/api/item%d/op.go", i), `package route
-import "net/http"
+import ("net/http"; "time")
+var _ time.Time
 type B uint8
 type Input struct{`+c+`}
 // morph:PUT
@@ -266,7 +269,7 @@ func put(*http.Request,Input)(string,error){panic(0)}
 	_, ds := Scan(root)
 	for i, c := range cases {
 		if !slices.ContainsFunc(ds, func(d contract.Diagnostic) bool {
-			return d.Source == fmt.Sprintf("app/api/item%d/op.go", i) && d.Line == 4 && strings.HasPrefix(d.Code, "MORPH2")
+			return d.Source == fmt.Sprintf("app/api/item%d/op.go", i) && d.Line == 5 && strings.HasPrefix(d.Code, "MORPH2")
 		}) {
 			t.Errorf("accepted %s", c)
 		}
@@ -1079,6 +1082,74 @@ func get(*http.Request,Input)(string,error){panic(0)}
 			if !slices.ContainsFunc(ds, func(d contract.Diagnostic) bool {
 				return d.Code == "MORPH203" && strings.Contains(d.Message, tc.message) && strings.Contains(d.Fix, tc.fix)
 			}) {
+				t.Fatalf("%+v", ds)
+			}
+		})
+	}
+}
+
+// A JSON list with omitempty and a query list are optional and never null: a missing key is nil.
+func TestOptionalLists(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "app/api/op.go", `package route
+import "net/http"
+// morph:enum
+type State string
+const A State = "a"
+type Tags []string
+type Note struct{ Tags []State §json:"tags,omitempty"§ }
+type Input struct{
+ Tags []string §json:"tags,omitempty"§
+ Named Tags §json:"named,omitempty"§
+ Notes []Note §json:"notes"§
+ IDs []int64 §query:"id"§
+ States []State §query:"state"§
+}
+// morph:PATCH
+func patch(*http.Request,Input)(Note,error){panic(0)}
+`)
+	ops := valid(t, root)
+	f := ops[0].Input.Fields
+	for i, source := range []string{"json", "json", "json", "query", "query"} {
+		if f[i].Source != source || f[i].Type.Kind != "slice" || f[i].Optional != (i != 2) || f[i].Type.Nullable != (i == 2) {
+			t.Errorf("%d: %+v", i, f[i])
+		}
+	}
+	if e := f[3].Type.Elem; e.Kind != "int64" || e.Text || e.Nullable {
+		t.Errorf("%+v", e)
+	}
+	if e := f[4].Type.Elem; e.Kind != "enum" || !slices.Equal(e.Values, []string{"a"}) {
+		t.Errorf("%+v", e)
+	}
+	if out := ops[0].Output.Fields[0]; !out.Optional || out.Type.Nullable || out.Type.Elem.Kind != "enum" {
+		t.Errorf("%+v", out)
+	}
+}
+
+func TestListDiagnostics(t *testing.T) {
+	for _, tc := range []struct{ field, message, fix string }{
+		{"A string §json:\"a,omitempty\"§", "Input.A: omitempty requires a pointer or a slice.", "Use a single pointer such as *string, a slice such as []string, or remove omitempty."},
+		{"A [2]string §json:\"a,omitempty\"§", "Input.A: omitempty requires a pointer or a slice.", "a slice such as []string"},
+		{"A *[]string §json:\"a,omitempty\"§", "Input.A: pointer to slice.", "Use the slice without the pointer. For an optional JSON list, add omitempty, such as []string with json:\"tags,omitempty\"."},
+		{"A *[]string §query:\"a\"§", "Input.A: pointer to slice.", "Use the slice without the pointer. A query list is always optional."},
+		{"A []time.Time §query:\"a\"§", "Input.A: invalid query list item type.", "Use a slice of a supported scalar, such as []string or []int64."},
+		{"A []*string §query:\"a\"§", "Input.A: invalid query list item type.", "such as []string or []int64"},
+		{"A [2]int §query:\"a\"§", "Input.A: invalid query type.", "Use a supported scalar, or a slice of one, such as []string."},
+		{"A []int64 §query:\"a\" morph:\"bigint\"§", "Input.A: conversion bigint does not apply to elements.", "Remove the tag. For items above 2^53-1, use []string with decimal text."},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			root := fixture(t)
+			write(t, root, "app/api/op.go", `package route
+import ("net/http"; "time")
+var _ time.Time
+type Input struct{ `+tc.field+` }
+// morph:PATCH
+func patch(*http.Request,Input)(string,error){panic(0)}
+`)
+			_, ds := Scan(root)
+			if !slices.ContainsFunc(ds, func(d contract.Diagnostic) bool {
+				return d.Code == "MORPH201" && strings.Contains(d.Message, tc.message) && strings.Contains(d.Fix, tc.fix)
+			}) || len(ds) != 1 {
 				t.Fatalf("%+v", ds)
 			}
 		})

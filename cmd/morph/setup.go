@@ -56,6 +56,9 @@ type setupReport struct {
 	Warnings []string `json:"warnings"`
 	Error    string   `json:"error,omitempty"`
 	updating bool     // The app already declared both the Go tool and the npm package.
+	// unproven is true when a warning says that Morph cannot tell whether Next.js receives
+	// experimental: { goRoutes: true }.
+	unproven bool
 }
 
 // setupApp brings a Next.js app to a working Morph setup. Every step checks the current state first,
@@ -70,6 +73,11 @@ func setupApp(root string, opts setupOptions) (r setupReport, err error) {
 		return r, fmt.Errorf("package.json does not list next. Run morph init from the root of a Next.js app")
 	}
 	if err := checkNext(root, pkg); err != nil {
+		return r, err
+	}
+	// A refused link can also set the wrong layout, as a root app link without a target does in a
+	// src app, so init checks the links before it writes files that depend on the layout.
+	if err := output.CheckLinks(root); err != nil {
 		return r, err
 	}
 	record := func(text string) {
@@ -292,19 +300,23 @@ func setupApp(root string, opts setupOptions) (r setupReport, err error) {
 			}
 		}()
 	}
+	var files []string
 	if declared || !opts.dryRun {
-		files, err := editor.Init(root, opts.workspace, !opts.dryRun)
-		if err != nil {
-			return r, err
-		}
-		for _, file := range files {
-			r.Changes = append(r.Changes, relative(root, file))
-		}
-	} else {
-		// Without the tool in go.mod, the editor check cannot run yet. A new app gets both files.
+		files, err = editor.Init(root, opts.workspace, !opts.dryRun)
+	} else if err = editor.Check(root, opts.workspace); err == nil {
+		// Without the tool in go.mod, the editor setup cannot run yet. A new app gets both files.
 		for _, name := range []string{"morph-packages", "settings.json"} {
-			r.Changes = append(r.Changes, relative(root, filepath.Join(opts.workspace, ".vscode", name)))
+			files = append(files, filepath.Join(opts.workspace, ".vscode", name))
 		}
+	}
+	// The other steps do not depend on the editor, so they go on.
+	if other, ok := errors.AsType[*editor.OtherAppError](err); ok {
+		r.Warnings = append(r.Warnings, otherAppEditor(root, other))
+	} else if err != nil {
+		return r, err
+	}
+	for _, file := range files {
+		r.Changes = append(r.Changes, relative(root, file))
 	}
 
 	// Linters and formatters skip the generated folder.
@@ -341,6 +353,16 @@ func setupApp(root string, opts setupOptions) (r setupReport, err error) {
 		r.Removed = generated.Removed
 	}
 	return r, err
+}
+
+// otherAppEditor is the warning when the editor workspace of the app already has the editor
+// driver of another app, as in a monorepo with two Morph apps.
+func otherAppEditor(root string, other *editor.OtherAppError) string {
+	app := "another app"
+	if other.App != "" {
+		app = "the app in " + relative(root, other.App)
+	}
+	return fmt.Sprintf("%s is the Morph editor driver of %s. VS Code runs one such driver for each workspace folder, so morph init did not set up the editor for this app. For Go editor support in this app, run %s --workspace . to set up the editor in this app folder, and open this folder as its own workspace folder in VS Code.", relative(root, other.Launcher), app, initCommand(root))
 }
 
 // agentFiles writes the Morph section to AGENTS.md and makes Claude Code read AGENTS.md. It never
@@ -407,8 +429,8 @@ func agentFiles(root, workspace string, r *setupReport, change func(string, func
 // sharedClaude reads the file that the CLAUDE.md link at path leads to, in another folder. That file
 // is ready when it has its own Morph section, or when it imports the AGENTS.md of the app. Claude
 // Code reads an import from the folder of the file that has it, so the import is imports, the path
-// of AGENTS.md relative to that folder, such as ../web/AGENTS.md. imports is "" when the link does
-// not lead to a regular file.
+// of AGENTS.md relative to that folder, such as ../web/AGENTS.md. An import by the absolute path of
+// AGENTS.md counts too. imports is "" when the link does not lead to a regular file.
 func sharedClaude(root, path string) (target, imports string, ready bool) {
 	target, err := filepath.EvalSymlinks(path)
 	if err != nil {
@@ -431,6 +453,13 @@ func sharedClaude(root, path string) (target, imports string, ready bool) {
 		return target, imports, false
 	}
 	imported, err := agents.Imports(raw, imports)
+	// Claude Code also reads an import by the absolute path of the file, with or without the
+	// symbolic links in the path, as pwd shows it.
+	for _, dir := range []string{app, root} {
+		if err == nil && !imported {
+			imported, err = agents.Imports(raw, filepath.ToSlash(filepath.Join(dir, "AGENTS.md")))
+		}
+	}
 	return target, imports, agents.HasBlock(raw) || err == nil && imported
 }
 
@@ -581,8 +610,17 @@ func unknownInitSettings(next setup.NextConfigFile, s setup.NextSettings) []stri
 	return nil
 }
 
-// unknownGoRoutes explains a manual goRoutes step when Morph cannot prove the exported object.
-const unknownGoRoutes = "morph init adds it only to a plain object literal that the file exports directly, through a const, or through a const that is the only argument of a plugin call, as in withPlugin(nextConfig) or withA(withB(nextConfig)). In this file it cannot tell which object Next.js receives, for example because of an object written inside a plugin call, a plugin call with more arguments, an exported function, a spread, a template substitution, a condition, a second export, or a top-level statement other than an import or a const, type or interface declaration, such as if, let or a function call. Add it to the object that Next.js receives yourself: for withPlugin({ ... }), inside that object. After a spread, keep the spread options, as in { ...shared, experimental: { ...shared.experimental, goRoutes: true } }."
+// unknownGoRoutes tells how to add goRoutes by hand to a config file that init cannot change.
+const unknownGoRoutes = "Add it to the object that Next.js receives yourself: for withPlugin({ ... }), inside that object. After a spread, keep the spread options, as in { ...shared, experimental: { ...shared.experimental, goRoutes: true } }."
+
+// goRoutesProblem says why init cannot change the config file name with the source src, with why
+// from setup.NextConfig.
+func goRoutesProblem(name string, src []byte, why string) string {
+	if !setup.Readable(src) {
+		return fmt.Sprintf("Morph cannot read %s: %s.", name, why)
+	}
+	return fmt.Sprintf("Morph cannot prove which settings Next.js receives from %s: %s.", name, why)
+}
 
 func nextConfig(root string, r *setupReport, change func(string, func() error) error) error {
 	config := setup.FindNextConfig(root)
@@ -600,22 +638,20 @@ func nextConfig(root string, r *setupReport, change func(string, func() error) e
 		fallbackGoRoutes(*config.Fallback, config.Name, r)
 	}
 	fix := fmt.Sprintf("Add experimental: { goRoutes: true } to the configuration in %s.", config.Name)
-	updated, goRoutes := setup.NextConfig(config.Source)
+	updated, goRoutes, why := setup.NextConfig(config.Source)
+	problem := goRoutesProblem(config.Name, config.Source, why)
 	switch {
 	// The file can enable goRoutes in code that Morph cannot follow, so a step by hand could ask
 	// to change a correct config.
 	case goRoutes == setup.GoRoutesUnknown && config.NamesProperty("goRoutes"):
-		reason := fmt.Sprintf("Morph cannot tell which object %s exports", config.Name)
-		if !setup.Readable(config.Source) {
-			reason = "Morph cannot read " + config.Name
-		}
-		r.Warnings = append(r.Warnings, fmt.Sprintf("%s, so init cannot tell whether it sets experimental: { goRoutes: true }, and does not change it. If it does not, add it by hand.", reason))
+		r.Warnings = append(r.Warnings, problem+" So morph init cannot tell whether the file sets experimental: { goRoutes: true }, and does not change it. If it does not, add it by hand.")
+		r.unproven = true
 		return nil
 	case goRoutes == setup.GoRoutesUnknown && setup.Readable(config.Source):
-		r.Manual = append(r.Manual, fix+" "+unknownGoRoutes)
+		r.Manual = append(r.Manual, fix+" "+problem+" "+unknownGoRoutes)
 		return nil
 	case goRoutes == setup.GoRoutesUnknown:
-		r.Manual = append(r.Manual, fix)
+		r.Manual = append(r.Manual, fix+" "+problem)
 		return nil
 	// Other apps can share a config file in a parent folder, so init does not change it.
 	case goRoutes == setup.GoRoutesOff || strings.HasPrefix(config.Name, "../") && !bytes.Equal(updated, config.Source):
@@ -631,13 +667,14 @@ func nextConfig(root string, r *setupReport, change func(string, func() error) e
 // goRoutes: true, and warns in place of a step when fallback names goRoutes in code that Morph
 // cannot follow, see NamesProperty.
 func fallbackGoRoutes(fallback setup.NextConfigFile, name string, r *setupReport) {
-	updated, goRoutes := setup.NextConfig(fallback.Source)
+	updated, goRoutes, _ := setup.NextConfig(fallback.Source)
 	if fallback.Err == nil && goRoutes == setup.GoRoutesOn && bytes.Equal(updated, fallback.Source) {
 		return
 	}
 	when := fmt.Sprintf("Next.js reads it in place of %s when Node.js runs without TypeScript support, for example on Node.js 20 or with --no-strip-types.", name)
 	if fallback.Err == nil && goRoutes == setup.GoRoutesUnknown && fallback.NamesProperty("goRoutes") {
 		r.Warnings = append(r.Warnings, fmt.Sprintf("Morph cannot tell whether %s sets experimental: { goRoutes: true }, and does not change it. %s If it does not set it, add it by hand.", fallback.Name, when))
+		r.unproven = true
 		return
 	}
 	r.Manual = append(r.Manual, fmt.Sprintf("Add experimental: { goRoutes: true } to the configuration in %s. %s", fallback.Name, when))
@@ -1033,6 +1070,9 @@ func printSetup(r setupReport, failed bool) {
 		fmt.Printf("morph init stopped after these changes in %s:\n", r.App)
 	case unchanged && len(r.Manual) > 0:
 		fmt.Printf("morph init cannot finish the setup of Morph in %s by itself.\n", r.App)
+	case unchanged && r.unproven:
+		// Not "already set up": next build fails when Next.js does not receive the setting.
+		fmt.Printf("morph init changed nothing in %s, but it cannot tell whether Next.js receives experimental: { goRoutes: true }. See the warning below.\n", r.App)
 	case unchanged:
 		fmt.Printf("Morph is already set up in %s.\n", r.App)
 	case r.DryRun:

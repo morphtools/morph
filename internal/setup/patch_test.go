@@ -63,7 +63,7 @@ func TestNextConfig(t *testing.T) {
 		{"create-next-app mjs", "/** @type {import('next').NextConfig} */\nconst nextConfig = {\n  /* config options here */\n  reactCompiler: true,\n};\n\nexport default nextConfig;\n", "/** @type {import('next').NextConfig} */\nconst nextConfig = {\n  experimental: { goRoutes: true },\n  /* config options here */\n  reactCompiler: true,\n};\n\nexport default nextConfig;\n"},
 		{"template without substitution", "module.exports = { env: { A: `goRoutes: true` } };", "module.exports = { experimental: { goRoutes: true }, env: { A: `goRoutes: true` } };"},
 	} {
-		got, state := NextConfig([]byte(tc.in))
+		got, state, _ := NextConfig([]byte(tc.in))
 		if state != GoRoutesOn || string(got) != tc.want {
 			t.Errorf("%s: got %v\n%s", tc.name, state, got)
 		}
@@ -173,7 +173,7 @@ func TestNextConfig(t *testing.T) {
 		{"module.exports = { a: 1,\nexperimental:", GoRoutesUnknown},
 		{"a, experimental:", GoRoutesUnknown},
 	} {
-		if got, state := NextConfig([]byte(tc.in)); state != tc.want || string(got) != tc.in {
+		if got, state, _ := NextConfig([]byte(tc.in)); state != tc.want || string(got) != tc.in {
 			t.Errorf("%q: got %v, want %v\n%s", tc.in, state, tc.want, got)
 		}
 	}
@@ -315,10 +315,53 @@ func TestRealWorldConfigs(t *testing.T) {
 			"experimental: { goRoutes: true, typedRoutes: true,",
 		},
 	} {
-		got, state := NextConfig([]byte(tc.in))
+		got, state, _ := NextConfig([]byte(tc.in))
 		if state != GoRoutesOn || !strings.Contains(string(got), tc.want) {
 			t.Errorf("%s: got %v\n%s", tc.name, state, got)
 		}
+	}
+}
+
+// When NextConfig cannot change a file, it names the first thing that it cannot read or follow,
+// with its line.
+func TestNextConfigReasons(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		// Morph cannot split the file into tokens.
+		{"const half = n! / 2;\nexport default {};\n", "the slash after ! on line 1 can be a division or start a regular expression"},
+		{"const a = {}\nconst b = {} / 2;\nexport default {};\n", "the slash after } on line 2 can be a division or start a regular expression"},
+		{"const of = 4;\nconst h = of / 2;\nexport default {};\n", "the slash after of on line 2 can be a division or start a regular expression"},
+		{"const città = 1;\nexport default {};\n", "line 1 has a character that is not ASCII outside strings, template literals, regular expressions and comments"},
+		{"export default {\n  a: c\\u0061,\n};\n", "line 2 has a backslash outside strings, template literals and regular expressions"},
+		{"export default { a: \"x };\n", "the string, template literal or regular expression on line 1 does not end"},
+		{"/* note\nexport default {};\n", "the comment on line 1 does not end"},
+		{"export default { a: [1 };\n", "the } on line 1 does not close the [ on line 1"},
+		{"export default { a: [1] };\nconst b = (\n", "the ( on line 2 is not closed"},
+		{"export default { a: 1 }};\n", "the } on line 1 closes no bracket"},
+		// Morph cannot tell which object Next.js receives.
+		{"const a = `${x}`;\nexport default {};\n", "the template literal on line 1 has a substitution, whose code can change the object"},
+		{"import \"x\";\nif (a) b();\nexport default {};\n", `line 2 has top-level code at "if" that is not an import, the export or a const, type or interface declaration, and such code can skip the export or change the object`},
+		{"require(\"dotenv\").config();\nmodule.exports = {};\n", `line 1 has top-level code at "require" that is not an import, the export or a const, type or interface declaration, and such code can skip the export or change the object`},
+		{"const a = 1;\n", "it has no export default or module.exports ="},
+		{"export default {};\nmodule.exports = {};\n", "line 2 has a second export"},
+		{"const c = {};\nexport { c as default };\n", "line 2 exports with export {, which Morph does not follow"},
+		{"export default (phase) => ({});\n", "line 1 exports a function, and Morph cannot tell which object it returns"},
+		{"export default async function config() { return {} }\n", "line 1 exports a function, and Morph cannot tell which object it returns"},
+		{"import shared from \"./shared.mjs\";\nexport default shared;\n", "shared is not a const declared at the top level of the file"},
+		{"const c = {};\nconst d = c;\nexport default c;\n", "the file uses c in more places than its declaration and the export, and such a use can change the object"},
+		{"const nextConfig = {};\nexport default withSentryConfig(nextConfig, { silent: true });\n", "the plugin call on line 2 has more than one argument, so Morph cannot tell which one is the config"},
+		{"export default withBundleAnalyzer({ reactStrictMode: true });\n", "the plugin call on line 1 has the config object written inside it"},
+		{"export default { [key]: 1 };\n", "the object on line 1 has a computed key, a getter, a setter or __proto__, which can set any key"},
+		{"export default {\n  experimental: { goRoutes: true },\n  ...shared,\n};\n", "the spread on line 3 comes after experimental and can override it"},
+		{"export default { ...shared };\n", "the spread on line 1 can set experimental, and a setting before it does not override it"},
+		{"export default {\n  experimental: base.experimental,\n};\n", "experimental on line 2 is not an object literal"},
+		{"export default { experimental: { goRoutes: process.env.GO === \"1\" } };\n", "goRoutes on line 1 is not set to true or false"},
+	} {
+		if _, state, why := NextConfig([]byte(tc.in)); state != GoRoutesUnknown || why != tc.want {
+			t.Errorf("%q: got %v %q\nwant %q", tc.in, state, why, tc.want)
+		}
+	}
+	if _, state, why := NextConfig([]byte("export default {};\n")); state != GoRoutesOn || why != "" {
+		t.Error(state, why)
 	}
 }
 

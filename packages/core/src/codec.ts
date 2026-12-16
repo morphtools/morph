@@ -23,8 +23,10 @@ export interface Issue {
 	message: string;
 }
 
-// Issues for a value of the right kind outside the range of its Go type. A stale client rarely
-// causes them, so a decode error with only these does not suggest to generate again.
+// Issues for an integer outside the safe range of a 64-bit integer field without ,string. Go can
+// send such a value to a fresh client, so a decode error with only these does not suggest to
+// generate again. Go cannot send a value outside the range of any other type: there the client
+// is stale, for example after Go widened int32 to int64.
 const rangeIssues = new WeakSet<Issue>();
 
 export function outOfRange(issue: Issue): boolean {
@@ -143,6 +145,12 @@ export function convert(
 					if (!field.optional) issues.push({ path: child, code: "required", message: "Required field" });
 					continue;
 				}
+				// An optional list is left out when it is nil, so it is never null. An optional pointer
+				// has a type that is not nullable.
+				if (item === null && field.optional && field.source !== "path" && field.type.kind === "slice") {
+					issues.push({ path: child, code: "invalid_type", message: "Expected an array" });
+					continue;
+				}
 				const at = field.source === "json" ? "json" : "url";
 				const converted = convert(field.type, item, direction, issues, child, at);
 				if (field.source === "path" && converted !== undefined) checkPath(field, converted, child, issues);
@@ -171,16 +179,13 @@ export function convert(
 			break;
 		case "float64":
 			if (Number.isFinite(value)) return value;
-			return fail("Expected a finite number (float64).", typeof value === "number");
+			return fail("Expected a finite number (float64).");
 		case "float32":
 			if (typeof value === "number") {
 				const rounded = Math.fround(value);
 				if (Number.isFinite(rounded) && (value === 0 || rounded !== 0)) return value;
 			}
-			return fail(
-				"Expected 0 or a number with a magnitude from about 1.4e-45 to 3.4028235e38 (float32).",
-				typeof value === "number"
-			);
+			return fail("Expected 0 or a number with a magnitude from about 1.4e-45 to 3.4028235e38 (float32).");
 		case "int64":
 		case "uint64": {
 			const signed = type.kind === "int64";
@@ -190,7 +195,9 @@ export function convert(
 				const rule = `Expected a safe integer between ${min} and ${Number.MAX_SAFE_INTEGER}`;
 				// Only an integer outside the range is a range issue. A fraction or another type is a
 				// wrong type, which a stale client can cause, so it gets no hint about larger values.
-				const range = Number.isInteger(value);
+				// In a response, Go sends only values of the field type, so a safe integer that is out
+				// of range, such as -1 for uint64, also means a stale client.
+				const range = Number.isInteger(value) && (encode || Math.abs(value as number) > Number.MAX_SAFE_INTEGER);
 				// An input form shows the message of a JSON field, so it stays short there. A path or
 				// query value comes from the URL, so the Go change helps more than the range alone.
 				if (encode && place !== "url") return fail(rule + ".", range);
@@ -202,9 +209,7 @@ export function convert(
 			if (decimal(text, signed)) return !encode && bigint ? BigInt(text) : text;
 			const expected = encode && bigint ? "a bigint" : "a decimal string";
 			return fail(
-				`Expected ${expected} between ${signed ? minInt64 : 0} and ${signed ? maxInt64 : maxUint64} (${type.kind}).`,
-				// Canonical decimal text outside the range. Other text, such as 01 or 1.5, is a wrong type.
-				typeof text === "string" && /^(?:0|-?[1-9]\d*)$/.test(text)
+				`Expected ${expected} between ${signed ? minInt64 : 0} and ${signed ? maxInt64 : maxUint64} (${type.kind}).`
 			);
 		}
 		case "time": {
@@ -219,7 +224,7 @@ export function convert(
 			if (Object.hasOwn(ranges, type.kind)) {
 				const [min, max] = ranges[type.kind as keyof typeof ranges];
 				if (typeof value === "number" && Number.isInteger(value) && value >= min && value <= max) return value;
-				return fail(`Expected an integer between ${min} and ${max} (${type.kind}).`, Number.isInteger(value));
+				return fail(`Expected an integer between ${min} and ${max} (${type.kind}).`);
 			}
 	}
 	return fail(`Invalid ${type.kind} value`);

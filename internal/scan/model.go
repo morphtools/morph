@@ -98,10 +98,15 @@ func (s *scanState) model(t types.Type, pos token.Pos, path string, opt fieldOpt
 		t = types.Unalias(p.Elem())
 		m.Nullable = !opt.optional
 		if _, ok := t.Underlying().(*types.Slice); ok {
-			return fail("pointer to slice.", "Use a slice directly.")
+			// A nil slice already means that the list was not sent.
+			fix := `Use the slice without the pointer. For an optional JSON list, add omitempty, such as []string with json:"tags,omitempty".`
+			if opt.source == "query" {
+				fix = "Use the slice without the pointer. A query list is always optional."
+			}
+			return fail("pointer to slice.", fix)
 		}
-	} else if opt.optional {
-		return fail("omitempty requires a pointer.", "Use a single pointer or remove omitempty.")
+	} else if _, list := t.Underlying().(*types.Slice); opt.optional && !list {
+		return fail("omitempty requires a pointer or a slice.", "Use a single pointer such as *string, a slice such as []string, or remove omitempty.")
 	}
 	if stack[t] {
 		return fail("recursive model.", "Replace the recursive field with a scalar ID.")
@@ -164,7 +169,8 @@ func (s *scanState) model(t types.Type, pos token.Pos, path string, opt fieldOpt
 				return fail("byte slices encode as base64.", "Use a string or a fixed byte array.")
 			}
 			m.Kind = "slice"
-			m.Nullable = true
+			// An optional list is left out when it is nil, so it is never null.
+			m.Nullable = !opt.optional
 			elem := s.model(u.Elem(), pos, path+"[]", fieldOptions{}, stack)
 			m.Elem = &elem
 		case *types.Array:
@@ -185,8 +191,13 @@ func (s *scanState) model(t types.Type, pos token.Pos, path string, opt fieldOpt
 		if opt.source == "path" && !wide && m.Kind != "string" && m.Kind != "enum" {
 			return fail("invalid path type.", "Use string, an enum, int, int64, uint or uint64.")
 		}
-		if m.Kind == "time" || m.Kind == "struct" || m.Kind == "slice" || m.Kind == "array" {
-			return fail("invalid query type.", "Use a supported scalar.")
+		if m.Kind == "slice" {
+			// A query list repeats its key once per item, so each item is one scalar value.
+			if e := m.Elem; e.Kind != "" && (e.Nullable || e.Kind == "time" || e.Kind == "struct" || e.Kind == "slice" || e.Kind == "array") {
+				return fail("invalid query list item type.", "Use a slice of a supported scalar, such as []string or []int64.")
+			}
+		} else if m.Kind == "time" || m.Kind == "struct" || m.Kind == "array" {
+			return fail("invalid query type.", "Use a supported scalar, or a slice of one, such as []string.")
 		}
 		m.Text = wide && opt.codec == "bigint"
 	} else if opt.quoted {
@@ -200,6 +211,9 @@ func (s *scanState) model(t types.Type, pos token.Pos, path string, opt fieldOpt
 		m.Text = true
 	}
 	if opt.codec != "" && (m.Kind == "slice" || m.Kind == "array") && codecElements(opt.codec, t) {
+		if urlField {
+			return fail("conversion "+opt.codec+" does not apply to elements.", "Remove the tag. For items above 2^53-1, use []string with decimal text.")
+		}
 		example := "Value int64 `json:\"value,string\" morph:\"bigint\"`"
 		if opt.codec == "date" {
 			example = "Value time.Time `json:\"value\" morph:\"date\"`"
@@ -299,7 +313,10 @@ func (s *scanState) fields(st *types.Struct, path string, input bool, stack map[
 		}
 		seen[name] = loc
 		if opt.source == "query" {
-			_, opt.optional = types.Unalias(f.Type()).(*types.Pointer)
+			// A pointer or a list makes a query field optional.
+			_, pointer := types.Unalias(f.Type()).(*types.Pointer)
+			_, list := f.Type().Underlying().(*types.Slice)
+			opt.optional = pointer || list
 		}
 		model := s.model(f.Type(), f.Pos(), fieldPath, opt, stack)
 		fields = append(fields, contract.Field{Name: name, Source: opt.source, Optional: opt.optional, Type: model})
