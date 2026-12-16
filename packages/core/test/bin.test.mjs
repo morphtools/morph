@@ -573,6 +573,25 @@ const toolLine = "tool github.com/morphtools/morph/cmd/morph\n";
 const requiring = (required) =>
 	`module web\n\ngo 1.27\n\nrequire github.com/morphtools/morph ${required}\n\n${toolLine}`;
 
+test("leaves other Go errors to Go when the workspace lists the app module", (t) => {
+	// go.work lists the app, but its go line is older than the go line of the app module, so Go fails
+	// for a reason that has nothing to do with the use directives.
+	const root = tempDir(t);
+	const cwd = join(root, "web");
+	mkdirSync(cwd);
+	writeFileSync(join(root, "go.work"), "go 1.21\n\nuse ./web\n");
+	writeFileSync(
+		join(cwd, "go.mod"),
+		`module example.test/web\n\ngo 1.27\n\nrequire github.com/morphtools/morph v${version} // indirect\n\ntool github.com/morphtools/morph/cmd/morph\n`
+	);
+	const env = { ...npmEnv(), GOWORK: "", GOFLAGS: "", GOTOOLCHAIN: "local", GOPROXY: "off" };
+	for (const command of ["check", "init"]) {
+		const result = morph([command], { cwd, env });
+		assert.notEqual(result.status, 0, command);
+		assert.doesNotMatch(result.stderr, /does not list this module|not declared/, command);
+	}
+});
+
 test("stops with MORPH502 when the npm package is newer than the Go tool in go.mod", (t) => {
 	// The Go tool of an older release may not compare the versions, so the launcher does it before
 	// it runs Go. The fake go reports that it ran.
@@ -647,4 +666,7 @@ test("compares prereleases and require blocks as Go does", (t) => {
 		assert.equal(result.status, 1, `${launcher} ${required}`);
 		assert.match(result.stderr, new RegExp(`^MORPH502 @morphtools/core ${launcher} is installed`), launcher);
 	}
+	// Go also accepts a block without a space before the parenthesis.
+	const goMod = `module web\n\ngo 1.27\n\nrequire(\n\tgithub.com/morphtools/morph v0.1.6 // indirect\n)\n\n${toolLine}`;
+	assert.equal(launcherOf(t, "0.1.7")(["check"], { cwd: appWith(t, goMod), env }).status, 1);
 });

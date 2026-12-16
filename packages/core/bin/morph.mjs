@@ -6,9 +6,9 @@
 // then declares that same version in go.mod. `go run` would print "exit status 1" after every failing
 // init and change every exit code to 1.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 const goDownload = "https://go.dev/dl/";
 const modulePath = "github.com/morphtools/morph";
@@ -182,10 +182,10 @@ function setupCommand() {
 
 // directives returns the directives of go.mod in the current folder as [verb, ...fields], with the
 // verb of a block on each of its lines, or [] without go.mod.
-function directives() {
+function directives(file = "go.mod") {
 	let text;
 	try {
-		text = readFileSync("go.mod", "utf8");
+		text = readFileSync(file, "utf8");
 	} catch {
 		return [];
 	}
@@ -194,6 +194,8 @@ function directives() {
 	for (const line of text.split("\n")) {
 		const fields = line
 			.replace(/\/\/.*/, "")
+			// Go also accepts a block without a space before the parenthesis, as in require(.
+			.replace(/^(\s*\w+)\(\s*$/, "$1 (")
 			.trim()
 			.split(/\s+/)
 			.filter(Boolean)
@@ -207,12 +209,26 @@ function directives() {
 	return result;
 }
 
+// declaresTool reports whether go.mod in the current folder declares the Morph tool.
+const declaresTool = () => directives().some(([verb, path]) => verb === "tool" && path === toolPath);
+
 // hidingWorkspace returns the go.work file that hides the Morph tool: go.mod in the current folder
-// declares the tool, but Go uses a workspace that does not list this module. It returns "" otherwise.
+// declares the tool, but Go uses a workspace whose use directives do not list this folder. It
+// returns "" otherwise, also when the workspace lists this folder and Go fails for another reason.
 function hidingWorkspace() {
-	if (!directives().some(([verb, path]) => verb === "tool" && path === toolPath)) return "";
+	if (!declaresTool()) return "";
 	const work = spawnSync("go", ["env", "GOWORK"], { encoding: "utf8" }).stdout?.trim() ?? "";
-	return work === "off" ? "" : work;
+	if (work === "" || work === "off") return "";
+	const here = realpathSync(process.cwd());
+	const listed = directives(work).some(([verb, dir]) => {
+		if (verb !== "use" || !dir) return false;
+		try {
+			return realpathSync(resolve(dirname(work), dir)) === here;
+		} catch {
+			return false;
+		}
+	});
+	return listed ? "" : work;
 }
 
 // explainWorkspace explains a go.work that hides the Morph tool and exits like `go tool`.
@@ -351,6 +367,8 @@ if (args[0] === "init" && !declared()) {
 		if (result.code === 2 && !declared()) {
 			const work = hidingWorkspace();
 			if (work) explainWorkspace(work);
+			// go.mod declares the tool, so Go failed for another reason and its own error explains it.
+			if (declaresTool()) return exit(result);
 			console.error(
 				`morph: the Morph tool is not declared here. Run morph from the root of the Next.js app. To set up Morph there, run:\n  ${setupCommand()}`
 			);
