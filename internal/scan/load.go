@@ -186,9 +186,17 @@ func (l *loader) broken(at contract.Location) error {
 }
 
 func (l *loader) check(path string, files []*ast.File) (*types.Package, error) {
+	previous := -1
 	cfg := types.Config{Importer: l, Error: func(err error) {
 		e := err.(types.Error)
-		l.report(l.at(e.Pos), "MORPH002", e.Msg, "Fix the Go declaration or import.")
+		at := l.at(e.Pos)
+		// go/types prefixes related locations with a tab. Keep them with the primary error.
+		if detail, ok := strings.CutPrefix(e.Msg, "\t"); ok && previous >= 0 {
+			l.diagnostics[previous].Message += fmt.Sprintf(" (%s:%d:%d: %s)", at.Source, at.Line, at.Column, detail)
+			return
+		}
+		previous = len(l.diagnostics)
+		l.report(at, "MORPH002", e.Msg, "Fix the Go declaration or import.")
 	}}
 	pkg, err := cfg.Check(path, l.files, files, l.info)
 	if err != nil {

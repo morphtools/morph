@@ -66,7 +66,7 @@ You can also call the URL with `curl` or any other HTTP client. It is a normal J
 In `next dev`, each route folder runs as its own Go process. After `next build`, one Go program serves all routes.
 
 <Callout type="warn" title="Go variables are not shared in dev">
-  Data in package-level Go variables, such as a cache, is shared by all route folders in production, but not in `next dev`. For example, if the folders `posts` and `posts/[id]` both use a variable in `internal/posts`, each folder has its own copy in `next dev`. A change from one folder is not visible in the other. Keep shared data in a database or another service.
+  Data in package-level Go variables, such as a cache, is shared by all route folders in production, but not in `next dev`. For example, if the folders `posts` and `posts/[id]` both use a variable in `internal/posts`, each folder has its own copy in `next dev`. A change from one folder is not visible in the other. Keep shared data in a database or another service. For a demo without a database, put the routes that share data in one folder.
 </Callout>
 
 ## What to commit

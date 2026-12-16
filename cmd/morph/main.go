@@ -85,11 +85,17 @@ func wantsJSON(args []string) bool {
 	return slices.Contains(args, "--json") || slices.Contains(args, "-json")
 }
 
+func writeJSON(value any) error {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetEscapeHTML(false)
+	return enc.Encode(value)
+}
+
 // usageError reports wrong arguments and exits with code 2. With --json, the report is the
 // command's normal JSON object, so scripts can always parse standard output.
 func usageError(c command, err error, jsonReport any) {
 	if jsonReport != nil {
-		json.NewEncoder(os.Stdout).Encode(jsonReport)
+		writeJSON(jsonReport)
 	} else {
 		fmt.Fprintf(os.Stderr, "morph %s: %v\n%s\n", c.name, err, c.usage())
 	}
@@ -102,6 +108,7 @@ func commandReport(code string, err error, fix string) report {
 }
 
 func main() {
+	takeLauncher()
 	args := os.Args[1:]
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
 		if len(args) == 2 {
@@ -171,7 +178,7 @@ func main() {
 			if err != nil {
 				r.Error = err.Error()
 			}
-			json.NewEncoder(os.Stdout).Encode(r)
+			writeJSON(r)
 		} else {
 			if err == nil || len(r.Changes) > 0 {
 				printSetup(r, err != nil)
@@ -270,8 +277,9 @@ type report struct {
 // watchState is what the watcher keeps between generation runs. The watcher generates again
 // after each change, so its output never asks the user to run morph generate.
 type watchState struct {
-	before   []byte   // The snapshot before this run, or nil for the first run.
-	warnings []string // The warnings of the last run.
+	before      []byte                // The snapshot before this run, or nil for the first run.
+	warnings    []string              // The warnings of the last run.
+	diagnostics []contract.Diagnostic // The errors of the last run.
 	// packages are the folders of the packages that the routes imported in the last run that
 	// loaded them, which the snapshot walk skips. The snapshots watch them too.
 	packages []string
@@ -304,13 +312,13 @@ func execute(root string, args []string, w *watchState) bool {
 		r.Diagnostics = []contract.Diagnostic{}
 	}
 	if wantsJSON(args) {
-		if err := json.NewEncoder(os.Stdout).Encode(r); err != nil {
+		if err := writeJSON(r); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return false
 		}
 	} else {
 		if a := r.Add; a != nil {
-			fmt.Printf("%s api.%s  %s\n%s\n", a.Path, a.Name, a.Source, a.Example)
+			fmt.Printf("%s %s api.%s  %s\n%s\n", a.Method, a.Path, a.Name, a.Source, a.Example)
 			if a.Existing {
 				fmt.Println("Operation already exists.")
 			}
@@ -324,7 +332,12 @@ func execute(root string, args []string, w *watchState) bool {
 		for _, path := range r.Changes {
 			fmt.Println(path)
 		}
-		for _, d := range r.Diagnostics {
+		// The watcher prints the same errors once, not again after each save that keeps them.
+		errs := r.Diagnostics
+		if w.retries() && slices.Equal(errs, w.diagnostics) {
+			errs = nil
+		}
+		for _, d := range errs {
 			if d.Source != "" {
 				fmt.Fprintf(os.Stderr, "%s:%d:%d ", d.Source, d.Line, d.Column)
 			}
@@ -336,15 +349,19 @@ func execute(root string, args []string, w *watchState) bool {
 				fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
 			}
 		}
-		// An add that stops before it writes leaves the bindings as they were.
-		if w.retries() && len(r.Diagnostics) > 0 {
+		// An add conflict leaves the bindings alone. Config and package errors have their own fixes.
+		// The watcher prints the line only with errors that it prints.
+		if w.retries() && len(errs) > 0 {
 			fmt.Fprintln(os.Stderr, "Bindings may be stale. Fix the errors and save to update them.")
-		} else if slices.ContainsFunc(r.Diagnostics, func(d contract.Diagnostic) bool { return d.Code != "MORPH401" }) {
+		} else if slices.ContainsFunc(errs, func(d contract.Diagnostic) bool {
+			return d.Code != "MORPH401" && d.Code != "MORPH501" && d.Code != "MORPH502"
+		}) {
 			fmt.Fprintln(os.Stderr, "Bindings may be stale. Fix errors and run morph generate.")
 		}
 	}
 	if w != nil {
 		w.warnings = r.Warnings
+		w.diagnostics = r.Diagnostics
 		if r.packages != nil {
 			w.packages = skippedDirs(root, r.packages)
 		}
@@ -376,46 +393,56 @@ func run(root string, args []string, w *watchState, r *report) error {
 	if err != nil {
 		return err
 	}
-	scanned := scan.Analyze(root, "", nil)
-	ops, edits, ds := scanned.Operations, scanned.Edits, scanned.Diagnostics
-	r.Warnings = append(r.Warnings, scanned.Warnings...)
-	r.packages = scanned.Packages
-	if len(ds) > 0 {
-		r.Diagnostics = ds
-		return nil
-	}
-	switch args[0] {
-	case "add":
-		result, ds := scaffold.Plan(root, args[1:], ops)
-		if len(ds) > 0 {
-			r.Diagnostics = ds
-			return nil
-		}
-		r.Add = &result
-		if result.Existing {
-			break
-		}
-		// The new route can change the warnings, for example a Middleware that now has a route.
-		scanned = scan.Analyze(root, result.Source, result.Code)
-		ops, edits, ds, r.Warnings, r.packages = scanned.Operations, scanned.Edits, scanned.Diagnostics, scanned.Warnings, scanned.Packages
-		if len(ds) > 0 {
-			r.Diagnostics = ds
-			return nil
-		}
-	}
-	for i := range ops {
-		ops[i].Path = cfg.BasePath + ops[i].Path
-		if cfg.TrailingSlash {
-			ops[i].Path += "/"
-		}
-	}
 	if args[0] == "check" {
+		mod, err := readModule(root)
+		if err != nil {
+			return err
+		}
+		if mod != nil && mod.declares(toolPath) {
+			r.Diagnostics = cfg.pkg.versionDiagnostics(root, mod.version())
+		}
+	}
+	if args[0] != "routes" {
 		if name, on := nextTrailingSlash(root); on && !cfg.TrailingSlash {
 			r.Warnings = append(r.Warnings, name+" sets trailingSlash: true, but "+configFile+" does not. Next.js redirects client requests without a trailing slash and the calls fail. Set \"trailingSlash\": true in "+configFile+" and run morph generate.")
 		}
 		if warning := basePathMismatch(root, cfg); warning != "" {
 			r.Warnings = append(r.Warnings, warning)
 		}
+	}
+	scanned := scan.Analyze(root, "", nil)
+	ops, edits, ds := scanned.Operations, scanned.Edits, scanned.Diagnostics
+	configWarnings := r.Warnings
+	r.Warnings = append(configWarnings, scanned.Warnings...)
+	r.packages = scanned.Packages
+	if len(ds) > 0 {
+		r.Diagnostics = append(r.Diagnostics, ds...)
+		return nil
+	}
+	switch args[0] {
+	case "add":
+		result, ds := scaffold.Plan(root, args[1:], ops)
+		if len(ds) > 0 {
+			r.Diagnostics = append(r.Diagnostics, ds...)
+			return nil
+		}
+		result.Path = cfg.routePath(result.Path)
+		r.Add = &result
+		if result.Existing {
+			break
+		}
+		// The new route can change the warnings, for example a Middleware that now has a route.
+		scanned = scan.Analyze(root, result.Source, result.Code)
+		ops, edits, ds = scanned.Operations, scanned.Edits, scanned.Diagnostics
+		r.Warnings = append(configWarnings, scanned.Warnings...)
+		r.packages = scanned.Packages
+		if len(ds) > 0 {
+			r.Diagnostics = append(r.Diagnostics, ds...)
+			return nil
+		}
+	}
+	for i := range ops {
+		ops[i].Path = cfg.routePath(ops[i].Path)
 	}
 	if args[0] == "routes" {
 		r.Operations = append(r.Operations, ops...)
@@ -425,7 +452,7 @@ func run(root string, args []string, w *watchState, r *report) error {
 	client := l.Client
 	files, ds := generate.Render(ops, client)
 	if len(ds) > 0 {
-		r.Diagnostics = ds
+		r.Diagnostics = append(r.Diagnostics, ds...)
 		return nil
 	}
 	cfg.filterAdapters(files, client)
@@ -495,21 +522,39 @@ func run(root string, args []string, w *watchState, r *report) error {
 	return nil
 }
 
+func (pkg packageJSON) versionDiagnostics(root, version string) []contract.Diagnostic {
+	if version == "" {
+		return nil // No published version to compare for a local Go replacement.
+	}
+	want := strings.TrimPrefix(version, "v")
+	var ds []contract.Diagnostic
+	for _, name := range pkg.morphPackages() {
+		if got := installedVersion(root, name); got != "" && got != want {
+			fix := fmt.Sprintf("Run npx --no morph init to install %s@%s.", name, want)
+			if newerRelease(got, want) {
+				fix += fmt.Sprintf(" Or run go get -tool %s@v%s to update the Go tool.", toolPath, got)
+			}
+			ds = append(ds, contract.Diagnostic{
+				Code:    "MORPH502",
+				Message: fmt.Sprintf("%s %s is installed, but go.mod requires Morph %s.", name, got, version),
+				Fix:     fix,
+			})
+		}
+	}
+	return ds
+}
+
 // basePathMismatch returns a warning when the basePath of next.config and of morph.config.json
 // can differ, or "".
 func basePathMismatch(root string, cfg appConfig) string {
-	name, base, set, literal := nextBasePath(root)
+	name, base, literal, warning := nextBasePath(root, cfg.BasePath)
 	switch {
-	case set && !literal:
-		return unreadableBasePath(name)
 	case literal && !basePathPattern.MatchString(base):
 		return unsupportedBasePath(name, base)
 	case literal && base != cfg.BasePath:
 		return fmt.Sprintf("%s sets basePath: %q, but %s sets \"basePath\": %q. The generated client calls the wrong URLs and they fail with 404. Set \"basePath\": %q in %s and run morph generate.", name, base, configFile, cfg.BasePath, base, configFile)
-	case !set && cfg.BasePath != "":
-		return missingBasePath(name, cfg.BasePath)
 	}
-	return ""
+	return warning
 }
 
 // ignoresOutdated reports whether morph init would change the linter and formatter ignores, or

@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -177,6 +176,17 @@ func TestTrailingSlash(t *testing.T) {
 	}
 }
 
+func TestRouteConfigWarnings(t *testing.T) {
+	root := app(t)
+	write(t, root, "next.config.ts", "export default { basePath: '/docs', trailingSlash: true }")
+	for _, args := range [][]string{{"add", "GET", "/books", "--dry-run"}, {"add", "GET", "/books"}, {"generate"}, {"check"}} {
+		r := invoke(t, root, args...)
+		if len(r.Warnings) != 2 || !strings.Contains(r.Warnings[0], "trailingSlash") || !strings.Contains(r.Warnings[1], "basePath") {
+			t.Errorf("%v: %q", args, r.Warnings)
+		}
+	}
+}
+
 func TestCheckBasePath(t *testing.T) {
 	root := app(t)
 	write(t, root, "next.config.ts", "export default {\n  basePath: '/docs',\n};\n")
@@ -205,9 +215,36 @@ func TestCheckBasePath(t *testing.T) {
 	if r := invoke(t, root, "check"); len(r.Warnings) != 1 || r.Warnings[0] != `morph.config.json sets "basePath": "/docs", but Morph found no basePath in next.config.ts. If next.config.ts gets basePath from elsewhere, such as a shared config or a plugin, keep both equal. If it sets no basePath, the generated client calls the wrong URLs and they fail with 404: remove "basePath" from morph.config.json and run morph generate.` {
 		t.Fatal(r.Warnings)
 	}
-	// generate does not warn about it.
-	if r := invoke(t, root, "generate"); len(r.Warnings) != 0 {
+	if r := invoke(t, root, "generate"); len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "found no basePath") {
 		t.Fatal(r.Warnings)
+	}
+}
+
+func TestInitFailedInstall(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "go.mod", "module example.test/app\ngo 1.27\nrequire "+modulePath+" v0.1.2\ntool "+toolPath+"\n")
+	write(t, root, "package.json", `{"dependencies":{"next":"16.5.1"}}`)
+	write(t, root, "pnpm-lock.yaml", "")
+	write(t, root, "pnpm", "#!/bin/sh\nexit 1\n")
+	if err := os.Chmod(filepath.Join(root, "pnpm"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	const command = "pnpm add @morphtools/core@0.1.2"
+	if out, stderr, code := cli(t, root, "init"); code != 1 || out != "" || !strings.Contains(stderr, command) {
+		t.Errorf("text: %d %q %q", code, out, stderr)
+	}
+	for _, partial := range []bool{false, true} {
+		var want []string
+		if partial {
+			write(t, root, "pnpm", "#!/bin/sh\necho changed > pnpm-lock.yaml\nexit 1\n")
+			want = []string{"pnpm-lock.yaml"}
+		}
+		out, stderr, code := cli(t, root, "init", "--json")
+		var r setupReport
+		if code != 1 || stderr != "" || json.Unmarshal([]byte(out), &r) != nil || !strings.Contains(r.Error, command) || !slices.Equal(r.Changes, want) {
+			t.Errorf("partial %v: %d %q %q", partial, code, out, stderr)
+		}
 	}
 }
 
@@ -289,8 +326,8 @@ func TestSetupEdgeCases(t *testing.T) {
 	}
 }
 
-// morph dev stops when its first run fails, so its output asks to run a command again. morph watch
-// goes on and generates again after the next save.
+// morph dev and morph watch stop when their first run fails, so their output asks to run a command
+// again.
 func TestFirstRunFailureWording(t *testing.T) {
 	root := app(t)
 	write(t, root, "src/app/api/posts/list.go", "package route\nimport \"net/http\"\n// morph:GET\nfunc list(*http.Request)(bool,error){return 1,nil}\n")
@@ -300,48 +337,43 @@ func TestFirstRunFailureWording(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	_, stderr, code := cli(t, root, "dev")
-	if code != 1 || exists(root, "next-started") || !strings.Contains(stderr, "Bindings may be stale. Fix errors and run morph generate.") || !strings.Contains(stderr, "generation failed before next dev") || strings.Contains(stderr, "save") || strings.Contains(stderr, "watcher") {
-		t.Fatalf("dev: exit %d: %s", code, stderr)
+	for _, command := range []string{"dev", "watch"} {
+		_, stderr, code := cli(t, root, command)
+		if code != 1 || exists(root, "next-started") || !strings.Contains(stderr, "Bindings may be stale. Fix errors and run morph generate.") || !strings.Contains(stderr, "morph "+command) || !strings.Contains(stderr, "Fix them and start it again.\n") || strings.Contains(stderr, "save") || strings.Contains(stderr, "watcher") {
+			t.Fatalf("%s: exit %d: %s", command, code, stderr)
+		}
 	}
+}
 
-	var log bytes.Buffer
-	cmd := exec.Command(os.Args[0], "watch")
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "MORPH_TEST_MAIN=1")
-	r, w, err := os.Pipe()
+// A config error at the start stops morph watch too, as the docs say.
+func TestWatchStopsOnConfigError(t *testing.T) {
+	root := app(t)
+	write(t, root, legacyConfigFile, "{}\n")
+	_, stderr, code := cli(t, root, "watch")
+	if code != 1 || !strings.Contains(stderr, "MORPH501") {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+}
+
+func TestGoModInitOutput(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "app/api/list.go", "package route\n")
+	log, err := os.CreateTemp(t.TempDir(), "stderr")
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd.Stderr = w
-	if err := cmd.Start(); err != nil {
+	defer log.Close()
+	old := os.Stderr
+	os.Stderr = log
+	defer func() { os.Stderr = old }()
+	if err := runCommand(root, "go", "mod", "init", "example.test/app"); err != nil {
 		t.Fatal(err)
 	}
-	w.Close()
-	read := make(chan struct{})
-	go func() {
-		buf := make([]byte, 4096)
-		for {
-			n, err := r.Read(buf)
-			log.Write(buf[:n])
-			if err != nil || strings.Contains(log.String(), "save to update them") {
-				close(read)
-				return
-			}
-		}
-	}()
-	select {
-	case <-read:
-	case <-time.After(20 * time.Second):
+	if err := runCommand(root, "go", "mod", "init", "example.test/app"); err == nil {
+		t.Fatal("expected an error on the second init")
 	}
-	// watch keeps running after a failed first run.
-	time.Sleep(500 * time.Millisecond)
-	alive := cmd.ProcessState == nil && cmd.Process.Signal(syscall.Signal(0)) == nil
-	cmd.Process.Signal(syscall.SIGTERM)
-	cmd.Wait()
-	r.Close()
-	<-read
-	if !alive || !strings.Contains(log.String(), "Bindings may be stale. Fix the errors and save to update them.") || strings.Contains(log.String(), "morph generate") {
-		t.Fatalf("watch: alive %v: %s", alive, log.String())
+	data, err := os.ReadFile(log.Name())
+	if err != nil || !bytes.Contains(data, []byte("creating new go.mod")) || !bytes.Contains(data, []byte("already exists")) || bytes.Contains(data, []byte("to add module")) || bytes.Contains(data, []byte("go mod tidy")) {
+		t.Fatalf("%v %q", err, data)
 	}
 }

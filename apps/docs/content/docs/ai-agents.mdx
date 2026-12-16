@@ -17,7 +17,9 @@ Morph needs Next.js 16.5.0 or later. First check the version of `next` in the pr
 
 If `next` is not installed and its range in `package.json` has no version that `init` can read, such as `*`, `latest`, a Git or URL address, or `catalog:`, `init` stops with an `error` and changes nothing. Install the dependencies first.
 
-Run this command in the root of the Next.js app:
+If `package.json` lists `@morphtools/core`, install the app dependencies first and follow [Upgrade Morph](/docs/installation#upgrade-morph). Use `npx --no morph init --json` for an existing app.
+
+For a new installation, run this command in the root of the Next.js app.
 
 ```bash
 npx -y @morphtools/core@latest init --json
@@ -108,11 +110,11 @@ If the Go code has a problem, `diagnostics` has the place and the fix, and the e
 }
 ```
 
-`tsc` then finds the TypeScript code that uses a field or a route that changed. `npx --no morph check --json` does the same check as `generate` but writes nothing.
+`tsc` then finds the TypeScript code that uses a field or a route that changed. `npx --no morph check --json` checks the generated files without writing them. It also checks the installed Morph npm versions against `go.mod`. Even with a current client and no file changes, `MORPH502` can fail the check. [Match the versions](/docs/installation#match-package-versions) and check again.
 
 ## The Morph section of AGENTS.md
 
-[`init`](/docs/installation#write-the-instructions-for-coding-agents) writes this section to the `AGENTS.md` of the app, and `morph dev` keeps it up to date. It sends the agent to the docs in `node_modules/@morphtools/core/dist/docs`, which are the docs of the installed version, as Markdown. If `CLAUDE.md` exists and does not have `@AGENTS.md` yet, `init` also adds the line `@AGENTS.md` to it, so Claude Code reads the section too.
+[`init`](/docs/installation#write-the-instructions-for-coding-agents) writes this section to the `AGENTS.md` of the app, and `morph dev` keeps it up to date. It sends the agent to the docs in `node_modules/@morphtools/core/dist/docs`, which are the docs of the installed version, as Markdown. If `CLAUDE.md` exists, `init` adds the line `@AGENTS.md` so Claude Code reads the section too. It skips this step if the file has its own Morph section or already imports `@AGENTS.md` or `@./AGENTS.md`. Examples in code blocks, inline code and HTML comments do not count as imports.
 
 This is the section for an app with an `app` folder in its root. In an app with a `src` folder, it names `src/app/api` and `src/morph`. If you set up Morph with `--no-agent-files`, you can copy it into your `AGENTS.md` or `CLAUDE.md` yourself.
 
