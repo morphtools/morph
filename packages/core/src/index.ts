@@ -8,6 +8,8 @@ export interface ServerConfig {
 }
 
 // Bump with internal/generate/typescript.go when the descriptor format changes incompatibly.
+// Version 1 is the first published format: 0.1.4 and earlier releases have no contractVersion, so
+// the format changes before the first release with it, such as competitors, need no bump.
 const contractVersion = 1;
 
 interface Spec<M extends string> {
