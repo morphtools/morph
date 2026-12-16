@@ -17,6 +17,7 @@ Windows is not supported. The Morph CLI uses features of macOS and Linux and doe
 
 | Limit | What to do |
 | --- | --- |
+| Morph supports only the App Router. It does not see routes in the `pages` folder, also in `pages/api`, and does not count them as [routes that Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first). So the client can accept a call whose URL Next.js sends to a `pages` route, the example call of `add` can go to a `pages` route, and the [`MORPH105`](/docs/diagnostics#routes) checks ignore them. A dynamic segment with another name than a `pages` route at the same place, such as `[id]` and `[slug]`, stops `next dev` and `next start` with an error that only Next.js reports | Do not put `pages` routes under the paths that your Morph routes use. For example, with Morph routes in `app/api/posts`, put no routes in `pages/api/posts` |
 | Routes receive and return JSON only. No streaming, WebSockets, files or form uploads | Write a `route.ts` or your own `route.go` in another folder |
 | The request body can be up to 1 MiB | Upload large files directly to your file storage |
 | `GET`, `POST`, `PUT`, `PATCH` and `DELETE` only. Next.js answers `HEAD` with your `GET` route and `OPTIONS` with status 204 and an `Allow` header | For CORS preflight requests, set the headers in `next.config` or in a proxy. A route with another method needs its own URL, because a `route.go` from Morph cannot share a folder with another route file |

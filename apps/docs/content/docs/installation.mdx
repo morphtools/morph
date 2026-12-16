@@ -13,6 +13,8 @@ This page adds Morph to an existing Next.js app. After it, you can create your f
 - macOS or Linux. Windows is not supported: the Morph CLI does not run there
 - Turbopack, the default bundler of `next dev` and `next build`. Go routes do not work with webpack. If the `dev` or `build` script uses `--webpack`, remove it. See [Change the scripts](#change-the-scripts)
 
+Morph supports only the App Router. It does not see routes in the `pages` folder, also in `pages/api`. An app can still have a `pages` folder, but do not put `pages` routes under the paths that your Morph routes use. See [Limits](/docs/limits#routes).
+
 ## Run init
 
 Run this command in the root of the Next.js app, the folder that contains `package.json`:
