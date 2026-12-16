@@ -134,7 +134,9 @@ func (s input) decode(r *http.Request, dst reflect.Value) error {
 		return invalidInput
 	}
 	for key, values := range q {
-		if s.fields[key].source != "query" || len(values) != 1 {
+		// A query list repeats its key once per item. A scalar takes one value.
+		f := s.fields[key]
+		if f.source != "query" || len(values) != 1 && dst.FieldByIndex(f.index).Kind() != reflect.Slice {
 			return invalidInput
 		}
 	}
@@ -164,6 +166,21 @@ func (s input) decode(r *http.Request, dst reflect.Value) error {
 				return invalidInput
 			}
 		case "query":
+			if v.Kind() == reflect.Slice {
+				// A missing key leaves the list nil.
+				values := q[name]
+				if len(values) == 0 {
+					continue
+				}
+				list := reflect.MakeSlice(v.Type(), len(values), len(values))
+				for i, value := range values {
+					if !utf8.ValidString(value) || !scalar(list.Index(i), value, s.enums[name], false) {
+						return invalidInput
+					}
+				}
+				v.Set(list)
+				continue
+			}
 			if !q.Has(name) {
 				if v.Kind() == reflect.Pointer {
 					continue

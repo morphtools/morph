@@ -143,6 +143,12 @@ export function convert(
 					if (!field.optional) issues.push({ path: child, code: "required", message: "Required field" });
 					continue;
 				}
+				// An optional list is left out when it is nil, so it is never null. An optional pointer
+				// has a type that is not nullable.
+				if (item === null && field.optional && field.source !== "path" && field.type.kind === "slice") {
+					issues.push({ path: child, code: "invalid_type", message: "Expected an array" });
+					continue;
+				}
 				const at = field.source === "json" ? "json" : "url";
 				const converted = convert(field.type, item, direction, issues, child, at);
 				if (field.source === "path" && converted !== undefined) checkPath(field, converted, child, issues);

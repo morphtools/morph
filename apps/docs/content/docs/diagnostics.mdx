@@ -75,6 +75,16 @@ For a struct field, a `MORPH201` message starts with a name such as `Post.ID`. T
 
 For `morph:"bigint"` on the wrong type in a path or query, the fix is `Remove the tag, or change the field type to int64 or uint64.`
 
+### Messages for optional fields and lists
+
+| Code | Message | Fix |
+| --- | --- | --- |
+| `MORPH201` | `CreateInput.Tags: omitempty requires a pointer or a slice.` | `Use a single pointer such as *string, a slice such as []string, or remove omitempty.` |
+| `MORPH201` | `CreateInput.Tags: pointer to slice.` | ``Use the slice without the pointer. For an optional JSON list, add omitempty, such as []string with json:"tags,omitempty".`` For a query field: `Use the slice without the pointer. A query list is always optional.` |
+| `MORPH201` | `ListInput.Tags: invalid query list item type.` | `Use a slice of a supported scalar, such as []string or []int64.` |
+| `MORPH201` | `ListInput.After: invalid query type.` | `Use a supported scalar, or a slice of one, such as []string.` |
+| `MORPH201` | `ListInput.IDs: conversion bigint does not apply to elements.` | For a query list: `Remove the tag. For items above 2^53-1, use []string with decimal text.` |
+
 ## Generated files
 
 | Code | Meaning | Fix |

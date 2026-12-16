@@ -460,3 +460,69 @@ func TestNumbers(t *testing.T) {
 		t.Fatalf("got %d %s", w.Code, w.Body)
 	}
 }
+
+// An optional list is nil when the key is missing and an empty slice for [], so a PATCH route can
+// tell "not sent" from "clear". null is an error, as for an optional pointer.
+func TestOptionalList(t *testing.T) {
+	type note struct {
+		Tags []state `json:"tags,omitempty"`
+	}
+	type input struct {
+		Tags  []string `json:"tags,omitempty"`
+		Notes []note   `json:"notes,omitempty"`
+	}
+	describe := func(list []string) string {
+		if list == nil {
+			return "nil"
+		}
+		return fmt.Sprintf("%q", list)
+	}
+	h := morph.Handler(func(_ *http.Request, in input) (string, error) {
+		notes := "nil"
+		if in.Notes != nil {
+			notes = fmt.Sprint(len(in.Notes))
+			for _, n := range in.Notes {
+				notes += fmt.Sprintf(" %v", n.Tags == nil)
+			}
+		}
+		return describe(in.Tags) + " " + notes, nil
+	}, morph.Enum("notes.tags", "a"))
+	for body, want := range map[string]string{
+		`{}`:                                `"nil nil"`,
+		`{"tags":[]}`:                       `"[] nil"`,
+		`{"tags":["b","a",""]}`:             `"[\"b\" \"a\" \"\"] nil"`,
+		`{"notes":[{},{"tags":["a"]}]}`:     `"nil 2 true false"`,
+		`{"notes":[{"tags":[]}],"tags":[]}`: `"[] 1 false"`,
+	} {
+		check(t, serve(h, "", "", body), 200, want)
+	}
+	for _, body := range []string{`{"tags":null}`, `{"tags":[null]}`, `{"tags":"a"}`, `{"tags":[1]}`, `{"notes":null}`, `{"notes":[{"tags":null}]}`, `{"notes":[{"tags":["b"]}]}`} {
+		check(t, serve(h, "", "", body), 400, bad)
+	}
+}
+
+// A query list repeats its key once per item, in order. A missing key gives nil.
+func TestQueryList(t *testing.T) {
+	type input struct {
+		Tags   []string  `query:"tag"`
+		IDs    []int64   `query:"id"`
+		States []state   `query:"state"`
+		Ratios []float32 `query:"ratio"`
+		Flag   *bool     `query:"flag"`
+	}
+	h := morph.Handler(func(_ *http.Request, in input) (string, error) {
+		return fmt.Sprintf("%q %v %q %v %v", in.Tags, in.IDs, in.States, in.Ratios, in.Tags == nil), nil
+	}, morph.Enum("state", "a", "b"))
+	for query, want := range map[string]string{
+		"":                  `"[] [] [] [] true"`,
+		"tag=b&tag=a&tag=b": `"[\"b\" \"a\" \"b\"] [] [] [] false"`,
+		"tag=":              `"[\"\"] [] [] [] false"`,
+		"id=-9007199254740991&id=0&id=9007199254740991": `"[] [-9007199254740991 0 9007199254740991] [] [] true"`,
+		"state=b&state=a&ratio=1.5&ratio=2e-3":          `"[] [] [\"b\" \"a\"] [1.5 0.002] true"`,
+	} {
+		check(t, serve(h, query, "", ""), 200, want)
+	}
+	for _, query := range []string{"id=9007199254740992", "id=1&id=x", "id=1.0", "state=c", "tag=%ff", "ratio=1e39", "flag=true&flag=false", "Tag=a"} {
+		check(t, serve(h, query, "", ""), 400, bad)
+	}
+}

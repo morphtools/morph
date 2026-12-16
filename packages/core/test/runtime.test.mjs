@@ -734,3 +734,87 @@ test("an optional catch-all without segments leaves out its segment", async (t) 
 	const named = struct(field("toString", segments, "path", true));
 	assert.equal(operation({ ...base, path: "/api/docs/[[...toString]]", input: named }).readKey({})[3], "/api/docs");
 });
+
+test("an optional JSON list is left out when undefined and is never null", async (t) => {
+	const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ title: "a" }));
+	const list = { kind: "slice", nullable: true, elem: string };
+	const note = struct(field("tags", list, "json", true));
+	const input = struct(
+		field("id", string, "path"),
+		field("tags", list, "json", true),
+		field("notes", { kind: "slice", elem: note })
+	);
+	const output = struct(field("title"), field("tags", list, "json", true));
+	const op = operation({ ...write, input, output }, config);
+	for (const [value, body] of [
+		[{ id: "1", notes: [] }, { notes: [] }],
+		[{ id: "1", tags: undefined, notes: [{}] }, { notes: [{}] }],
+		[
+			{ id: "1", tags: [], notes: [{ tags: [] }] },
+			{ tags: [], notes: [{ tags: [] }] },
+		],
+		[
+			{ id: "1", tags: ["b", "a"], notes: [] },
+			{ tags: ["b", "a"], notes: [] },
+		],
+	]) {
+		assert.equal(op.inputSchema.safeParse(value).success, true);
+		assert.deepEqual(await op(value), { title: "a" });
+		assert.deepEqual(JSON.parse(fetch.mock.calls.at(-1).arguments[1].body), body);
+	}
+	const calls = fetch.mock.callCount();
+	for (const [value, path] of [
+		[{ id: "1", tags: null, notes: [] }, ["tags"]],
+		[{ id: "1", tags: [null], notes: [] }, ["tags", 0]],
+		[{ id: "1", notes: [{ tags: null }] }, ["notes", 0, "tags"]],
+	]) {
+		const result = op.inputSchema.safeParse(value);
+		assert.deepEqual(
+			result.issues.map((issue) => [issue.path, issue.code]),
+			[[path, "invalid_type"]]
+		);
+		await assert.rejects(op(value), { kind: "input" });
+	}
+	assert.equal(fetch.mock.callCount(), calls);
+	// Go omits a nil or empty list with omitempty, so a response without it is valid and null is not.
+	fetch.mock.mockImplementation(async () => Response.json({ title: "a", tags: null }));
+	await assert.rejects(op({ id: "1", notes: [] }), (error) => {
+		assert.equal(error.kind, "decode");
+		assert.deepEqual(error.issues[0].path, ["tags"]);
+		return true;
+	});
+	assert.equal(op.outputSchema.safeParse({ title: "a", tags: null }).success, false);
+	assert.equal(op.outputSchema.safeParse({ title: "a" }).success, true);
+});
+
+test("a query list repeats its key once per item, in order", async (t) => {
+	const fetch = t.mock.method(globalThis, "fetch", async () => Response.json("ok"));
+	const input = struct(
+		field("tag", { kind: "slice", elem: string }, "query", true),
+		field("id", { kind: "slice", elem: { kind: "int64" } }, "query", true),
+		field("a", string, "query", true)
+	);
+	const op = operation({ ...hello, input }, config);
+	for (const [value, path] of [
+		[{}, "/api/hello"],
+		[{ tag: undefined, id: [] }, "/api/hello"],
+		[{ tag: [""] }, "/api/hello?tag="],
+		[{ tag: ["b", "a b", "b"], id: [-1, 2], a: "x" }, "/api/hello?a=x&id=-1&id=2&tag=b&tag=a+b&tag=b"],
+	]) {
+		assert.deepEqual(op.readKey(value), ["morph", "read", hello.name, path]);
+		assert.equal(op.inputSchema.safeParse(value).success, true);
+		await op(value);
+		assert.equal(fetch.mock.calls.at(-1).arguments[0], "https://example.org" + path);
+	}
+	for (const [value, path] of [
+		[{ tag: null }, ["tag"]],
+		[{ tag: "a" }, ["tag"]],
+		[{ tag: [1] }, ["tag", 0]],
+		[{ id: [2 ** 53] }, ["id", 0]],
+	]) {
+		assert.deepEqual(
+			op.inputSchema.safeParse(value).issues.map((issue) => issue.path),
+			[path]
+		);
+	}
+});

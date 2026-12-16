@@ -140,6 +140,40 @@ For an optional body field, use a pointer and `omitempty`:
 Title *string `json:"title,omitempty"`
 ```
 
+### Optional lists
+
+For an optional list in the body, use a slice with `omitempty`. A pointer is not necessary: a `nil` slice means that the caller did not send the list.
+
+```go title="src/app/api/bookmarks/create.go"
+type CreateInput struct {
+	URL   string   `json:"url"`
+	Title string   `json:"title"`
+	Tags  []string `json:"tags,omitempty"`
+}
+```
+
+```ts
+await api.bookmarks.create({ url, title }); // in.Tags is nil
+await api.bookmarks.create({ url, title, tags: [] }); // in.Tags is empty, not nil
+await api.bookmarks.create({ url, title, tags: ["go", "web"] });
+```
+
+The TypeScript property is `tags?: Array<string> | undefined`. `null` is an error. In a `PATCH` route, `nil` means "do not change" and `[]` means "remove all the items". See [Optional and nullable fields](/docs/types#optional-and-nullable-fields).
+
+A query field can also be a list. The client repeats the key once for each item, in order. A missing key gives `nil`:
+
+```go title="src/app/api/bookmarks/list.go"
+type ListInput struct {
+	Tags []string `query:"tag"`
+}
+```
+
+```ts
+await api.bookmarks.list({ tag: ["go", "web"] }); // GET /api/bookmarks?tag=go&tag=web
+```
+
+A query list is always optional. An empty list sends no key, so Go gets `nil`, not an empty slice. Each item is a single value, such as a `string`, an enum or an `int64`.
+
 ### Catch-all folders
 
 A `[...slug]` folder matches one or more segments of the URL. A `[[...slug]]` folder also matches the URL without them. Each segment is one item of a `[]string` field in `PathParams`:
