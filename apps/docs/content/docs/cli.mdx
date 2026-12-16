@@ -59,7 +59,7 @@ It does only the steps that are not done yet, so you can run it again safely. It
 | `--no-agent-files` | Do not change `AGENTS.md` or `CLAUDE.md` in this run. To turn this off for good, set `"agentFiles": false` in [morph.config.json](#morphconfigjson) |
 | `--json` | Show the result as JSON |
 
-To find the editor folder, Morph looks for `.vscode`, `.git` or `pnpm-workspace.yaml` in the app folder and then in its parent folders. It stops at the Git root and never uses your home folder or a folder above it. If it finds nothing, it uses the app folder.
+To find the editor folder, Morph looks for `.vscode`, `.git` or `pnpm-workspace.yaml` in the app folder and then in its parent folders. It stops at the Git root and never uses your home folder or a folder above it. If it finds nothing, it uses the app folder. If you run `init` again with another `--workspace`, it sets up the new folder and does not change the old one. Delete `.vscode/morph-packages` there, and the `GOPACKAGESDRIVER` setting in its `.vscode/settings.json`, yourself.
 
 ```json title="Output with --json, formatted"
 {
