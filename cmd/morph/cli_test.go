@@ -301,7 +301,7 @@ func TestFirstRunFailureWording(t *testing.T) {
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	for _, command := range []string{"dev", "watch"} {
 		_, stderr, code := cli(t, root, command)
-		if code != 1 || exists(root, "next-started") || !strings.Contains(stderr, "Bindings may be stale. Fix errors and run morph generate.") || !strings.Contains(stderr, "morph "+command) || !strings.Contains(stderr, "Fix them and start it again") || strings.Contains(stderr, "save") || strings.Contains(stderr, "watcher") {
+		if code != 1 || exists(root, "next-started") || !strings.Contains(stderr, "Bindings may be stale. Fix errors and run morph generate.") || !strings.Contains(stderr, "morph "+command) || !strings.Contains(stderr, "Fix them and start it again.\n") || strings.Contains(stderr, "save") || strings.Contains(stderr, "watcher") {
 			t.Fatalf("%s: exit %d: %s", command, code, stderr)
 		}
 	}

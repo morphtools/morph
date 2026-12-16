@@ -222,9 +222,9 @@ func watch(ctx context.Context, root string, args []string) error {
 	state := &watchState{final: true}
 	if !execute(root, []string{"generate"}, state) {
 		if args[0] == "dev" {
-			return errors.New("morph dev did not start next dev because of the errors above. Fix them and start it again")
+			return errors.New("morph dev did not start next dev because of the errors above. Fix them and start it again.")
 		}
-		return errors.New("morph watch stopped because of the errors above. Fix them and start it again")
+		return errors.New("morph watch stopped because of the errors above. Fix them and start it again.")
 	}
 	state.final = false
 	var failed bool
