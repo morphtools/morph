@@ -296,11 +296,11 @@ func setupApp(root string, opts setupOptions) (setupReport, error) {
 // step to manual and changes nothing.
 func agentFiles(root, workspace string, r *setupReport, change func(string, func() error) error) error {
 	const copySection = "Copy the Morph section from https://morphtools.dev/docs/ai-agents.md into it yourself, or set \"agentFiles\": false in " + configFile + "."
-	manual := len(r.Manual)
 	agentsPath, err := agents.Target(root, "AGENTS.md")
 	switch {
 	case errors.Is(err, agents.ErrLink):
 		r.Manual = append(r.Manual, "AGENTS.md is not a regular file or is a symbolic link that does not resolve to a file in this folder. Fix the file or link, then run morph init again. "+copySection)
+		return nil
 	case errors.Is(err, os.ErrNotExist):
 		data := agents.Block(layout.Detect(root)) + "\n"
 		if err := change("AGENTS.md", func() error { return writeNew(agentsPath, data) }); err != nil {
@@ -309,16 +309,12 @@ func agentFiles(root, workspace string, r *setupReport, change func(string, func
 	case err != nil:
 		return err
 	default:
-		if err := updateAgentFile(root, agentsPath, r, change, func(raw []byte) ([]byte, error) {
+		usable, err := updateAgentFile(root, agentsPath, r, change, func(raw []byte) ([]byte, error) {
 			return agents.Apply(raw, agents.Block(layout.Detect(root)))
-		}); err != nil {
+		})
+		if err != nil || !usable {
 			return err
 		}
-	}
-
-	// Do not import an unusable AGENTS.md. It could even be a dangling link to CLAUDE.md.
-	if len(r.Manual) != manual {
-		return nil
 	}
 
 	// Claude Code reads AGENTS.md only when there is no CLAUDE.md, so an existing CLAUDE.md must
@@ -343,16 +339,18 @@ func agentFiles(root, workspace string, r *setupReport, change func(string, func
 			return nil
 		}
 	}
-	return updateAgentFile(root, claudePath, r, change, agents.ApplyClaude)
+	_, err = updateAgentFile(root, claudePath, r, change, agents.ApplyClaude)
+	return err
 }
 
 // updateAgentFile changes the existing instruction file at path with update. When update fails or
-// the file cannot be replaced safely, it adds a step to manual instead.
-func updateAgentFile(root, path string, r *setupReport, change func(string, func() error) error, update func([]byte) ([]byte, error)) error {
+// the file cannot be replaced safely, it adds a step to manual instead. The result says whether
+// the file was updated or already contains a usable Morph section.
+func updateAgentFile(root, path string, r *setupReport, change func(string, func() error) error, update func([]byte) ([]byte, error)) (bool, error) {
 	name := relative(root, path)
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return err
+		return false, err
 	}
 	updated, err := update(raw)
 	if err == nil && agents.HasLegacySection(updated) {
@@ -373,11 +371,11 @@ func updateAgentFile(root, path string, r *setupReport, change func(string, func
 	case errors.Is(err, agents.ErrReadOnly):
 		r.Manual = append(r.Manual, fmt.Sprintf("%s is read-only, so morph init did not change it. Make it writable, then run morph init again.", name))
 	case err != nil:
-		return err
+		return false, err
 	default:
-		return writeChange(root, name, raw, updated, "", r, change)
+		return true, writeChange(root, name, raw, updated, "", r, change)
 	}
-	return nil
+	return (errors.Is(err, agents.ErrHardLink) || errors.Is(err, agents.ErrReadOnly)) && agents.HasBlock(raw), nil
 }
 
 // minNext is the first Next.js release with experimental Go routes (experimental.goRoutes).

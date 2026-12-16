@@ -954,10 +954,32 @@ func TestSetupAgentFiles(t *testing.T) {
 		}
 	})
 
+	t.Run("imports a protected Morph section", func(t *testing.T) {
+		for _, hardLink := range []bool{false, true} {
+			root := ready(t)
+			const stale = agents.Begin + "\nold\n" + agents.End + "\n"
+			write(t, root, "AGENTS.md", stale)
+			write(t, root, "CLAUDE.md", "")
+			path := filepath.Join(root, "AGENTS.md")
+			if hardLink {
+				if err := os.Link(path, filepath.Join(root, "RULES.md")); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Chmod(path, 0444); err != nil {
+				t.Fatal(err)
+			}
+			r := run(t, root, setupOptions{})
+			if len(r.Manual) != 1 || !slices.Equal(r.Changes, []string{"CLAUDE.md"}) || read(t, root, "AGENTS.md") != stale || read(t, root, "CLAUDE.md") != "@AGENTS.md\n" {
+				t.Errorf("hard link %v: %+v", hardLink, r)
+			}
+		}
+	})
+
 	t.Run("broken markers and links", func(t *testing.T) {
 		root := ready(t)
 		broken := "# Mine\n" + agents.Begin + "\n"
 		write(t, root, "AGENTS.md", broken)
+		write(t, root, "CLAUDE.md", "")
 		if r := run(t, root, setupOptions{}); len(r.Changes) > 0 || len(r.Manual) != 1 || !strings.Contains(r.Manual[0], "broken Morph section") {
 			t.Fatal(r.Changes, r.Manual)
 		}
