@@ -315,7 +315,12 @@ test("unsafe integers suggest the Go change that fits their place", async (t) =>
 	const cases = [
 		// A json tag cannot change slice items, so they need []string or a slice of structs.
 		[{ kind: "slice", elem: int64 }, [2 ** 53], [0], /\(int64\)\. For larger items, use \[\]string .*slice of structs/],
-		[int64, 2 ** 53, [], /\(int64\)\. For larger values, return a struct with a field tagged json:"id,string", or a Go string\.$/],
+		[
+			int64,
+			2 ** 53,
+			[],
+			/\(int64\)\. For larger values, return a struct with a field tagged json:"id,string", or a Go string\.$/,
+		],
 		[struct(field("id", int64)), { id: 2 ** 53 }, ["id"], /Go struct field tagged json:"id,string".*morph:"bigint"/],
 	];
 	for (const [output, body, path, message] of cases) {
@@ -334,7 +339,10 @@ test("unsafe integers suggest the Go change that fits their place", async (t) =>
 test("decode errors suggest generating again only for a possibly stale client", async (t) => {
 	const op = operation({ ...hello, output: struct(field("count", { kind: "int8" })) });
 	t.mock.method(globalThis, "fetch", async () => Response.json({ count: "1" }));
-	await assert.rejects(op(), { kind: "decode", message: "Invalid response. If the Go route changed, run morph generate." });
+	await assert.rejects(op(), {
+		kind: "decode",
+		message: "Invalid response. If the Go route changed, run morph generate.",
+	});
 	t.mock.method(globalThis, "fetch", async () => Response.json({ count: 300 }));
 	await assert.rejects(op(), {
 		kind: "decode",

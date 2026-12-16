@@ -191,10 +191,7 @@ export function convert(
 				// An input form shows the message of a JSON field, so it stays short there. A path or
 				// query value comes from the URL, so the Go change helps more than the range alone.
 				const plain = encode && place !== "url";
-				return fail(
-					plain ? rule + "." : `${rule} (${type.kind}). ${largeIntegers[place]}`,
-					typeof value === "number"
-				);
+				return fail(plain ? rule + "." : `${rule} (${type.kind}). ${largeIntegers[place]}`, typeof value === "number");
 			}
 			const bigint = type.codec === "bigint";
 			if (encode && bigint && typeof value !== "bigint") return fail("Expected a bigint");
