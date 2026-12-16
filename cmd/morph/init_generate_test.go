@@ -213,7 +213,8 @@ func TestInitSharedClaudeFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, imported := range []string{"", "@AGENTS.md", "@./AGENTS.md", "@" + rel, "@" + rel} {
+	abs := "@" + filepath.ToSlash(filepath.Join(app, "AGENTS.md"))
+	for _, imported := range []string{"", "@AGENTS.md", "@./AGENTS.md", "@" + rel, "@" + rel, abs} {
 		data := "# Shared\n\n`@" + rel + "`\n"
 		if imported != "" {
 			data += "\n" + imported + "\n"
@@ -224,7 +225,7 @@ func TestInitSharedClaudeFile(t *testing.T) {
 		if stderr != "" || json.Unmarshal([]byte(out), &r) != nil || len(r.Diagnostics) > 0 {
 			t.Fatalf("exit %d %q %q", code, out, stderr)
 		}
-		if imported == "@"+rel {
+		if imported == "@"+rel || imported == abs {
 			if code != 0 || len(r.Manual)+len(r.Changes) != 0 {
 				t.Fatal(code, r)
 			}

@@ -429,8 +429,8 @@ func agentFiles(root, workspace string, r *setupReport, change func(string, func
 // sharedClaude reads the file that the CLAUDE.md link at path leads to, in another folder. That file
 // is ready when it has its own Morph section, or when it imports the AGENTS.md of the app. Claude
 // Code reads an import from the folder of the file that has it, so the import is imports, the path
-// of AGENTS.md relative to that folder, such as ../web/AGENTS.md. imports is "" when the link does
-// not lead to a regular file.
+// of AGENTS.md relative to that folder, such as ../web/AGENTS.md. An import by the absolute path of
+// AGENTS.md counts too. imports is "" when the link does not lead to a regular file.
 func sharedClaude(root, path string) (target, imports string, ready bool) {
 	target, err := filepath.EvalSymlinks(path)
 	if err != nil {
@@ -453,6 +453,10 @@ func sharedClaude(root, path string) (target, imports string, ready bool) {
 		return target, imports, false
 	}
 	imported, err := agents.Imports(raw, imports)
+	if err == nil && !imported {
+		// Claude Code also reads an import by the absolute path of the file.
+		imported, err = agents.Imports(raw, filepath.ToSlash(filepath.Join(app, "AGENTS.md")))
+	}
 	return target, imports, agents.HasBlock(raw) || err == nil && imported
 }
 
