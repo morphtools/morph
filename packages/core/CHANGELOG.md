@@ -1,5 +1,11 @@
 # @morphtools/core
 
+## 0.1.8
+
+### Patch Changes
+
+- [#32](https://github.com/morphtools/morph/pull/32) [`0270ab2`](https://github.com/morphtools/morph/commit/0270ab25f74d437ea0c6943d2456cf401f4789c5) Thanks [@TheEdoRan](https://github.com/TheEdoRan)! - `morph dev` and `morph watch` use less CPU while nothing changes. The watcher now reads and hashes a source file again only when its size, modification time, mode or inode changed, or when the file changed in the last 2 seconds. Before, it read and hashed every Go file on each check, every 300 ms. In a test with 2,000 Go files, one idle check took about 7 ms instead of about 40 ms. A tool that writes a file in place and then sets its old modification time back, with the same size, is not seen, as in the build cache of the go command.
+
 ## 0.1.7
 
 ### Patch Changes
