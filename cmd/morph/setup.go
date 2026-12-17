@@ -159,14 +159,20 @@ func setupApp(root string, opts setupOptions) (r setupReport, err error) {
 			if manager == "npm" {
 				verb = "install"
 			}
+			// Save the exact version, not a range such as ^0.1.8: an install without the lockfile
+			// or an update must not move the npm package away from the Go tool (MORPH502).
+			exact := "--save-exact"
+			if manager == "yarn" || manager == "bun" {
+				exact = "--exact"
+			}
 			files := packageFiles(root, dir, manager)
 			if len(packages) > 0 {
-				if err := command(files, manager, append([]string{verb}, packages...)...); err != nil {
+				if err := command(files, manager, append([]string{verb, exact}, packages...)...); err != nil {
 					return r, err
 				}
 			}
 			if len(devPackages) > 0 {
-				if err := command(files, manager, append([]string{verb, "-D"}, devPackages...)...); err != nil {
+				if err := command(files, manager, append([]string{verb, "-D", exact}, devPackages...)...); err != nil {
 					return r, err
 				}
 			}
@@ -1041,11 +1047,23 @@ func fileDigest(path string) [sha256.Size]byte {
 }
 
 // runCommand runs a setup command. Its output goes to standard error, so --json output stays clean.
+// A package manager prints its output only when it fails: on success it is mostly warnings about the
+// other dependencies of the app, such as peer ranges, that are not about Morph.
 func runCommand(dir, name string, args ...string) error {
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
+	if slices.Contains([]string{"npm", "pnpm", "yarn", "bun"}, name) {
+		var out bytes.Buffer
+		cmd.Stdout = &out
+		cmd.Stderr = &out
+		if err := cmd.Run(); err != nil {
+			os.Stderr.Write(out.Bytes())
+			return fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
+		}
+		return nil
+	}
 	if name == "go" && len(args) >= 2 && args[0] == "mod" && args[1] == "init" {
 		// go mod tidy rejects route folders such as [id]. Keep all other Go messages.
 		const hint = "go: to add module requirements and sums:\n\tgo mod tidy\n"

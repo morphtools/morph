@@ -280,13 +280,14 @@ func TestInitFailedInstall(t *testing.T) {
 	write(t, root, "go.mod", "module example.test/app\ngo 1.27\nrequire "+modulePath+" v0.1.2\ntool "+toolPath+"\n")
 	write(t, root, "package.json", `{"dependencies":{"next":"16.5.1"}}`)
 	write(t, root, "pnpm-lock.yaml", "")
-	write(t, root, "pnpm", "#!/bin/sh\nexit 1\n")
+	// A failed install shows the output of the package manager.
+	write(t, root, "pnpm", "#!/bin/sh\necho 'ERR_PNPM_FETCH_404' >&2\nexit 1\n")
 	if err := os.Chmod(filepath.Join(root, "pnpm"), 0755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
-	const command = "pnpm add @morphtools/core@0.1.2"
-	if out, stderr, code := cli(t, root, "init"); code != 1 || out != "" || !strings.Contains(stderr, command) {
+	const command = "pnpm add --save-exact @morphtools/core@0.1.2"
+	if out, stderr, code := cli(t, root, "init"); code != 1 || out != "" || !strings.Contains(stderr, command) || !strings.Contains(stderr, "ERR_PNPM_FETCH_404") {
 		t.Errorf("text: %d %q %q", code, out, stderr)
 	}
 	for _, partial := range []bool{false, true} {
@@ -297,7 +298,8 @@ func TestInitFailedInstall(t *testing.T) {
 		}
 		out, stderr, code := cli(t, root, "init", "--json")
 		var r setupReport
-		if code != 1 || stderr != "" || json.Unmarshal([]byte(out), &r) != nil || !strings.Contains(r.Error, command) || !slices.Equal(r.Changes, want) {
+		// Only the output of the package manager goes to standard error. The error is in the report.
+		if code != 1 || strings.TrimSpace(strings.ReplaceAll(stderr, "ERR_PNPM_FETCH_404", "")) != "" || json.Unmarshal([]byte(out), &r) != nil || !strings.Contains(r.Error, command) || !slices.Equal(r.Changes, want) {
 			t.Errorf("partial %v: %d %q %q", partial, code, out, stderr)
 		}
 	}
@@ -777,13 +779,14 @@ func TestInitPackageUpdateMessage(t *testing.T) {
 		t.Fatal(err, r)
 	}
 	write(t, root, "node_modules/"+corePkg+"/package.json", `{"version":"0.1.1"}`)
-	write(t, root, "npm", "#!/bin/sh\nexit 0\n")
+	// A successful install prints nothing: its warnings are about the other dependencies of the app.
+	write(t, root, "npm", "#!/bin/sh\necho 'npm warn ERESOLVE overriding peer dependency' >&2\necho 'added 1 package'\nexit 0\n")
 	if err := os.Chmod(filepath.Join(root, "npm"), 0755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
 	out, stderr, code := cli(t, root, "init", "--workspace", ".")
-	if code != 0 || stderr != "" || !strings.HasPrefix(out, "Updated Morph in ") || !strings.Contains(out, "npm install @morphtools/core@0.1.2") {
+	if code != 0 || stderr != "" || !strings.HasPrefix(out, "Updated Morph in ") || !strings.Contains(out, "npm install --save-exact @morphtools/core@0.1.2") {
 		t.Fatalf("exit %d %q %q", code, out, stderr)
 	}
 }

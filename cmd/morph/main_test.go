@@ -591,13 +591,13 @@ func TestSetup(t *testing.T) {
 		case "go get -tool github.com/morphtools/morph/cmd/morph@v1.2.3":
 			write(t, dir, "go.sum", "")
 			return runCommand(dir, "go", "mod", "edit", "-require=github.com/morphtools/morph@v0.0.0", "-replace=github.com/morphtools/morph="+sdk, "-tool=github.com/morphtools/morph/cmd/morph")
-		case "npm install @morphtools/core@1.2.3":
+		case "npm install --save-exact @morphtools/core@1.2.3":
 			write(t, dir, "package-lock.json", "{ }")
 			var pkg map[string]any
 			if err := json.Unmarshal([]byte(read(t, dir, "package.json")), &pkg); err != nil {
 				return err
 			}
-			pkg["dependencies"].(map[string]any)["@morphtools/core"] = "^1.2.3"
+			pkg["dependencies"].(map[string]any)["@morphtools/core"] = "1.2.3"
 			data, err := json.MarshalIndent(pkg, "", "  ")
 			write(t, dir, "package.json", string(data)+"\n")
 			return err
@@ -606,7 +606,7 @@ func TestSetup(t *testing.T) {
 	}
 	opts := setupOptions{workspace: root, version: "v1.2.3", run: fake}
 	want := []string{
-		"npm install @morphtools/core@1.2.3",
+		"npm install --save-exact @morphtools/core@1.2.3",
 		"go mod init acme/web-app",
 		"go get -tool github.com/morphtools/morph/cmd/morph@v1.2.3",
 		"next.config.ts", "package.json", "morph.config.json", ".vscode/morph-packages", ".vscode/settings.json", "eslint.config.mjs", "AGENTS.md",
@@ -645,7 +645,7 @@ func TestSetup(t *testing.T) {
 			t.Errorf("%s does not contain %s", file, text)
 		}
 	}
-	if !strings.Contains(pkg, `"build": "morph check && next build"`) || !strings.Contains(pkg, `"@morphtools/core": "^1.2.3"`) {
+	if !strings.Contains(pkg, `"build": "morph check && next build"`) || !strings.Contains(pkg, `"@morphtools/core": "1.2.3"`) {
 		t.Fatal(pkg)
 	}
 
@@ -1160,7 +1160,7 @@ func TestSetupPackageManagerFails(t *testing.T) {
 		commands = append(commands, strings.Join(append([]string{name}, args...), " "))
 		return fmt.Errorf("%s: exit status 1", name)
 	}}
-	if _, err := setupApp(root, opts); err == nil || !slices.Equal(commands, []string{"pnpm add @morphtools/core@1.2.3"}) {
+	if _, err := setupApp(root, opts); err == nil || !slices.Equal(commands, []string{"pnpm add --save-exact @morphtools/core@1.2.3"}) {
 		t.Fatalf("%v %q", err, commands)
 	}
 	if _, err := os.Stat(filepath.Join(root, "go.mod")); !os.IsNotExist(err) {
