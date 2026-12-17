@@ -110,6 +110,8 @@ Every error from Morph has the same JSON shape. `field` is only present for vali
 
 A request with a method that the route folder does not have, for example `PUT` when the folder has only `GET` and `PATCH`, gets status 405. This response comes from Next.js, not from Morph. It has no body and no `Allow` header, so it does not have the JSON shape above. Next.js answers `HEAD` with your `GET` route, and `OPTIONS` with status 204 and an `Allow` header that lists the methods of the folder. The TypeScript client always uses the correct method.
 
+In `next dev`, a route whose Go code does not compile also gets a response from Next.js, not from Morph: status 500 with an HTML error page. The client throws a `MorphError` of kind `http` with status 500 and no `code`. The terminal of `npm run dev` shows the compile error with its file and line. See [Behavior to know](/docs/limits#behavior-to-know).
+
 ## Handle errors in React
 
 ```tsx title="src/app/rename-form.tsx"
