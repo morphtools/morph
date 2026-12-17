@@ -117,7 +117,7 @@ func TestMorphPackageVersions(t *testing.T) {
 			t.Fatal(d)
 		}
 	}
-	want := []string{"pnpm add @morphtools/core@0.1.2", "pnpm add -D @morphtools/tanstack@0.1.2"}
+	want := []string{"pnpm add --save-exact @morphtools/core@0.1.2", "pnpm add -D --save-exact @morphtools/tanstack@0.1.2"}
 	var commands []string
 	opts := setupOptions{workspace: workspace, version: "v0.1.3", noAgentFiles: true, dryRun: true, run: func(dir, name string, args ...string) error {
 		commands = append(commands, name+" "+strings.Join(args, " "))

@@ -91,7 +91,7 @@ func Block(l layout.Layout) string {
 		"To check form or other client data, use `api.NAME.inputSchema` or `api.NAME.outputSchema`. They are Standard Schemas with `safeParse`. Do not write a Zod copy of a Go type. The schemas do not run the Go `Validate` method, so also handle the 422 error.",
 		"Put structs and code that more than one route folder uses in `internal/`. Do not define the same struct in two folders.",
 		"Keep shared data in a database. In `next dev`, each route folder has its own copy of in-memory Go data. In production (`next start`), the folders share it.",
-		"In client components import `api` from `@/morph`, or from `@/morph/tanstack` or `@/morph/swr` with those adapters. In server code use `createServerApi` from `@/morph/server`.",
+		"In client components import `api` from `@/morph`, or from `@/morph/tanstack` or `@/morph/swr` with those adapters. In server code use `createServerApi` from `@/morph/server`. In a Server Component, put the component that calls a route inside `<Suspense>`: with Cache Components, `next build` fails without it.",
 		"`go test ./...`, `go build ./...` and `go mod tidy` fail in the app, because Go does not accept folder names such as `[id]`. `go test` also fails inside a catch-all folder because only Next.js builds provide `ParamValues`. Keep route logic in `internal/`, test it with `go test ./internal/...`, and add dependencies with `go get`.",
 	} {
 		line("- %s", rule)

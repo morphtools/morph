@@ -27,7 +27,7 @@ For a new installation, `init` uses the version of `@morphtools/core` that runs 
 
 ```text title="Output"
 Set up Morph in /path/to/app:
-  npm install @morphtools/core@X.Y.Z
+  npm install --save-exact @morphtools/core@X.Y.Z
   package.json
   package-lock.json
   go mod init my-app
@@ -44,7 +44,7 @@ Set up Morph in /path/to/app:
 In VS Code, run "Go: Restart Language Server".
 ```
 
-Before this summary, the commands that `init` runs print their own lines on standard error, such as the output of `npm install` and Go lines like `go: downloading github.com/morphtools/morph vX.Y.Z`, `go: creating new go.mod: module my-app` and `go: added github.com/morphtools/morph vX.Y.Z`. The summary lists each successful command and the files that changed. A file appears only once. If a command fails, `init` reports the error and lists any files that changed before it stopped. It shows `CLAUDE.md` only when `init` creates or changes that file. See [Write the instructions for coding agents](#write-the-instructions-for-coding-agents).
+`init` saves the exact version in `package.json`, such as `"@morphtools/core": "X.Y.Z"`, not a range such as `^X.Y.Z`. So a later install without the lockfile, or an update of the dependencies, cannot install an npm package that differs from the Go tool. The package manager prints its output only when it fails, because on success its warnings are usually about the other dependencies of the app, such as peer dependency ranges. Before the summary, the Go commands print their own lines on standard error, such as `go: downloading github.com/morphtools/morph vX.Y.Z`, `go: creating new go.mod: module my-app` and `go: added github.com/morphtools/morph vX.Y.Z`. The summary lists each successful command and the files that changed. A file appears only once. If a command fails, `init` reports the error and lists any files that changed before it stopped. It shows `CLAUDE.md` only when `init` creates or changes that file. See [Write the instructions for coding agents](#write-the-instructions-for-coding-agents).
 
 If the app has Go routes, `init` generates the handlers and client after setup. It also generates when you have steps to do by hand, so `check` passes as soon as you finish them. If `init` changes `basePath` or `trailingSlash` and cannot update an existing client, it warns that the client may still use the old URLs. If generation fails, `init` exits with code 1. It keeps earlier changes. Fix the errors and run `npx --no morph init` again.
 
@@ -311,6 +311,6 @@ Different releases can use the same contract version. Run `npx --no morph check`
 
 ### Match package versions
 
-If an installed Morph package differs from the Go tool, `check`, `generate`, `dev` and `watch` report [`MORPH502`](/docs/diagnostics#commands) even when the client is current. If `@morphtools/core` is newer than the Go tool, the `morph` command reports it before it starts the Go tool, also for `add` and `routes` and for an older Go tool that does not compare versions. A package manager can keep an older version without an error, for example when pnpm uses `minimumReleaseAge`. If the release is too new for pnpm, wait until it meets the minimum age. Run `init` as in step 3 to install the exact version of the Go tool. If the package manager still keeps the old version, install the version from step 2 without the `v` yourself, for example `npm install @morphtools/core@X.Y.Z` or `pnpm add @morphtools/core@X.Y.Z`. Install each mismatched adapter at the same version. Use `-D` for packages in `devDependencies`. If you want to keep a newer npm version, use the `go get -tool` command in the diagnostic and repeat `init`. Run the check again.
+If an installed Morph package differs from the Go tool, `check`, `generate`, `dev` and `watch` report [`MORPH502`](/docs/diagnostics#commands) even when the client is current. If `@morphtools/core` is newer than the Go tool, the `morph` command reports it before it starts the Go tool, also for `add` and `routes` and for an older Go tool that does not compare versions. A package manager can keep an older version without an error, for example when pnpm uses `minimumReleaseAge`. If the release is too new for pnpm, wait until it meets the minimum age. Run `init` as in step 3 to install the exact version of the Go tool. If the package manager still keeps the old version, install the version from step 2 without the `v` yourself, for example `npm install --save-exact @morphtools/core@X.Y.Z` or `pnpm add --save-exact @morphtools/core@X.Y.Z`. Install each mismatched adapter at the same version. Use `-D` for packages in `devDependencies`. If you want to keep a newer npm version, use the `go get -tool` command in the diagnostic and repeat `init`. Run the check again.
 
 `init`, `generate` and `check` skip version comparisons for listed packages whose installed version they cannot read from `node_modules`, for example with Yarn Plug'n'Play. A local `replace` for `github.com/morphtools/morph` in `go.mod` also disables automatic version alignment and `MORPH502`. In these cases, keep the versions in sync yourself.

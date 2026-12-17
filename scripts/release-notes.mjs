@@ -70,7 +70,7 @@ Update an app that uses Morph:
 
 \`\`\`sh
 go get -tool github.com/morphtools/morph/cmd/morph@v${version}
-npm install @morphtools/core@${version}
+npm install --save-exact @morphtools/core@${version}
 \`\`\`
 
 ## Changes
