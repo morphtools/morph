@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -60,7 +61,7 @@ func snapshot(root string, packages []string) ([]byte, error) {
 		if !config && !strings.HasSuffix(name, ".go") && name != "go.mod" && name != "go.sum" {
 			return nil
 		}
-		b, err := os.ReadFile(path)
+		h, err := hashes.lookup(path, name == "route.go" || name == "params.go")
 		// A file can disappear after the walk found it, as in a folder deletion. The next snapshot
 		// sees the deletion.
 		if errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrNotExist) {
@@ -69,14 +70,18 @@ func snapshot(root string, packages []string) ([]byte, error) {
 		if err != nil {
 			return err
 		}
-		if (name == "route.go" || name == "params.go") && strings.HasPrefix(string(b), output.Marker) {
+		if h.generated {
 			fmt.Fprintf(generated, "%s\x00", path)
 			return nil
 		}
-		fmt.Fprintf(sources, "%s\x00%d\x00", path, len(b))
-		sources.Write(b)
+		fmt.Fprintf(sources, "%s\x00%d\x00", path, h.size)
+		sources.Write(h.sum[:])
 		return nil
 	}
+	hashes.mu.Lock()
+	defer hashes.mu.Unlock()
+	hashes.next = make(map[string]fileHash, len(hashes.last))
+	defer func() { hashes.last, hashes.next = hashes.next, nil }()
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			// Skip what the user cannot read, such as the data folder of a database container, and
@@ -126,6 +131,75 @@ func snapshot(root string, packages []string) ([]byte, error) {
 		}
 	}
 	return generated.Sum(sources.Sum(nil)), nil
+}
+
+// racyWindow is how long after its last change a file stays racy: a later change can keep the
+// same size and modification time, because a file system can store the time with a precision as
+// low as one or two seconds. The cache reads a racy file again on each snapshot.
+const racyWindow = 2 * time.Second
+
+// fileHash is what a snapshot takes from a source file: its size, the SHA-256 of its content and
+// whether it is a generated route.go or params.go, with the stat fields that tell when the
+// content can have changed.
+type fileHash struct {
+	size      int64
+	sum       [sha256.Size]byte
+	generated bool
+	modTime   time.Time
+	mode      fs.FileMode
+	ino       uint64
+	readAt    time.Time
+}
+
+// hashCache keeps the hashes of the files of the last snapshot, so that an idle watcher stats
+// each file instead of reading it. A snapshot reads a file again when its size, modification
+// time, mode or inode changed, or when it was racy at the last read. Like the build cache of the
+// go command, it misses a change that keeps the size, the mode, the inode and a modification time
+// older than racyWindow, as when a tool writes the file in place and then sets its old time back.
+//
+// next collects the entries that the current snapshot uses, and becomes last at its end, so the
+// cache holds only files that still exist.
+type hashCache struct {
+	mu   sync.Mutex
+	last map[string]fileHash
+	next map[string]fileHash
+}
+
+var hashes hashCache
+
+// lookup returns the hash of the file at path. A file that can be generated, a route.go or a
+// params.go, counts as generated when its content starts with the marker of Morph.
+func (c *hashCache) lookup(path string, canBeGenerated bool) (fileHash, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fileHash{}, err
+	}
+	var ino uint64
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		ino = uint64(st.Ino)
+	}
+	h, ok := c.last[path]
+	if !ok || h.size != info.Size() || !h.modTime.Equal(info.ModTime()) ||
+		h.mode != info.Mode() || h.ino != ino ||
+		h.readAt.Sub(h.modTime) < racyWindow {
+		// The stat comes before the read: a change during the read gives a new stat next time.
+		readAt := time.Now()
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return fileHash{}, err
+		}
+		h = fileHash{
+			size:      int64(len(b)),
+			sum:       sha256.Sum256(b),
+			generated: canBeGenerated && strings.HasPrefix(string(b), output.Marker),
+			modTime:   info.ModTime(),
+			mode:      info.Mode(),
+			ino:       ino,
+			readAt:    readAt,
+		}
+	}
+	c.next[path] = h
+	return h, nil
 }
 
 // skipName reports whether the snapshot walk skips a folder with this name.
