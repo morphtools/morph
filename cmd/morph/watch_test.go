@@ -834,3 +834,92 @@ func TestStopsCleanlyOnRepeatedSignals(t *testing.T) {
 		}
 	}
 }
+
+// TestSnapshotHashCache checks that a snapshot reads a file again only when its stat changed or
+// when it was racy, and that it sees a change of the same size in the same modification time.
+func TestSnapshotHashCache(t *testing.T) {
+	root := rootApp(t)
+	path := filepath.Join(root, "lib", "info.go")
+	write(t, root, "lib/info.go", "package lib // A\n")
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	first, err := snapshot(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := hashes.last[path].readAt
+	second, err := snapshot(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(first, second) || !hashes.last[path].readAt.Equal(read) {
+		t.Fatal("an old file without changes was read again")
+	}
+
+	write(t, root, "lib/info.go", "package lib // B\n")
+	changed, err := snapshot(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sameSources(second, changed) {
+		t.Fatal("a change of the same size was not seen")
+	}
+	// The file changed just now, so it is racy: a change in the same modification time is seen.
+	modTime := hashes.last[path].modTime
+	write(t, root, "lib/info.go", "package lib // C\n")
+	if err := os.Chtimes(path, modTime, modTime); err != nil {
+		t.Fatal(err)
+	}
+	racy, err := snapshot(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sameSources(changed, racy) {
+		t.Fatal("a change in the same modification time of a racy file was not seen")
+	}
+
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := snapshot(root, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := hashes.last[path]; ok {
+		t.Fatal("the cache keeps a deleted file")
+	}
+}
+
+// BenchmarkSnapshot measures one idle tick of the watcher: a snapshot of an app in which nothing
+// changed since the last one. The files are an hour old, as in a long dev session.
+func BenchmarkSnapshot(b *testing.B) {
+	for _, files := range []int{100, 2000} {
+		b.Run(strconv.Itoa(files)+"files", func(b *testing.B) {
+			root := b.TempDir()
+			old := time.Now().Add(-time.Hour)
+			body := "package x\n\n" + strings.Repeat("// Lorem ipsum dolor sit amet, consectetur adipiscing elit.\n", 100)
+			for i := range files {
+				path := filepath.Join(root, "app", "api", fmt.Sprintf("r%d", i/10), fmt.Sprintf("f%d.go", i))
+				if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+					b.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(body), 0644); err != nil {
+					b.Fatal(err)
+				}
+				if err := os.Chtimes(path, old, old); err != nil {
+					b.Fatal(err)
+				}
+			}
+			if _, err := snapshot(root, nil); err != nil {
+				b.Fatal(err)
+			}
+			b.ResetTimer()
+			for b.Loop() {
+				if _, err := snapshot(root, nil); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
