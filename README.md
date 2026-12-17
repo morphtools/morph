@@ -30,7 +30,25 @@ Morph turns a Go function into a Next.js API route and a typed TypeScript functi
 
 ## How it works
 
-Write a Go function in the `app/api` folder and mark it with a directive:
+### Add a route with your agent or the CLI
+
+Ask your coding agent for the route. `init` writes the Morph rules to `AGENTS.md`, so the agent knows the commands:
+
+```text
+Add a Morph route GET /api/posts/[id] that returns the post with that ID.
+```
+
+Or run the CLI yourself:
+
+```sh
+npx --no morph add GET '/posts/[id]'
+```
+
+Both ways create `src/app/api/posts/[id]/byId.go` with an input struct and a function, and write the route handler and the client at the same time. The function returns status 501 until it has real code.
+
+### Or write the file yourself
+
+You do not have to use `add`. Create a Go file in the `app/api` folder, write a function and put a `// morph:METHOD` comment above it, such as `// morph:GET`. Morph finds it and works the same way:
 
 ```go
 // src/app/api/posts/[id]/byId.go
@@ -63,7 +81,11 @@ func byId(r *http.Request, in ByIdInput) (Post, error) {
 }
 ```
 
-Morph generates the Next.js route handler and a typed client. Call the route like a local function:
+With `npm run dev`, Morph updates the route handler and the client each time you save a Go file.
+
+### Call the route
+
+Call the route from TypeScript like a local function:
 
 ```ts
 import { api } from "@/morph";
