@@ -71,12 +71,17 @@ lines.push(
 	"Ratio of requests per second within each round. Intervals use a two-sided 95% Student t interval on log ratios with nine degrees of freedom. These estimates assume independent rounds and roughly normal log ratios. They describe this machine and workload.",
 	""
 );
-for (const baseline of ["typescript", "plain"]) {
+// Geometric mean of the paired Morph Go / baseline ratios, with a 95% Student t interval.
+const pairedRatio = (baseline) => {
 	const logs = series.golang.map((r, i) => Math.log(r.RPS / series[baseline][i].RPS));
 	const center = mean(logs);
 	const half = 2.262157 * Math.sqrt(logs.reduce((sum, x) => sum + (x - center) ** 2, 0) / 90);
+	return { ratio: Math.exp(center), low: Math.exp(center - half), high: Math.exp(center + half) };
+};
+for (const baseline of ["typescript", "plain"]) {
+	const { ratio, low, high } = pairedRatio(baseline);
 	lines.push(
-		`- Morph Go / ${names[baseline]} · ${fixed(Math.exp(center))}× geometric mean · ${fixed(Math.exp(center - half))}× to ${fixed(Math.exp(center + half))}× interval`
+		`- Morph Go / ${names[baseline]} · ${fixed(ratio)}× geometric mean · ${fixed(low)}× to ${fixed(high)}× interval`
 	);
 }
 lines.push(
@@ -120,3 +125,44 @@ svg.push(
 	'<text x="28" y="267" font-size="16" fill="#b9c4d5">Bars show medians. Each dot represents one measurement.</text></g></svg>'
 );
 writeFileSync(file("v2.svg"), svg.join("\n") + "\n");
+
+// Themed Morph Go versus TypeScript chart for the repository README. v2.svg keeps all three handlers.
+const themes = {
+	light: { bg: "#ffffff", border: "#e5e5e5", ink: "#0a0a0a", muted: "#525252", go: "#0097bd", ts: "#3a5fcd" },
+	dark: { bg: "#0a0a0a", border: "#262626", ink: "#fafafa", muted: "#a3a3a3", go: "#16a9cc", ts: "#4a63e6" },
+};
+const compared = [
+	["golang", "Morph Go route", "go"],
+	["typescript", "TypeScript route", "ts"],
+];
+const { ratio } = pairedRatio("typescript");
+const compareScale = 540 / Math.max(...compared.flatMap(([lang]) => series[lang].map((r) => r.RPS)));
+for (const [theme, c] of Object.entries(themes)) {
+	const out = [
+		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 300" role="img" aria-labelledby="title desc">
+<title id="title">Morph Go route versus TypeScript route at 100 concurrent clients</title>
+<desc id="desc">Median requests per second. ${compared.map(([l, label]) => `${label} ${integer(median(series[l].map((r) => r.RPS)))}`).join(", ")}. Morph served ${fixed(ratio)} times as many requests per second. Each dot is one round.</desc>
+<rect x=".5" y=".5" width="899" height="299" rx="16" fill="${c.bg}" stroke="${c.border}"/>
+<g fill="${c.ink}" font-family="system-ui,-apple-system,'Segoe UI',sans-serif">
+<text x="32" y="50" font-weight="650" font-size="22">Requests per second, higher is better</text>
+<text x="32" y="78" font-size="15" fill="${c.muted}">PostgreSQL · 64 rows per request · 100 clients · 2 CPUs · 10 rounds</text>
+<text x="868" y="62" text-anchor="end" font-weight="700" font-size="44" fill="${c.go}">${fixed(ratio)}×</text>
+<text x="868" y="86" text-anchor="end" font-size="14" fill="${c.muted}">Morph throughput vs TypeScript</text>`,
+	];
+	compared.forEach(([lang, label, key], i) => {
+		const values = series[lang].map((r) => r.RPS);
+		const y = 148 + 62 * i;
+		out.push(`<text x="32" y="${y + 6}" font-size="17">${label}</text>
+ <rect x="200" y="${y - 11}" width="${(compareScale * median(values)).toFixed(2)}" height="22" rx="4" fill="${c[key]}" opacity=".85"/>
+ <text x="868" y="${y + 8}" font-size="22" font-weight="600" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" text-anchor="end" fill="${c[key]}">${integer(median(values))}</text>`);
+		values.forEach((v, j) =>
+			out.push(
+				`<circle cx="${(200 + compareScale * v).toFixed(2)}" cy="${y + ((j % 5) - 2) * 4.5}" r="3.5" fill="${c.ink}" fill-opacity=".9" stroke="${c[key]}" stroke-width="1.5"/>`
+			)
+		);
+	});
+	out.push(
+		`<text x="32" y="272" font-size="14" fill="${c.muted}">Bars show medians. Each dot is one 30 second round. Same Next.js app, same Linux machine.</text></g></svg>`
+	);
+	writeFileSync(file(`compare-${theme}.svg`), out.join("\n") + "\n");
+}

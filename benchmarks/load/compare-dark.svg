@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 300" role="img" aria-labelledby="title desc">
+<title id="title">Morph Go route versus TypeScript route at 100 concurrent clients</title>
+<desc id="desc">Median requests per second. Morph Go route 15,936, TypeScript route 6,974. Morph served 2.30 times as many requests per second. Each dot is one round.</desc>
+<rect x=".5" y=".5" width="899" height="299" rx="16" fill="#0a0a0a" stroke="#262626"/>
+<g fill="#fafafa" font-family="system-ui,-apple-system,'Segoe UI',sans-serif">
+<text x="32" y="50" font-weight="650" font-size="22">Requests per second, higher is better</text>
+<text x="32" y="78" font-size="15" fill="#a3a3a3">PostgreSQL · 64 rows per request · 100 clients · 2 CPUs · 10 rounds</text>
+<text x="868" y="62" text-anchor="end" font-weight="700" font-size="44" fill="#16a9cc">2.30×</text>
+<text x="868" y="86" text-anchor="end" font-size="14" fill="#a3a3a3">Morph throughput vs TypeScript</text>
+<text x="32" y="154" font-size="17">Morph Go route</text>
+ <rect x="200" y="137" width="521.52" height="22" rx="4" fill="#16a9cc" opacity=".85"/>
+ <text x="868" y="156" font-size="22" font-weight="600" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" text-anchor="end" fill="#16a9cc">15,936</text>
+<circle cx="707.94" cy="139" r="3.5" fill="#fafafa" fill-opacity=".9" stroke="#16a9cc" stroke-width="1.5"/>
+<circle cx="706.44" cy="143.5" r="3.5" fill="#fafafa" fill-opacity=".9" stroke="#16a9cc" stroke-width="1.5"/>
+<circle cx="699.84" cy="148" r="3.5" fill="#fafafa" fill-opacity=".9" stroke="#16a9cc" stroke-width="1.5"/>
+<circle cx="724.59" cy="152.5" r="3.5" fill="#fafafa" fill-opacity=".9" stroke="#16a9cc" stroke-width="1.5"/>
+<circle cx="725.26" cy="157" r="3.5" fill="#fafafa" fill-opacity=".9" stroke="#16a9cc" stroke-width="1.5"/>
+<circle cx="739.88" cy="139" r="3.5" fill="#fafafa" fill-opacity=".9" stroke="#16a9cc" stroke-width="1.5"/>
+<circle cx="718.45" cy="143.5" r="3.5" fill="#fafafa" fill-opacity=".9" stroke="#16a9cc" stroke-width="1.5"/>
+<circle cx="730.22" cy="148" r="3.5" fill="#fafafa" fill-opacity=".9" stroke="#16a9cc" stroke-width="1.5"/>
+<circle cx="740.00" cy="152.5" r="3.5" fill="#fafafa" fill-opacity=".9" stroke="#16a9cc" stroke-width="1.5"/>
+<circle cx="711.04" cy="157" r="3.5" fill="#fafafa" fill-opacity=".9" stroke="#16a9cc" stroke-width="1.5"/>
+<text x="32" y="216" font-size="17">TypeScript route</text>
+ <rect x="200" y="199" width="228.24" height="22" rx="4" fill="#4a63e6" opacity=".85"/>
+ <text x="868" y="218" font-size="22" font-weight="600" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" text-anchor="end" fill="#4a63e6">6,974</text>
+<circle cx="424.63" cy="201" r="3.5" fill="#fafafa" fill-opacity=".9" stroke="#4a63e6" stroke-width="1.5"/>
+<circle cx="426.00" cy="205.5" r="3.5" fill="#fafafa" fill-opacity=".9" stroke="#4a63e6" stroke-width="1.5"/>
+<circle cx="426.81" cy="210" r="3.5" fill="#fafafa" fill-opacity=".9" stroke="#4a63e6" stroke-width="1.5"/>
+<circle cx="411.79" cy="214.5" r="3.5" fill="#fafafa" fill-opacity=".9" stroke="#4a63e6" stroke-width="1.5"/>
+<circle cx="432.56" cy="219" r="3.5" fill="#fafafa" fill-opacity=".9" stroke="#4a63e6" stroke-width="1.5"/>
+<circle cx="418.52" cy="201" r="3.5" fill="#fafafa" fill-opacity=".9" stroke="#4a63e6" stroke-width="1.5"/>
+<circle cx="429.67" cy="205.5" r="3.5" fill="#fafafa" fill-opacity=".9" stroke="#4a63e6" stroke-width="1.5"/>
+<circle cx="435.16" cy="210" r="3.5" fill="#fafafa" fill-opacity=".9" stroke="#4a63e6" stroke-width="1.5"/>
+<circle cx="431.30" cy="214.5" r="3.5" fill="#fafafa" fill-opacity=".9" stroke="#4a63e6" stroke-width="1.5"/>
+<circle cx="430.63" cy="219" r="3.5" fill="#fafafa" fill-opacity=".9" stroke="#4a63e6" stroke-width="1.5"/>
+<text x="32" y="272" font-size="14" fill="#a3a3a3">Bars show medians. Each dot is one 30 second round. Same Next.js app, same Linux machine.</text></g></svg>
