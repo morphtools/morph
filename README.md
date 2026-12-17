@@ -55,29 +55,29 @@ You do not have to use `add`. Create a Go file in the `app/api` folder, write a 
 package route
 
 import (
-	"net/http"
+  "net/http"
 
-	"github.com/morphtools/morph"
+  "github.com/morphtools/morph"
 )
 
 type Post struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
+  ID    string `json:"id"`
+  Title string `json:"title"`
 }
 
 type ByIdInput struct {
-	PathParams // [id] from the URL, as in.ID
+  PathParams // [id] from the URL, as in.ID
 }
 
 var posts = map[string]Post{"p1": {ID: "p1", Title: "First"}}
 
 // morph:GET
 func byId(r *http.Request, in ByIdInput) (Post, error) {
-	post, ok := posts[in.ID]
-	if !ok {
-		return Post{}, morph.Fail(http.StatusNotFound, "NOT_FOUND", "Post not found")
-	}
-	return post, nil
+  post, ok := posts[in.ID]
+  if !ok {
+    return Post{}, morph.Fail(http.StatusNotFound, "NOT_FOUND", "Post not found")
+  }
+  return post, nil
 }
 ```
 
