@@ -108,6 +108,8 @@ export default function Page() {
 
 The call is an HTTP request to your running app, and Next.js does not cache it. The app does not run during `next build`, so the call must happen when a visitor opens the page. `cookies()` makes sure of that. If your helper does not read cookies, add `await connection()` from `next/server` before the call.
 
+Keep the component that calls the route inside `<Suspense>`, as above. With Cache Components (`cacheComponents: true` in `next.config.ts`, which `create-next-app` turns on), a page that reads `cookies()` or `connection()` outside `<Suspense>` still renders in `next dev`, with an error in the terminal, but `next build` fails with an error about uncached data.
+
 ### Server Action
 
 ```ts title="src/app/actions.ts"
