@@ -177,7 +177,7 @@ const result = api.posts.byId.outputSchema.safeParse(saved);
 const post = result.success ? result.data : null;
 ```
 
-```ts title="A mock in a test"
+```ts title="A mock in a test (Vitest)"
 import assert from "node:assert/strict";
 import { api } from "@/morph";
 
@@ -185,7 +185,7 @@ const mockPost = { id: "p1", title: "First post" };
 assert.ok(api.posts.byId.outputSchema.safeParse(mockPost).success);
 ```
 
-When you change the Go type, the test shows that the mock is old.
+When you change the Go type, the test shows that the mock is old. Run the test with a runner that reads TypeScript, imports without a file extension and the `@/` alias of `tsconfig.json`, such as Vitest. Plain `node` cannot resolve `@/morph`.
 
 A field with `morph:"bigint"` or `morph:"date"` must be a `bigint` or a `Date`, as in its TypeScript type. The text from `JSON.parse` does not pass. Convert these fields before the check. See [Types](/docs/types#dates).
 

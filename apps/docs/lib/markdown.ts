@@ -26,9 +26,9 @@ export function frontMatter(text: string, name: string): Page {
 // The docs site shows a package-install block as npm, pnpm, Yarn and Bun tabs. Markdown has no tabs,
 // so the npm command comes first and the others follow as comments.
 const managers = [
-	{ name: "pnpm", install: "pnpm add", dev: "-D", exec: "pnpm dlx" },
-	{ name: "Yarn", install: "yarn add", dev: "--dev", exec: "yarn dlx" },
-	{ name: "Bun", install: "bun add", dev: "--dev", exec: "bunx" },
+	{ name: "pnpm", install: "pnpm add", dev: "-D", exact: "--save-exact", exec: "pnpm dlx" },
+	{ name: "Yarn", install: "yarn add", dev: "--dev", exact: "--exact", exec: "yarn dlx" },
+	{ name: "Bun", install: "bun add", dev: "--dev", exact: "--exact", exec: "bunx" },
 ];
 
 /** The same command for pnpm, Yarn and Bun, as comment lines, or nothing for a command that is not npm. */
@@ -40,7 +40,7 @@ function otherManagers(line: string): string[] {
 		const converted =
 			tool === "npx"
 				? `${manager.exec} ${rest}`
-				: `${manager.install} ${rest.replace(/^(-D|--save-dev)\s/, `${manager.dev} `)}`;
+				: `${manager.install} ${rest.replace(/^(-D|--save-dev)\s/, `${manager.dev} `).replace(/^(-E|--save-exact)\s/, `${manager.exact} `)}`;
 		return `${indent}# ${manager.name}: ${converted}`;
 	});
 }

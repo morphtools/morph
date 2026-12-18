@@ -18,14 +18,14 @@ var src = layout.Layout{App: "src/app", API: "src/app/api", Client: "src/morph"}
 const nextBlock = "<!-- BEGIN:nextjs-agent-rules -->\n\n## This is NOT the Next.js you know\n\n<!-- END:nextjs-agent-rules -->\n"
 
 func TestBlock(t *testing.T) {
-	b := Block(root)
+	b := Block(root, "npm")
 	if !strings.HasPrefix(b, Begin+"\n") || !strings.HasSuffix(b, "\n"+End) || strings.Count(b, Begin) != 1 {
 		t.Fatal(b)
 	}
 	if !strings.Contains(b, "`app/api` are Go functions") || !strings.Contains(b, "Never put Go routes in `src/app/api`") {
 		t.Fatal(b)
 	}
-	s := Block(src)
+	s := Block(src, "npm")
 	if !strings.Contains(s, "`src/app/api` are Go functions") || strings.Contains(s, "Never put Go routes") || !strings.Contains(s, "files in `src/morph`") {
 		t.Fatal(s)
 	}
@@ -35,7 +35,7 @@ func TestBlock(t *testing.T) {
 }
 
 func TestApply(t *testing.T) {
-	block := Block(src)
+	block := Block(src, "npm")
 	for _, tc := range []struct{ name, in, want string }{
 		{"empty", "", block + "\n"},
 		{"blank", "\n\n", "\n\n" + block + "\n"},
@@ -129,10 +129,10 @@ func TestBOMSection(t *testing.T) {
 		t.Errorf("init changed a private section: %q, %v", got, err)
 	}
 	write(t, dir, "CLAUDE.md", old)
-	if changed, err := Refresh(dir, src); err != nil || !slices.Equal(changed, []string{"CLAUDE.md"}) {
+	if changed, err := Refresh(dir, src, "npm"); err != nil || !slices.Equal(changed, []string{"CLAUDE.md"}) {
 		t.Fatal(changed, err)
 	}
-	want := "\ufeff" + strings.ReplaceAll(Block(src), "\n", "\r\n") + "\r\n# Mine"
+	want := "\ufeff" + strings.ReplaceAll(Block(src, "npm"), "\n", "\r\n") + "\r\n# Mine"
 	if got := read(t, dir, "CLAUDE.md"); got != want {
 		t.Fatalf("refreshed CLAUDE.md = %q", got)
 	}
@@ -140,7 +140,7 @@ func TestBOMSection(t *testing.T) {
 
 func TestApplyEncoding(t *testing.T) {
 	for _, in := range []string{"\xFF\xFE#\x00 \x00M\x00", "# a\x00b\n"} {
-		if got, err := Apply([]byte(in), Block(src)); err != ErrEncoding || string(got) != in {
+		if got, err := Apply([]byte(in), Block(src, "npm")); err != ErrEncoding || string(got) != in {
 			t.Errorf("%q: %v", in, err)
 		}
 	}
@@ -259,7 +259,7 @@ func TestLinksToOtherCase(t *testing.T) {
 	if got := LinksTo(dir, "CLAUDE.md", "AGENTS.md"); got != fold {
 		t.Errorf("dry run: got %v, want %v", got, fold)
 	}
-	write(t, dir, "AGENTS.md", Block(root)+"\n")
+	write(t, dir, "AGENTS.md", Block(root, "npm")+"\n")
 	if _, err := Target(dir, "CLAUDE.md"); (err == nil) != fold {
 		t.Errorf("real run: %v", err)
 	}
@@ -306,7 +306,7 @@ func TestClaudeLinkChain(t *testing.T) {
 			t.Errorf("dry run missed the link from %s", name)
 		}
 	}
-	write(t, dir, "AGENTS.md", Block(root)+"\n")
+	write(t, dir, "AGENTS.md", Block(root, "npm")+"\n")
 	for _, name := range []string{"CLAUDE.md", "absolute.md"} {
 		path, err := Target(dir, name)
 		if err != nil || path != filepath.Join(dir, "AGENTS.md") {
@@ -315,11 +315,43 @@ func TestClaudeLinkChain(t *testing.T) {
 	}
 }
 
+// TestBlockManagers checks that every command in the section uses the package manager of the app,
+// and that an unknown manager keeps the npx text.
+func TestBlockManagers(t *testing.T) {
+	npm := Block(root, "npm")
+	if Block(root, "") != npm {
+		t.Fatal("no manager must give the npm section")
+	}
+	for _, c := range []struct{ manager, morph, tsc, next string }{
+		{"pnpm", "pnpm exec morph", "pnpm exec tsc", "pnpm exec next"},
+		{"yarn", "yarn morph", "yarn tsc", "yarn next"},
+		{"bun", "bun run morph", "bun run tsc", "bun run next"},
+	} {
+		b := Block(root, c.manager)
+		if strings.Contains(b, "npx") {
+			t.Errorf("%s section has npx:\n%s", c.manager, b)
+		}
+		for _, command := range []string{
+			"`" + c.morph + " routes --json`", "`" + c.morph + " add METHOD", "`" + c.morph + " generate --json`",
+			"`" + c.tsc + " --noEmit`", "`" + c.next + " typegen`", "then run `" + c.morph + " generate`.",
+		} {
+			if !strings.Contains(b, command) {
+				t.Errorf("%s section is missing %s", c.manager, command)
+			}
+		}
+		// Only the commands differ from the npm section.
+		npx := strings.NewReplacer(c.morph, "npx --no morph", c.tsc, "npx --no -- tsc", c.next, "npx --no next")
+		if npx.Replace(b) != npm {
+			t.Errorf("%s section differs from the npm section in more than the commands", c.manager)
+		}
+	}
+}
+
 func TestRefresh(t *testing.T) {
 	dir := t.TempDir()
 	// No section: Refresh adds nothing, and creates no file.
 	write(t, dir, "CLAUDE.md", "# Mine\n")
-	if changed, err := Refresh(dir, src); err != nil || len(changed) > 0 {
+	if changed, err := Refresh(dir, src, "npm"); err != nil || len(changed) > 0 {
 		t.Fatal(changed, err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "AGENTS.md")); !os.IsNotExist(err) || read(t, dir, "CLAUDE.md") != "# Mine\n" {
@@ -327,11 +359,11 @@ func TestRefresh(t *testing.T) {
 	}
 	// An old section is replaced, and the text around it stays.
 	write(t, dir, "AGENTS.md", nextBlock+"\n"+Begin+"\nold\n"+End+"\n\n# Mine\n")
-	if changed, err := Refresh(dir, src); err != nil || !slices.Equal(changed, []string{"AGENTS.md"}) {
+	if changed, err := Refresh(dir, src, "npm"); err != nil || !slices.Equal(changed, []string{"AGENTS.md"}) {
 		t.Fatal(changed, err)
 	}
 	got := read(t, dir, "AGENTS.md")
-	if got != nextBlock+"\n"+Block(src)+"\n\n# Mine\n" {
+	if got != nextBlock+"\n"+Block(src, "npm")+"\n\n# Mine\n" {
 		t.Fatalf("%q", got)
 	}
 	for _, rule := range []string{
@@ -346,7 +378,7 @@ func TestRefresh(t *testing.T) {
 			t.Errorf("refreshed section is missing %q", rule)
 		}
 	}
-	if changed, err := Refresh(dir, src); err != nil || len(changed) > 0 {
+	if changed, err := Refresh(dir, src, "npm"); err != nil || len(changed) > 0 {
 		t.Fatal("second refresh", changed, err)
 	}
 	// Through a link in the same folder, the target changes once.
@@ -355,11 +387,20 @@ func TestRefresh(t *testing.T) {
 	if err := os.Symlink("CLAUDE.md", filepath.Join(dir, "AGENTS.md")); err != nil {
 		t.Fatal(err)
 	}
-	if changed, err := Refresh(dir, src); err != nil || !slices.Equal(changed, []string{"CLAUDE.md"}) {
+	if changed, err := Refresh(dir, src, "npm"); err != nil || !slices.Equal(changed, []string{"CLAUDE.md"}) {
 		t.Fatal(changed, err)
 	}
 	if info, err := os.Lstat(filepath.Join(dir, "AGENTS.md")); err != nil || info.Mode()&os.ModeSymlink == 0 {
 		t.Fatal("the link was replaced", err)
+	}
+	// A pnpm section stays pnpm, and a change of manager replaces the commands.
+	pnpm := Block(src, "pnpm")
+	write(t, dir, "CLAUDE.md", pnpm+"\n")
+	if changed, err := Refresh(dir, src, "pnpm"); err != nil || len(changed) > 0 || read(t, dir, "CLAUDE.md") != pnpm+"\n" {
+		t.Fatal("pnpm refresh", changed, err)
+	}
+	if changed, err := Refresh(dir, src, "npm"); err != nil || !slices.Equal(changed, []string{"CLAUDE.md"}) || read(t, dir, "CLAUDE.md") != Block(src, "npm")+"\n" {
+		t.Fatal("npm refresh", changed, err)
 	}
 }
 
@@ -393,7 +434,7 @@ func TestDocsPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), "\n"+Block(root)+"\n") {
+	if !strings.Contains(string(data), "\n"+Block(root, "npm")+"\n") {
 		t.Fatal("apps/docs/content/docs/ai-agents.mdx does not show the current Block for the root layout")
 	}
 }

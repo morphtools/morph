@@ -196,6 +196,18 @@ function fakeGo(t, install) {
 	return { path, env: { ...process.env, PATH: `${path}:/bin:/usr/bin` } };
 }
 
+test("hides the output of go install when it succeeds", (t) => {
+	const cli = '#!/bin/sh\necho "{}"\n';
+	const { env } = fakeGo(
+		t,
+		`echo "go: downloading example.com/x v1.0.0" >&2; printf '%s' '${cli}' > "$GOBIN/morph" && chmod +x "$GOBIN/morph"`
+	);
+	const result = morph(["init", "--json"], { cwd: tempDir(t), env });
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(result.stderr, "");
+	assert.equal(result.stdout, "{}\n");
+});
+
 test("prints the JSON report of init when go install fails", (t) => {
 	const message = "go: github.com/morphtools/morph/cmd/morph@v9.9.9: module lookup disabled by GOPROXY=off";
 	const { path, env } = fakeGo(
@@ -206,6 +218,7 @@ test("prints the JSON report of init when go install fails", (t) => {
 	const result = morph(["init", "--json"], { cwd, env });
 	assert.equal(result.status, 1, result.stderr);
 	assert.ok(result.stderr.includes(message), result.stderr);
+	assert.ok(result.stderr.includes("go: downloading example.com/x v1.0.0"), result.stderr);
 	const report = JSON.parse(result.stdout);
 	assert.deepEqual(
 		{ ...report, app: "" },

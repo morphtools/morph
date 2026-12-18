@@ -35,6 +35,6 @@ test("bundles every docs page as plain Markdown", (t) => {
 	// A package-install block gives the npm command and the same command for the other package managers.
 	assert.match(
 		readFileSync(join(out, "swr.md"), "utf8"),
-		/^npm install @morphtools\/swr swr\n# pnpm: pnpm add @morphtools\/swr swr$/m
+		/^npm install --save-exact @morphtools\/swr swr\n# pnpm: pnpm add --save-exact @morphtools\/swr swr\n# Yarn: yarn add --exact @morphtools\/swr swr\n# Bun: bun add --exact @morphtools\/swr swr$/m
 	);
 });

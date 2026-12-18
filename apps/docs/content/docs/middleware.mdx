@@ -64,6 +64,8 @@ var morphGET = Middleware(morph.Handler(byId))
 var morphPATCH = Middleware(morph.Handler(rename))
 ```
 
+In `next dev`, a new or renamed `Middleware` takes effect when Morph writes the new `route.go` and Next.js reloads the route, one or two seconds after the save. Until then, the routes of the folder can answer without the middleware. Production is not affected, because `npm run build` runs `morph check` before `next build`.
+
 Morph calls `Middleware` one time for each route, when the server starts. It does not call it for each request. Keep the data of a request in the function that you return, not in variables of `Middleware`.
 
 Morph does these steps for each request, in this order:

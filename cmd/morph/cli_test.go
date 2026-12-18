@@ -162,12 +162,22 @@ func TestWatchRecreatesOutputs(t *testing.T) {
 	invoke(t, root, "check")
 }
 
+// checkURLs runs morph check, which fails with MORPH500 on a basePath or trailingSlash mismatch.
+func checkURLs(t *testing.T, root string) report {
+	t.Helper()
+	var r report
+	if err := run(root, []string{"check"}, nil, &r); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
 func TestTrailingSlash(t *testing.T) {
 	root := app(t)
 	write(t, root, "next.config.mjs", "export default {\n  trailingSlash: true,\n};\n")
-	r := invoke(t, root, "check")
-	if len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "trailingSlash") {
-		t.Fatal(r.Warnings)
+	r := checkURLs(t, root)
+	if len(r.Warnings) != 0 || len(r.Diagnostics) != 1 || r.Diagnostics[0].Code != "MORPH500" || !strings.Contains(r.Diagnostics[0].Message, "trailingSlash") {
+		t.Fatal(r.Diagnostics, r.Warnings)
 	}
 	write(t, root, "next.config.mjs", "export default {\n  basePath: '/docs',\n  trailingSlash: true,\n};\n")
 	write(t, root, "morph.config.json", `{"basePath":"/docs","trailingSlash":true}`)
@@ -203,11 +213,19 @@ func TestTrailingSlash(t *testing.T) {
 func TestRouteConfigWarnings(t *testing.T) {
 	root := app(t)
 	write(t, root, "next.config.ts", "export default { basePath: '/docs', trailingSlash: true }")
-	for _, args := range [][]string{{"add", "GET", "/books", "--dry-run"}, {"add", "GET", "/books"}, {"generate"}, {"check"}} {
+	for _, args := range [][]string{{"add", "GET", "/books", "--dry-run"}, {"add", "GET", "/books"}, {"generate"}} {
 		r := invoke(t, root, args...)
 		if len(r.Warnings) != 2 || !strings.Contains(r.Warnings[0], "trailingSlash") || !strings.Contains(r.Warnings[1], "basePath") {
 			t.Errorf("%v: %q", args, r.Warnings)
 		}
+	}
+	// check fails on a mismatch that it is certain about, so that next build stops.
+	r := checkURLs(t, root)
+	if len(r.Warnings) != 0 || len(r.Diagnostics) != 2 || !strings.Contains(r.Diagnostics[0].Message, "trailingSlash") || !strings.Contains(r.Diagnostics[1].Message, "basePath") {
+		t.Errorf("check: %v %q", r.Diagnostics, r.Warnings)
+	}
+	if _, stderr, code := cli(t, root, "check"); code != 1 || !strings.Contains(stderr, "MORPH500 next.config.ts sets basePath") {
+		t.Errorf("check: %d %q", code, stderr)
 	}
 }
 
@@ -224,16 +242,21 @@ func TestNextConfigChoice(t *testing.T) {
 	if err := os.Remove(filepath.Join(root, "next.config.js")); err != nil {
 		t.Fatal(err)
 	}
-	if r := invoke(t, root, "check"); len(r.Warnings) != 1 || !strings.HasPrefix(r.Warnings[0], "next.config.ts sets trailingSlash: true") {
-		t.Fatal(r.Warnings)
+	if r := checkURLs(t, root); len(r.Warnings) != 0 || len(r.Diagnostics) != 1 || !strings.HasPrefix(r.Diagnostics[0].Message, "next.config.ts sets trailingSlash: true") {
+		t.Fatal(r.Diagnostics, r.Warnings)
 	}
 }
 
 func TestCheckBasePath(t *testing.T) {
 	root := app(t)
 	write(t, root, "next.config.ts", "export default {\n  basePath: '/docs',\n};\n")
-	r := invoke(t, root, "check")
-	if len(r.Warnings) != 1 || r.Warnings[0] != `next.config.ts sets basePath: "/docs", but morph.config.json sets "basePath": "". The generated client calls the wrong URLs and they fail with 404. Set "basePath": "/docs" in morph.config.json and run morph generate.` {
+	r := checkURLs(t, root)
+	want := contract.Diagnostic{Code: "MORPH500", Message: `next.config.ts sets basePath: "/docs", but morph.config.json sets "basePath": "". The generated client calls the wrong URLs and they fail with 404.`, Fix: `Set "basePath": "/docs" in morph.config.json and run morph generate.`}
+	if len(r.Warnings) != 0 || len(r.Diagnostics) != 1 || r.Diagnostics[0] != want {
+		t.Fatal(r.Diagnostics, r.Warnings)
+	}
+	// The other commands only warn, with the same text.
+	if r := invoke(t, root, "generate"); len(r.Warnings) != 1 || r.Warnings[0] != want.Message+" "+want.Fix {
 		t.Fatal(r.Warnings)
 	}
 	write(t, root, "morph.config.json", `{"basePath":"/docs"}`)
@@ -254,10 +277,11 @@ func TestCheckBasePath(t *testing.T) {
 	// A base path in morph.config.json only.
 	write(t, root, "next.config.ts", "export default {};\n")
 	write(t, root, "morph.config.json", `{"basePath":"/docs"}`)
-	if r := invoke(t, root, "check"); len(r.Warnings) != 1 || r.Warnings[0] != `morph.config.json sets "basePath": "/docs", but next.config.ts sets no basePath. The generated client calls the wrong URLs and they fail with 404. Remove "basePath" from morph.config.json and run morph generate.` {
-		t.Fatal(r.Warnings)
+	want = contract.Diagnostic{Code: "MORPH500", Message: `morph.config.json sets "basePath": "/docs", but next.config.ts sets no basePath. The generated client calls the wrong URLs and they fail with 404.`, Fix: `Remove "basePath" from morph.config.json and run morph generate.`}
+	if r := checkURLs(t, root); len(r.Warnings) != 0 || len(r.Diagnostics) != 1 || r.Diagnostics[0] != want {
+		t.Fatal(r.Diagnostics, r.Warnings)
 	}
-	if r := invoke(t, root, "generate"); len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "sets no basePath") {
+	if r := invoke(t, root, "generate"); len(r.Warnings) != 1 || r.Warnings[0] != want.Message+" "+want.Fix {
 		t.Fatal(r.Warnings)
 	}
 	// A config that can get basePath from elsewhere cannot be compared, in a spread or a plugin.
@@ -816,5 +840,23 @@ func TestWebpackWarnings(t *testing.T) {
 	write(t, root, "package.json", `{"scripts":{"dev":"morph dev --webpack-test","build":"next build && other --webpack","test":"next dev --webpack"}}`)
 	if r := invoke(t, root, "check"); len(r.Warnings) != 0 {
 		t.Fatal(r.Warnings)
+	}
+}
+
+func TestMessagesWithBasePath(t *testing.T) {
+	root := app(t)
+	write(t, root, "next.config.ts", "export default {\n  basePath: '/docs',\n};\n")
+	write(t, root, "morph.config.json", `{"basePath":"/docs"}`)
+	invoke(t, root, "add", "POST", "/books", "--name", "save")
+	// A message names the URL that Next.js serves, with the base path, but a file path stays as it is.
+	var r report
+	if err := run(root, []string{"add", "POST", "/books", "--name", "other"}, nil, &r); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Diagnostics) != 1 || r.Diagnostics[0].Message != "route conflicts with POST /docs/api/books, the operation books.save in src/app/api/books/save.go." {
+		t.Fatal(r.Diagnostics)
+	}
+	if got := apiURL.ReplaceAllString("/api/a (/api/b) app/api/c /apix", "${1}/docs/api"); got != "/docs/api/a (/docs/api/b) app/api/c /apix" {
+		t.Fatal(got)
 	}
 }

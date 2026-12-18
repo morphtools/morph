@@ -123,8 +123,17 @@ func TestPostsAndRepeat(t *testing.T) {
 			t.Errorf("%s: %+v", repeat, ds)
 		}
 	}
-	// Another operation at the same method and path is a route conflict.
-	if _, ds := Plan(root, strings.Fields("PATCH /posts/[id] --name other"), []contract.Operation{op}, nil); len(ds) != 1 || !strings.HasPrefix(ds[0].Message, "route conflicts with PATCH /api/posts/[id]") {
+	// Another operation at the same method and path is a route conflict, at the function of the
+	// existing operation.
+	op.Line, op.Column = 16, 6
+	if _, ds := Plan(root, strings.Fields("PATCH /posts/[id] --name other"), []contract.Operation{op}, nil); len(ds) != 1 || ds[0].Message != "route conflicts with PATCH /api/posts/[id], the operation posts.rename in "+op.Source+"." || ds[0].Fix != "Choose another method or path, or edit "+op.Source+" yourself." || ds[0].Location != op.Location {
+		t.Errorf("%+v", ds)
+	}
+	// A client name that is also the namespace of another name is a name conflict.
+	if _, ds := Plan(root, strings.Fields("POST /posts/[id]/rename --name rename"), []contract.Operation{op}, nil); len(ds) != 1 || ds[0].Message != "The client name posts.rename.rename conflicts with posts.rename in "+op.Source+": a name cannot also be a namespace." {
+		t.Errorf("%+v", ds)
+	}
+	if _, ds := Plan(root, strings.Fields("POST /posts --name rename"), []contract.Operation{op}, nil); len(ds) != 1 || ds[0].Message != "The client name posts.rename is already used by the operation in "+op.Source+"." {
 		t.Errorf("%+v", ds)
 	}
 	if read(t, root, op.Source) != "package route\n// custom implementation\n" {

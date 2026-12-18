@@ -322,6 +322,8 @@ test("unsafe integers suggest the Go change that fits their place", async (t) =>
 			/\(int64\)\. For larger values, return a struct with a field tagged json:"id,string", or a Go string\.$/,
 		],
 		[struct(field("id", int64)), { id: 2 ** 53 }, ["id"], /Go struct field tagged json:"id,string".*morph:"bigint"/],
+		// The tag names the JSON field.
+		[struct(field("n", int64)), { n: 2 ** 53 }, ["n"], /Go struct field tagged json:"n,string"\./],
 	];
 	for (const [output, body, path, message] of cases) {
 		const op = operation({ ...hello, output });

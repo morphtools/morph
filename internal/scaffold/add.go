@@ -37,6 +37,15 @@ func diagnostic(source, message, fix string) []contract.Diagnostic {
 	return []contract.Diagnostic{{Location: contract.Location{Source: source, Line: 1, Column: 1}, Code: "MORPH401", Message: message, Fix: fix}}
 }
 
+// conflict is a diagnostic at the function of an existing operation that the new route conflicts
+// with, so an editor or an agent opens the right line, not the top of the file.
+func conflict(op contract.Operation, message, fix string) []contract.Diagnostic {
+	if op.Line == 0 {
+		return diagnostic(op.Source, message, fix)
+	}
+	return []contract.Diagnostic{{Location: op.Location, Code: "MORPH401", Message: message, Fix: fix}}
+}
+
 // failure is a diagnostic without a file, for a problem of the arguments or of the new route. add
 // writes no file when it fails, so it cannot point to the file of the new operation.
 func failure(message, fix string) []contract.Diagnostic {
@@ -91,24 +100,30 @@ func Plan(root string, args []string, ops []contract.Operation, nextRoutes []str
 			return p.Result, nil
 		}
 		if op.Path == p.Path && op.Method == p.Method && op.Name == p.Name {
-			return p.Result, diagnostic(op.Source, fmt.Sprintf("The operation %s already exists in %s, with other input fields, types or --context.", op.Name, op.Source), "Repeat add with flags that match its input, or edit "+op.Source+" yourself. For a new operation, choose another --name, method or path.")
+			return p.Result, conflict(op, fmt.Sprintf("The operation %s already exists in %s, with other input fields, types or --context.", op.Name, op.Source), "Repeat add with flags that match its input, or edit "+op.Source+" yourself. For a new operation, choose another --name, method or path.")
 		}
-		sameRoute := op.Path == p.Path && (op.Method == p.Method || path.Dir(op.Source) != p.dir)
-		if sameRoute {
-			return p.Result, diagnostic(op.Source, fmt.Sprintf("route conflicts with %s %s in %s", op.Method, op.Path, op.Source), "Use the existing route directory and parameter names, or choose another method or path.")
+		if op.Path == p.Path && op.Method == p.Method {
+			return p.Result, conflict(op, fmt.Sprintf("route conflicts with %s %s, the operation %s in %s.", op.Method, op.Path, op.Name, op.Source), "Choose another method or path, or edit "+op.Source+" yourself.")
+		}
+		if op.Path == p.Path && path.Dir(op.Source) != p.dir {
+			return p.Result, conflict(op, fmt.Sprintf("route conflicts with %s %s in %s, another folder for the same URL.", op.Method, op.Path, op.Source), "Use the folder "+path.Dir(op.Source)+" and its parameter names, or choose another path.")
 		}
 		if existing, requested := contract.DynamicConflict(op.Path, p.Path); existing != "" {
-			return p.Result, diagnostic(op.Source, fmt.Sprintf("%s conflicts with %s in %s. %s", requested, existing, op.Source, dynamicRule(existing, requested)), "Use "+existing+" instead of "+requested+".")
+			return p.Result, conflict(op, fmt.Sprintf("%s conflicts with %s in %s. %s", requested, existing, op.Source, dynamicRule(existing, requested)), "Use "+existing+" instead of "+requested+".")
 		}
 		if catchAll, other := optionalParent(op.Path, p.Path); catchAll != "" {
 			message := fmt.Sprintf("%s also serves %s, the URL of the route %s %s in %s.", catchAll, other, op.Method, op.Path, op.Source)
 			if catchAll == op.Path {
 				message = fmt.Sprintf("%s in %s also serves %s, the URL of the new route %s %s.", catchAll, op.Source, other, p.Method, p.Path)
 			}
-			return p.Result, diagnostic(op.Source, message, "Next.js does not allow a route at the URL of an optional catch-all. Use [...name] for the catch-all, or choose another path.")
+			return p.Result, conflict(op, message, "Next.js does not allow a route at the URL of an optional catch-all. Use [...name] for the catch-all, or choose another path.")
 		}
 		if op.Name == p.Name || strings.HasPrefix(op.Name, p.Name+".") || strings.HasPrefix(p.Name, op.Name+".") {
-			return p.Result, diagnostic(op.Source, "name conflicts with "+op.Name+" in "+op.Source, "Choose another --name or path.")
+			message := fmt.Sprintf("The client name %s is already used by the operation in %s.", p.Name, op.Source)
+			if op.Name != p.Name {
+				message = fmt.Sprintf("The client name %s conflicts with %s in %s: a name cannot also be a namespace.", p.Name, op.Name, op.Source)
+			}
+			return p.Result, conflict(op, message, "Choose another --name or path.")
 		}
 	}
 	if winner != "" {
