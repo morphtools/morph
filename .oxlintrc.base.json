@@ -15,6 +15,7 @@
 		"**/.next/**",
 		"**/dist/**",
 		"**/coverage/**",
-		"**/next-env.d.ts"
+		"**/next-env.d.ts",
+		".github/workflows/pullfrog.yml"
 	]
 }

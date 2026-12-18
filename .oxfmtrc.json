@@ -27,6 +27,7 @@
 		"**/src/morph/**",
 		"*.md",
 		"*.mdx",
-		"apps/docs/components/ui"
+		"apps/docs/components/ui",
+		".github/workflows/pullfrog.yml"
 	]
 }
