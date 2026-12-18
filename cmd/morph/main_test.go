@@ -586,7 +586,7 @@ func TestSetup(t *testing.T) {
 		command := strings.Join(append([]string{name}, args...), " ")
 		commands = append(commands, command)
 		switch command {
-		case "go mod init acme/web-app":
+		case "go mod init acme/web-app", "go mod edit -go=1.27":
 			return runCommand(dir, name, args...)
 		case "go get -tool github.com/morphtools/morph/cmd/morph@v1.2.3":
 			write(t, dir, "go.sum", "")
@@ -629,13 +629,14 @@ func TestSetup(t *testing.T) {
 	files := append(slices.Clone(want), "package-lock.json", "go.mod", "go.sum")
 	slices.Sort(files)
 	got := slices.Sorted(slices.Values(r.Changes))
-	if err != nil || !slices.Equal(got, files) || len(r.Warnings) > 0 || len(r.Manual) > 0 || !slices.Equal(commands, want[:3]) {
+	if err != nil || !slices.Equal(got, files) || len(r.Warnings) > 0 || len(r.Manual) > 0 || !slices.Equal(commands, []string{want[0], want[1], "go mod edit -go=1.27", want[2]}) {
 		t.Fatalf("setup: %v %q %q %q", err, r.Changes, r.Manual, commands)
 	}
 	pkg := read(t, root, "package.json")
 	for file, text := range map[string]string{
 		"package.json":           `"dev": "morph dev --turbopack"`,
-		"next.config.ts":         "experimental: { goRoutes: true },",
+		"next.config.ts":         "/* config options here */\n  experimental: { goRoutes: true }\n",
+		"go.mod":                 "\ngo 1.27\n",
 		"eslint.config.mjs":      `"src/morph/**",`,
 		"morph.config.json":      `"adapters": []`,
 		".vscode/morph-packages": "go tool morph packages",

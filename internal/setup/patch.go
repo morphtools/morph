@@ -89,7 +89,7 @@ func NextConfig(src []byte) (updated []byte, state GoRoutes, why string) {
 	case spread > experimental.start:
 		return src, GoRoutesUnknown, fmt.Sprintf("the spread on line %d can set experimental, and a setting before it does not override it", tokens[spread].line)
 	case !set:
-		return insert(src, tokens[open].pos+1, "experimental: { goRoutes: true }"), GoRoutesOn, ""
+		return insert(src, objectStart(src, tokens, open), "experimental: { goRoutes: true }"), GoRoutesOn, ""
 	case experimental.start == 0 || !tokens[experimental.start].is("{"):
 		return src, GoRoutesUnknown, fmt.Sprintf("experimental on line %d is not an object literal", line(experimental, open))
 	}
@@ -104,7 +104,7 @@ func NextConfig(src []byte) (updated []byte, state GoRoutes, why string) {
 	case spread > goRoutes.start:
 		return src, GoRoutesUnknown, fmt.Sprintf("the spread on line %d can set goRoutes, and a setting before it does not override it", tokens[spread].line)
 	case !set:
-		return insert(src, tokens[experimental.start].pos+1, "goRoutes: true"), GoRoutesOn, ""
+		return insert(src, objectStart(src, tokens, experimental.start), "goRoutes: true"), GoRoutesOn, ""
 	}
 	value := tokens[goRoutes.start:goRoutes.end]
 	if goRoutes.start == 0 {
@@ -446,6 +446,22 @@ func ignored(entry, dir string) bool {
 
 // insert puts item first in the object or array whose opening bracket ends at offset at. It
 // follows the layout of the next item: on its own line with the same indent, or inline.
+// objectStart is where a new first item goes in the object whose opening brace is tokens[open]: after
+// the brace, or after the comments that follow it on their own lines, such as the
+// /* config options here */ of create-next-app, so the comment stays at the top of the object.
+func objectStart(src []byte, tokens []token, open int) int {
+	at := tokens[open].pos + 1
+	if open+1 < len(tokens) && tokens[open+1].nl {
+		if end := bytes.LastIndexByte(src[:tokens[open+1].pos], '\n'); end > at {
+			at = end
+			if src[at-1] == '\r' {
+				at--
+			}
+		}
+	}
+	return at
+}
+
 func insert(src []byte, at int, item string) []byte {
 	rest := src[at:]
 	trimmed := bytes.TrimLeft(rest, " \t")
