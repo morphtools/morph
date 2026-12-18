@@ -423,14 +423,19 @@ func TestGoModInitOutput(t *testing.T) {
 	old := os.Stderr
 	os.Stderr = log
 	defer func() { os.Stderr = old }()
+	// A successful command prints nothing, so a tool that reads both streams of init --json gets one JSON object.
 	if err := runCommand(root, "go", "mod", "init", "example.test/app"); err != nil {
 		t.Fatal(err)
 	}
+	if data, err := os.ReadFile(log.Name()); err != nil || len(data) != 0 {
+		t.Fatalf("%v %q", err, data)
+	}
+	// A failed command shows the output of Go, without the go mod tidy suggestion.
 	if err := runCommand(root, "go", "mod", "init", "example.test/app"); err == nil {
 		t.Fatal("expected an error on the second init")
 	}
 	data, err := os.ReadFile(log.Name())
-	if err != nil || !bytes.Contains(data, []byte("creating new go.mod")) || !bytes.Contains(data, []byte("already exists")) || bytes.Contains(data, []byte("to add module")) || bytes.Contains(data, []byte("go mod tidy")) {
+	if err != nil || !bytes.Contains(data, []byte("already exists")) || bytes.Contains(data, []byte("to add module")) || bytes.Contains(data, []byte("go mod tidy")) {
 		t.Fatalf("%v %q", err, data)
 	}
 }

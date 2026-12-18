@@ -11,7 +11,7 @@ func TestNextConfig(t *testing.T) {
 		{
 			"create-next-app",
 			"import type { NextConfig } from \"next\";\n\nconst nextConfig: NextConfig = {\n  /* config options here */\n};\n\nexport default nextConfig;\n",
-			"import type { NextConfig } from \"next\";\n\nconst nextConfig: NextConfig = {\n  experimental: { goRoutes: true },\n  /* config options here */\n};\n\nexport default nextConfig;\n",
+			"import type { NextConfig } from \"next\";\n\nconst nextConfig: NextConfig = {\n  /* config options here */\n  experimental: { goRoutes: true }\n};\n\nexport default nextConfig;\n",
 		},
 		{
 			"existing experimental object",
@@ -26,9 +26,13 @@ func TestNextConfig(t *testing.T) {
 		{
 			"comment mentions goRoutes",
 			"const nextConfig = {\n  // goRoutes and experimental: { } go here\n};\nexport default nextConfig;\n",
-			"const nextConfig = {\n  experimental: { goRoutes: true },\n  // goRoutes and experimental: { } go here\n};\nexport default nextConfig;\n",
+			"const nextConfig = {\n  // goRoutes and experimental: { } go here\n  experimental: { goRoutes: true }\n};\nexport default nextConfig;\n",
 		},
 		{"CRLF", "const nextConfig = {\r\n  reactStrictMode: true,\r\n};\r\nexport default nextConfig;\r\n", "const nextConfig = {\r\n  experimental: { goRoutes: true },\r\n  reactStrictMode: true,\r\n};\r\nexport default nextConfig;\r\n"},
+		// A comment at the top of the object stays at the top.
+		{"CRLF after a comment", "const nextConfig = {\r\n  /* config options here */\r\n  reactStrictMode: true,\r\n};\r\nexport default nextConfig;\r\n", "const nextConfig = {\r\n  /* config options here */\r\n  experimental: { goRoutes: true },\r\n  reactStrictMode: true,\r\n};\r\nexport default nextConfig;\r\n"},
+		{"comment on the line of the brace", "const nextConfig = { // options\n  reactStrictMode: true,\n};\nexport default nextConfig;\n", "const nextConfig = { // options\n  experimental: { goRoutes: true },\n  reactStrictMode: true,\n};\nexport default nextConfig;\n"},
+		{"comment above experimental options", "export default {\n  experimental: {\n    // flags\n    ppr: true,\n  },\n};\n", "export default {\n  experimental: {\n    // flags\n    goRoutes: true,\n    ppr: true,\n  },\n};\n"},
 		// Strings, regular expressions and templates are not code.
 		{"string mentions experimental", "module.exports = {env:{TEXT:\"experimental: { example }\"}}", "module.exports = {experimental: { goRoutes: true }, env:{TEXT:\"experimental: { example }\"}}"},
 		{"string mentions goRoutes", "const note=\"goRoutes: true\"; module.exports={};", "const note=\"goRoutes: true\"; module.exports={ experimental: { goRoutes: true } };"},
@@ -60,7 +64,7 @@ func TestNextConfig(t *testing.T) {
 		{"plugin with a trailing comma", "const withPlugin = config => config;\nconst nextConfig = {};\nexport default withPlugin(\n  nextConfig,\n);\n", "const withPlugin = config => config;\nconst nextConfig = { experimental: { goRoutes: true } };\nexport default withPlugin(\n  nextConfig,\n);\n"},
 		{"nested plugins with trailing commas", "const nextConfig = {};\nmodule.exports = withA(\n  withB(nextConfig,),\n);\n", "const nextConfig = { experimental: { goRoutes: true } };\nmodule.exports = withA(\n  withB(nextConfig,),\n);\n"},
 		{"use strict and declarations", "\"use strict\";\nconst path = require(\"node:path\");\ntype Env = { a: string };\ninterface Extra { b: number }\nmodule.exports = {};\n", "\"use strict\";\nconst path = require(\"node:path\");\ntype Env = { a: string };\ninterface Extra { b: number }\nmodule.exports = { experimental: { goRoutes: true } };\n"},
-		{"create-next-app mjs", "/** @type {import('next').NextConfig} */\nconst nextConfig = {\n  /* config options here */\n  reactCompiler: true,\n};\n\nexport default nextConfig;\n", "/** @type {import('next').NextConfig} */\nconst nextConfig = {\n  experimental: { goRoutes: true },\n  /* config options here */\n  reactCompiler: true,\n};\n\nexport default nextConfig;\n"},
+		{"create-next-app mjs", "/** @type {import('next').NextConfig} */\nconst nextConfig = {\n  /* config options here */\n  reactCompiler: true,\n};\n\nexport default nextConfig;\n", "/** @type {import('next').NextConfig} */\nconst nextConfig = {\n  /* config options here */\n  experimental: { goRoutes: true },\n  reactCompiler: true,\n};\n\nexport default nextConfig;\n"},
 		{"template without substitution", "module.exports = { env: { A: `goRoutes: true` } };", "module.exports = { experimental: { goRoutes: true }, env: { A: `goRoutes: true` } };"},
 	} {
 		got, state, _ := NextConfig([]byte(tc.in))
@@ -187,12 +191,12 @@ func TestRealWorldConfigs(t *testing.T) {
 		{
 			"create-next-app 16.5.2 ts",
 			"import type { NextConfig } from \"next\";\n\nconst nextConfig: NextConfig = {\n  /* config options here */\n  cacheComponents: true,\n};\n\nexport default nextConfig;\n",
-			"const nextConfig: NextConfig = {\n  " + on + ",\n",
+			"const nextConfig: NextConfig = {\n  /* config options here */\n  " + on + ",\n  cacheComponents: true,",
 		},
 		{
 			"create-next-app 16.5.2 mjs",
 			"/** @type {import('next').NextConfig} */\nconst nextConfig = {\n  /* config options here */\n  reactCompiler: true,\n};\n\nexport default nextConfig;\n",
-			"const nextConfig = {\n  " + on + ",\n",
+			"const nextConfig = {\n  /* config options here */\n  " + on + ",\n  reactCompiler: true,",
 		},
 		{
 			"next-intl ts",

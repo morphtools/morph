@@ -44,7 +44,9 @@ func read(r *http.Request, in ReadInput) ([]string, error) { return in.Slug, nil
 	opts.run = func(dir, name string, args ...string) error {
 		switch strings.Join(append([]string{name}, args...), " ") {
 		case "go mod init web":
-			write(t, dir, "go.mod", "module web\ngo 1.27\n")
+			write(t, dir, "go.mod", "module web\ngo 1.27.5\n")
+		case "go mod edit -go=1.27":
+			write(t, dir, "go.mod", strings.Replace(read(t, dir, "go.mod"), "go 1.27.5", "go 1.27", 1))
 		case "go get -tool " + toolPath + "@v0.1.4":
 			write(t, dir, "go.mod", read(t, dir, "go.mod")+"require "+modulePath+" v0.1.4\ntool "+toolPath+"\n")
 		default:

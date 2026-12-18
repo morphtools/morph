@@ -188,10 +188,17 @@ func setupApp(root string, opts setupOptions) (r setupReport, err error) {
 			name = moduleName(pkg.Name, root)
 		}
 		if opts.dryRun {
-			previewMod = fmt.Sprintf("module %q\ngo 1.27\nrequire %s %s\n", name, modulePath, version)
+			previewMod = fmt.Sprintf("module %q\ngo %s\nrequire %s %s\n", name, goVersion, modulePath, version)
 		}
 		if err := command(goFiles, "go", "mod", "init", name); err != nil {
 			return r, err
+		}
+		// go mod init writes the patch release of the local Go, such as go 1.27.5. A teammate with an
+		// older patch release would then need another Go toolchain, so keep the release that Morph needs.
+		if !opts.dryRun {
+			if err := opts.run(root, "go", "mod", "edit", "-go="+goVersion); err != nil {
+				return r, err
+			}
 		}
 	} else if opts.dryRun && !declared {
 		// Keep the app's module path, dependencies and replacements without writing go.mod.
@@ -1046,32 +1053,23 @@ func fileDigest(path string) [sha256.Size]byte {
 	return [sha256.Size]byte{}
 }
 
-// runCommand runs a setup command. Its output goes to standard error, so --json output stays clean.
-// A package manager prints its output only when it fails: on success it is mostly warnings about the
-// other dependencies of the app, such as peer ranges, that are not about Morph.
+// goVersion is the Go release that Morph needs, as the go line of its go.mod gives it.
+const goVersion = "1.27"
+
+// runCommand runs a setup command. Its output goes to standard error only when the command fails,
+// so --json output stays clean and a tool that reads both streams still gets one JSON object. On
+// success the output adds nothing to the summary: the package manager prints mostly warnings about
+// the other dependencies of the app, such as peer ranges, and Go prints progress lines.
 func runCommand(dir, name string, args ...string) error {
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
-	cmd.Stdout = os.Stderr
-	cmd.Stderr = os.Stderr
-	if slices.Contains([]string{"npm", "pnpm", "yarn", "bun"}, name) {
-		var out bytes.Buffer
-		cmd.Stdout = &out
-		cmd.Stderr = &out
-		if err := cmd.Run(); err != nil {
-			os.Stderr.Write(out.Bytes())
-			return fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
-		}
-		return nil
-	}
-	if name == "go" && len(args) >= 2 && args[0] == "mod" && args[1] == "init" {
-		// go mod tidy rejects route folders such as [id]. Keep all other Go messages.
-		const hint = "go: to add module requirements and sums:\n\tgo mod tidy\n"
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		defer func() { os.Stderr.Write(bytes.ReplaceAll(stderr.Bytes(), []byte(hint), nil)) }()
-	}
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
 	if err := cmd.Run(); err != nil {
+		// go mod init suggests go mod tidy, which rejects route folders such as [id].
+		const hint = "go: to add module requirements and sums:\n\tgo mod tidy\n"
+		os.Stderr.Write(bytes.ReplaceAll(out.Bytes(), []byte(hint), nil))
 		return fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
 	}
 	return nil
