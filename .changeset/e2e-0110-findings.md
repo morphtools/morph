@@ -2,7 +2,7 @@
 "@morphtools/core": patch
 ---
 
-`npx @morphtools/core init` now prints the output of `go install` only when it fails. Before, the first run on a machine printed `go: downloading github.com/morphtools/morph` on standard error, so a tool that read both streams of `init --json` got text before the JSON object.
+`npx @morphtools/core init --json` now prints the output of `go install` only when it fails. Without `--json`, the output still shows while `go install` runs. Before, the first run on a machine printed `go: downloading github.com/morphtools/morph` on standard error, so a tool that read both streams of `init --json` got text before the JSON object.
 
 When `add` refuses a route that conflicts with an existing route, its diagnostic now points to the function of the existing route, not to line 1 of its file.
 

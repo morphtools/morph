@@ -196,16 +196,22 @@ function fakeGo(t, install) {
 	return { path, env: { ...process.env, PATH: `${path}:/bin:/usr/bin` } };
 }
 
-test("hides the output of go install when it succeeds", (t) => {
+test("hides the output of go install for init --json when it succeeds", (t) => {
 	const cli = '#!/bin/sh\necho "{}"\n';
 	const { env } = fakeGo(
 		t,
 		`echo "go: downloading example.com/x v1.0.0" >&2; printf '%s' '${cli}' > "$GOBIN/morph" && chmod +x "$GOBIN/morph"`
 	);
-	const result = morph(["init", "--json"], { cwd: tempDir(t), env });
+	const cwd = tempDir(t);
+	const result = morph(["init", "--json"], { cwd, env });
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(result.stderr, "");
 	assert.equal(result.stdout, "{}\n");
+
+	// Without --json, the progress lines show.
+	const plain = morph(["init"], { cwd, env });
+	assert.equal(plain.status, 0, plain.stderr);
+	assert.equal(plain.stderr, "go: downloading example.com/x v1.0.0\n");
 });
 
 test("prints the JSON report of init when go install fails", (t) => {
