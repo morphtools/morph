@@ -44,7 +44,7 @@ Set up Morph in /path/to/app:
 In VS Code, run "Go: Restart Language Server".
 ```
 
-`init` saves the exact version in `package.json`, such as `"@morphtools/core": "X.Y.Z"`, not a range such as `^X.Y.Z`. So a later install without the lockfile, or an update of the dependencies, cannot install an npm package that differs from the Go tool. The package manager prints its output only when it fails, because on success its warnings are usually about the other dependencies of the app, such as peer dependency ranges. Before the summary, the Go commands print their own lines on standard error, such as `go: downloading github.com/morphtools/morph vX.Y.Z`, `go: creating new go.mod: module my-app` and `go: added github.com/morphtools/morph vX.Y.Z`. The summary lists each successful command and the files that changed. A file appears only once. If a command fails, `init` reports the error and lists any files that changed before it stopped. It shows `CLAUDE.md` only when `init` creates or changes that file. See [Write the instructions for coding agents](#write-the-instructions-for-coding-agents).
+`init` saves the exact version in `package.json`, such as `"@morphtools/core": "X.Y.Z"`, not a range such as `^X.Y.Z`. So a later install without the lockfile, or an update of the dependencies, cannot install an npm package that differs from the Go tool. The package manager and the Go commands print their output only when they fail. On success, the package manager prints mostly warnings about the other dependencies of the app, such as peer dependency ranges, and Go prints progress lines such as `go: downloading github.com/morphtools/morph vX.Y.Z`. So `init --json` prints only the JSON object, also to a tool that reads standard output and standard error together. The summary lists each successful command and the files that changed. A file appears only once. If a command fails, `init` reports the error and lists any files that changed before it stopped. It shows `CLAUDE.md` only when `init` creates or changes that file. See [Write the instructions for coding agents](#write-the-instructions-for-coding-agents).
 
 If the app has Go routes, `init` generates the handlers and client after setup. It also generates when you have steps to do by hand, so `check` passes as soon as you finish them. If `init` changes `basePath` or `trailingSlash` and cannot update an existing client, it warns that the client may still use the old URLs. If generation fails, `init` exits with code 1. It keeps earlier changes. Fix the errors and run `npx --no morph init` again.
 
@@ -107,6 +107,8 @@ If the app has no `go.mod` file, `init` runs:
 ```bash
 go mod init my-app
 ```
+
+`go mod init` writes the patch release of your Go in `go.mod`, such as `go 1.27.5`. Then a teammate with an older patch release needs another Go toolchain. So `init` changes the line to `go 1.27`, the release that Morph needs.
 
 The `go.mod` file must be in the root of the Next.js app, also in a monorepo. If a parent folder has a `go.work` file, add the app module to it with `go work use .` in the app folder. Otherwise Go does not see the Morph tool, and `morph` stops and names the `go.work` file. You can also set `GOWORK=off` for Morph commands.
 
