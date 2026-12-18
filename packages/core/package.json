@@ -1,6 +1,6 @@
 {
 	"name": "@morphtools/core",
-	"version": "0.1.10",
+	"version": "0.1.11",
 	"description": "Typed client runtime, wire codecs and the morph command for Morph, typed Go routes in Next.js.",
 	"keywords": [
 		"morph",
