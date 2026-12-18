@@ -319,7 +319,10 @@ if (args[0] === "init" && !declared()) {
 	const release = version === "0.0.0" ? "latest" : `v${version}`;
 	const bin = mkdtempSync(join(tmpdir(), "morph-"));
 	const cleanup = () => rmSync(bin, { recursive: true, force: true });
-	// Standard error still reaches the terminal, and a JSON report gets the error lines of Go.
+	// Without --json, the output of go install reaches the terminal at once, so a slow first download
+	// shows its `go: downloading` lines. With --json, it reaches the terminal only when it fails: init
+	// --json must print nothing but its JSON object, also to a tool that reads both streams. A JSON
+	// report gets the error lines of Go.
 	let stderr = "";
 	const install = start(
 		"go",
@@ -329,6 +332,7 @@ if (args[0] === "init" && !declared()) {
 			if (result.error || result.signal || result.code !== 0) {
 				cleanup();
 				if (result.error?.code === "ENOENT") goMissing();
+				if (wantsJSON) process.stderr.write(stderr);
 				if (result.signal) return exit(result);
 				let error = stderr
 					.split("\n")
@@ -352,7 +356,7 @@ if (args[0] === "init" && !declared()) {
 		}
 	);
 	install.stderr?.on("data", (chunk) => {
-		process.stderr.write(chunk);
+		if (!wantsJSON) process.stderr.write(chunk);
 		stderr += chunk;
 	});
 } else {

@@ -131,17 +131,18 @@ func (s *scanState) collisions() {
 			conflict(other, op.Method+" "+op.Path, "Next.js serves one handler for each method and URL. Change the method or the route folder of one operation, or remove one.")
 		}
 		methods[key] = op
+		// The message names the TypeScript name of the client, because the URLs can differ.
 		if other, ok := names[op.Name]; ok {
-			conflict(other, op.Name, renameFix)
+			conflict(other, "The client name "+op.Name, renameFix)
 		}
 		if other, ok := prefixes[op.Name]; ok {
-			conflict(other, op.Name, renameFix)
+			conflict(other, "The client name "+op.Name+", also a namespace of "+other.Name+",", renameFix)
 		}
 		names[op.Name] = op
 		for prefix := op.Name; strings.Contains(prefix, "."); {
 			prefix = prefix[:strings.LastIndexByte(prefix, '.')]
 			if other, ok := names[prefix]; ok {
-				conflict(other, op.Name, renameFix)
+				conflict(other, "The client namespace "+prefix+" of "+op.Name, renameFix)
 			}
 			prefixes[prefix] = op
 		}

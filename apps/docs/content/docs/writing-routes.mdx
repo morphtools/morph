@@ -60,6 +60,8 @@ If you do not choose a name, `morph add` uses these:
 
 If the default name repeats the last part of the namespace, `morph add` uses `get` for a dynamic `GET` route. For example, `GET /posts/by-permalink/[...permalink]` gives `api.posts.byPermalink.get`.
 
+When you create a route file yourself, do not give it the name of its folder. `api/health/health.go` gives `api.health.health()`. Use a name such as `api/health/get.go`, which gives `api.health.get()`.
+
 ## Inputs
 
 The input is a struct. The tag on each field tells Morph where the value comes from.
@@ -357,6 +359,8 @@ func create(ctx *morph.Context, in CreateInput) (posts.Post, error) {
 | `ctx.Cookie(name)` | Read a request cookie |
 | `ctx.Request` | The full `*http.Request` |
 
+A header that contains a URL of the app, such as `Location`, needs the full path. With a [`basePath`](/docs/deployment) such as `/blog`, write `/blog/api/posts/` and not `/api/posts/`. Morph does not add the base path to your headers.
+
 `ctx` is also a Go `context.Context`, so you can pass it to your database. If the function returns an error, Morph does not send the headers and cookies that you set.
 
 A header that you set replaces a header with the same name from a [middleware](/docs/middleware). For a header with a list of values, such as `Vary`, set the full value in one place. Cookies are always added.
@@ -441,7 +445,7 @@ Do not copy the same struct into two folders. Two structs with the name `Post` c
 
 ## Rename a route
 
-Rename the file. With `npm run dev` running, or after `npx morph generate`, Morph renames the function and its input type to match:
+Rename the file. With `npm run dev` running, or after `npx morph generate`, Morph renames the function to match. It also renames the input and result types whose names come from the old function name, such as `ByIdInput` and `ByIdResult`, if they are exported, in the same folder, and no other route of the folder uses them:
 
 ```diff title="byId.go renamed to getPost.go"
 -type ByIdInput struct{ PathParams }

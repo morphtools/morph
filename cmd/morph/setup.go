@@ -390,7 +390,7 @@ func agentFiles(root, workspace string, r *setupReport, change func(string, func
 		r.Manual = append(r.Manual, "AGENTS.md is not a regular file or is a symbolic link that does not resolve to a file in this folder. Fix the file or link, then run morph init again. "+copySection)
 		return nil
 	case errors.Is(err, os.ErrNotExist):
-		data := agents.Block(layout.Detect(root)) + "\n"
+		data := agents.Block(layout.Detect(root), agentManager(root)) + "\n"
 		if err := change("AGENTS.md", func() error { return writeNew(agentsPath, data) }); err != nil {
 			return err
 		}
@@ -398,7 +398,7 @@ func agentFiles(root, workspace string, r *setupReport, change func(string, func
 		return err
 	default:
 		usable, err := updateAgentFile(root, agentsPath, r, change, func(raw []byte) ([]byte, error) {
-			return agents.Apply(raw, agents.Block(layout.Detect(root)))
+			return agents.Apply(raw, agents.Block(layout.Detect(root), agentManager(root)))
 		})
 		if err != nil || !usable {
 			return err
@@ -982,18 +982,26 @@ var lockfiles = []struct{ file, manager string }{
 	{"pnpm-lock.yaml", "pnpm"}, {"yarn.lock", "yarn"}, {"bun.lock", "bun"}, {"bun.lockb", "bun"}, {"package-lock.json", "npm"},
 }
 
-// packageManager chooses the package manager from the nearest lockfile, then from the command that
-// started morph, then npm. The directory is where the package manager keeps its lockfile.
-func packageManager(root string) (manager, dir string) {
+// lockfileManager chooses the package manager from the nearest lockfile. The directory is where the
+// package manager keeps its lockfile. ok is false when no folder has a lockfile.
+func lockfileManager(root string) (manager, dir string, ok bool) {
 	for dir := root; ; dir = filepath.Dir(dir) {
 		for _, lock := range lockfiles {
 			if _, err := os.Stat(filepath.Join(dir, lock.file)); err == nil {
-				return lock.manager, dir
+				return lock.manager, dir, true
 			}
 		}
 		if filepath.Dir(dir) == dir {
-			break
+			return "", "", false
 		}
+	}
+}
+
+// packageManager chooses the package manager from the nearest lockfile, then from the command that
+// started morph, then npm. The directory is where the package manager keeps its lockfile.
+func packageManager(root string) (manager, dir string) {
+	if manager, dir, ok := lockfileManager(root); ok {
+		return manager, dir
 	}
 	agent := os.Getenv("npm_config_user_agent")
 	for _, manager := range []string{"pnpm", "yarn", "bun"} {
@@ -1002,6 +1010,14 @@ func packageManager(root string) (manager, dir string) {
 		}
 	}
 	return "npm", root
+}
+
+// agentManager is the package manager that the commands in the Morph section of AGENTS.md use. It
+// comes from the lockfile only, not from the command that started morph, so init and dev write the
+// same section for the same app. Without a lockfile the section uses npx.
+func agentManager(root string) string {
+	manager, _, _ := lockfileManager(root)
+	return manager
 }
 
 // initCommand uses the local Morph binary with the app's package manager.

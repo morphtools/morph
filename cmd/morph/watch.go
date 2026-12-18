@@ -391,7 +391,7 @@ func watch(ctx context.Context, root string, args []string) error {
 		// Like next dev with its own section, keep the Morph section of AGENTS.md in step with the
 		// installed version. A failure here must not stop the dev server.
 		if cfg, err := loadConfig(root); err == nil && !cfg.NoAgentFiles {
-			changed, err := agents.Refresh(root, layout.Detect(root))
+			changed, err := agents.Refresh(root, layout.Detect(root), agentManager(root))
 			for _, name := range changed {
 				fmt.Fprintf(os.Stderr, "morph: updated the Morph section in %s\n", name)
 			}

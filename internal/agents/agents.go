@@ -54,9 +54,28 @@ var Pages = []struct{ Name, Topic string }{
 	{"limits", "what Morph does not support yet"},
 }
 
+// commands returns how the package manager runs the local morph, tsc and next binaries of the app.
+// Each form fails when the binary is not installed and never downloads a package. Any manager other
+// than pnpm, Yarn or Bun, including "", gets npx.
+func commands(manager string) (morph, tsc, next string) {
+	switch manager {
+	case "pnpm":
+		return "pnpm exec morph", "pnpm exec tsc", "pnpm exec next"
+	case "yarn":
+		return "yarn morph", "yarn tsc", "yarn next"
+	case "bun":
+		return "bun run morph", "bun run tsc", "bun run next"
+	default:
+		// Without --, npm reads --noEmit as its own option.
+		return "npx --no morph", "npx --no -- tsc", "npx --no next"
+	}
+}
+
 // Block returns the Morph section for an app with layout l, markers included, with "\n" line
-// endings and no final line break.
-func Block(l layout.Layout) string {
+// endings and no final line break. The commands in it use the package manager manager: "pnpm",
+// "yarn" or "bun", or npx for any other value.
+func Block(l layout.Layout, manager string) string {
+	morph, tsc, next := commands(manager)
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	line(Begin)
@@ -76,10 +95,10 @@ func Block(l layout.Layout) string {
 	line(routes)
 	line("")
 	for _, rule := range []string{
-		"List all routes: `npx --no morph routes --json`. Each entry has the TypeScript name, the Go file and the line.",
-		"Create a route: `npx --no morph add METHOD '/path/[id]' --name NAME --body key:type --query 'key?:type' --json`. Then edit the Go file that it creates.",
-		"After each change to a Go route, run `npx --no morph generate --json`. If `diagnostics` is not empty, apply `fix` and run it again. Then run `npx --no -- tsc --noEmit`. If there is no `.next` folder, run `npx --no next typegen` before `tsc`.",
-		fmt.Sprintf("Never edit `route.go`, `params.go` or the files in `%s`. Never format that folder. If a command reports \"unowned or modified file\", move the file aside, check it for your own code, then run `npx --no morph generate`.", l.Client),
+		fmt.Sprintf("List all routes: `%s routes --json`. Each entry has the TypeScript name, the Go file and the line.", morph),
+		fmt.Sprintf("Create a route: `%s add METHOD '/path/[id]' --name NAME --body key:type --query 'key?:type' --json`. Then edit the Go file that it creates.", morph),
+		fmt.Sprintf("After each change to a Go route, run `%s generate --json`. If `diagnostics` is not empty, apply `fix` and run it again. Then run `%s --noEmit`. If there is no `.next` folder, run `%s typegen` before `tsc`.", morph, tsc, next),
+		fmt.Sprintf("Never edit `route.go`, `params.go` or the files in `%s`. Never format that folder. If a command reports \"unowned or modified file\", move the file aside, check it for your own code, then run `%s generate`.", l.Client, morph),
 		"One route function per file. The file name is the function name. Rename a route by renaming its file.",
 		"Do not use `map` or `any` in route types, or a pointer as a return value. Use structs and slices. `int` is fine for counts, sizes and limits, including in path and query fields. `int`, `int64`, `uint` and `uint64` map to TypeScript `number` (safe integers only, otherwise an error). For an ID that can reach 2^53, use `json:\"id,string\"` (TypeScript `string`) or `json:\"id,string\" morph:\"bigint\"` (TypeScript `bigint`) in JSON. For such an ID in a path or query field, use `morph:\"bigint\"` (TypeScript `bigint`) or a Go `string`.",
 		"A catch-all folder `[...slug]` or `[[...slug]]` must be the last segment. `PathParams` gets `Slug []string`, and TypeScript passes `slug: [\"a\", \"b\"]`. Do not declare `ParamValues` yourself.",
@@ -90,7 +109,7 @@ func Block(l layout.Layout) string {
 		"`func Middleware(next http.Handler) http.Handler` in a route folder runs before every route in that folder only, not in subfolders. For an auth check, add a `middleware.go` to each folder that needs it. To stop a request, call `morph.WriteError(w, morph.Fail(...))` and do not call `next`.",
 		"To check form or other client data, use `api.NAME.inputSchema` or `api.NAME.outputSchema`. They are Standard Schemas with `safeParse`. Do not write a Zod copy of a Go type. The schemas do not run the Go `Validate` method, so also handle the 422 error.",
 		"Put structs and code that more than one route folder uses in `internal/`. Do not define the same struct in two folders.",
-		"Keep shared data in a database. In `next dev`, each route folder has its own copy of in-memory Go data. In production (`next start`), the folders share it.",
+		"Keep shared data in a database. In `next dev`, each route folder has its own copy of in-memory Go data. In production (`next start`), the folders share it only through one variable in a package that they all import, such as a package in `internal/`.",
 		"In client components import `api` from `@/morph`, or from `@/morph/tanstack` or `@/morph/swr` with those adapters. In server code use `createServerApi` from `@/morph/server`. In a Server Component, put the component that calls a route inside `<Suspense>`: with Cache Components, `next build` fails without it.",
 		"`go test ./...`, `go build ./...` and `go mod tidy` fail in the app, because Go does not accept folder names such as `[id]`. `go test` also fails inside a catch-all folder because only Next.js builds provide `ParamValues`. Keep route logic in `internal/`, test it with `go test ./internal/...`, and add dependencies with `go get`.",
 	} {
@@ -334,12 +353,12 @@ var Names = []string{"AGENTS.md", "CLAUDE.md"}
 
 // Refresh brings an existing Morph section in the instruction files of root up to date. It never
 // adds a section, so a user who removed it keeps it removed. It returns the files that it changed,
-// relative to root.
-func Refresh(root string, l layout.Layout) ([]string, error) {
+// relative to root. manager is the package manager, as in Block.
+func Refresh(root string, l layout.Layout, manager string) ([]string, error) {
 	var changed []string
 	var seen []os.FileInfo
 	var errs []error
-	block := Block(l)
+	block := Block(l, manager)
 	for _, name := range Names {
 		path, err := Target(root, name)
 		if err != nil {

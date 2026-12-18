@@ -1512,3 +1512,14 @@ type Post struct { Name string §json:"name"§ }
 		}
 	}
 }
+
+func TestClientNameConflicts(t *testing.T) {
+	// The URLs differ, so the message names the TypeScript name of the client.
+	root := fixture(t)
+	write(t, root, "app/api/posts/[id]/details.go", "package route\nimport \"net/http\"\ntype In struct{ PathParams }\n// morph:GET\nfunc details(*http.Request,In)(bool,error){panic(0)}")
+	write(t, root, "app/api/posts/[id]/details/details.go", "package route\nimport \"net/http\"\ntype In struct{ PathParams }\n// morph:GET\nfunc details(*http.Request,In)(bool,error){panic(0)}")
+	_, ds := Scan(root)
+	if len(ds) != 1 || ds[0].Code != "MORPH105" || !strings.HasPrefix(ds[0].Message, "The client namespace posts.details of posts.details.details conflicts with details at app/api/posts/[id]/details.go:") {
+		t.Fatalf("%+v", ds)
+	}
+}

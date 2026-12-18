@@ -118,7 +118,7 @@ If the Go code has a problem, `diagnostics` has the place and the fix, and the e
 
 [`init`](/docs/installation#write-the-instructions-for-coding-agents) writes this section to the `AGENTS.md` of the app, and `morph dev` keeps it up to date. It sends the agent to the docs in `node_modules/@morphtools/core/dist/docs`, which are the docs of the installed version, as Markdown. If `CLAUDE.md` exists, `init` adds the line `@AGENTS.md` so Claude Code reads the section too. It skips this step if the file has its own Morph section or already imports `@AGENTS.md` or `@./AGENTS.md`. Examples in code blocks, inline code and HTML comments do not count as imports.
 
-This is the section for an app with an `app` folder in its root. In an app with `src/app` and no `app` or `pages` folder in the root, it names `src/app/api` and `src/morph`. If you set up Morph with `--no-agent-files`, you can copy it into your `AGENTS.md` or `CLAUDE.md` yourself.
+This is the section for an app with an `app` folder in its root. In an app with `src/app` and no `app` or `pages` folder in the root, it names `src/app/api` and `src/morph`. The section shows the npm commands. In a pnpm, Yarn or Bun app, `init` writes the commands of that package manager, such as `pnpm exec morph routes --json`, `pnpm exec tsc --noEmit` and `pnpm exec next typegen`. It finds the package manager from the lockfile. Without a lockfile, the section uses npm. If you set up Morph with `--no-agent-files`, you can copy it into your `AGENTS.md` or `CLAUDE.md` yourself.
 
 ```md title="AGENTS.md"
 <!-- BEGIN:morph-agent-rules -->
@@ -162,7 +162,7 @@ The API routes in `app/api` are Go functions. Morph generates the Next.js route 
 - `func Middleware(next http.Handler) http.Handler` in a route folder runs before every route in that folder only, not in subfolders. For an auth check, add a `middleware.go` to each folder that needs it. To stop a request, call `morph.WriteError(w, morph.Fail(...))` and do not call `next`.
 - To check form or other client data, use `api.NAME.inputSchema` or `api.NAME.outputSchema`. They are Standard Schemas with `safeParse`. Do not write a Zod copy of a Go type. The schemas do not run the Go `Validate` method, so also handle the 422 error.
 - Put structs and code that more than one route folder uses in `internal/`. Do not define the same struct in two folders.
-- Keep shared data in a database. In `next dev`, each route folder has its own copy of in-memory Go data. In production (`next start`), the folders share it.
+- Keep shared data in a database. In `next dev`, each route folder has its own copy of in-memory Go data. In production (`next start`), the folders share it only through one variable in a package that they all import, such as a package in `internal/`.
 - In client components import `api` from `@/morph`, or from `@/morph/tanstack` or `@/morph/swr` with those adapters. In server code use `createServerApi` from `@/morph/server`. In a Server Component, put the component that calls a route inside `<Suspense>`: with Cache Components, `next build` fails without it.
 - `go test ./...`, `go build ./...` and `go mod tidy` fail in the app, because Go does not accept folder names such as `[id]`. `go test` also fails inside a catch-all folder because only Next.js builds provide `ParamValues`. Keep route logic in `internal/`, test it with `go test ./internal/...`, and add dependencies with `go get`.
 

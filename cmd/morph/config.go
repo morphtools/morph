@@ -56,8 +56,11 @@ func unknownURLSetting(config, setting string) string {
 }
 
 // noBasePath explains that morph.config.json sets a base path, but the Next.js config sets none.
-func noBasePath(config, base string) string {
-	return fmt.Sprintf(`%s sets "basePath": %q, but %s sets no basePath. The generated client calls the wrong URLs and they fail with 404. Remove "basePath" from %s and run morph generate.`, configFile, base, config, configFile)
+func noBasePath(config, base string) urlSetting {
+	return urlSetting{
+		message: fmt.Sprintf(`%s sets "basePath": %q, but %s sets no basePath. The generated client calls the wrong URLs and they fail with 404.`, configFile, base, config),
+		fix:     fmt.Sprintf(`Remove "basePath" from %s and run morph generate.`, configFile),
+	}
 }
 
 // loadConfig reads morph.config.json in root. Without it, every option has its default value.

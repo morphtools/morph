@@ -1333,7 +1333,7 @@ func TestSetupAgentFiles(t *testing.T) {
 		}
 		return r
 	}
-	block := agents.Block(layout.Detect(t.TempDir()))
+	block := agents.Block(layout.Detect(t.TempDir()), "")
 	const next = "<!-- BEGIN:nextjs-agent-rules -->\nNext.js rules\n<!-- END:nextjs-agent-rules -->\n"
 
 	t.Run("keeps the text of the user", func(t *testing.T) {
@@ -1359,6 +1359,41 @@ func TestSetupAgentFiles(t *testing.T) {
 			t.Fatal(r.Changes)
 		}
 		if got := read(t, root, "AGENTS.md"); got != "# My rules\n\n"+block+"\n\n# More\n" {
+			t.Fatalf("%q", got)
+		}
+	})
+
+	t.Run("uses the package manager of the lockfile", func(t *testing.T) {
+		root := ready(t)
+		write(t, root, "pnpm-lock.yaml", "lockfileVersion: '9.0'\n")
+		// The command that started morph does not change the section, so init and dev agree.
+		t.Setenv("npm_config_user_agent", "npm/10.0.0 node/v22.0.0")
+		run(t, root, setupOptions{})
+		pnpm := agents.Block(layout.Detect(root), "pnpm")
+		if got := read(t, root, "AGENTS.md"); got != pnpm+"\n" {
+			t.Fatalf("%q", got)
+		}
+		for _, sub := range []string{"routes --json", "generate --json", "generate"} {
+			if !strings.Contains(pnpm, "`"+morphCommand(root, sub)+"`") {
+				t.Errorf("the section does not use %s", morphCommand(root, sub))
+			}
+		}
+		if strings.Contains(pnpm, "npx") || !strings.Contains(pnpm, "`pnpm exec tsc --noEmit`") || !strings.Contains(pnpm, "`pnpm exec next typegen`") {
+			t.Fatal(pnpm)
+		}
+		// morph dev refreshes the section with the same manager, so it does not change.
+		t.Setenv("npm_config_user_agent", "yarn/4.0.0 npm/? node/v22.0.0")
+		if changed, err := agents.Refresh(root, layout.Detect(root), agentManager(root)); err != nil || len(changed) > 0 {
+			t.Fatal(changed, err)
+		}
+		if r := run(t, root, setupOptions{}); len(r.Changes) > 0 {
+			t.Fatal("second run", r.Changes)
+		}
+		// Without a lockfile the section uses npx, whatever started morph.
+		root = ready(t)
+		t.Setenv("npm_config_user_agent", "pnpm/9.0.0 npm/? node/v22.0.0")
+		run(t, root, setupOptions{})
+		if got := read(t, root, "AGENTS.md"); got != block+"\n" {
 			t.Fatalf("%q", got)
 		}
 	})

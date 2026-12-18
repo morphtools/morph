@@ -37,13 +37,19 @@ export function outOfRange(issue: Issue): boolean {
 type Place = "json" | "url" | "item" | "result";
 
 // The Go change that allows a 64-bit integer above 2^53-1 at each place. See the Integers section
-// of the type docs.
+// of the type docs. A JSON field gets its own name in the tag, see largeInteger.
 const largeIntegers: Record<Place, string> = {
 	json: 'For larger values, use a Go struct field tagged json:"id,string". For TypeScript bigint, also add morph:"bigint".',
 	url: 'For larger values, add morph:"bigint" to the Go field for TypeScript bigint, or use a Go string field.',
 	item: 'For larger items, use []string with decimal text, or a slice of structs with a field tagged json:"value,string".',
 	result: 'For larger values, return a struct with a field tagged json:"id,string", or a Go string.',
 };
+
+function largeInteger(place: Place, path: Issue["path"]): string {
+	const key = path.at(-1);
+	if (place !== "json" || typeof key !== "string") return largeIntegers[place];
+	return `For larger values, use a Go struct field tagged json:${JSON.stringify(key + ",string")}. For TypeScript bigint, also add morph:"bigint".`;
+}
 
 const ranges = {
 	int8: [-128, 127],
@@ -201,7 +207,7 @@ export function convert(
 				// An input form shows the message of a JSON field, so it stays short there. A path or
 				// query value comes from the URL, so the Go change helps more than the range alone.
 				if (encode && place !== "url") return fail(rule + ".", range);
-				return fail(range ? `${rule} (${type.kind}). ${largeIntegers[place]}` : `${rule} (${type.kind}).`, range);
+				return fail(range ? `${rule} (${type.kind}). ${largeInteger(place, path)}` : `${rule} (${type.kind}).`, range);
 			}
 			const bigint = type.codec === "bigint";
 			if (encode && bigint && typeof value !== "bigint") return fail("Expected a bigint");

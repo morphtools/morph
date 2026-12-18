@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -58,8 +59,34 @@ func usage() string {
 	return b.String()
 }
 
+// details explains the arguments of a command in its own help, after the usage line. cli.md has
+// the same explanations.
+var details = map[string]string{
+	"add": `
+
+METHOD is GET, POST, PUT, PATCH or DELETE. PATH starts after /api, so '/posts/[id]' means
+/api/posts/[id]. Put PATH in quotes, because the shell gives [ and ? a special meaning.
+
+  --name NAME          The function name. Without it, Morph uses a default name such as list or byId.
+  --query 'KEY:TYPE'   Add a query field. Use 'KEY?:TYPE' for an optional field. Repeat for more fields.
+  --body KEY:TYPE      Add a JSON body field. Not for GET. Repeat for more fields.
+  --context            Use *morph.Context in place of *http.Request, to set the status, headers or cookies.
+  --dry-run            Show what would happen and write nothing.
+  --json               Print JSON.
+
+TYPE is string, bool, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32
+or float64. Body fields can also be time.Time.
+
+Example: morph add POST /posts --name createPost --body title:string --body draft:bool`,
+}
+
 func (c command) usage() string {
 	return strings.TrimSpace("Usage: morph "+c.name+" "+c.args) + "\n" + c.help
+}
+
+// fullUsage is the text of --help: the usage and the details. An argument error shows only the usage.
+func (c command) fullUsage() string {
+	return c.usage() + details[c.name]
 }
 
 func findCommand(name string) (command, bool) {
@@ -116,7 +143,7 @@ func main() {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
 		if len(args) == 2 {
 			if c, ok := findCommand(args[1]); ok {
-				fmt.Println(c.usage())
+				fmt.Println(c.fullUsage())
 				return
 			}
 		}
@@ -135,7 +162,7 @@ func main() {
 		os.Exit(2)
 	}
 	if wantsHelp(args[1:]) {
-		fmt.Println(c.usage())
+		fmt.Println(c.fullUsage())
 		return
 	}
 	root, err := os.Getwd()
@@ -289,6 +316,26 @@ type report struct {
 	Warnings    []string              `json:"warnings,omitempty"`
 	packages    []string              // See scan.Result.Packages.
 	outputs     []string              // The generated files that the run left on disk, after Apply.
+}
+
+// apiURL matches a URL of a route in a message: /api at the start of the text or after a space,
+// a quote or a parenthesis. A file path such as app/api/posts does not match.
+var apiURL = regexp.MustCompile(`(^|[\s"'(])/api\b`)
+
+// addBasePath adds the base path to the route URLs in the messages of the report, so that they
+// show the URLs that Next.js serves, as the path of each operation does. It runs once per report:
+// a URL with the base path no longer matches apiURL.
+func (r *report) addBasePath(base string) {
+	if base == "" {
+		return
+	}
+	with := func(text string) string { return apiURL.ReplaceAllString(text, "${1}"+base+"/api") }
+	for i := range r.Diagnostics {
+		r.Diagnostics[i].Message, r.Diagnostics[i].Fix = with(r.Diagnostics[i].Message), with(r.Diagnostics[i].Fix)
+	}
+	for i := range r.Warnings {
+		r.Warnings[i] = with(r.Warnings[i])
+	}
 }
 
 // watchState is what the watcher keeps between generation runs. The watcher generates again
@@ -450,13 +497,23 @@ func run(root string, args []string, w *watchState, r *report) error {
 		}
 	}
 	if args[0] != "routes" {
-		r.Warnings = append(r.Warnings, urlSettingWarnings(root, cfg)...)
+		for _, s := range urlSettings(root, cfg) {
+			// morph check fails on a mismatch that is certain, so that next build does not ship a
+			// client whose calls fail. The other commands only warn: dev must not stop, and
+			// generate is part of the fix.
+			if args[0] == "check" && s.fix != "" {
+				r.Diagnostics = append(r.Diagnostics, contract.Diagnostic{Code: "MORPH500", Message: s.message, Fix: s.fix})
+			} else {
+				r.Warnings = append(r.Warnings, s.warning())
+			}
+		}
 	}
 	return r.runRoutes(root, cfg, args, w, scan.Analyze(root, "", nil))
 }
 
 // runRoutes uses the effective config and scan, including those planned by init --dry-run.
 func (r *report) runRoutes(root string, cfg appConfig, args []string, w *watchState, scanned scan.Result) error {
+	defer r.addBasePath(cfg.BasePath)
 	// A refused link comes first: the scan does not read linked Go files, and a planned removal of
 	// the output of their operations must not run.
 	if err := output.CheckLinks(root); err != nil {
@@ -604,12 +661,27 @@ func (pkg packageJSON) versionDiagnostics(root, version string) []contract.Diagn
 	return ds
 }
 
-// urlSettingWarnings returns warnings when the basePath or trailingSlash of next.config and of
-// morph.config.json can differ. A value that Morph cannot read gives a warning only when the config
+// urlSetting is a problem with the basePath or trailingSlash of next.config and of
+// morph.config.json. Only a mismatch that Morph is certain about, and that morph.config.json can
+// fix, has a fix.
+type urlSetting struct {
+	message, fix string
+}
+
+// warning is the text of the problem as a warning.
+func (s urlSetting) warning() string {
+	if s.fix == "" {
+		return s.message
+	}
+	return s.message + " " + s.fix
+}
+
+// urlSettings returns the problems when the basePath or trailingSlash of next.config and of
+// morph.config.json can differ. A value that Morph cannot read gives a problem only when the config
 // mentions it or morph.config.json sets it: many apps wrap their config in a plugin that sets
 // neither, and morph check runs on every build. The scan warns about a config file that Morph
 // cannot read.
-func urlSettingWarnings(root string, cfg appConfig) []string {
+func urlSettings(root string, cfg appConfig) []urlSetting {
 	config := setup.FindNextConfig(root)
 	if config.Err != nil {
 		return nil
@@ -620,24 +692,30 @@ func urlSettingWarnings(root string, cfg appConfig) []string {
 	// real reason: Next.js reads next.config.mts only when Node.js supports TypeScript.
 	own := setup.ReadNextSettings(config.Source)
 	fallback := config.Fallback != nil
-	var warnings []string
+	var settings []urlSetting
 	switch {
 	case next.TrailingSlashKnown && next.TrailingSlash && !cfg.TrailingSlash:
-		warnings = append(warnings, name+" sets trailingSlash: true, but "+configFile+" does not. Next.js redirects client requests without a trailing slash and the calls fail. Set \"trailingSlash\": true in "+configFile+" and run morph generate.")
+		settings = append(settings, urlSetting{
+			message: name + " sets trailingSlash: true, but " + configFile + " does not. Next.js redirects client requests without a trailing slash and the calls fail.",
+			fix:     "Set \"trailingSlash\": true in " + configFile + " and run morph generate.",
+		})
 	case !next.TrailingSlashKnown && !(fallback && own.TrailingSlashKnown) && config.Mentions("trailingSlash"):
-		warnings = append(warnings, unknownURLSetting(name, "trailingSlash"))
+		settings = append(settings, urlSetting{message: unknownURLSetting(name, "trailingSlash")})
 	}
 	switch base := next.BasePath; {
 	case next.BasePathKnown && !basePathPattern.MatchString(base):
-		warnings = append(warnings, unsupportedBasePath(name, base))
+		settings = append(settings, urlSetting{message: unsupportedBasePath(name, base)})
 	case next.BasePathKnown && base == "" && cfg.BasePath != "":
-		warnings = append(warnings, noBasePath(name, cfg.BasePath))
+		settings = append(settings, noBasePath(name, cfg.BasePath))
 	case next.BasePathKnown && base != cfg.BasePath:
-		warnings = append(warnings, fmt.Sprintf("%s sets basePath: %q, but %s sets \"basePath\": %q. The generated client calls the wrong URLs and they fail with 404. Set \"basePath\": %q in %s and run morph generate.", name, base, configFile, cfg.BasePath, base, configFile))
+		settings = append(settings, urlSetting{
+			message: fmt.Sprintf("%s sets basePath: %q, but %s sets \"basePath\": %q. The generated client calls the wrong URLs and they fail with 404.", name, base, configFile, cfg.BasePath),
+			fix:     fmt.Sprintf("Set \"basePath\": %q in %s and run morph generate.", base, configFile),
+		})
 	case !next.BasePathKnown && !(fallback && own.BasePathKnown) && (cfg.BasePath != "" || config.Mentions("basePath")):
-		warnings = append(warnings, unknownURLSetting(name, "basePath"))
+		settings = append(settings, urlSetting{message: unknownURLSetting(name, "basePath")})
 	}
-	return warnings
+	return settings
 }
 
 func (cfg appConfig) filterAdapters(files map[string][]byte, client string) {
