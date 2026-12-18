@@ -1,6 +1,6 @@
 {
 	"name": "@morphtools/swr",
-	"version": "0.1.10",
+	"version": "0.1.11",
 	"description": "SWR adapter for Morph, typed Go routes in Next.js.",
 	"keywords": [
 		"morph",
