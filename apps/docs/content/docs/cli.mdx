@@ -127,7 +127,7 @@ In a Go workspace, Go uses the highest Morph release that a module of the worksp
 | --- | --- |
 | `VERSION` | A Morph release, such as `0.1.3` or `v0.1.3`. Without it, `upgrade` installs the `latest` release of npm |
 | `--dry-run` | Show the package manager commands, and the `go get` command when you give `VERSION`, and change nothing. Without `VERSION`, the dry run cannot know the version that the package manager installs. `init` does not run |
-| `--json` | Print one JSON object. `from` and `to` are the Morph releases in `go.mod` before and after, such as `v0.1.2`. `to` is `""` in a dry run without `VERSION`, and when `upgrade` stops with an error. `changes` lists the commands and the files that they changed, `warnings` the problems that do not stop the command, and `error` the error. `init` is the [JSON report of init](#init), when it ran |
+| `--json` | Print one JSON object. `from` and `to` are the Morph releases in `go.mod` before and after, such as `v0.1.2`. `to` is `""` in a dry run without `VERSION`, and when `upgrade` stops with an error before `init`. If `init` fails, `to` still names the new release, because `go.mod` requires it, and `init` has the error. `changes` lists the commands and the files that they changed, `warnings` the problems that do not stop the command, and `error` the error. `init` is the [JSON report of init](#init), when it ran |
 
 ## add
 

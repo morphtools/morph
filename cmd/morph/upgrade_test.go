@@ -182,6 +182,11 @@ func TestSelectedMorph(t *testing.T) {
 	if err != nil || version != "v0.1.2 => ./morph" || work != filepath.Join(root, "go.work") {
 		t.Fatal(version, work, err)
 	}
+	// The error keeps the explanation of Go, so the user can fix the workspace.
+	t.Setenv("GOFLAGS", "-mod=mod")
+	if _, _, err := selectedMorph(app); err == nil || !strings.Contains(err.Error(), "-mod may only be set to readonly or vendor when in workspace mode") {
+		t.Fatal(err)
+	}
 }
 
 func TestUpgradeFailedInstall(t *testing.T) {

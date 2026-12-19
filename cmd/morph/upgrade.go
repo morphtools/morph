@@ -178,6 +178,10 @@ func selectedMorph(root string) (version, work string, err error) {
 		cmd.Dir = root
 		out, err := cmd.Output()
 		if err != nil {
+			// Go explains the problem and its fix on standard error, such as go work vendor.
+			if exit, ok := errors.AsType[*exec.ExitError](err); ok && len(bytes.TrimSpace(exit.Stderr)) > 0 {
+				return nil, fmt.Errorf("go %s: %w\n%s", strings.Join(args, " "), err, bytes.TrimSpace(exit.Stderr))
+			}
 			return nil, fmt.Errorf("go %s: %w", strings.Join(args, " "), err)
 		}
 		return out, nil

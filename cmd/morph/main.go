@@ -271,7 +271,8 @@ func main() {
 		r, err := runUpgrade(root, opts)
 		code := 0
 		if err != nil {
-			// to names the release that go.mod requires only after a complete upgrade.
+			// to names the release that go.mod requires only after a complete upgrade. A failed init
+			// keeps it: go.mod has the new release, and the init report has the error.
 			r.To, r.Error, code = "", err.Error(), 1
 		}
 		if !jsonOut {
