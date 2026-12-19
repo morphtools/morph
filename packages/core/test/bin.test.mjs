@@ -104,7 +104,16 @@ test("explains how to set up Morph outside a module that declares the tool", (t)
 	const upgrade = JSON.parse(morph(["upgrade", "--dry-run", "--json"], { cwd, env }).stdout);
 	assert.deepEqual(
 		{ ...upgrade, app: "" },
-		{ version: 1, app: "", dryRun: true, from: "", to: "", changes: [], warnings: [], error: "The Morph tool is not declared here." }
+		{
+			version: 1,
+			app: "",
+			dryRun: true,
+			from: "",
+			to: "",
+			changes: [],
+			warnings: [],
+			error: "The Morph tool is not declared here.",
+		}
 	);
 });
 
