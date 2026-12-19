@@ -57,10 +57,9 @@ func operations(ops []contract.Operation, all models) []byte {
 			write(f.Type)
 		}
 		if ok {
-			// Each reference adds its own nullability. A slice is nullable unless its field is
-			// optional, which the codec checks on the field, so the model does not depend on which
-			// field the generator saw first.
-			t.Nullable = t.Kind == "slice"
+			// Each reference adds its own nullability, so the model does not depend on which field the
+			// generator saw first.
+			t.Nullable = false
 			fmt.Fprintf(&b, "const %s = %s as const;\n\n", descriptorName(m), all.descriptor(t, true))
 		}
 	}
@@ -109,7 +108,7 @@ func descriptorName(m model) string { return m.name + "Descriptor" }
 // Go names and identities. A model is a reference to its constant unless inline.
 func (all models) descriptor(t contract.Type, inline bool) string {
 	if m, ok := all[t.Identity]; ok && !inline {
-		if t.Nullable && t.Kind != "slice" {
+		if t.Nullable {
 			return "{..." + descriptorName(m) + `,"nullable":true}`
 		}
 		return descriptorName(m)

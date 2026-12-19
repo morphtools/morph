@@ -59,6 +59,7 @@ function schema<T>(check: (value: unknown, issues: Issue[]) => unknown): Schema<
 }
 
 type ReadKey = readonly ["morph", "read", string, string];
+type ReadKeyPrefix = readonly ["morph", "read", string];
 
 export interface Operation<I, O, M extends string> {
 	(input: I, options?: { signal?: AbortSignal }): Promise<O>;
@@ -66,6 +67,8 @@ export interface Operation<I, O, M extends string> {
 	readonly inputSchema: [I] extends [void] ? undefined : Schema<I>;
 	readonly outputSchema: Schema<O>;
 	readKey(input: I): ReadKey;
+	/** The first three items of every read key of this operation, the same for each input. */
+	readKeyPrefix(): ReadKeyPrefix;
 	writeKey(): readonly ["morph", "write", string];
 	isValidationError(error: unknown): error is ValidationError<I>;
 }
@@ -337,6 +340,7 @@ export function operation<I, O, M extends string>(spec: Spec<M>, config?: Server
 			const built = request(input);
 			return ["morph", "read", spec.name, "path" in built ? built.path : invalidKey(input)];
 		},
+		readKeyPrefix: (): ReadKeyPrefix => ["morph", "read", spec.name],
 		writeKey: () => ["morph", "write", spec.name] as const,
 		isValidationError(error: unknown): error is ValidationError<I> {
 			return (

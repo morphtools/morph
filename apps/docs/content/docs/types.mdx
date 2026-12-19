@@ -34,7 +34,7 @@ type Post = {
   status: Status;
   subtitle: string | null;
   summary?: string;
-  tags: Array<string> | null;
+  tags: Array<string>;
   createdAt: string;
 };
 ```
@@ -58,11 +58,11 @@ A Go struct or enum keeps its Go name in TypeScript, such as `Post`. There are t
 | `int`, `int64`, `uint`, `uint64` | `number` up to 2^53-1. With `,string`: `string`, or `bigint` if you ask for it. See [Integers](#integers) |
 | `time.Time` | `string`, or `Date` if you ask for it |
 | struct | object |
-| `[]T` | `Array<T> \| null` |
-| `[]T` with `omitempty` | an optional property: `Array<T>`, never `null` |
+| `[]T` | `Array<T>`, never `null` |
+| `[]T` with `omitempty` or `omitzero` | an optional property: `Array<T>` |
 | `[3]T` (up to 32 items) | `[T, T, T]` |
 | `*T` | `T \| null` |
-| `*T` with `omitempty` | an optional property |
+| `*T` with `omitempty` or `omitzero` | an optional property |
 | `type UserID string` | `string` |
 | string type with `// morph:enum` | union of string values |
 
@@ -79,9 +79,11 @@ A number in a path or query field follows the same rules as in JSON. An `int`, `
 | `` string `json:"name"` `` | `name: string` | Error | Error |
 | `` *string `json:"name"` `` | `name: string \| null` | Error | Accepted |
 | `` *string `json:"name,omitempty"` `` | `name?: string` | Accepted | Error |
+| `` []string `json:"tags"` `` | `tags: Array<string>` | Error | Accepted as `nil` |
 | `` []string `json:"tags,omitempty"` `` | `tags?: Array<string>` | Accepted | Error |
+| `` []string `json:"tags,omitzero"` `` | `tags?: Array<string>` | Accepted | Error |
 
-Use the `omitempty` forms for optional fields in a `PATCH` route. `nil` means that the caller did not send the field. An empty string, `0` or `false` is a real value.
+Use the `omitempty` or `omitzero` forms for optional fields in a `PATCH` route. In an input, the two options are the same. `nil` means that the caller did not send the field. An empty string, `0` or `false` is a real value.
 
 An optional list needs no pointer, because a `nil` slice already means that the caller did not send the list. `[]` gives an empty slice that is not `nil`. So in a `PATCH` route, `nil` means "do not change" and an empty slice means "remove all the items":
 
@@ -104,15 +106,15 @@ func edit(r *http.Request, in EditInput) (posts.Post, error) {
 }
 ```
 
-In a response, Go leaves out an empty slice too, not only a `nil` slice. The client then gets no key, not `[]`. If the client must tell an empty list from a missing one, use `[]T` without `omitempty` in the response type.
+In a response, `omitempty` leaves out an empty slice too, not only a `nil` slice. The client then gets no key, not `[]`. If the client must tell an empty list from a missing one, use `omitzero`: Go leaves out a `nil` slice and sends an empty slice as `[]`. If the slice type has an `IsZero() bool` method, Go calls it instead, so the method decides which lists Go leaves out.
 
 In an input type, an optional property also accepts `undefined`, for example `wait?: boolean | undefined`. The client does not send a field that is `undefined`. So `{ wait: flag ? true : undefined }` works, also with `exactOptionalPropertyTypes`.
 
 Morph writes each named type once. If an input also uses a type, the type gets `| undefined` everywhere, also where an output uses it. In the example above, `Post` is only an output, so it has `summary?: string`. If an input also used `Post`, it would have `summary?: string | undefined`.
 
-`omitempty` works only with pointers and slices. `*[]T` is not supported: use `[]T`.
+`omitempty` and `omitzero` work only with pointers and slices. `*[]T` is not supported: use `[]T`.
 
-A Go slice can be `nil`, and Go writes that as `null`. This is why TypeScript shows `Array<string> | null`. If you want an empty array, return `[]string{}`.
+Morph sends a `nil` slice as `[]`, also inside other slices and structs. So a list is never `null` in TypeScript, and you can return `nil` for an empty list. For all other values, Morph writes the same JSON as `encoding/json`.
 
 ## Numbers
 
@@ -147,7 +149,7 @@ After int64  `query:"after" morph:"bigint"`       // TypeScript: bigint
 
 `create-next-app` sets the TypeScript `target` to `ES2017`. With this target, a `bigint` literal such as `123n` fails `tsc`. Write `BigInt("123")`, or set `target` to `ES2020` or later in `tsconfig.json`.
 
-`[]int64` is `Array<number> | null`, and `[2]int64` is `[number, number]`. Each item has the same limit. A `json` tag cannot change the items of a slice, so `,string` and `morph:"bigint"` do not work on a slice. For items that can be above 2^53-1, use `[]string` with decimal text, or a slice of structs with a tagged field:
+`[]int64` is `Array<number>`, and `[2]int64` is `[number, number]`. Each item has the same limit. A `json` tag cannot change the items of a slice, so `,string` and `morph:"bigint"` do not work on a slice. For items that can be above 2^53-1, use `[]string` with decimal text, or a slice of structs with a tagged field:
 
 ```go
 type ID struct {
@@ -209,7 +211,7 @@ Morph reports an error when you use one of these types, in a JSON, path or query
 | Generic types such as `Page[T]` | A normal struct such as `PostPage` |
 | Structs that contain themselves | The ID of the other item |
 | Types with their own `MarshalJSON` or `MarshalText`, such as many UUID types | `string`, and convert it in your function |
-| `*[]T` or `**T` | `[]T` or `*T`. For an optional list, use `[]T` with `omitempty` |
+| `*[]T` or `**T` | `[]T` or `*T`. For an optional list, use `[]T` with `omitzero` |
 | A pointer as the return value, such as `*Post` | `Post`, with `morph.Fail` when there is no result |
 
 The error gives the exact field:

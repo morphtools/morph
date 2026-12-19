@@ -1,5 +1,5 @@
 import type { InputOf, Operation, OutputOf } from "@morphtools/core";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import useSWRMutation from "swr/mutation";
 import { swr } from "../src/index.ts";
 
@@ -61,6 +61,13 @@ const [always] = byId.swr(id);
 check<Equal<typeof always, ReturnType<typeof read.readKey>>>();
 useSWR(...greeting.swr(null));
 useSWRMutation(...swr(reset).swrMutation()).trigger();
+const { mutate } = useSWRConfig();
+mutate(byId.swrFilter());
+mutate(greeting.swrFilter(), undefined, { revalidate: true });
+// @ts-expect-error The filter takes no input
+byId.swrFilter(id);
+// @ts-expect-error Writes have no filter
+rename.swrFilter();
 // @ts-expect-error Missing ID
 byId.swr({});
 // @ts-expect-error Reads have no mutation fetcher

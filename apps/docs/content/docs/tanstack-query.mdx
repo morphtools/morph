@@ -88,6 +88,20 @@ export function PostTitle({ id }: { id: string }) {
 onSuccess: () => client.invalidateQueries({ queryKey: api.posts.byId.queryKey({ id }) }),
 ```
 
+## Refresh every input after a write
+
+A `GET` route keeps one cache entry for each input. For example, `api.posts.list({ limit: 10 })` and `api.posts.list({ limit: 20 })` are two entries. `queryKey` gives the key of one input only. To load all entries of a route again after a write, use `queryFilter`:
+
+```ts
+onSuccess: () => client.invalidateQueries(api.posts.list.queryFilter()),
+```
+
+`queryFilter()` matches the queries of the route for all inputs, and no query of other routes. It also works with `refetchQueries`, `cancelQueries`, `removeQueries`, `resetQueries`, `setQueriesData` and `useIsFetching`. To add other filter options, put them next to it:
+
+```ts
+client.invalidateQueries({ ...api.posts.list.queryFilter(), refetchType: "all" });
+```
+
 Pass other TanStack Query options as the second argument:
 
 ```ts
@@ -141,6 +155,6 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
 ## On the server
 
-`createServerApi` from `@/morph/tanstack/server` has the same options. Use it to load data in a Server Component and pass it to the browser with `dehydrate` and `HydrationBoundary`. It takes the same `origin` and `headers` as in [Calling routes](/docs/calling-routes#from-the-server).
+`createServerApi` from `@/morph/tanstack/server` has the same options. Use it to load data in a Server Component and pass it to the browser with `dehydrate` and `HydrationBoundary`. It takes the same `origin` and `headers` as in [Calling routes](/docs/calling-routes#from-the-server). The keys are the same as in the browser, so `queryFilter()` also matches the data that the server sent.
 
 To show a validation message when a write fails, see [Validation and errors](/docs/validation-and-errors).

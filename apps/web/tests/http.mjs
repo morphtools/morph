@@ -54,7 +54,7 @@ test("catch-all segments reach Go one by one, including an encoded slash", async
 		lang: "en",
 	});
 	assert.deepEqual(await api.docs.bySlug({ slug: ["é", "%2F"] }), { slug: ["é", "%2F"], joined: "é/%2F", lang: null });
-	for (const slug of [undefined, []]) assert.deepEqual(await api.guides.bySlug({ slug }), { slug: null });
+	for (const slug of [undefined, []]) assert.deepEqual(await api.guides.bySlug({ slug }), { slug: [] });
 	assert.deepEqual(await api.guides.bySlug({ slug: ["x", "y/z"] }), { slug: ["x", "y/z"] });
 	// Next.js sends a guides URL with one segment to the [topic] route, so the client rejects one
 	// item for the catch-all before it sends a request.

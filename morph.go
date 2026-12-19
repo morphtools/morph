@@ -3,6 +3,7 @@ package morph
 
 import (
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"log"
@@ -133,13 +134,16 @@ func run[I, O any](c *Context, schema input, fn func(*Context, I) (O, error)) (d
 	if err != nil {
 		return nil, err
 	}
-	data, err = json.Marshal(out)
+	// v1 semantics, but a nil slice is [], so the TypeScript type of a list has no null.
+	data, err = jsonv2.Marshal(out, resultOptions)
 	if err != nil {
 		logf(c.Request, "cannot encode the result as JSON, sent 500: %s", printable(err.Error()))
 		return nil, errInternal
 	}
 	return data, nil
 }
+
+var resultOptions = jsonv2.JoinOptions(json.DefaultOptionsV1(), jsonv2.FormatNilSliceAsNull(false))
 
 func logf(r *http.Request, format string, args ...any) {
 	log.Printf("morph: %s %s: %s", printable(r.Method), printable(r.URL.Path), fmt.Sprintf(format, args...))

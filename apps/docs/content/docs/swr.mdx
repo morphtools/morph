@@ -68,6 +68,36 @@ export function PostTitle({ id }: { id: string }) {
 
 `rename` returns the full post, so `post.mutate(saved, { revalidate: false })` puts it directly in the cache. If a write does not return the full data, call `post.mutate()` to load it again.
 
+## Refresh every input after a write
+
+A `GET` route keeps one cache entry for each input. For example, `api.posts.list({ limit: 10 })` and `api.posts.list({ limit: 20 })` are two entries. `post.mutate()` loads only the entry of its hook. To load all entries of a route again after a write, give `swrFilter()` to the `mutate` function of `useSWRConfig`:
+
+```tsx title="src/app/rename-button.tsx"
+"use client";
+
+import { useSWRConfig } from "swr";
+import useSWRMutation from "swr/mutation";
+import { api } from "@/morph/swr";
+
+export function RenameButton({ id }: { id: string }) {
+  const { mutate } = useSWRConfig();
+  const rename = useSWRMutation(...api.posts.rename.swrMutation());
+
+  async function save() {
+    await rename.trigger({ id, title: "Second" });
+    await mutate(api.posts.list.swrFilter());
+  }
+
+  return (
+    <button disabled={rename.isMutating} onClick={save}>
+      Rename
+    </button>
+  );
+}
+```
+
+`swrFilter()` matches the keys of the route for all inputs, and no key of other routes. SWR then loads again each matching key that a mounted hook uses.
+
 Pass SWR options after the Morph arguments:
 
 ```ts

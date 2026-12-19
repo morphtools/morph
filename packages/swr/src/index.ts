@@ -7,6 +7,8 @@ type Fetcher<O> = (key: ReadKey) => Promise<O>;
 type Read<I, O> = {
 	swr(input: I): readonly [ReadKey, Fetcher<O>];
 	swr(input: I | null): readonly [ReadKey | null, Fetcher<O>];
+	/** Matches the keys of every input, for the mutate function of useSWRConfig. */
+	swrFilter(): (key: unknown) => boolean;
 };
 
 type Write<I, O> = {
@@ -24,6 +26,10 @@ export function swr<I, O, M extends string>(op: Operation<I, O, M>): Operation<I
 					// invalid input fails in the fetcher instead.
 					swr(input: I | null) {
 						return [input === null ? null : op.readKey(input), () => op(input as I)] as const;
+					},
+					swrFilter() {
+						const prefix = op.readKeyPrefix();
+						return (key: unknown) => Array.isArray(key) && prefix.every((part, i) => key[i] === part);
 					},
 				}
 			: {

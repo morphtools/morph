@@ -128,7 +128,7 @@ export function convert(
 		if (range) rangeIssues.add(issue);
 		issues.push(issue);
 	};
-	if (value === null && (type.nullable || type.kind === "slice")) return null;
+	if (value === null && type.nullable) return null;
 	if (typeof value === "string" && loneSurrogate.test(value)) return fail("Invalid Unicode text");
 
 	switch (type.kind) {
@@ -151,10 +151,10 @@ export function convert(
 					if (!field.optional) issues.push({ path: child, code: "required", message: "Required field" });
 					continue;
 				}
-				// An optional list is left out when it is nil, so it is never null. An optional pointer
-				// has a type that is not nullable.
-				if (item === null && field.optional && field.source !== "path" && field.type.kind === "slice") {
-					issues.push({ path: child, code: "invalid_type", message: "Expected an array" });
+				// As in the Go decoder, an optional field is left out and is never null, also with a
+				// descriptor that allows null for its type.
+				if (item === null && field.optional) {
+					issues.push({ path: child, code: "invalid_type", message: "Expected a value, not null" });
 					continue;
 				}
 				const at = field.source === "json" ? "json" : "url";

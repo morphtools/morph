@@ -1,6 +1,7 @@
 import type { InputOf, Operation, OutputOf } from "@morphtools/core";
 import {
 	QueryClient,
+	useIsFetching,
 	useMutation,
 	usePrefetchQuery,
 	useQueries,
@@ -96,6 +97,20 @@ const suspended = useSuspenseQuery(byId.queryOptions(id));
 check<Equal<typeof suspended.data, Post>>();
 usePrefetchQuery(byId.queryOptions(id));
 usePrefetchQuery(greeting.queryOptions());
+const every = byId.queryFilter();
+check<Equal<typeof every.queryKey, ReturnType<typeof read.readKeyPrefix>>>();
+cache.invalidateQueries(every);
+cache.invalidateQueries({ ...every, refetchType: "all" });
+cache.refetchQueries(every);
+cache.cancelQueries(every);
+cache.removeQueries(every);
+cache.resetQueries(every);
+cache.setQueriesData<Post>(every, (post) => post && { ...post, title: "Draft" });
+useIsFetching(greeting.queryFilter());
+// @ts-expect-error The filter takes no input
+byId.queryFilter(id);
+// @ts-expect-error Writes have no query filter
+rename.queryFilter();
 // @ts-expect-error Missing input
 byId.queryOptions();
 // @ts-expect-error Missing ID

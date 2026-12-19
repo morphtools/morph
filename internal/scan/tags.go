@@ -103,7 +103,7 @@ func tags(raw string, input bool) (string, fieldOptions, error) {
 			}
 			for _, option := range parts[1:] {
 				switch {
-				case key == "json" && option == "omitempty" && !opt.optional:
+				case key == "json" && (option == "omitempty" || option == "omitzero") && !opt.optional:
 					opt.optional = true
 				case key == "json" && option == "string" && !opt.quoted:
 					opt.quoted = true

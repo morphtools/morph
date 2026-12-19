@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { operation } from "@morphtools/core";
+import { mutate, SWRConfig, unstable_serialize } from "swr";
 import { swr } from "../src/index.ts";
 
 test("the read tuple captures input without sending a request", async () => {
@@ -81,4 +82,35 @@ test("catch-all keys use the canonical URL, and no segments equal an absent opti
 	assert.deepEqual(read.swr({ slug: [] })[0], ["morph", "read", "docs.read", "/api/docs"]);
 	assert.deepEqual(read.swr({})[0], read.swr({ slug: [] })[0]);
 	assert.deepEqual(read.swr({ slug: [".."] })[0], ["morph", "read", "docs.read", 'invalid:{"slug":[".."]}']);
+});
+
+test("the filter matches the keys of every input and only of this operation", async () => {
+	const query = { kind: "struct", fields: [{ name: "q", source: "query", optional: true, type: { kind: "string" } }] };
+	const output = { kind: "string" };
+	const spec = { contractVersion: 1, method: "GET", path: "/api/todos", input: query, output };
+	const list = swr(operation({ ...spec, name: "todos.list" }));
+	const server = swr(operation({ ...spec, name: "todos.list" }, { origin: "https://example.com" }));
+	const other = swr(operation({ ...spec, name: "todos.listing" }));
+	const keys = [list.swr({})[0], list.swr({ q: "a" })[0], list.swr({ q: 1 })[0], server.swr({ q: "b" })[0]];
+	const others = [other.swr({})[0], ["morph", "write", "todos.list"], ["morph", "read"], "todos.list", null, undefined];
+	const matches = list.swrFilter();
+	assert.deepEqual(keys.map(matches), [true, true, true, true]);
+	assert.deepEqual(
+		others.map(matches),
+		others.map(() => false)
+	);
+
+	// SWR passes the key of each cached entry to the filter.
+	const { cache } = SWRConfig.defaultValue;
+	for (const key of [...keys, others[0]]) cache.set(unstable_serialize(key), { data: "old", _k: key });
+	try {
+		const changed = await mutate(matches, "new", { revalidate: false });
+		assert.deepEqual(changed, ["new", "new", "new", "new"]);
+		assert.deepEqual(
+			[...keys, others[0]].map((key) => cache.get(unstable_serialize(key)).data),
+			["new", "new", "new", "new", "old"]
+		);
+	} finally {
+		for (const key of [...keys, others[0]]) cache.delete(unstable_serialize(key));
+	}
 });

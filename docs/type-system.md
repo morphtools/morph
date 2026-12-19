@@ -57,12 +57,12 @@ export type Post = {
   author: Author;
   subtitle: string | null;
   summary?: string;
-  tags: string[] | null;
+  tags: string[];
   createdAt: string;
 };
 ```
 
-The example allocates an empty slice. A nil slice would produce `"tags": null`. A nil subtitle is present. A nil summary disappears. The nanoseconds and the last digit of the ID survive without converting either value to a JavaScript number. `views` is a JSON number, which both sides accept only within the safe integer range. Use the string option for identifiers that can exceed 2^53-1, such as database or Snowflake IDs. A plain `int` suits counts and sizes.
+A nil or empty slice produces `"tags": []`. A nil subtitle is present. A nil summary disappears. The nanoseconds and the last digit of the ID survive without converting either value to a JavaScript number. `views` is a JSON number, which both sides accept only within the safe integer range. Use the string option for identifiers that can exceed 2^53-1, such as database or Snowflake IDs. A plain `int` suits counts and sizes.
 
 ## Developer surface
 
@@ -91,8 +91,9 @@ Infer the application payload alone. Exclude the request, context, signal, adapt
 | `time.Time` | `string` by default, `Date` with `morph:"date"` | RFC 3339 with zone, at most nine fractional digits. Only the string preserves the original offset and precision |
 | Named scalar such as `type UserID string` | Underlying scalar | Follow the underlying type unless an explicit enum or supported codec applies |
 | Tagged struct | Object | Apply the same rules recursively to exported JSON fields |
-| `[]T` | `Array<T> \| null` | Preserve nil and empty separately. Apply element rules recursively |
-| `[]T` with `omitempty` | Optional `Array<T>`, never null | Missing key gives nil, `[]` an empty non-nil slice, null is rejected. Go omits nil and empty slices in a response |
+| `[]T` | `Array<T>`, never null | The server encodes a nil slice as `[]` at any depth, so the client rejects null. The Go decoder still reads null as nil. Apply element rules recursively |
+| `[]T` with `omitempty` | Optional `Array<T>` | Missing key gives nil, `[]` an empty non-nil slice, null is rejected. Go omits nil and empty slices in a response |
+| `[]T` with `omitzero` | Optional `Array<T>` | Same input rules as `omitempty`. Go omits only a nil slice in a response and sends an empty slice as `[]`, unless the slice type has an `IsZero() bool` method, which then decides |
 | `[N]T` | Tuple of N elements | Check exact length before Go decoding. Limit generated tuples to 32 entries in v0 |
 | `*T` | `T \| null` | Required key without an omission option. Reject multiple pointer levels |
 
@@ -128,7 +129,7 @@ export type Product = {
 };
 ```
 
-Apply conversions only to the declared field, including inside nested models. Tags cannot reach slice or array elements. 64-bit integer elements are safe-integer numbers, so `[]int64` is `Array<number> | null` and `[2]int64` is a tuple, each item checked. Diagnose the string option or a conversion tag on a slice or array, and suggest struct elements with a tagged field. For a single pointer, preserve nullability and omission independently of conversion. For example, `*time.Time` with `json:"expiresAt,omitempty" morph:"date"` produces `expiresAt?: Date`. Reject unknown, repeated or incompatible conversion tags at generation time. Never infer a conversion from a field name or the contents of a string.
+Apply conversions only to the declared field, including inside nested models. Tags cannot reach slice or array elements. 64-bit integer elements are safe-integer numbers, so `[]int64` is `Array<number>` and `[2]int64` is a tuple, each item checked. Diagnose the string option or a conversion tag on a slice or array, and suggest struct elements with a tagged field. For a single pointer, preserve nullability and omission independently of conversion. For example, `*time.Time` with `json:"expiresAt,omitempty" morph:"date"` produces `expiresAt?: Date`. Reject unknown, repeated or incompatible conversion tags at generation time. Never infer a conversion from a field name or the contents of a string.
 
 ### Integers
 
@@ -175,10 +176,11 @@ Both schemas check application values, including `bigint` and `Date` for fields 
 | `*string` with `json:"name"` | `name: string \| null` | Reject | Keep | Keep |
 | `*string` with `json:"name,omitempty"` | `name?: string` | Omit | Reject | Keep |
 | `[]string` with `json:"tags,omitempty"` | `tags?: Array<string>` | Omit | Reject | Keep `[]` |
+| `[]string` with `json:"tags,omitzero"` | `tags?: Array<string>` | Omit | Reject | Keep `[]` |
 
-The last two rows are Morph input rules. A plain Go pointer cannot distinguish an absent key from an explicit null after decoding. For optional PATCH fields use pointers with `omitempty`, so a present `false`, `0` or empty string survives. For an optional PATCH list use `[]T` with `omitempty`: nil means unchanged and an empty non-nil slice means clear. A pointer to a slice would add a second nil state, so it stays rejected. An update that must express all three states (unchanged, clear, replace) needs an explicit operation such as `clearSubtitle` in v0. Defer a general three-state wrapper.
+The last three rows are Morph input rules. A plain Go pointer cannot distinguish an absent key from an explicit null after decoding. For optional PATCH fields use pointers with `omitempty`, so a present `false`, `0` or empty string survives. For an optional PATCH list use `[]T` with `omitempty`: nil means unchanged and an empty non-nil slice means clear. A pointer to a slice would add a second nil state, so it stays rejected. An update that must express all three states (unchanged, clear, replace) needs an explicit operation such as `clearSubtitle` in v0. Defer a general three-state wrapper.
 
-Allow `omitempty` only on supported pointers and slices in v0. Reject it on other values and fixed arrays, and reject `omitzero`. In a response Go omits an empty slice as well as a nil one, so an output model that must keep `[]` uses `[]T` without `omitempty`. Include the suggested type change in the diagnostic. An optional property set to `undefined` is omitted before encoding and cache-key construction. Input models therefore declare it as `name?: T | undefined`, so callers can pass `undefined` under exactOptionalPropertyTypes. Output-only models keep `name?: T`. A named model is emitted once, so a model reachable from any input uses `name?: T | undefined` in outputs too. Reject undefined for required keys and array elements. Test both settings of [exactOptionalPropertyTypes](https://www.typescriptlang.org/tsconfig/exactOptionalPropertyTypes.html) with strict null checks.
+Allow `omitempty` and `omitzero`, but not both, only on supported pointers and slices in v0. Reject them on other values and fixed arrays. Results use the semantics of `encoding/json`, except that a nil slice is `[]` (`encoding/json/v2` with `DefaultOptionsV1` and `FormatNilSliceAsNull(false)`). In a response `omitempty` omits an empty slice as well as a nil one, so an output model that must tell a missing list from an empty one uses `omitzero`. Include the suggested type change in the diagnostic. An optional property set to `undefined` is omitted before encoding and cache-key construction. Input models therefore declare it as `name?: T | undefined`, so callers can pass `undefined` under exactOptionalPropertyTypes. Output-only models keep `name?: T`. A named model is emitted once, so a model reachable from any input uses `name?: T | undefined` in outputs too. Reject undefined for required keys and array elements. Test both settings of [exactOptionalPropertyTypes](https://www.typescriptlang.org/tsconfig/exactOptionalPropertyTypes.html) with strict null checks.
 
 A single path segment is a required string, enum or explicit `int`, `int64`, `uint` or `uint64`. Generated `PathParams` fields for single segments are strings. To accept a numeric ID, replace the embedded struct with an explicit field such as `` ID int64 `path:"id"` ``.
 
@@ -209,7 +211,7 @@ Add the string option, such as json:"id,string" morph:"bigint", or remove the ta
 
 ## Acceptance tests
 
-1. Marshal the example in Go and feed the same bytes to the generated decoder. Check the decoded ID equals `"9007199254740993"` and all nine fractional digits survive. Round-trip both integer bounds and reject overflow. For unquoted 64-bit fields, slices and arrays, accept ±(2^53-1) and reject 2^53 in the client codec, the Standard Schemas and the Go decoder. For float32, accept the largest finite value and reject values that round to infinity or underflow to zero. Repeat the safe-integer checks for 64-bit path and query fields, and reject `1.0`, `1e3` and `-0` in integer fields. Verify the key is JSON-safe. Repeat with nil tags, an allocated empty slice and a nonempty slice.
+1. Marshal the example in Go and feed the same bytes to the generated decoder. Check the decoded ID equals `"9007199254740993"` and all nine fractional digits survive. Round-trip both integer bounds and reject overflow. For unquoted 64-bit fields, slices and arrays, accept ±(2^53-1) and reject 2^53 in the client codec, the Standard Schemas and the Go decoder. For float32, accept the largest finite value and reject values that round to infinity or underflow to zero. Repeat the safe-integer checks for 64-bit path and query fields, and reject `1.0`, `1e3` and `-0` in integer fields. Verify the key is JSON-safe. Repeat with nil tags, an allocated empty slice and a nonempty slice, and check that both empty forms arrive as `[]`.
 2. Exercise every presence row in both directions. Include optional false, zero and empty strings. Verify that invalid input never calls the operation.
 3. Check signed and unsigned boundaries, overflow, the safe integer limit, `int` and `uint` as 64-bit types, unknown enum values, invalid timestamps, wrong array lengths, byte slices and unsupported codecs. Check nested error paths such as `Post.Author.Name`.
 4. Typecheck valid and invalid calls through core, server, TanStack and SWR. Include type-only extraction and optional fields. Assert there is no fallback to `any`.

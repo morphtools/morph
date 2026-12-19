@@ -215,19 +215,16 @@ func quote(s string) string {
 // ref names a model or writes an inline type. input marks a type that callers
 // supply, where an optional property also accepts undefined.
 func (all models) ref(t contract.Type, input bool) string {
-	value := all.nonNull(t, input)
-	if t.Nullable || t.Kind == "slice" {
+	var value string
+	if m, ok := all[t.Identity]; ok {
+		value = m.name
+	} else {
+		value = all.definition(t, input)
+	}
+	if t.Nullable {
 		value += " | null"
 	}
 	return value
-}
-
-// nonNull names a model or writes an inline type, without null.
-func (all models) nonNull(t contract.Type, input bool) string {
-	if m, ok := all[t.Identity]; ok {
-		return m.name
-	}
-	return all.definition(t, input)
 }
 
 // catchAll writes the type of a catch-all path field. It is a list in the URL, never null. When a
@@ -281,9 +278,6 @@ func (all models) definition(t contract.Type, input bool) string {
 			switch {
 			case f.Source == "path" && f.Type.Kind == "slice":
 				b.WriteString(": " + all.catchAll(f, input))
-			case f.Optional && f.Type.Kind == "slice":
-				// The client leaves out an optional list, and Go omits a nil one, so it is never null.
-				b.WriteString(": " + all.nonNull(f.Type, input))
 			default:
 				b.WriteString(": " + all.ref(f.Type, input))
 			}
