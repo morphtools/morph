@@ -49,7 +49,7 @@ export function PostTitle({ id }: { id: string }) {
 }
 ```
 
-The adapter decorates the callable operations. Reads expose `queryOptions(input, options?)` and `queryKey(input)`. Writes expose `mutationOptions(options?)`. Variables enter at `mutate` or `mutateAsync`. Preserve inference for selected data, callbacks and typed keys. Morph owns the key and fetch function, including cancellation via the query signal. Forward other supported options. No automatic retries of writes by Morph.
+The adapter decorates the callable operations. Reads expose `queryOptions(input, options?)`, `queryKey(input)` and `queryFilter()`, a query filter that matches the queries of every input of the operation. Writes expose `mutationOptions(options?)`. Variables enter at `mutate` or `mutateAsync`. Preserve inference for selected data, callbacks and typed keys. Morph owns the key and fetch function, including cancellation via the query signal. Forward other supported options. No automatic retries of writes by Morph.
 
 ### SWR
 
@@ -71,7 +71,7 @@ export function usePost(id: string) {
 }
 ```
 
-Return typed tuples of key and fetcher. The mutation fetcher maps SWR's `{ arg }` to the input. Reserve a separate write key. Keep the third hook argument free for SWR options. Cache replacement above works because both operations return the complete same resource. For partial results, revalidate the read. Lists and other affected resources remain explicit.
+Return typed tuples of key and fetcher. The mutation fetcher maps SWR's `{ arg }` to the input. Reads also expose `swrFilter()`, a key filter for the global `mutate` that matches the keys of every input of the operation. Reserve a separate write key. Keep the third hook argument free for SWR options. Cache replacement above works because both operations return the complete same resource. For partial results, revalidate the read. Lists and other affected resources remain explicit.
 
 ### Server reads and writes
 
@@ -386,7 +386,7 @@ Emit `// morph:METHOD` on its own line in the doc comment of a top-level functio
 
 A declared application failure such as `morph.Fail(404, "POST_NOT_FOUND", "Post not found")` produces `{"error":{"code":"POST_NOT_FOUND","message":"Post not found"}}`. Unknown Go errors become a sanitized 500. Invalid requests return 400, cross-origin writes 403, oversized bodies 413. The client distinguishes HTTP, transport and decoding failures. Preserve abort semantics. A non-JSON proxy error retains its HTTP status. Expose `isMorphError(error)` for unknown exceptions and SWR errors. Application codes remain strings in v0. No promise of exhaustive checked exceptions.
 
-Derive read keys from the same normalized request used by the transport, for example `["morph", "read", "posts.byId", "/api/posts/p1"]`. Include the base path and sorted encoded query, omit undefined values, exclude the origin, headers and credentials. Use the same key values across server and browser. TanStack and SWR keep separate caches. Use a separate cache per request and reset or partition browser caches on identity, tenant or locale changes. Write keys identify the operation, never its body.
+Derive read keys from the same normalized request used by the transport, for example `["morph", "read", "posts.byId", "/api/posts/p1"]`. Include the base path and sorted encoded query, omit undefined values, exclude the origin, headers and credentials. Use the same key values across server and browser. Every read key of an operation starts with `readKeyPrefix()`, for example `["morph", "read", "posts.byId"]`, so the adapters can match all inputs of one operation without the internal key shape. TanStack and SWR keep separate caches. Use a separate cache per request and reset or partition browser caches on identity, tenant or locale changes. Write keys identify the operation, never its body.
 
 ## Generation and development
 
