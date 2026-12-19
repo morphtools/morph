@@ -15,9 +15,12 @@
 			"inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/docs/content/docs/**", "$TURBO_ROOT$/apps/docs/lib/markdown.ts"],
 			"outputs": ["dist/**"]
 		},
+		// The docs layout imports the core manifest to show the released version, so a core release rebuilds the docs.
+		// The sponsor token is a build input: without it the sponsor places are empty, and strict mode would filter it out.
 		"@morphtools/docs#build": {
+			"inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/core/package.json"],
 			"outputs": [".next/**", "!.next/cache/**", "!.next/dev/**"],
-			"env": ["UMAMI_URL", "UMAMI_WEBSITE_ID"]
+			"env": ["UMAMI_URL", "UMAMI_WEBSITE_ID", "GITHUB_SPONSORS_TOKEN"]
 		},
 		// Has no script anywhere. It makes a change in a workspace package invalidate the tasks of its dependents,
 		// which import its TypeScript source directly, while those tasks still run in parallel.

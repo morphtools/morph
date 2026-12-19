@@ -18,6 +18,12 @@ npx --no morph add GET '/posts/[id]'
 
 Read the [documentation](https://morphtools.dev/docs) to get started.
 
+## Sponsors
+
+Morph is free and MIT licensed. Sponsors keep it maintained. [Become a sponsor](https://github.com/sponsors/TheEdoRan) to claim a spot.
+
+<a href="https://github.com/sponsors/TheEdoRan"><img src="https://raw.githubusercontent.com/TheEdoRan/sponsors-data/main/generated/morph-light.svg" alt="Morph sponsors" width="800"></a>
+
 ## License
 
 MIT

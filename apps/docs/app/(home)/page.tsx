@@ -6,6 +6,7 @@ import { Cli } from "@/components/landing/cli";
 import { Hero } from "@/components/landing/hero";
 import { HowItWorks } from "@/components/landing/how-it-works";
 import { Terminal } from "@/components/landing/pane";
+import { Sponsors } from "@/components/landing/sponsors";
 import { Usage } from "@/components/landing/usage";
 import { Logo } from "@/components/logo";
 import { buttonVariants } from "@/components/ui/button";
@@ -112,6 +113,8 @@ export default function HomePage() {
 					text={"$ npx @morphtools/core@latest init\n$ npx morph add GET '/posts/[id]'\n$ npm run dev"}
 				/>
 			</section>
+
+			<Sponsors />
 
 			<footer className="border-t text-sm text-muted-foreground">
 				<div className="landing-container flex flex-wrap items-center gap-x-6 gap-y-3 py-8 [&_a]:hover:text-foreground">
