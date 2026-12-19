@@ -141,10 +141,6 @@ Morph is free and MIT licensed. Sponsors keep it maintained. [Become a sponsor](
   </a>
 </p>
 
-<p align="center">
-  <b>Special</b> $500 &nbsp;·&nbsp; <b>Partner</b> $250 &nbsp;·&nbsp; <b>Sponsor</b> $100 &nbsp;·&nbsp; <b>Backer</b> $25 &nbsp;·&nbsp; <b>Supporter</b> $5 &nbsp;a month
-</p>
-
 ## Documentation
 
 | Get started | Guides | Reference |
