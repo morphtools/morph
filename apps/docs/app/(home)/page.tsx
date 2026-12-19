@@ -1,4 +1,4 @@
-import { Mail } from "lucide-react";
+import { Heart, Mail } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Benchmarks } from "@/components/landing/benchmarks";
@@ -132,6 +132,10 @@ export default function HomePage() {
 						llms.txt
 					</Link>
 					<a href={site.github}>GitHub</a>
+					<a href={site.sponsors} className="inline-flex items-center gap-1.5">
+						<Heart className="size-3.5 fill-current text-pink-500" aria-hidden="true" />
+						Sponsor
+					</a>
 					<a href={`mailto:${site.email}`} aria-label={`Email ${site.email}`} title={site.email}>
 						<Mail className="size-4.5" aria-hidden="true" />
 					</a>
