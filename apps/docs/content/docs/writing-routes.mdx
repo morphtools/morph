@@ -318,7 +318,7 @@ warning: Morph cannot read next.config.ts: permission denied. It does not check 
 
 Return a struct, a slice, an array or a single value such as a `string`. Do not return a pointer. Each exported struct field needs a `json` tag. See [Types](/docs/types) for the types that you can use.
 
-A slice result such as `[]posts.Post` is `Array<Post> | null` in TypeScript, because Go sends a `nil` slice as `null`. Return an empty slice such as `[]posts.Post{}` in place of `nil` to send `[]`. The TypeScript type still has `null`, so in the caller write `posts ?? []` or check for `null`.
+A slice result such as `[]posts.Post` is `Array<Post>` in TypeScript. Morph sends a `nil` slice as `[]`, so you can return `nil` for an empty list. This is also true for a slice in a struct field.
 
 To return an error, use `morph.Fail`:
 
