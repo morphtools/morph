@@ -15,6 +15,9 @@ export function checkBindings(error: unknown, input: Read, post: Post) {
 	const read: Promise<Post> = server.posts.byId(params);
 	const options = query.posts.byId.queryOptions(input, { select: (data) => data.title });
 	const [, write] = swr.posts.rename.swrMutation();
+	// Filters that match the reads of every input.
+	const every: readonly ["morph", "read", string] = query.posts.byId.queryFilter().queryKey;
+	const matches: (key: unknown) => boolean = swr.posts.byId.swrFilter();
 	if (api.posts.rename.isValidationError(error)) {
 		const name: "id" | "title" = error.field;
 		// @ts-expect-error Only public input fields can fail validation.
@@ -29,6 +32,10 @@ export function checkBindings(error: unknown, input: Read, post: Post) {
 	query.posts.rename.queryOptions(input);
 	// @ts-expect-error Reads have no mutation tuple.
 	swr.posts.byId.swrMutation();
+	// @ts-expect-error Writes have no query filter.
+	query.posts.rename.queryFilter();
+	// @ts-expect-error Writes have no key filter.
+	swr.posts.rename.swrFilter();
 	// @ts-expect-error Post timestamps default to strings.
 	post.createdAt.getTime();
 	// [...slug] needs a list of segments. [[...slug]] also works without one.
@@ -44,5 +51,5 @@ export function checkBindings(error: unknown, input: Read, post: Post) {
 	void api.guides.bySlug({ slug: ["x"] });
 	const topic: Promise<{ topic: string }> = api.guides.byTopic({ topic: "x" });
 	const numbers: [number, number, number[] | null] = [post.views, post.score, post.revisions];
-	return { saved, read, options, write, docs, guides, topic, numbers };
+	return { saved, read, options, write, every, matches, docs, guides, topic, numbers };
 }
