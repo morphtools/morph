@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -267,6 +268,37 @@ func MorphTrailingSlash(src []byte) ([]byte, bool) {
 		return src, string(value) == "true"
 	}
 	return insert(src, bytes.IndexByte(src, '{')+1, `"trailingSlash": true`), true
+}
+
+// MorphAdapters sets "adapters" in morph.config.json to names. It replaces the value of an existing
+// "adapters", or adds the option after the last option. It keeps the other options, their order and
+// the layout of the file. It returns false when the file is not a JSON object.
+func MorphAdapters(src []byte, names []string) ([]byte, bool) {
+	if rest, ok := bytes.CutPrefix(src, bom); ok {
+		out, ok := MorphAdapters(rest, names)
+		return append(bytes.Clone(bom), out...), ok
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(src, &fields) != nil || fields == nil {
+		return src, false
+	}
+	quoted := make([]string, len(names))
+	for i, name := range names {
+		quoted[i] = quote(name)
+	}
+	list := "[" + strings.Join(quoted, ", ") + "]"
+	open := bytes.IndexByte(src, '{')
+	if _, ok := fields["adapters"]; ok {
+		start, end, err := valueSpan(src, open, "adapters")
+		if err != nil {
+			return src, false
+		}
+		return join(src[:start], list, src[end:]), true
+	}
+	if end := lastValue(src, open, slices.Collect(maps.Keys(fields))...); end > 0 {
+		return insertAfter(src, open, end, `"adapters": `+list), true
+	}
+	return insert(src, open+1, `"adapters": `+list), true
 }
 
 // NewNextConfig is the configuration file for an app that has none.

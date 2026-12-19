@@ -97,6 +97,7 @@ func Block(l layout.Layout, manager string) string {
 	for _, rule := range []string{
 		fmt.Sprintf("List all routes: `%s routes --json`. Each entry has the TypeScript name, the Go file and the line.", morph),
 		fmt.Sprintf("Create a route: `%s add METHOD '/path/[id]' --name NAME --body key:type --query 'key?:type' --json`. Then edit the Go file that it creates.", morph),
+		fmt.Sprintf("To use TanStack Query or SWR, run `%s adapter add tanstack --json` or `%s adapter add swr --json`. It installs the packages at the version of the Go tool, adds the adapter to `morph.config.json` and generates its files. `%s adapter remove NAME --json` undoes it. Do not edit `adapters` in `morph.config.json` or install `@morphtools/tanstack` or `@morphtools/swr` yourself.", morph, morph, morph),
 		fmt.Sprintf("After each change to a Go route, run `%s generate --json`. If `diagnostics` is not empty, apply `fix` and run it again. Then run `%s --noEmit`. If there is no `.next` folder, run `%s typegen` before `tsc`.", morph, tsc, next),
 		fmt.Sprintf("Never edit `route.go`, `params.go` or the files in `%s`. Never format that folder. If a command reports \"unowned or modified file\", move the file aside, check it for your own code, then run `%s generate`.", l.Client, morph),
 		"One route function per file. The file name is the function name. Rename a route by renaming its file.",

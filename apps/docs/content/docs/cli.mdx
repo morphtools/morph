@@ -21,6 +21,7 @@ The `morph` command comes with `@morphtools/core`. It runs `go tool morph`, the 
 | --- | --- |
 | [`init`](#init) | Set up Morph in a project, once |
 | [`add`](#add) | Create a new route |
+| [`adapter`](#adapter) | Use TanStack Query or SWR, or stop using them |
 | [`dev`](#dev) | Work on the app. Runs `next dev` and keeps the generated files up to date |
 | [`watch`](#watch) | Keep the generated files up to date without starting Next.js |
 | [`generate`](#generate) | Update the generated files once |
@@ -197,6 +198,60 @@ If an argument is wrong, `add` prints the error and the usage, writes nothing an
 
 If the name has an underscore or is `params`, the file name ends in `.operation.go`. Go gives a special meaning to names such as `list_test.go`.
 
+## adapter
+
+Lists, enables and disables the [TanStack Query](/docs/tanstack-query) and [SWR](/docs/swr) adapters. It installs the packages, changes `adapters` in [morph.config.json](#morphconfigjson) and updates the generated files, so you do not do these steps by hand.
+
+```bash
+npx morph adapter [list | add NAME... | remove NAME...] [--dry-run] [--json]
+```
+
+`NAME` is `tanstack` or `swr`. You can give both, as in `npx morph adapter add tanstack swr`.
+
+```bash
+npx morph adapter add tanstack
+```
+
+```text title="Output"
+npm install --save-exact @morphtools/tanstack@X.Y.Z @tanstack/react-query
+package.json
+package-lock.json
+morph.config.json
+src/morph/tanstack.ts
+src/morph/tanstack/server.ts
+Enabled adapter tanstack.
+```
+
+`add` does these steps in this order:
+
+1. It installs `@morphtools/NAME` at the version of the Go tool in `go.mod`, `X.Y.Z` in the example, with the exact version, as `init` does. It uses the package manager of your lockfile, in the app folder. A package in `devDependencies` stays there. In the same command, it installs the library of the adapter, `@tanstack/react-query` or `swr`, unless `package.json` lists it or a `node_modules` folder of the app or of a parent folder has it. So in a monorepo, a library in the root of the workspace is enough, and the app does not get a second copy.
+2. It adds `NAME` to `adapters` in `morph.config.json`. It keeps the other options and the layout of the file. If the app has no `morph.config.json`, it creates one.
+3. It updates the generated files, as [`generate`](#generate) does, and prints the changed files.
+
+The generated client imports the adapter from the app, so `@morphtools/NAME` must be in the `package.json` of the app. In a monorepo, `add` installs it in the app also when the root of the workspace has it.
+
+If the package manager fails, `add` stops with exit code 1 and does not change `morph.config.json`, so `check` still passes. The output lists the files that the package manager changed before it failed. If the adapter is already enabled, its package is installed at the version of the Go tool and its library is there, `add` installs nothing and does not change `morph.config.json`. It still updates the generated files, so after a failed generation you fix the error and run the same `add` again. It prints `Adapter NAME is already enabled.` and exits with code 0. If `morph.config.json` lists the adapter but the package is missing, `add` installs it.
+
+`add` needs a Morph release in `go.mod`. If `go.mod` replaces Morph with a local copy, `add` cannot choose the npm version: install `@morphtools/NAME` yourself, then run `add` again. It then only changes `morph.config.json` and the generated files.
+
+`remove` takes the adapter out of `adapters`, updates the generated files, which deletes the files of the adapter, and then uninstalls `@morphtools/NAME`. It does not uninstall `@tanstack/react-query` or `swr`, because your own code can use them. A warning reminds you of it. If generation fails, `remove` does not uninstall the package: fix the error and run `remove` again. A version of `@morphtools/NAME` that differs from the Go tool does not stop `remove`, but [`MORPH502`](/docs/diagnostics#commands) for another Morph package does. If `morph.config.json` does not list the adapter and `package.json` does not list its package, `remove` prints `Adapter NAME is not enabled.` and exits with code 0.
+
+`list`, or `adapter` without a subcommand, shows each adapter, whether `morph.config.json` enables it, and the installed versions of its two packages:
+
+```text title="Output"
+tanstack  enabled   @morphtools/tanstack X.Y.Z  @tanstack/react-query 5.90.2
+swr       disabled  @morphtools/swr not installed  swr not installed
+```
+
+If `morph.config.json` lists an adapter that is not in `package.json`, `list` prints a warning with the `add` command that fixes it.
+
+| Option | Meaning |
+| --- | --- |
+| `--dry-run` | Show the commands and the files that `add` or `remove` would change, and change nothing. As for `init`, the dry run cannot list the files that the package manager changes, such as the lockfile. It marks deletions with `Would remove` |
+| `--json` | Print [JSON](#json-output). `list` fills `adapters` |
+
+If an argument is wrong, such as an unknown adapter name, `adapter` prints the error and the usage, changes nothing and exits with code 2. With `--json`, the JSON has one diagnostic with the code [`MORPH402`](/docs/diagnostics#commands).
+
 ## dev
 
 Runs `next dev` and updates the generated files when you save a Go file. Use it in the `dev` script of `package.json`:
@@ -303,7 +358,7 @@ Checks that your Go routes are correct and that the generated files match them. 
 npx morph check [--json]
 ```
 
-If the checks pass, the exit code is 0. `generate`, `check`, `dev` and `watch` compare installed Morph npm versions with the Go tool in `go.mod`. A mismatch gives [`MORPH502`](/docs/diagnostics#commands) and exit code 1 even when the generated client is current and the list of changes is empty. A local Go replacement or an unknown installed version skips this comparison. The `morph` command of `@morphtools/core` also compares its own version with the Go tool in `go.mod` before it starts the Go tool. If the npm package is newer, `add`, `check`, `dev`, `generate`, `routes` and `watch` stop with `MORPH502` before they start, also when the older Go tool does not compare versions itself. See [Match package versions](/docs/installation#match-package-versions).
+If the checks pass, the exit code is 0. `generate`, `check`, `dev` and `watch` compare installed Morph npm versions with the Go tool in `go.mod`. A mismatch gives [`MORPH502`](/docs/diagnostics#commands) and exit code 1 even when the generated client is current and the list of changes is empty. A local Go replacement or an unknown installed version skips this comparison. The `morph` command of `@morphtools/core` also compares its own version with the Go tool in `go.mod` before it starts the Go tool. If the npm package is newer, `add`, `adapter`, `check`, `dev`, `generate`, `routes` and `watch` stop with `MORPH502` before they start, also when the older Go tool does not compare versions itself. See [Match package versions](/docs/installation#match-package-versions).
 
 If the generated files are stale, `check` lists the files that `generate` would change and exits with code 1.
 
@@ -321,7 +376,7 @@ Use it in CI and before the production build:
 
 `next build` alone does not see that the TypeScript types are out of date.
 
-`check` fails with [`MORPH500`](/docs/diagnostics#commands) and exit code 1 in the following cases, because the generated client then calls the wrong URLs. `add`, `generate`, `dev` and `watch` print them as warnings.
+`check` fails with [`MORPH500`](/docs/diagnostics#commands) and exit code 1 in the following cases, because the generated client then calls the wrong URLs. `add`, `adapter`, `generate`, `dev` and `watch` print them as warnings.
 
 - `next.config` sets `trailingSlash: true`, but `morph.config.json` does not.
 - `basePath` in `next.config` and in `morph.config.json` are different.
@@ -374,7 +429,7 @@ It is the Go packages driver that `init` sets up: `GOPACKAGESDRIVER` in `.vscode
 
 ## JSON output
 
-`add`, `generate`, `check` and `routes` accept `--json`. `init` too, with [its own format](#init). They print one JSON object on one line to standard output. If the app does not declare the Morph tool, `npx morph` prints a report with the code `MORPH500`. A direct `go tool morph` call then prints only the error of Go, see [Exit codes](#exit-codes). Here it is formatted:
+`add`, `adapter`, `generate`, `check` and `routes` accept `--json`. `init` too, with [its own format](#init). They print one JSON object on one line to standard output. If the app does not declare the Morph tool, `npx morph` prints a report with the code `MORPH500`. A direct `go tool morph` call then prints only the error of Go, see [Exit codes](#exit-codes). Here it is formatted:
 
 ```bash
 npx morph check --json
@@ -403,10 +458,11 @@ npx morph check --json
 | `version` | The version of this format, now `1` |
 | `operations` | The routes. Only `routes` fills it. In the other commands it is empty |
 | `diagnostics` | The problems. Empty when the command succeeds. A problem without a file, such as a wrong argument of `add` or a new route that `add` cannot create, has the `source` `""` and the `line` and `column` `0`. When the new route conflicts with an existing route, the diagnostic points to the function of the existing route. See [Diagnostics](/docs/diagnostics) |
-| `changes` | Files written or planned. For `check` and `add`, this list includes deletions. Missing when there are no changes |
-| `removed` | Generated files deleted by `generate` or `init`, or marked for deletion by `init --dry-run`. Missing when there are none |
+| `changes` | Files written or planned. For `check` and `add`, this list includes deletions. For `adapter`, it also lists the package manager commands, before the files that they changed. Missing when there are no changes |
+| `removed` | Generated files deleted by `generate`, `init` or `adapter`, or marked for deletion by their `--dry-run`. Missing when there are none |
 | `add` | The new route: `method`, `name`, `path`, `source`, `example`, `existing` and `dryRun`. Only for `add` |
-| `warnings` | Problems that do not stop the command, as plain strings. They have no separate file, line or code. `add`, `generate`, `routes` and `check` fill it. Missing when there are none |
+| `adapters` | Only for `adapter list`. One entry for each adapter: `name`, `enabled` (listed in `morph.config.json`), `package`, `declared` (listed in the `package.json` of the app), `version` (installed version of `package`, or `""`), `peer` (the library of the adapter) and `peerVersion` |
+| `warnings` | Problems that do not stop the command, as plain strings. They have no separate file, line or code. `add`, `adapter`, `generate`, `routes` and `check` fill it. Missing when there are none |
 
 This is one entry of `operations` from `routes --json`:
 
@@ -474,7 +530,7 @@ Without `--json`, errors and warnings go to standard error, and everything else 
 | --- | --- |
 | `basePath` | The same value as `basePath` in `next.config.ts`, for example `"/blog"`. No slash at the end. Each segment has only letters, digits, `_` and `-`. `init` copies the value from `next.config.ts` when it creates the file and can read the value. If the two values are different, `check` fails and `add`, `generate`, `dev` and `watch` warn |
 | `trailingSlash` | `true` if `next.config.ts` sets `trailingSlash: true`. The generated client then adds a slash at the end of each URL. Without it, Next.js redirects each call and the call fails. The client adds no slash when the last segment of the URL looks like a file name, such as `v1.0` in `/api/versions/v1.0`, because Next.js redirects that URL to the URL without the slash. A segment that starts with a dot and has no other dot, such as `.env`, gets the slash. `init` sets it when it can read `trailingSlash: true`. If `next.config.ts` sets `trailingSlash: true` and this file does not, `check` fails and `add`, `generate`, `dev` and `watch` warn |
-| `adapters` | Extra TypeScript helpers: `"tanstack"` for [TanStack Query](/docs/tanstack-query), `"swr"` for [SWR](/docs/swr), or both. Install the npm package first |
+| `adapters` | Extra TypeScript helpers: `"tanstack"` for [TanStack Query](/docs/tanstack-query), `"swr"` for [SWR](/docs/swr), or both. Change it with [`adapter`](#adapter), which also installs the npm packages. If you edit it yourself, install `@morphtools/NAME` in the app first |
 | `agentFiles` | `false` to stop `init` and `dev` from changing `AGENTS.md` and `CLAUDE.md`. The default is `true`. See [Installation](/docs/installation#write-the-instructions-for-coding-agents) |
 
 Run `npx morph generate` after a change. If you remove an adapter from the list, Morph deletes its files from the client folder.
