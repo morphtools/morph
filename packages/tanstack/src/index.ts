@@ -8,6 +8,7 @@ import type {
 } from "@tanstack/react-query";
 
 type ReadKey = ReturnType<Operation<void, unknown, "GET">["readKey"]>;
+type ReadKeyPrefix = ReturnType<Operation<void, unknown, "GET">["readKeyPrefix"]>;
 type Key<O> = DataTag<ReadKey, O, Error>;
 type Options<O, S> = Omit<UseQueryOptions<O, Error, S, ReadKey>, "queryKey" | "queryFn">;
 type Defined<O, S> = Omit<DefinedInitialDataOptions<O, Error, S, ReadKey>, "queryKey" | "queryFn">;
@@ -18,6 +19,8 @@ type Query<O> = {
 
 type Read<I, O> = {
 	queryKey(input: I): Key<O>;
+	/** Matches the queries of every input, for invalidateQueries, refetchQueries and the other filters. */
+	queryFilter(): { queryKey: ReadKeyPrefix };
 	queryOptions<S = O>(
 		...args: [I] extends [void] ? [options: Defined<O, S>] : [input: I, options: Defined<O, S>]
 	): Defined<O, S> & Query<O>;
@@ -44,6 +47,7 @@ export function tanstack<I, O, M extends string>(op: Operation<I, O, M>): Operat
 		op.method === "GET"
 			? {
 					queryKey: op.readKey,
+					queryFilter: () => ({ queryKey: op.readKeyPrefix() }),
 					// The key never throws. Invalid input fails in queryFn, so `enabled: false` skips it.
 					queryOptions(first?: I | Options<O, unknown>, second?: Options<O, unknown>) {
 						const input = (op.inputSchema ? first : undefined) as I;

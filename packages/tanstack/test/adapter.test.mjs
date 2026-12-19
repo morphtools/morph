@@ -114,3 +114,38 @@ test("catch-all keys use the canonical URL, and no segments equal an absent opti
 	assert.deepEqual(read.queryKey({ slug: [] }), ["morph", "read", "docs.read", "/api/docs"]);
 	assert.deepEqual(read.queryKey({}), read.queryKey({ slug: [] }));
 });
+
+test("the filter matches the queries of every input and only of this operation", async () => {
+	const query = { kind: "struct", fields: [{ name: "q", source: "query", optional: true, type: { kind: "string" } }] };
+	const spec = { contractVersion: 1, method: "GET", path: "/api/todos", input: query, output: { kind: "string" } };
+	const list = tanstack(operation({ ...spec, name: "todos.list" }));
+	const server = tanstack(operation({ ...spec, name: "todos.list" }, { origin: "https://example.com" }));
+	const other = tanstack(operation({ ...spec, name: "todos.listing" }));
+	assert.deepEqual(list.queryFilter(), { queryKey: ["morph", "read", "todos.list"] });
+	assert.deepEqual(server.queryFilter(), list.queryFilter());
+	const keys = [list.queryKey({}), list.queryKey({ q: "a" }), list.queryKey({ q: 1 }), other.queryKey({})];
+	const client = new QueryClient();
+	try {
+		for (const key of keys) client.setQueryData(key, "old");
+		await client.invalidateQueries(list.queryFilter());
+		assert.deepEqual(
+			keys.map((key) => client.getQueryState(key).isInvalidated),
+			[true, true, true, false]
+		);
+		client.setQueriesData(list.queryFilter(), () => "new");
+		assert.deepEqual(
+			keys.map((key) => client.getQueryData(key)),
+			["new", "new", "new", "old"]
+		);
+		client.removeQueries(list.queryFilter());
+		assert.deepEqual(
+			client
+				.getQueryCache()
+				.getAll()
+				.map((entry) => entry.queryKey),
+			[other.queryKey({})]
+		);
+	} finally {
+		client.clear();
+	}
+});
