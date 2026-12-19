@@ -128,7 +128,7 @@ export function convert(
 		if (range) rangeIssues.add(issue);
 		issues.push(issue);
 	};
-	if (value === null && (type.nullable || type.kind === "slice")) return null;
+	if (value === null && type.nullable) return null;
 	if (typeof value === "string" && loneSurrogate.test(value)) return fail("Invalid Unicode text");
 
 	switch (type.kind) {
@@ -149,12 +149,6 @@ export function convert(
 				const child = [...path, key];
 				if (item === undefined) {
 					if (!field.optional) issues.push({ path: child, code: "required", message: "Required field" });
-					continue;
-				}
-				// An optional list is left out when it is nil, so it is never null. An optional pointer
-				// has a type that is not nullable.
-				if (item === null && field.optional && field.source !== "path" && field.type.kind === "slice") {
-					issues.push({ path: child, code: "invalid_type", message: "Expected an array" });
 					continue;
 				}
 				const at = field.source === "json" ? "json" : "url";

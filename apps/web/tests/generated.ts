@@ -39,7 +39,7 @@ export function checkBindings(error: unknown, input: Read, post: Post) {
 	// @ts-expect-error Post timestamps default to strings.
 	post.createdAt.getTime();
 	// [...slug] needs a list of segments. [[...slug]] also works without one.
-	const docs: Promise<{ slug: string[] | null; joined: string; lang: string | null }> = api.docs.bySlug({
+	const docs: Promise<{ slug: string[]; joined: string; lang: string | null }> = api.docs.bySlug({
 		slug: ["guides", "a/b"],
 	});
 	const guides = [api.guides.bySlug({}), api.guides.bySlug({ slug: [] }), query.guides.bySlug.queryKey({})];
@@ -50,6 +50,6 @@ export function checkBindings(error: unknown, input: Read, post: Post) {
 	// @ts-expect-error Next.js sends a guides URL with one segment to the [topic] route.
 	void api.guides.bySlug({ slug: ["x"] });
 	const topic: Promise<{ topic: string }> = api.guides.byTopic({ topic: "x" });
-	const numbers: [number, number, number[] | null] = [post.views, post.score, post.revisions];
+	const numbers: [number, number, number[]] = [post.views, post.score, post.revisions];
 	return { saved, read, options, write, every, matches, docs, guides, topic, numbers };
 }

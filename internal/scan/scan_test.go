@@ -130,7 +130,7 @@ func edit(ctx *m.Context,in Edit)(Result,error){return helper(),m.Invalid("title
 		t.Fatalf("%+v", a.Output)
 	}
 	f := a.Output.Fields
-	if f[0].Type.Kind != "enum" || !slices.Equal(f[0].Type.Values, []string{"active", "draft"}) || f[1].Type.Codec != "bigint" || !f[2].Optional || f[2].Type.Nullable || f[2].Type.Codec != "date" || !f[3].Type.Nullable || f[3].Type.Elem.Kind != "string" || !f[4].Type.Nullable || f[5].Type.Length != 3 || f[5].Type.Elem.Kind != "uint8" {
+	if f[0].Type.Kind != "enum" || !slices.Equal(f[0].Type.Values, []string{"active", "draft"}) || f[1].Type.Codec != "bigint" || !f[2].Optional || f[2].Type.Nullable || f[2].Type.Codec != "date" || f[3].Type.Nullable || f[3].Type.Elem.Kind != "string" || !f[4].Type.Nullable || f[5].Type.Length != 3 || f[5].Type.Elem.Kind != "uint8" {
 		t.Fatalf("%+v", f)
 	}
 	formatted, err := format.Source([]byte(strings.ReplaceAll(src, "§", "`")))
@@ -245,7 +245,7 @@ func TestInvalidFields(t *testing.T) {
 		"A float32 §path:\"x\"§", "A int32 §path:\"x\"§", "A [2]int §query:\"x\"§", "A []time.Time §query:\"x\"§",
 		"A [][]string §query:\"x\"§", "A []*string §query:\"x\"§", "A []struct{} §query:\"x\"§", "A *[]string §query:\"x\"§",
 		"A []int64 §query:\"x\" morph:\"bigint\"§", "A [2]string §json:\"x,omitempty\"§", "A *[]string §json:\"x,omitempty\"§",
-		"A string §json:\"x,string\"§", "A string §json:\"x,omitempty\"§", "A *string §json:\"x,omitzero\"§", "A []string §json:\"x,omitzero\"§",
+		"A string §json:\"x,string\"§", "A string §json:\"x,omitempty\"§", "A []string §json:\"x,omitempty,omitzero\"§", "A struct{} §json:\"x,omitzero\"§",
 		"A string §json:\"x\" morph:\"date\"§", "A string §json:\"x\" morph:\"bigint\"§",
 		"A uint64 §json:\"x,string\" morph:\"bigint\" morph:\"bigint\"§",
 		"A string §json:\"x\" query:\"y\"§", "A string §json:\"\"§", "A string §json:\"x\"§; B bool §query:\"x\"§",
@@ -1088,7 +1088,8 @@ func get(*http.Request,Input)(string,error){panic(0)}
 	}
 }
 
-// A JSON list with omitempty and a query list are optional and never null: a missing key is nil.
+// A list is never null. A JSON list with omitempty or omitzero and a query list are optional:
+// a missing key is nil.
 func TestOptionalLists(t *testing.T) {
 	root := fixture(t)
 	write(t, root, "app/api/op.go", `package route
@@ -1100,7 +1101,8 @@ type Tags []string
 type Note struct{ Tags []State §json:"tags,omitempty"§ }
 type Input struct{
  Tags []string §json:"tags,omitempty"§
- Named Tags §json:"named,omitempty"§
+ Named Tags §json:"named,omitzero"§
+ Note *Note §json:"note,omitzero"§
  Notes []Note §json:"notes"§
  IDs []int64 §query:"id"§
  States []State §query:"state"§
@@ -1110,8 +1112,12 @@ func patch(*http.Request,Input)(Note,error){panic(0)}
 `)
 	ops := valid(t, root)
 	f := ops[0].Input.Fields
+	if note := f[2]; !note.Optional || note.Type.Nullable || note.Type.Kind != "struct" {
+		t.Errorf("%+v", note)
+	}
+	f = slices.Delete(f, 2, 3)
 	for i, source := range []string{"json", "json", "json", "query", "query"} {
-		if f[i].Source != source || f[i].Type.Kind != "slice" || f[i].Optional != (i != 2) || f[i].Type.Nullable != (i == 2) {
+		if f[i].Source != source || f[i].Type.Kind != "slice" || f[i].Optional != (i != 2) || f[i].Type.Nullable {
 			t.Errorf("%d: %+v", i, f[i])
 		}
 	}
@@ -1128,9 +1134,10 @@ func patch(*http.Request,Input)(Note,error){panic(0)}
 
 func TestListDiagnostics(t *testing.T) {
 	for _, tc := range []struct{ field, message, fix string }{
-		{"A string §json:\"a,omitempty\"§", "Input.A: omitempty requires a pointer or a slice.", "Use a single pointer such as *string, a slice such as []string, or remove omitempty."},
-		{"A [2]string §json:\"a,omitempty\"§", "Input.A: omitempty requires a pointer or a slice.", "a slice such as []string"},
-		{"A *[]string §json:\"a,omitempty\"§", "Input.A: pointer to slice.", "Use the slice without the pointer. For an optional JSON list, add omitempty, such as []string with json:\"tags,omitempty\"."},
+		{"A string §json:\"a,omitempty\"§", "Input.A: omitempty and omitzero require a pointer or a slice.", "Use a single pointer such as *string, a slice such as []string, or remove the option."},
+		{"A string §json:\"a,omitzero\"§", "Input.A: omitempty and omitzero require a pointer or a slice.", "or remove the option."},
+		{"A [2]string §json:\"a,omitempty\"§", "Input.A: omitempty and omitzero require a pointer or a slice.", "a slice such as []string"},
+		{"A *[]string §json:\"a,omitempty\"§", "Input.A: pointer to slice.", "Use the slice without the pointer. For an optional JSON list, add omitzero, such as []string with json:\"tags,omitzero\"."},
 		{"A *[]string §query:\"a\"§", "Input.A: pointer to slice.", "Use the slice without the pointer. A query list is always optional."},
 		{"A []time.Time §query:\"a\"§", "Input.A: invalid query list item type.", "Use a slice of a supported scalar, such as []string or []int64."},
 		{"A []*string §query:\"a\"§", "Input.A: invalid query list item type.", "such as []string or []int64"},

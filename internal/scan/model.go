@@ -99,14 +99,14 @@ func (s *scanState) model(t types.Type, pos token.Pos, path string, opt fieldOpt
 		m.Nullable = !opt.optional
 		if _, ok := t.Underlying().(*types.Slice); ok {
 			// A nil slice already means that the list was not sent.
-			fix := `Use the slice without the pointer. For an optional JSON list, add omitempty, such as []string with json:"tags,omitempty".`
+			fix := `Use the slice without the pointer. For an optional JSON list, add omitzero, such as []string with json:"tags,omitzero".`
 			if opt.source == "query" {
 				fix = "Use the slice without the pointer. A query list is always optional."
 			}
 			return fail("pointer to slice.", fix)
 		}
 	} else if _, list := t.Underlying().(*types.Slice); opt.optional && !list {
-		return fail("omitempty requires a pointer or a slice.", "Use a single pointer such as *string, a slice such as []string, or remove omitempty.")
+		return fail("omitempty and omitzero require a pointer or a slice.", "Use a single pointer such as *string, a slice such as []string, or remove the option.")
 	}
 	if stack[t] {
 		return fail("recursive model.", "Replace the recursive field with a scalar ID.")
@@ -168,9 +168,8 @@ func (s *scanState) model(t types.Type, pos token.Pos, path string, opt fieldOpt
 			if types.Identical(u.Elem().Underlying(), types.Typ[types.Uint8]) {
 				return fail("byte slices encode as base64.", "Use a string or a fixed byte array.")
 			}
+			// A list is never null: Morph sends a nil slice as [], and leaves out a nil optional list.
 			m.Kind = "slice"
-			// An optional list is left out when it is nil, so it is never null.
-			m.Nullable = !opt.optional
 			elem := s.model(u.Elem(), pos, path+"[]", fieldOptions{}, stack)
 			m.Elem = &elem
 		case *types.Array:

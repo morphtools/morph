@@ -2,6 +2,8 @@ package morph_test
 
 import (
 	"bytes"
+	"cmp"
+	"encoding/json"
 	"fmt"
 	"log"
 	"math"
@@ -257,7 +259,7 @@ func TestCatchAll(t *testing.T) {
 		"/docs/a/b?lang=en":        `["a","b"]`,
 		"/docs/a%2Fb/c?lang=en":    `["a/b","c"]`,
 		"/docs/%C3%A9%20x?lang=en": `["é x"]`,
-		"/docs?lang=en":            "null",
+		"/docs?lang=en":            "[]",
 	} {
 		check(t, get(target), 200, body)
 	}
@@ -370,12 +372,10 @@ func TestRoundTrip(t *testing.T) {
 		At     *time.Time `json:"at"`
 	}
 	h := morph.Handler(func(_ *http.Request, in record) (record, error) { return in, nil })
-	for _, body := range []string{
-		`{"amount":1.25,"id":"18446744073709551615","tags":[],"at":"2026-12-14T09:30:00.123456789+01:00"}`,
-		`{"amount":0,"id":"0","tags":null,"at":null}`,
-	} {
-		check(t, serve(h, "", "", body), 200, body)
-	}
+	valid := `{"amount":1.25,"id":"18446744073709551615","tags":[],"at":"2026-12-14T09:30:00.123456789+01:00"}`
+	check(t, serve(h, "", "", valid), 200, valid)
+	// The server still reads a null list as nil, and sends a nil list as [].
+	check(t, serve(h, "", "", `{"amount":0,"id":"0","tags":null,"at":null}`), 200, `{"amount":0,"id":"0","tags":[],"at":null}`)
 	for _, body := range []string{`{"amount":1e400}`, `{"tags":{}}`, `{"tags":[`, `{"at":{}}`} {
 		check(t, serve(h, "", "", body), 400, bad)
 	}
@@ -525,4 +525,51 @@ func TestQueryList(t *testing.T) {
 	for _, query := range []string{"id=9007199254740992", "id=1&id=x", "id=1.0", "state=c", "tag=%ff", "ratio=1e39", "flag=true&flag=false", "Tag=a"} {
 		check(t, serve(h, query, "", ""), 400, bad)
 	}
+}
+
+type upper string
+
+func (u upper) MarshalJSON() ([]byte, error) { return json.Marshal(strings.ToUpper(string(u))) }
+
+// The result encoder has the semantics of encoding/json, except that a nil slice is [] at any
+// depth. omitempty leaves out a nil or empty list, and omitzero leaves out only a nil list.
+func TestResultEncoding(t *testing.T) {
+	type item struct {
+		Tags  []string `json:"tags"`
+		Pairs [][]int  `json:"pairs"`
+	}
+	type result struct {
+		Text     string     `json:"text"`
+		ID       uint64     `json:"id,string"`
+		At       time.Time  `json:"at"`
+		Missing  *time.Time `json:"missing"`
+		Name     upper      `json:"name"`
+		Ratio    float64    `json:"ratio"`
+		Items    []item     `json:"items"`
+		Nil      []item     `json:"nil"`
+		Empty    []string   `json:"empty,omitempty"`
+		Kept     []string   `json:"kept,omitzero"`
+		Absent   []string   `json:"absent,omitzero"`
+		Optional *string    `json:"optional,omitempty"`
+		Ignored  string     `json:"-"`
+	}
+	full := result{
+		Text: "<a href=\"x\">&\u2028</a>", ID: math.MaxUint64, At: time.Date(2026, 12, 14, 9, 30, 0, 123, time.FixedZone("", 3600)),
+		Name: "morph", Ratio: 1e21, Items: []item{{Tags: []string{"a"}, Pairs: [][]int{{1}}}}, Nil: []item{},
+		Empty: []string{"x"}, Kept: []string{}, Absent: []string{"y"}, Ignored: "x",
+	}
+	for value, want := range map[*result]string{
+		&full: "",
+		{Items: []item{{Pairs: [][]int{nil}}}, Kept: []string{}}: `{"text":"","id":"0","at":"0001-01-01T00:00:00Z","missing":null,"name":"","ratio":0,"items":[{"tags":[],"pairs":[[]]}],"nil":[],"kept":[]}`,
+	} {
+		// Without nil slices, the bytes are the same as with encoding/json.
+		legacy, err := json.Marshal(*value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := morph.Handler(func(*http.Request, struct{}) (result, error) { return *value, nil })
+		check(t, serve(h, "", "", ""), 200, cmp.Or(want, string(legacy)))
+	}
+	list := morph.Handler(func(*http.Request, struct{}) ([]string, error) { return nil, nil })
+	check(t, serve(list, "", "", ""), 200, "[]")
 }

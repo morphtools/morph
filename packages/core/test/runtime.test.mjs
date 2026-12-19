@@ -121,7 +121,7 @@ test("URL integers use safe numbers by default and exact bigint values on reques
 	await assert.rejects(exact({ id: 2n ** 63n }), { kind: "input" });
 });
 
-test("nested codecs preserve precision, nil slices, optional values and response compatibility", async (t) => {
+test("nested codecs preserve precision, lists, optional values and response compatibility", async (t) => {
 	const model = struct(
 		field("id", { kind: "int64", text: true }),
 		field("count", { kind: "uint64", codec: "bigint", text: true }),
@@ -156,7 +156,7 @@ test("nested codecs preserve precision, nil slices, optional values and response
 		Response.json({ ...wire, extra: true }, { status: 201 })
 	);
 	assert.deepEqual(op.writeKey(), ["morph", "write", "posts.update"]);
-	for (const tags of [null, [], ["a"]]) {
+	for (const tags of [[], ["a"]]) {
 		wire.tags = tags;
 		const post = { ...wire, count: 18446744073709551615n, at: new Date("2026-12-14T09:30:00.123Z") };
 		const data = { id: "1", post: { ...post, summary: undefined }, q: "" };
@@ -180,11 +180,19 @@ test("nested codecs preserve precision, nil slices, optional values and response
 			{ at: new Date("+010000-01-01T00:00:00Z") },
 			{ summary: null },
 			{ subtitle: undefined },
+			{ tags: null },
 			{ unknown: true },
 		]) {
 			assert.equal(op.inputSchema.safeParse({ ...data, post: { ...post, ...change } }).success, false);
 		}
 	}
+	// Go sends a nil slice as [], so a list is never null.
+	fetch.mock.mockImplementation(async () => Response.json({ ...wire, tags: null }, { status: 201 }));
+	await assert.rejects(op({ id: "1", post: { ...wire, at: new Date(0), count: 0n }, q: "" }), (error) => {
+		assert.equal(error.kind, "decode");
+		assert.deepEqual(error.issues[0].path, ["tags"]);
+		return true;
+	});
 });
 
 test("scalar and collection boundaries in both directions", async (t) => {
@@ -769,7 +777,7 @@ test("an optional catch-all without segments leaves out its segment", async (t) 
 
 test("an optional JSON list is left out when undefined and is never null", async (t) => {
 	const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ title: "a" }));
-	const list = { kind: "slice", nullable: true, elem: string };
+	const list = { kind: "slice", elem: string };
 	const note = struct(field("tags", list, "json", true));
 	const input = struct(
 		field("id", string, "path"),

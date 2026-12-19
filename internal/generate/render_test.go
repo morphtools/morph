@@ -96,7 +96,7 @@ func TestBindings(t *testing.T) {
 	contains(t, core,
 		`export type Status = "draft" | "published";`,
 		`export type Post = { "state": Status; "title": string; };`,
-		`"items": Array<[Post, Post]> | null;`,
+		`"items": Array<[Post, Post]>;`,
 		`const contractVersion = 1;`,
 		`hello: operation<void, string, "GET">({contractVersion,"name":"hello","method":"GET","path":"/api","output":{"kind":"string"}}, config)`,
 		`byId: operation<ReadInput, Post, "GET">`, `update: operation<UpdateInput, Post, "PATCH">`,
@@ -186,7 +186,7 @@ func TestDescriptors(t *testing.T) {
 	ops := fixture()
 	nullable := ops[0].Output
 	nullable.Nullable = true
-	ops[1].Output = contract.Type{Kind: "slice", Nullable: true, Elem: &nullable}
+	ops[1].Output = contract.Type{Kind: "slice", Elem: &nullable}
 	code := string(render(t, ops)["src/morph/operations.ts"])
 	if strings.Contains(code, `"identity"`) || strings.Contains(code, `"name":"Post"`) {
 		t.Errorf("descriptor carries Go names:\n%s", code)
@@ -196,7 +196,7 @@ func TestDescriptors(t *testing.T) {
 		`const StatusDescriptor = {"kind":"enum","values":["draft","published"]} as const;`,
 		`const PostDescriptor = {"kind":"struct","fields":[{"name":"state","source":"json","type":StatusDescriptor},{"name":"title","source":"json","type":{"kind":"string"}}]} as const;`,
 		`"input":UpdateInputDescriptor,"output":PostDescriptor}`,
-		`"output":{"kind":"slice","nullable":true,"elem":{...PostDescriptor,"nullable":true}}}`,
+		`"output":{"kind":"slice","elem":{...PostDescriptor,"nullable":true}}}`,
 		`"output":StatusDescriptor}`,
 	)
 	if strings.Count(code, `"kind":"struct","fields":[{"name":"state"`) != 1 || strings.Index(code, "const StatusDescriptor") > strings.Index(code, "const PostDescriptor") {
@@ -217,12 +217,10 @@ func TestOptionalInputsAcceptUndefined(t *testing.T) {
 	)
 }
 
-// An optional list is never null: the client leaves it out, and Go omits a nil or empty slice.
+// A list is never null: Morph sends a nil slice as [], and leaves out a nil optional list.
 func TestOptionalLists(t *testing.T) {
 	tags := contract.Type{Kind: "slice", Elem: &contract.Type{Kind: "string"}}
-	named := contract.Type{Kind: "slice", Name: "Tags", Identity: "pkg.Tags", Nullable: true, Elem: &contract.Type{Kind: "string"}}
-	optionalNamed := named
-	optionalNamed.Nullable = false
+	named := contract.Type{Kind: "slice", Name: "Tags", Identity: "pkg.Tags", Elem: &contract.Type{Kind: "string"}}
 	ids := contract.Type{Kind: "slice", Elem: &contract.Type{Kind: "int64"}}
 	note := contract.Type{Kind: "struct", Name: "Note", Identity: "pkg.Note", Fields: []contract.Field{
 		{Name: "tags", Source: "json", Optional: true, Type: tags},
@@ -230,7 +228,7 @@ func TestOptionalLists(t *testing.T) {
 	}}
 	input := contract.Type{Kind: "struct", Name: "Input", Identity: "pkg.Input", Fields: []contract.Field{
 		{Name: "id", Source: "query", Optional: true, Type: ids},
-		{Name: "tags", Source: "json", Optional: true, Type: optionalNamed},
+		{Name: "tags", Source: "json", Optional: true, Type: named},
 		{Name: "note", Source: "json", Type: note},
 	}}
 	output := contract.Type{Kind: "struct", Name: "Page", Identity: "pkg.Page", Fields: []contract.Field{
@@ -240,12 +238,11 @@ func TestOptionalLists(t *testing.T) {
 	ops := []contract.Operation{{Location: contract.Location{Source: "app/api/edit.go"}, Name: "edit", Symbol: "edit", Package: "route", Method: "PATCH", Path: "/api", Input: &input, Output: output}}
 	contains(t, render(t, ops)["src/morph/operations.ts"],
 		`export type Input = { "id"?: Array<number> | undefined; "tags"?: Tags | undefined; "note": Note; };`,
-		`export type Note = { "tags"?: Array<string> | undefined; "all": Tags | null; };`,
-		`export type Page = { "tags"?: Array<string>; "all": Tags | null; };`,
+		`export type Note = { "tags"?: Array<string> | undefined; "all": Tags; };`,
+		`export type Page = { "tags"?: Array<string>; "all": Tags; };`,
 		`{"name":"id","source":"query","optional":true,"type":{"kind":"slice","elem":{"kind":"int64"}}}`,
 		`{"name":"tags","source":"json","optional":true,"type":{"kind":"slice","elem":{"kind":"string"}}}`,
-		// The model is first seen in an optional field, and its descriptor still allows null for "all".
-		`const TagsDescriptor = {"kind":"slice","nullable":true,"elem":{"kind":"string"}} as const;`,
+		`const TagsDescriptor = {"kind":"slice","elem":{"kind":"string"}} as const;`,
 	)
 }
 
@@ -273,13 +270,13 @@ func TestWireTypes(t *testing.T) {
 		{Name: "ratio", Type: contract.Type{Kind: "float32"}},
 		{Name: "ids", Type: contract.Type{Kind: "array", Length: 2, Elem: &contract.Type{Kind: "int64"}}},
 		{Name: "value", Type: contract.Type{Kind: "int32", Nullable: true}},
-		{Name: "scores", Type: contract.Type{Kind: "slice", Nullable: true, Elem: &contract.Type{Kind: "float64", Nullable: true}}},
+		{Name: "scores", Type: contract.Type{Kind: "slice", Elem: &contract.Type{Kind: "float64", Nullable: true}}},
 		{Name: "empty", Type: contract.Type{Kind: "array", Elem: &contract.Type{Kind: "uint8"}}},
 	}
 	ops := fixture()[1:2]
 	ops[0].Output = contract.Type{Kind: "struct", Name: "Date", Identity: "pkg.Date", Fields: fields}
 	code := render(t, ops)["src/morph/operations.ts"]
-	contains(t, code, `export type PkgDate = { "active": boolean; "user-id": string; "count": bigint | null; "expires"?: Date; "created": string; "total": number; "big": string; "ratio": number; "ids": [number, number]; "value": number | null; "scores": Array<number | null> | null; "empty": []; };`,
+	contains(t, code, `export type PkgDate = { "active": boolean; "user-id": string; "count": bigint | null; "expires"?: Date; "created": string; "total": number; "big": string; "ratio": number; "ids": [number, number]; "value": number | null; "scores": Array<number | null>; "empty": []; };`,
 		`{"name":"total","source":"","type":{"kind":"uint64"}},{"name":"big","source":"","type":{"kind":"uint64","text":true}},{"name":"ratio","source":"","type":{"kind":"float32"}}`)
 }
 
@@ -298,11 +295,11 @@ func TestNamedCollectionsAndNullableReferences(t *testing.T) {
 	post := ops[0].Output
 	post.Nullable = true
 	pair := contract.Type{Kind: "array", Name: "Pair", Identity: "pkg.Pair", Length: 2, Elem: &post}
-	ops[1].Output = contract.Type{Kind: "slice", Name: "Pairs", Identity: "pkg.Pairs", Nullable: true, Elem: &pair}
+	ops[1].Output = contract.Type{Kind: "slice", Name: "Pairs", Identity: "pkg.Pairs", Elem: &pair}
 	contains(t, render(t, ops)["src/morph/operations.ts"],
 		"export type Pair = [Post | null, Post | null];",
 		"export type Pairs = Array<Pair>;",
-		"operation<void, Pairs | null,",
+		"operation<void, Pairs,",
 		"operation<UpdateInput, Post,",
 	)
 }
@@ -403,11 +400,11 @@ func TestSharedCatchAllInput(t *testing.T) {
 			var want string
 			switch o.Name {
 			case "pair.get":
-				want = `get: operation<{ "slug": [string, string, ...string[]]; }, Array<string> | null, "GET">({contractVersion,"name":"pair.get","method":"GET","path":"/api/pair/[...slug]","competitors":["/api/pair/[id]"],"input":{"kind":"struct","fields":[{"name":"slug","source":"path","type":`
+				want = `get: operation<{ "slug": [string, string, ...string[]]; }, Array<string>, "GET">({contractVersion,"name":"pair.get","method":"GET","path":"/api/pair/[...slug]","competitors":["/api/pair/[id]"],"input":{"kind":"struct","fields":[{"name":"slug","source":"path","type":`
 			case "optional.get":
-				want = `get: operation<{ "slug"?: Array<string> | undefined; }, Array<string> | null, "GET">({contractVersion,"name":"optional.get","method":"GET","path":"/api/optional/[[...slug]]","input":{"kind":"struct","fields":[{"name":"slug","source":"path","optional":true,`
+				want = `get: operation<{ "slug"?: Array<string> | undefined; }, Array<string>, "GET">({contractVersion,"name":"optional.get","method":"GET","path":"/api/optional/[[...slug]]","input":{"kind":"struct","fields":[{"name":"slug","source":"path","optional":true,`
 			default:
-				want = `get: operation<In, Array<string> | null, "GET">({contractVersion,"name":"` + o.Name + `","method":"GET","path":"` + o.Path + `","input":InDescriptor,`
+				want = `get: operation<In, Array<string>, "GET">({contractVersion,"name":"` + o.Name + `","method":"GET","path":"` + o.Path + `","input":InDescriptor,`
 			}
 			contains(t, files["src/morph/operations.ts"], want)
 		}
@@ -418,6 +415,6 @@ func TestSharedCatchAllInput(t *testing.T) {
 	pair.Input = local
 	contains(t, render(t, []contract.Operation{pair})["src/morph/operations.ts"],
 		`export type PairGetInput = { "slug": [string, string, ...string[]]; };`,
-		`get: operation<PairGetInput, Array<string> | null, "GET">(`,
+		`get: operation<PairGetInput, Array<string>, "GET">(`,
 	)
 }

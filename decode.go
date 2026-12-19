@@ -79,7 +79,7 @@ func (s input) describe(t reflect.Type) object {
 			if name == "" || name == "-" {
 				continue
 			}
-			optional := strings.Contains(","+options+",", ",omitempty,")
+			optional := strings.Contains(","+options+",", ",omitempty,") || strings.Contains(","+options+",", ",omitzero,")
 			fullRange := source == "json" && strings.Contains(","+options+",", ",string,") ||
 				source != "json" && f.Tag.Get("morph") == "bigint"
 			o.fields[name] = field{f.Index, source, optional, fullRange}
