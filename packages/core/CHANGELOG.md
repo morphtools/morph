@@ -1,5 +1,23 @@
 # @morphtools/core
 
+## 0.1.12
+
+### Patch Changes
+
+- [#46](https://github.com/morphtools/morph/pull/46) [`b69a656`](https://github.com/morphtools/morph/commit/b69a6564041632eea7c06225c8120311bb0c770d) Thanks [@TheEdoRan](https://github.com/TheEdoRan)! - Add `morph adapter` to list, enable and disable the TanStack Query and SWR adapters. `morph adapter add tanstack` installs `@morphtools/tanstack` at the version of the Go tool and `@tanstack/react-query` when the app cannot resolve it, adds the adapter to `morph.config.json` and generates its files. `morph adapter remove` undoes it. The Morph section of `AGENTS.md` tells coding agents to use it.
+
+- [#49](https://github.com/morphtools/morph/pull/49) [`576abf8`](https://github.com/morphtools/morph/commit/576abf801abf2b0995db25acf47a2362dc46c663) Thanks [@TheEdoRan](https://github.com/TheEdoRan)! - A list is never `null` now. A Go route sends a `nil` slice as `[]`, also inside other slices and structs, so the TypeScript type of `[]T` is `Array<T>` and not `Array<T> | null`. You can return `nil` for an empty list, and the client does not need `?? []`. For all other values, the route writes the same JSON as `encoding/json`.
+  
+  A JSON field can use `omitzero` in place of `omitempty`. With `omitzero`, a response leaves out a `nil` slice and sends an empty slice as `[]`, so the client can still tell a missing list from an empty one. If the slice type has an `IsZero() bool` method, Go calls it instead. In an input, the two options are the same.
+
+- [#49](https://github.com/morphtools/morph/pull/49) [`bb9ddf8`](https://github.com/morphtools/morph/commit/bb9ddf8073ab0e216365deb8b1ba474f9552a41a) Thanks [@TheEdoRan](https://github.com/TheEdoRan)! - `GET` operations have new methods to refresh the cache of every input of a route after a write, without the internal shape of the read key.
+  
+  - `@morphtools/tanstack`: `queryFilter()` gives a query filter for `invalidateQueries`, `refetchQueries`, `removeQueries`, `setQueriesData` and the other filter methods, for example `client.invalidateQueries(api.posts.list.queryFilter())`.
+  - `@morphtools/swr`: `swrFilter()` gives a key filter for the `mutate` function of `useSWRConfig`, for example `mutate(api.posts.list.swrFilter())`.
+  - `@morphtools/core`: `readKeyPrefix()` gives the first three items of every read key of the operation, for example `["morph", "read", "posts.list"]`.
+
+- [#48](https://github.com/morphtools/morph/pull/48) [`8ee40aa`](https://github.com/morphtools/morph/commit/8ee40aa6dae320779aa7cf9adaa53c97766de8ef) Thanks [@TheEdoRan](https://github.com/TheEdoRan)! - The Morph section that `init` writes to `AGENTS.md` is about a third shorter, so coding agents load less text in every session. It keeps the commands and the rules that prevent silent or build-time failures. The details about catch-all folders, route order, large integers, other origins and Standard Schema moved to the docs pages that the section lists, and the page index now names these topics.
+
 ## 0.1.11
 
 ### Patch Changes
