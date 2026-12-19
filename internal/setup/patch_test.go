@@ -467,6 +467,29 @@ func TestMorphTrailingSlash(t *testing.T) {
 	}
 }
 
+func TestMorphAdapters(t *testing.T) {
+	for _, tc := range []struct {
+		in, want string
+		names    []string
+	}{
+		{"{\n\t\"adapters\": [],\n\t\"agentFiles\": false\n}\n", "{\n\t\"adapters\": [\"tanstack\", \"swr\"],\n\t\"agentFiles\": false\n}\n", []string{"tanstack", "swr"}},
+		{"{\"adapters\":[\"swr\",\"tanstack\"]}", "{\"adapters\":[\"tanstack\"]}", []string{"tanstack"}},
+		{"{\r\n  \"basePath\": \"/docs\"\r\n}\r\n", "{\r\n  \"basePath\": \"/docs\",\r\n  \"adapters\": [\"swr\"]\r\n}\r\n", []string{"swr"}},
+		{"{\"basePath\": \"\"}", "{\"basePath\": \"\", \"adapters\": []}", nil},
+		{"{}", "{ \"adapters\": [\"swr\"] }", []string{"swr"}},
+		{"\xEF\xBB\xBF{\"adapters\": []}", "\xEF\xBB\xBF{\"adapters\": [\"swr\"]}", []string{"swr"}},
+	} {
+		if got, ok := MorphAdapters([]byte(tc.in), tc.names); !ok || string(got) != tc.want {
+			t.Errorf("MorphAdapters(%q, %q) = %v %q", tc.in, tc.names, ok, got)
+		}
+	}
+	for _, in := range []string{`[]`, `{`, `null`} {
+		if got, ok := MorphAdapters([]byte(in), []string{"swr"}); ok || string(got) != in {
+			t.Errorf("MorphAdapters(%q) changed the file: %q", in, got)
+		}
+	}
+}
+
 func TestIgnores(t *testing.T) {
 	eslint := "const eslintConfig = defineConfig([\n  ...nextVitals,\n  globalIgnores([\n    // Default ignores of eslint-config-next:\n    \".next/**\",\n  ]),\n]);\n"
 	want := "const eslintConfig = defineConfig([\n  ...nextVitals,\n  globalIgnores([\n    \"src/morph/**\",\n    // Default ignores of eslint-config-next:\n    \".next/**\",\n  ]),\n]);\n"

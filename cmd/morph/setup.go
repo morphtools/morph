@@ -99,23 +99,7 @@ func setupApp(root string, opts setupOptions) (r setupReport, err error) {
 		return r, err
 	}
 	command := func(files []string, name string, args ...string) error {
-		var before map[string][sha256.Size]byte
-		err := change(strings.Join(append([]string{name}, args...), " "), func() error {
-			before = make(map[string][sha256.Size]byte)
-			for _, file := range files {
-				before[file] = fileDigest(filepath.Join(root, file))
-			}
-			return opts.run(root, name, args...)
-		})
-		// Even a failed command can leave a changed manifest or lockfile.
-		if !opts.dryRun {
-			for _, file := range files {
-				if before[file] != fileDigest(filepath.Join(root, file)) {
-					record(file)
-				}
-			}
-		}
-		return err
+		return runChange(root, opts.dryRun, opts.run, record, files, name, args...)
 	}
 
 	// The Morph version comes from go.mod when it declares the tool, else from this binary.
@@ -140,42 +124,8 @@ func setupApp(root string, opts setupOptions) (r setupReport, err error) {
 		r.Manual = append(r.Manual, fmt.Sprintf("Install %s at the same version as %s in go.mod.", corePkg, modulePath))
 	}
 	if version != "" {
-		want := strings.TrimPrefix(version, "v")
-		var packages, devPackages []string
-		for _, name := range pkg.morphPackages() {
-			// Like check, leave listed packages alone when node_modules cannot tell
-			// us their version, for example with Yarn Plug'n'Play.
-			if got := installedVersion(root, name); !pkg.has(name) || got != "" && got != want {
-				if pkg.DevDependencies[name] != "" {
-					devPackages = append(devPackages, name+"@"+want)
-				} else {
-					packages = append(packages, name+"@"+want)
-				}
-			}
-		}
-		if len(packages)+len(devPackages) > 0 {
-			manager, dir := packageManager(root)
-			verb := "add"
-			if manager == "npm" {
-				verb = "install"
-			}
-			// Save the exact version, not a range such as ^0.1.8: an install without the lockfile
-			// or an update must not move the npm package away from the Go tool (MORPH502).
-			exact := "--save-exact"
-			if manager == "yarn" || manager == "bun" {
-				exact = "--exact"
-			}
-			files := packageFiles(root, dir, manager)
-			if len(packages) > 0 {
-				if err := command(files, manager, append([]string{verb, exact}, packages...)...); err != nil {
-					return r, err
-				}
-			}
-			if len(devPackages) > 0 {
-				if err := command(files, manager, append([]string{verb, "-D", exact}, devPackages...)...); err != nil {
-					return r, err
-				}
-			}
+		if err := installPackages(root, pkg, pkg.morphPackages(), strings.TrimPrefix(version, "v"), nil, command); err != nil {
+			return r, err
 		}
 	}
 
@@ -366,6 +316,75 @@ func setupApp(root string, opts setupOptions) (r setupReport, err error) {
 		r.Removed = generated.Removed
 	}
 	return r, err
+}
+
+// runChange runs a command that can change files in the app and records it with record. With
+// dryRun, it only records the command. It also records each of files, relative to root, that the
+// command changed: even a failed command can leave a changed manifest or lockfile.
+func runChange(root string, dryRun bool, run func(dir, name string, args ...string) error, record func(string), files []string, name string, args ...string) error {
+	text := strings.Join(append([]string{name}, args...), " ")
+	if dryRun {
+		record(text)
+		return nil
+	}
+	before := make(map[string][sha256.Size]byte)
+	for _, file := range files {
+		before[file] = fileDigest(filepath.Join(root, file))
+	}
+	err := run(root, name, args...)
+	if err == nil {
+		record(text)
+	}
+	for _, file := range files {
+		if before[file] != fileDigest(filepath.Join(root, file)) {
+			record(file)
+		}
+	}
+	return err
+}
+
+// installPackages installs each Morph package of names at exactly the version want, with the
+// package manager of the app, when the app does not declare it or has another version installed.
+// A package in devDependencies stays there. peers are more packages for the same command, at the
+// version that the package manager chooses. command runs one command, see runChange.
+func installPackages(root string, pkg packageJSON, names []string, want string, peers []string, command func(files []string, name string, args ...string) error) error {
+	var packages, devPackages []string
+	for _, name := range names {
+		// Like check, leave listed packages alone when node_modules cannot tell
+		// us their version, for example with Yarn Plug'n'Play.
+		if got := installedVersion(root, name); !pkg.has(name) || got != "" && got != want {
+			if pkg.DevDependencies[name] != "" {
+				devPackages = append(devPackages, name+"@"+want)
+			} else {
+				packages = append(packages, name+"@"+want)
+			}
+		}
+	}
+	packages = append(packages, peers...)
+	if len(packages)+len(devPackages) == 0 {
+		return nil
+	}
+	manager, dir := packageManager(root)
+	verb := "add"
+	if manager == "npm" {
+		verb = "install"
+	}
+	// Save the exact version, not a range such as ^0.1.8: an install without the lockfile or an
+	// update must not move the npm package away from the Go tool (MORPH502).
+	exact := "--save-exact"
+	if manager == "yarn" || manager == "bun" {
+		exact = "--exact"
+	}
+	files := packageFiles(root, dir, manager)
+	if len(packages) > 0 {
+		if err := command(files, manager, append([]string{verb, exact}, packages...)...); err != nil {
+			return err
+		}
+	}
+	if len(devPackages) > 0 {
+		return command(files, manager, append([]string{verb, "-D", exact}, devPackages...)...)
+	}
+	return nil
 }
 
 // otherAppEditor is the warning when the editor workspace of the app already has the editor
@@ -821,7 +840,7 @@ func (p packageJSON) has(name string) bool {
 func (p packageJSON) morphPackages() []string {
 	names := []string{corePkg}
 	for _, adapter := range supportedAdapters {
-		name := "@morphtools/" + adapter
+		name := adapterPackage(adapter)
 		if p.has(name) {
 			names = append(names, name)
 		}

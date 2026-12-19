@@ -36,6 +36,7 @@ var commands = []command{
 	{"init", "[--workspace DIR] [--module PATH] [--no-agent-files] [--dry-run] [--json]", "Set up Morph in a Next.js app: go.mod, packages, next.config, scripts, morph.config.json, editor, AGENTS.md, bindings for existing routes"},
 	{"packages", "[--workspace DIR] [--cwd DIR] [patterns...]", "Serve a go/packages driver request on stdin"},
 	{"add", "METHOD PATH [--name NAME] [--context] [--query 'key?:type'] [--body key:type] [--dry-run] [--json]", "Create a Go operation and update the bindings"},
+	{"adapter", "[list | add NAME... | remove NAME...] [--dry-run] [--json]", "List, enable or disable the TanStack Query and SWR adapters: packages, morph.config.json and generated files"},
 	{"generate", "[--json]", "Update owned bindings and HTTP handlers"},
 	{"routes", "[--json]", "List operations from source"},
 	{"check", "[--json]", "Fail if generated files are stale"},
@@ -55,7 +56,7 @@ func usage() string {
 			fmt.Fprintf(&b, "  %s\n%18s%s\n", line, "", c.help)
 		}
 	}
-	b.WriteString("\nUse --json with init, add, generate, routes or check. Run morph <command> --help for one command.\nRun from the Next app root.")
+	b.WriteString("\nUse --json with init, add, adapter, generate, routes or check. Run morph <command> --help for one command.\nRun from the Next app root.")
 	return b.String()
 }
 
@@ -78,6 +79,20 @@ TYPE is string, bool, int, int8, int16, int32, int64, uint, uint8, uint16, uint3
 or float64. Body fields can also be time.Time.
 
 Example: morph add POST /posts --name createPost --body title:string --body draft:bool`,
+	"adapter": `
+
+NAME is tanstack (TanStack Query) or swr (SWR). Without a subcommand, morph adapter lists the adapters.
+
+  list            Show each adapter: enabled or not, and the installed versions of its packages.
+  add NAME...     Install @morphtools/NAME at the version of the Go tool, and the library that it
+                  wraps when the app cannot resolve it. Then add NAME to "adapters" in
+                  morph.config.json and generate.
+  remove NAME...  Remove NAME from "adapters", generate, and uninstall @morphtools/NAME. The library
+                  that it wraps stays installed.
+  --dry-run       Show what would happen and change nothing. Only with add and remove.
+  --json          Print JSON.
+
+Example: morph adapter add tanstack`,
 }
 
 func (c command) usage() string {
@@ -279,6 +294,49 @@ func main() {
 		if !execute(root, args, nil) {
 			os.Exit(1)
 		}
+	case "adapter":
+		a, err := parseAdapterArgs(args[1:])
+		if err != nil {
+			var r any
+			if wantsJSON(args[1:]) {
+				r = commandReport("MORPH402", err, "Run morph adapter --help.")
+			}
+			usageError(c, err, r)
+		}
+		r, notes, err := runAdapter(root, a, runCommand)
+		if err != nil {
+			r.Diagnostics = append(r.Diagnostics, contract.Diagnostic{Code: "MORPH500", Message: err.Error(), Fix: "Correct the issue and run " + strings.Join(append([]string{"morph adapter", a.sub}, a.names...), " ") + " again."})
+		}
+		if r.Diagnostics == nil {
+			r.Diagnostics = []contract.Diagnostic{}
+		}
+		if wantsJSON(args[1:]) {
+			writeJSON(r)
+		} else {
+			printAdapters(r.Adapters)
+			for _, path := range r.Changes {
+				fmt.Println(path)
+			}
+			for _, path := range r.Removed {
+				if a.dryRun {
+					fmt.Println("Would remove", path)
+				} else {
+					fmt.Println("Removed", path)
+				}
+			}
+			if len(r.Diagnostics) == 0 {
+				for _, note := range notes {
+					fmt.Println(note)
+				}
+			}
+			printDiagnostics(r.Diagnostics)
+			for _, warning := range r.Warnings {
+				fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
+			}
+		}
+		if len(r.Diagnostics) > 0 {
+			os.Exit(1)
+		}
 	case "generate", "routes", "check":
 		if len(args) > 2 || len(args) == 2 && !wantsJSON(args[1:]) {
 			err := fmt.Errorf("unexpected arguments: %v", args[1:])
@@ -313,6 +371,7 @@ type report struct {
 	Changes     []string              `json:"changes,omitempty"`
 	Removed     []string              `json:"removed,omitempty"`
 	Add         *scaffold.Result      `json:"add,omitempty"`
+	Adapters    []adapterStatus       `json:"adapters,omitempty"` // Only for morph adapter list.
 	Warnings    []string              `json:"warnings,omitempty"`
 	packages    []string              // See scan.Result.Packages.
 	outputs     []string              // The generated files that the run left on disk, after Apply.

@@ -82,6 +82,32 @@ npx --no morph add PATCH '/posts/[id]' --name rename --body title:string --json
 
 Then edit the file in `add.source`. The new function returns status 501 until it has real code. It is safe to run the same `add` command twice. The second time, `existing` is `true` and the Go file does not change. If no URL reaches the route, `warnings` says so.
 
+## Use TanStack Query or SWR
+
+To call routes with TanStack Query or SWR, enable the adapter with one command. Do not edit `adapters` in `morph.config.json` or install the packages yourself: the adapter package must have the exact version of the Go tool.
+
+```bash
+npx --no morph adapter add tanstack --json
+```
+
+```json title="Output, formatted"
+{
+  "version": 1,
+  "operations": [],
+  "diagnostics": [],
+  "changes": [
+    "npm install --save-exact @morphtools/tanstack@X.Y.Z @tanstack/react-query",
+    "package.json",
+    "package-lock.json",
+    "morph.config.json",
+    "src/morph/tanstack.ts",
+    "src/morph/tanstack/server.ts"
+  ]
+}
+```
+
+Use `swr` in place of `tanstack` for SWR. It is safe to run the command twice: the second time, `changes` is missing. `npx --no morph adapter list --json` shows which adapters are enabled, and `npx --no morph adapter remove NAME --json` disables one. See [adapter](/docs/cli#adapter).
+
 ## Update and check
 
 After each change to a Go route:
@@ -150,6 +176,7 @@ The API routes in `app/api` are Go functions. Morph generates the Next.js route 
 
 - List all routes: `npx --no morph routes --json`. Each entry has the TypeScript name, the Go file and the line.
 - Create a route: `npx --no morph add METHOD '/path/[id]' --name NAME --body key:type --query 'key?:type' --json`. Then edit the Go file that it creates.
+- To use TanStack Query or SWR, run `npx --no morph adapter add tanstack --json` or `npx --no morph adapter add swr --json`. It installs the packages at the version of the Go tool, adds the adapter to `morph.config.json` and generates its files. `npx --no morph adapter remove NAME --json` undoes it. Do not edit `adapters` in `morph.config.json` or install `@morphtools/tanstack` or `@morphtools/swr` yourself.
 - After each change to a Go route, run `npx --no morph generate --json`. If `diagnostics` is not empty, apply `fix` and run it again. Then run `npx --no -- tsc --noEmit`. If there is no `.next` folder, run `npx --no next typegen` before `tsc`.
 - Never edit `route.go`, `params.go` or the files in `morph`. Never format that folder. If a command reports "unowned or modified file", move the file aside, check it for your own code, then run `npx --no morph generate`.
 - One route function per file. The file name is the function name. Rename a route by renaming its file.
