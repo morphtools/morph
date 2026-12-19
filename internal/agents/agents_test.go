@@ -369,7 +369,8 @@ func TestRefresh(t *testing.T) {
 	for _, rule := range []string{
 		"move the file aside, check it for your own code, then run `npx --no morph generate`",
 		"For IDs and large integers, read `types.md`",
-		"not in subfolders", "inside `<Suspense>`, or `next build` fails",
+		"not in subfolders", "With Cache Components, put the Server Component that calls a route inside `<Suspense>`",
+		"`go test` also fails inside a catch-all folder, see `limits.md`",
 		"each route folder has its own copy of in-memory Go data",
 		"test it with `go test ./internal/...`",
 	} {

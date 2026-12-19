@@ -104,9 +104,9 @@ func Block(l layout.Layout, manager string) string {
 		"Route types use structs, slices and scalars. No `map`, no `any`, no pointer as a return value. For IDs and large integers, read `types.md`.",
 		"Every route is a public URL. Check the user in Go, in the route or in `Middleware`. A `Middleware` runs only for the routes in its own folder, not in subfolders. A `GET` route must not change data.",
 		"Return errors with `morph.Fail(status, \"CODE\", \"message\")` and field errors with `morph.Invalid(\"field\", \"message\")`.",
-		"In client components import `api` from `@/morph`, or from `@/morph/tanstack` or `@/morph/swr`. In server code use `createServerApi` from `@/morph/server`, and put the Server Component that calls a route inside `<Suspense>`, or `next build` fails.",
+		"In client components import `api` from `@/morph`, or from `@/morph/tanstack` or `@/morph/swr`. In server code use `createServerApi` from `@/morph/server`. With Cache Components, put the Server Component that calls a route inside `<Suspense>`, or `next build` fails.",
 		"In `next dev`, each route folder has its own copy of in-memory Go data. Keep shared data in a database.",
-		"`go build ./...`, `go test ./...` and `go mod tidy` fail in the app, because Go does not accept folder names such as `[id]`. Put shared types and route logic in `internal/`, test it with `go test ./internal/...`, and add dependencies with `go get`.",
+		"`go build ./...`, `go test ./...` and `go mod tidy` fail in the app, because Go does not accept folder names such as `[id]`. `go test` also fails inside a catch-all folder, see `limits.md`. Put shared types and route logic in `internal/`, test it with `go test ./internal/...`, and add dependencies with `go get`.",
 	} {
 		line("- %s", rule)
 	}
