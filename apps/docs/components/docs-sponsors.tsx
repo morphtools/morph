@@ -42,7 +42,7 @@ export function DocsSponsors({ special, partner }: { special: Sponsor[]; partner
 		>
 			<a
 				href={site.sponsors}
-				className="text-fd-muted-foreground hover:text-fd-foreground inline-flex items-center gap-1.5 text-[0.8125rem] transition-colors"
+				className="text-fd-muted-foreground hover:text-fd-foreground mx-auto flex w-fit items-center gap-1.5 text-[0.8125rem] transition-colors"
 			>
 				<Heart className="size-3.5 fill-current text-pink-500" aria-hidden="true" />
 				<span className="underline decoration-foreground/25 underline-offset-4">Sponsors</span>

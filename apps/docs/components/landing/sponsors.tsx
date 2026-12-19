@@ -1,5 +1,6 @@
 import { Heart, Plus } from "lucide-react";
 import { EmptyPlace, SponsorPlace } from "@/components/sponsor-card";
+import { buttonVariants } from "@/components/ui/button";
 import { getSponsors } from "@/lib/github-sponsors";
 import { site } from "@/lib/site";
 import { emptyPlaces, places } from "@/lib/sponsors";
@@ -31,12 +32,18 @@ export async function Sponsors() {
 
 	return (
 		<section aria-label="Sponsors" className="landing-container flex flex-col items-center gap-3.5 pb-24 sm:pb-28">
-			<a
-				href={site.sponsors}
-				className="mb-4.5 inline-flex items-center gap-1.75 text-sm text-muted-foreground transition-colors hover:text-foreground"
-			>
+			<p className="mb-4.5 inline-flex items-center gap-1.75 text-sm text-muted-foreground">
 				<Heart className="size-3.5 fill-current text-pink-500" aria-hidden="true" />
-				<span className="underline decoration-foreground/25 underline-offset-4">Sponsors</span>
+				Sponsors
+			</p>
+			<h2 className="display -mt-3 text-center text-4xl sm:text-[2.75rem]">Keep Morph going</h2>
+			<p className="max-w-[33em] text-center text-[1.0625rem] leading-relaxed text-pretty text-muted-foreground">
+				Morph is free and MIT licensed. Sponsors pay for the time that goes into new features, fixes and docs. Your
+				company logo can be here, in the docs and in the READMEs.
+			</p>
+			<a href={site.sponsors} className={cn(buttonVariants(), "mt-2.5 mb-6 h-11 gap-2 px-5 text-[0.9375rem]")}>
+				<Heart className="size-4 fill-current text-pink-400" aria-hidden="true" />
+				Become a sponsor
 			</a>
 			{tiers.map((tier) => {
 				const companies = sponsors[tier.key];
