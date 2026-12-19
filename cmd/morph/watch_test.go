@@ -942,6 +942,21 @@ func TestMorphRequirement(t *testing.T) {
 	if got := morphRequirement(root); got != "the local copy example.com/fork v0.2.0" {
 		t.Fatalf("module replacement: %q", got)
 	}
+	// Go applies a replacement of one version only to that version, and it prefers it to a
+	// replacement without a version.
+	versioned := "module example.com/app\n\ngo 1.27\n\nrequire github.com/morphtools/morph %s\n\nreplace github.com/morphtools/morph v0.1.12 => ../a\n\nreplace github.com/morphtools/morph v0.1.13 => ../b\n%s"
+	for _, c := range []struct{ version, extra, want string }{
+		{"v0.1.12", "", "the local copy ../a"},
+		{"v0.1.13", "", "the local copy ../b"},
+		{"v0.1.14", "", "v0.1.14"},
+		{"v0.1.14", "\nreplace github.com/morphtools/morph => ../c\n", "the local copy ../c"},
+		{"v0.1.13", "\nreplace github.com/morphtools/morph => ../c\n", "the local copy ../b"},
+	} {
+		write(t, root, "go.mod", fmt.Sprintf(versioned, c.version, c.extra))
+		if got := morphRequirement(root); got != c.want {
+			t.Fatalf("%s %q: %q, want %q", c.version, c.extra, got, c.want)
+		}
+	}
 	write(t, root, "go.mod", "module example.com/app\n\ngo 1.27\n\nrequire (\n")
 	if got := morphRequirement(root); got != "" {
 		t.Fatalf("broken go.mod: %q", got)

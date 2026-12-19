@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -362,24 +363,37 @@ func orphaned(ppid int) bool {
 }
 
 // morphRequirement describes the Morph that go.mod in root requires: a version such as v0.1.12,
-// or the local copy that replaces it. It returns "" when go.mod does not require Morph or cannot be
-// read, as while a tool writes it.
+// or the local copy that replaces it. As in Go, a replacement of the required version wins over
+// one without a version, and a replacement of another version does not apply. It returns "" when
+// go.mod does not require Morph or cannot be read, as while a tool writes it.
 func morphRequirement(root string) string {
 	mod, err := readModule(root)
 	if err != nil || mod == nil {
 		return ""
 	}
-	for _, r := range mod.Replace {
-		if r.Old.Path == modulePath {
-			return strings.TrimSpace("the local copy " + r.New.Path + " " + r.New.Version)
-		}
-	}
+	required := ""
 	for _, r := range mod.Require {
 		if r.Path == modulePath {
-			return r.Version
+			required = r.Version
 		}
 	}
-	return ""
+	if required == "" {
+		return ""
+	}
+	replacement := ""
+	for _, r := range mod.Replace {
+		if r.Old.Path != modulePath {
+			continue
+		}
+		local := strings.TrimSpace("the local copy " + r.New.Path + " " + r.New.Version)
+		if r.Old.Version == required {
+			return local
+		}
+		if r.Old.Version == "" {
+			replacement = local
+		}
+	}
+	return cmp.Or(replacement, required)
 }
 
 // requirementWatch notices when go.mod starts to require another Morph, as after morph upgrade or

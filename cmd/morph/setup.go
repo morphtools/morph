@@ -879,7 +879,7 @@ func readPackage(root string) (packageJSON, error) {
 type goModule struct {
 	Require []struct{ Path, Version string }
 	Replace []struct {
-		Old struct{ Path string }
+		Old struct{ Path, Version string }
 		New struct{ Path, Version string }
 	}
 	Tool []struct{ Path string }
