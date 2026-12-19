@@ -2,6 +2,8 @@ import { DocsBody, DocsDescription, DocsPage, DocsTitle } from "fumadocs-ui/layo
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { MarkdownCopyButton, ViewOptions } from "@/components/ai/page-actions";
+import { DocsSponsors } from "@/components/docs-sponsors";
+import { getSponsors } from "@/lib/github-sponsors";
 import { authorLd, JsonLd, sharedOpenGraph, websiteLd } from "@/lib/metadata";
 import { site } from "@/lib/site";
 import { getPageImage, source } from "@/lib/source";
@@ -13,11 +15,15 @@ export default async function Page(props: { params: Promise<{ slug: string[] }> 
 	if (!page) notFound();
 
 	const { body: MDXContent, toc } = await page.data.load();
+	const sponsors = await getSponsors();
 	const markdownUrl = `${page.url}.md`;
 	const githubUrl = `${site.github}/blob/main/apps/docs/content/docs/${page.path}`;
 
 	return (
-		<DocsPage toc={toc}>
+		<DocsPage
+			toc={toc}
+			tableOfContent={{ footer: <DocsSponsors special={sponsors.special} partner={sponsors.partner} /> }}
+		>
 			<JsonLd
 				data={{
 					"@type": "TechArticle",

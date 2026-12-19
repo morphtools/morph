@@ -65,6 +65,16 @@ func noBasePath(config, base string) urlSetting {
 
 // loadConfig reads morph.config.json in root. Without it, every option has its default value.
 func loadConfig(root string) (appConfig, error) {
+	cfg, err := readConfig(root)
+	if err != nil {
+		return cfg, err
+	}
+	return cfg, cfg.checkAdapters()
+}
+
+// readConfig is loadConfig without the checks of the adapter names. morph adapter uses it, because
+// it fixes an adapter that is listed without its package.
+func readConfig(root string) (appConfig, error) {
 	var cfg appConfig
 	data, err := os.ReadFile(filepath.Join(root, "package.json"))
 	if err == nil {
@@ -113,19 +123,25 @@ func loadConfig(root string) (appConfig, error) {
 			return cfg, fmt.Errorf("%s: unknown option %q", configFile, key)
 		}
 	}
+	return cfg, nil
+}
+
+// checkAdapters checks that each adapter in the config is known, listed once, and declared in the
+// package.json of the app, because the generated client imports it from the app.
+func (cfg appConfig) checkAdapters() error {
 	for i, name := range cfg.Adapters {
 		if !slices.Contains(supportedAdapters, name) {
-			return cfg, fmt.Errorf("%s: unknown adapter %q, choose tanstack or swr", configFile, name)
+			return fmt.Errorf("%s: unknown adapter %q, choose tanstack or swr", configFile, name)
 		}
 		if slices.Contains(cfg.Adapters[:i], name) {
-			return cfg, fmt.Errorf("%s: duplicate adapter %q", configFile, name)
+			return fmt.Errorf("%s: duplicate adapter %q", configFile, name)
 		}
-		dep := "@morphtools/" + name
+		dep := adapterPackage(name)
 		if !cfg.pkg.has(dep) {
-			return cfg, fmt.Errorf("%s: adapter %q requires %s, install it in the app or remove %q from adapters", configFile, name, dep, name)
+			return fmt.Errorf("%s: adapter %q requires %s, run morph adapter add %s or remove %q from adapters", configFile, name, dep, name, name)
 		}
 	}
-	return cfg, nil
+	return nil
 }
 
 // fileName matches a last URL segment that looks like a file name, such as v1.0. With
