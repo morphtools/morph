@@ -163,3 +163,14 @@
 		@apply cursor-pointer;
 	}
 }
+
+/*
+ * Fumadocs gives no class for one link in the bar at the bottom of the docs sidebar. The version label goes to the right,
+ * next to the theme switch, which then needs no margin of its own.
+ */
+a:has(> [data-sidebar-version]) {
+	margin-inline-start: auto;
+}
+a:has(> [data-sidebar-version]) + * {
+	margin-inline-start: 0;
+}
