@@ -151,6 +151,12 @@ export function convert(
 					if (!field.optional) issues.push({ path: child, code: "required", message: "Required field" });
 					continue;
 				}
+				// As in the Go decoder, an optional field is left out and is never null, also with a
+				// descriptor that allows null for its type.
+				if (item === null && field.optional) {
+					issues.push({ path: child, code: "invalid_type", message: "Expected a value, not null" });
+					continue;
+				}
 				const at = field.source === "json" ? "json" : "url";
 				const converted = convert(field.type, item, direction, issues, child, at);
 				if (field.source === "path" && converted !== undefined) checkPath(field, converted, child, issues);

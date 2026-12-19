@@ -825,6 +825,13 @@ test("an optional JSON list is left out when undefined and is never null", async
 	});
 	assert.equal(op.outputSchema.safeParse({ title: "a", tags: null }).success, false);
 	assert.equal(op.outputSchema.safeParse({ title: "a" }).success, true);
+	// Bindings from before 0.2.0 mark a named list as nullable. An optional field still rejects null.
+	const old = operation({ ...write, input: struct(field("tags", { ...list, nullable: true }, "json", true)), output });
+	assert.deepEqual(
+		old.inputSchema.safeParse({ tags: null }).issues.map((issue) => [issue.path, issue.code]),
+		[[["tags"], "invalid_type"]]
+	);
+	assert.equal(old.inputSchema.safeParse({ tags: [] }).success, true);
 });
 
 test("a query list repeats its key once per item, in order", async (t) => {
