@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -166,9 +167,8 @@ func runAdapter(root string, a adapterArgs, run func(dir, name string, args ...s
 	command := func(files []string, name string, args ...string) error {
 		return runChange(root, a.dryRun, run, record, files, name, args...)
 	}
-	adapters := slices.Clone(s.cfg.Adapters)
 	if a.sub == "add" {
-		var install, peers, done []string
+		var install, peers []string
 		for _, name := range a.names {
 			dep := adapterPackage(name)
 			got := installedVersion(root, dep)
@@ -181,50 +181,28 @@ func runAdapter(root string, a adapterArgs, run func(dir, name string, args ...s
 			if peer := adapterPeers[name]; !s.pkg.has(peer) && installedVersion(root, peer) == "" {
 				peers = append(peers, peer)
 			}
-			if !slices.Contains(adapters, name) {
-				adapters = append(adapters, name)
-			}
 			if !slices.Contains(install, dep) && slices.Contains(s.cfg.Adapters, name) {
-				done = append(done, name)
+				notes = append(notes, fmt.Sprintf("Adapter %s is already enabled.", name))
+			} else {
+				notes = append(notes, fmt.Sprintf("Enabled adapter %s.", name))
 			}
 		}
 		if s.version == "" && len(install) > 0 {
 			return r, nil, fmt.Errorf("go.mod replaces %s with a local copy or does not require a release, so morph adapter cannot choose the version of %s. Install it at the version of your Morph copy, then run morph adapter add again", modulePath, strings.Join(install, " and "))
-		}
-		updated, err := adapterConfig(s.raw, adapters)
-		if err != nil {
-			return r, nil, err
-		}
-		if len(install)+len(peers) == 0 && updated == nil {
-			for _, name := range a.names {
-				notes = append(notes, fmt.Sprintf("Adapter %s is already enabled.", name))
-			}
-			return r, notes, nil
 		}
 		// The package manager runs first, because it fails most often. When it fails,
 		// morph.config.json does not list an adapter without its package, so check still passes.
 		if err := installPackages(root, s.pkg, install, s.version, peers, command); err != nil {
 			return r, nil, fmt.Errorf("%w. %s did not change", err, configFile)
 		}
-		if updated != nil {
-			if err := writeAdapterConfig(root, a.dryRun, updated, record); err != nil {
-				return r, nil, err
-			}
-		}
-		if err := generateAdapters(root, a.dryRun, adapters, &r); err != nil || len(r.Diagnostics) > 0 {
+		// Generation runs also when nothing else changed, so a retry after a failed generation
+		// finishes the work. With current files, it changes nothing.
+		if err := applyAdapters(root, a, nil, record, &r); err != nil || len(r.Diagnostics) > 0 {
 			return r, nil, err
-		}
-		for _, name := range a.names {
-			if slices.Contains(done, name) {
-				notes = append(notes, fmt.Sprintf("Adapter %s is already enabled.", name))
-			} else {
-				notes = append(notes, fmt.Sprintf("Enabled adapter %s.", name))
-			}
 		}
 	} else {
 		var uninstall []string
 		for _, name := range a.names {
-			adapters = slices.DeleteFunc(adapters, func(n string) bool { return n == name })
 			if s.pkg.has(adapterPackage(name)) {
 				uninstall = append(uninstall, adapterPackage(name))
 			}
@@ -234,21 +212,12 @@ func runAdapter(root string, a adapterArgs, run func(dir, name string, args ...s
 				notes = append(notes, fmt.Sprintf("Disabled adapter %s.", name))
 			}
 		}
-		updated, err := adapterConfig(s.raw, adapters)
-		if err != nil {
-			return r, nil, err
-		}
-		if len(uninstall) == 0 && updated == nil {
+		if len(uninstall) == 0 && !slices.ContainsFunc(a.names, func(name string) bool { return slices.Contains(s.cfg.Adapters, name) }) {
 			return r, notes, nil
 		}
 		// The config changes first, and generation removes the adapter files. Only then is the
 		// package not needed: a failure before that leaves a setup that check accepts.
-		if updated != nil {
-			if err := writeAdapterConfig(root, a.dryRun, updated, record); err != nil {
-				return r, nil, err
-			}
-		}
-		if err := generateAdapters(root, a.dryRun, adapters, &r); err != nil || len(r.Diagnostics) > 0 {
+		if err := applyAdapters(root, a, uninstall, record, &r); err != nil || len(r.Diagnostics) > 0 {
 			return r, nil, err
 		}
 		if len(uninstall) > 0 {
@@ -276,66 +245,96 @@ func runAdapter(root string, a adapterArgs, run func(dir, name string, args ...s
 	return r, notes, nil
 }
 
-// adapterConfig returns morph.config.json with adapters, or nil when the file already lists them.
-// raw is nil when the app has no morph.config.json.
+// adapterConfig returns morph.config.json with adapters. raw is nil when the app has no
+// morph.config.json.
 func adapterConfig(raw []byte, adapters []string) ([]byte, error) {
 	if raw == nil {
-		if len(adapters) == 0 {
-			return nil, nil
-		}
-		empty := []byte("{\n  \"adapters\": []\n}\n")
-		updated, _ := setup.MorphAdapters(empty, adapters)
-		return updated, nil
+		raw = []byte("{\n  \"adapters\": []\n}\n")
 	}
 	updated, ok := setup.MorphAdapters(raw, adapters)
 	if !ok {
 		return nil, fmt.Errorf("%s: expected a JSON object", configFile)
 	}
-	if string(updated) == string(raw) {
-		return nil, nil
-	}
 	return updated, nil
 }
 
-// writeAdapterConfig writes morph.config.json, unless dryRun. Like init, it does not replace a
-// symbolic link or another special file, because the change would reach a shared target.
-func writeAdapterConfig(root string, dryRun bool, data []byte, record func(string)) error {
-	path := filepath.Join(root, configFile)
-	mode := os.FileMode(0644)
-	if info, err := os.Lstat(path); err == nil {
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("%s is a symbolic link or another special file, so morph adapter does not change it. Set \"adapters\" in the file yourself and run morph generate", configFile)
-		}
-		mode = info.Mode().Perm()
+// applyAdapters adds the adapters of a to "adapters" in morph.config.json, or removes them, and
+// updates the generated files as morph generate does. It holds the app lock and reads the config
+// again, so a command that changed the config meanwhile, such as a second morph adapter, keeps its
+// change. It writes the config only when the list changes, so the layout of the file stays. skip
+// are the packages that remove uninstalls next: their version does not stop generation. With
+// dryRun, it only plans the changes, because the packages of new adapters are not installed yet.
+func applyAdapters(root string, a adapterArgs, skip []string, record func(string), r *report) error {
+	dir, err := lockApp(root)
+	if err != nil {
+		return err
 	}
-	if !dryRun {
-		if err := output.Replace(path, data, mode); err != nil {
+	defer dir.Close()
+	cfg, err := readConfig(root)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(root, configFile)
+	raw, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	adapters := slices.Clone(cfg.Adapters)
+	for _, name := range a.names {
+		if a.sub == "remove" {
+			adapters = slices.DeleteFunc(adapters, func(n string) bool { return n == name })
+		} else if !slices.Contains(adapters, name) {
+			adapters = append(adapters, name)
+		}
+	}
+	if !slices.Equal(adapters, cfg.Adapters) {
+		updated, err := adapterConfig(raw, adapters)
+		if err != nil {
 			return err
 		}
-	}
-	record(configFile)
-	return nil
-}
-
-// generateAdapters updates the generated files as morph generate does. With dryRun, it only plans
-// them with the new adapters, because the packages of the new adapters are not installed yet.
-func generateAdapters(root string, dryRun bool, adapters []string, r *report) error {
-	var gen report
-	var err error
-	if dryRun {
-		var cfg appConfig
-		cfg, err = readConfig(root)
-		if err == nil {
-			cfg.Adapters = adapters
-			var dir *os.File
-			if dir, err = lockApp(root); err == nil {
-				err = gen.runRoutes(root, cfg, []string{"init", "--dry-run"}, nil, scan.Analyze(root, "", nil))
-				dir.Close()
+		// Like init, do not replace a symbolic link or another special file, because the change
+		// would reach a shared target.
+		mode := os.FileMode(0644)
+		if info, err := os.Lstat(path); err == nil {
+			if !info.Mode().IsRegular() {
+				return fmt.Errorf("%s is a symbolic link or another special file, so morph adapter does not change it. Set \"adapters\" in the file yourself and run morph generate", configFile)
+			}
+			mode = info.Mode().Perm()
+		}
+		if !a.dryRun {
+			if err := output.Replace(path, updated, mode); err != nil {
+				return err
 			}
 		}
-	} else {
-		err = run(root, []string{"generate"}, nil, &gen)
+		record(configFile)
+		cfg.Adapters = adapters
 	}
+	args := []string{"init", "--dry-run"}
+	if !a.dryRun {
+		args = []string{"generate"}
+		if err := cfg.checkAdapters(); err != nil {
+			return err
+		}
+		mod, err := readModule(root)
+		if err != nil {
+			return err
+		}
+		if mod != nil && mod.declares(toolPath) {
+			pkg := cfg.pkg
+			pkg.Dependencies = maps.Clone(pkg.Dependencies)
+			pkg.DevDependencies = maps.Clone(pkg.DevDependencies)
+			for _, name := range skip {
+				delete(pkg.Dependencies, name)
+				delete(pkg.DevDependencies, name)
+			}
+			if ds := pkg.versionDiagnostics(root, mod.version()); len(ds) > 0 {
+				r.Diagnostics = append(r.Diagnostics, ds...)
+				return nil
+			}
+		}
+	}
+	var gen report
+	err = gen.runRoutes(root, cfg, args, nil, scan.Analyze(root, "", nil))
 	r.Changes = append(r.Changes, gen.Changes...)
 	r.Removed = append(r.Removed, gen.Removed...)
 	r.Warnings = append(r.Warnings, gen.Warnings...)

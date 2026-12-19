@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -218,5 +219,95 @@ func TestAdapterArgs(t *testing.T) {
 	}
 	if _, err := os.Stat(root + "/" + configFile); !os.IsNotExist(err) {
 		t.Fatal(err)
+	}
+}
+
+// After a failed generation, the same command finishes the work. A repeat with current files
+// changes nothing.
+func TestAdapterRetryAfterFailedGeneration(t *testing.T) {
+	root := readyApp(t, app(t))
+	write(t, root, "package.json", `{"dependencies":{"next":"16.5.1","@morphtools/core":"0.1.0","@morphtools/swr":"0.1.0","swr":"2.3.0"}}`)
+	invoke(t, root, "add", "GET", "/books")
+	const broken = "src/app/api/maps/list.go"
+	write(t, root, broken, "package route\nimport \"net/http\"\n// morph:GET\nfunc list(*http.Request)(map[string]string,error){return nil,nil}\n")
+	run := func(dir, name string, args ...string) error {
+		t.Fatalf("unexpected command: %s %v", name, args)
+		return nil
+	}
+	add := adapterArgs{sub: "add", names: []string{"swr"}}
+	r, _, err := runAdapter(root, add, run)
+	if err != nil || len(r.Diagnostics) == 0 || !slices.Equal(r.Changes, []string{configFile}) || exists(root, "src/morph/swr.ts") {
+		t.Fatal(err, r)
+	}
+	if err := os.RemoveAll(filepath.Join(root, "src/app/api/maps")); err != nil {
+		t.Fatal(err)
+	}
+	r, notes, err := runAdapter(root, add, run)
+	if err != nil || len(r.Diagnostics) > 0 || !slices.Equal(r.Changes, []string{"src/morph/swr.ts"}) || !slices.Equal(notes, []string{"Adapter swr is already enabled."}) {
+		t.Fatal(err, r, notes)
+	}
+	invoke(t, root, "check")
+	if r, _, err = runAdapter(root, add, run); err != nil || len(r.Changes)+len(r.Removed)+len(r.Diagnostics) > 0 {
+		t.Fatal(err, r)
+	}
+}
+
+// remove uninstalls an adapter whose installed version differs from the Go tool. The version of
+// the other Morph packages still counts.
+func TestAdapterRemoveVersionMismatch(t *testing.T) {
+	root := releaseApp(t, t.TempDir())
+	write(t, root, "package-lock.json", "{}")
+	write(t, root, "package.json", `{"dependencies":{"next":"16.5.1","@morphtools/core":"0.1.2","@morphtools/swr":"0.1.1"}}`)
+	write(t, root, "node_modules/@morphtools/swr/package.json", `{"version":"0.1.1"}`)
+	write(t, root, configFile, `{"adapters": ["swr"]}`)
+	var calls []string
+	run := fakeInstall(t, root, &calls, func(string) string { return "" })
+	r, _, err := runAdapter(root, adapterArgs{sub: "remove", names: []string{"swr"}}, run)
+	if err != nil || len(r.Diagnostics) > 0 || !slices.Equal(calls, []string{"npm uninstall @morphtools/swr"}) {
+		t.Fatal(err, r, calls)
+	}
+	write(t, root, "node_modules/@morphtools/core/package.json", `{"version":"0.1.1"}`)
+	r, _, err = runAdapter(root, adapterArgs{sub: "add", names: []string{"tanstack"}}, fakeInstall(t, root, &calls, func(string) string { return `,"@morphtools/tanstack":"0.1.2","@tanstack/react-query":"5.0.0"` }))
+	if err != nil || len(r.Diagnostics) != 1 || r.Diagnostics[0].Code != "MORPH502" {
+		t.Fatal(err, r)
+	}
+}
+
+// The config is read again after the package manager runs, so a change from another command in
+// that time stays.
+func TestAdapterKeepsConcurrentConfigChange(t *testing.T) {
+	root := releaseApp(t, t.TempDir())
+	write(t, root, "package-lock.json", "{}")
+	write(t, root, configFile, "{\n  \"adapters\": []\n}\n")
+	run := func(dir, name string, args ...string) error {
+		write(t, root, "package.json", `{"dependencies":{"next":"16.5.1","@morphtools/core":"0.1.2","@morphtools/tanstack":"0.1.2","@tanstack/react-query":"5.0.0","@morphtools/swr":"0.1.2","swr":"2.3.0"}}`)
+		write(t, root, configFile, "{\n  \"adapters\": [\"tanstack\"]\n}\n")
+		return nil
+	}
+	if _, _, err := runAdapter(root, adapterArgs{sub: "add", names: []string{"swr"}}, run); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, root, configFile); got != "{\n  \"adapters\": [\"tanstack\", \"swr\"]\n}\n" {
+		t.Fatalf("%q", got)
+	}
+}
+
+// A command that does not change the list of adapters does not rewrite the config.
+func TestAdapterKeepsConfigLayout(t *testing.T) {
+	root := releaseApp(t, t.TempDir())
+	write(t, root, "package-lock.json", "{}")
+	write(t, root, "package.json", `{"dependencies":{"next":"16.5.1","@morphtools/core":"0.1.2","@morphtools/swr":"0.1.2","swr":"2.3.0"}}`)
+	const listed = "{\n  \"adapters\": [\n    \"swr\"\n  ]\n}\n"
+	write(t, root, configFile, listed)
+	var calls []string
+	run := fakeInstall(t, root, &calls, func(string) string { return "" })
+	if r, _, err := runAdapter(root, adapterArgs{sub: "add", names: []string{"swr"}}, run); err != nil || len(r.Changes) > 0 || read(t, root, configFile) != listed {
+		t.Fatal(err, r, read(t, root, configFile))
+	}
+	const unlisted = "{\n  \"basePath\": \"\"\n}\n"
+	write(t, root, configFile, unlisted)
+	r, _, err := runAdapter(root, adapterArgs{sub: "remove", names: []string{"swr"}}, run)
+	if err != nil || slices.Contains(r.Changes, configFile) || read(t, root, configFile) != unlisted || !slices.Equal(calls, []string{"npm uninstall @morphtools/swr"}) {
+		t.Fatal(err, r, calls)
 	}
 }
