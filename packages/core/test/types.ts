@@ -126,6 +126,7 @@ export type Checks = [
 	Assert<Equal<typeof update.method, "PATCH">>,
 	Assert<Equal<ReturnType<typeof update.writeKey>, readonly ["morph", "write", string]>>,
 	Assert<Equal<ReturnType<typeof hello.readKey>, readonly ["morph", "read", string, string]>>,
+	Assert<Equal<ReturnType<typeof hello.readKeyPrefix>, readonly ["morph", "read", string]>>,
 	Assert<Equal<Extract<ReturnType<typeof update.inputSchema.safeParse>, { success: false }>["issues"], Issue[]>>,
 	Assert<Equal<InputOf<typeof page>, Page>>,
 	Assert<Equal<InputOf<typeof files>, Files>>,

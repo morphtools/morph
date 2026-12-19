@@ -51,6 +51,10 @@ test("server and browser use identical canonical keys and isolated headers", asy
 	const url = "/app/api/posts/p%2F%252F%20%3F?a=false&page=9007199254740993&z=a+b%26";
 	assert.deepEqual(server.readKey(params), ["morph", "read", base.name, url]);
 	assert.deepEqual(client.readKey(params), server.readKey(params));
+	assert.deepEqual(server.readKeyPrefix(), ["morph", "read", base.name]);
+	assert.deepEqual(client.readKeyPrefix(), server.readKeyPrefix());
+	assert.deepEqual(server.readKey(params).slice(0, 3), server.readKeyPrefix());
+	assert.deepEqual(client.readKey({ ...params, id: "" }).slice(0, 3), client.readKeyPrefix());
 	for (const id of ["", ".", "..", "\ud800", "a\udc00b"]) {
 		assert.equal(client.inputSchema.safeParse({ ...params, id }).success, false);
 		await assert.rejects(client({ ...params, id }), { kind: "input" });
