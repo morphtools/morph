@@ -38,6 +38,17 @@ function printReport(error, fix, code = "MORPH500") {
 			warnings: [],
 			error,
 		};
+	} else if (args[0] === "upgrade") {
+		report = {
+			version: 1,
+			app: process.cwd(),
+			dryRun: args.includes("--dry-run") || args.includes("-dry-run"),
+			from: "",
+			to: "",
+			changes: [],
+			warnings: [],
+			error,
+		};
 	} else if (["add", "adapter", "generate", "routes", "check"].includes(args[0])) {
 		// The same fields as a diagnostic of the Go CLI. An error without a location has empty ones.
 		const diagnostic = { source: "", line: 0, column: 0, code, message: error, fix };
@@ -306,7 +317,7 @@ function checkVersions() {
 	process.exit(1);
 }
 
-// Help, version and init do not need matching versions: init is the fix. The editor runs `go tool
+// Help, version, init and upgrade do not need matching versions: init and upgrade are the fix. The editor runs `go tool
 // morph packages` without the launcher. Arguments after -- belong to next dev.
 const own = args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
 const wantsHelp = own.some((arg) => ["-h", "-help", "--help"].includes(arg));

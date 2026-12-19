@@ -34,6 +34,7 @@ type command struct{ name, args, help string }
 
 var commands = []command{
 	{"init", "[--workspace DIR] [--module PATH] [--no-agent-files] [--dry-run] [--json]", "Set up Morph in a Next.js app: go.mod, packages, next.config, scripts, morph.config.json, editor, AGENTS.md, bindings for existing routes"},
+	{"upgrade", "[VERSION] [--dry-run] [--json]", "Install the latest Morph npm packages, or VERSION, update the Go tool to the same version and run morph init with it"},
 	{"packages", "[--workspace DIR] [--cwd DIR] [patterns...]", "Serve a go/packages driver request on stdin"},
 	{"add", "METHOD PATH [--name NAME] [--context] [--query 'key?:type'] [--body key:type] [--dry-run] [--json]", "Create a Go operation and update the bindings"},
 	{"adapter", "[list | add NAME... | remove NAME...] [--dry-run] [--json]", "List, enable or disable the TanStack Query and SWR adapters: packages, morph.config.json and generated files"},
@@ -56,7 +57,7 @@ func usage() string {
 			fmt.Fprintf(&b, "  %s\n%18s%s\n", line, "", c.help)
 		}
 	}
-	b.WriteString("\nUse --json with init, add, adapter, generate, routes or check. Run morph <command> --help for one command.\nRun from the Next app root.")
+	b.WriteString("\nUse --json with init, upgrade, add, adapter, generate, routes or check. Run morph <command> --help for one command.\nRun from the Next app root.")
 	return b.String()
 }
 
@@ -79,6 +80,20 @@ TYPE is string, bool, int, int8, int16, int32, int64, uint, uint8, uint16, uint3
 or float64. Body fields can also be time.Time.
 
 Example: morph add POST /posts --name createPost --body title:string --body draft:bool`,
+	"upgrade": `
+
+VERSION is a Morph release such as 0.1.3. Without it, morph upgrade installs the latest release.
+
+  1. Install @morphtools/core and each listed adapter at VERSION or at the latest release, with the
+     package manager of the app and the exact version.
+  2. Update the Go tool in go.mod to the version that the package manager installed. If the latest
+     release is older than go.mod, as after a prerelease, put the packages back and change nothing.
+  3. Run morph init with the new Go tool: it updates the setup, AGENTS.md and the bindings.
+
+  --dry-run   Show the commands of steps 1 and 2 and change nothing. morph init does not run.
+  --json      Print JSON. The report of morph init is in "init".
+
+Example: morph upgrade`,
 	"adapter": `
 
 NAME is tanstack (TanStack Query) or swr (SWR). Without a subcommand, morph adapter lists the adapters.
@@ -242,6 +257,47 @@ func main() {
 		if err != nil || len(r.Manual) > 0 || len(r.Diagnostics) > 0 {
 			os.Exit(1)
 		}
+	case "upgrade":
+		jsonOut := wantsJSON(args[1:])
+		opts, err := parseUpgradeArgs(args[1:])
+		if err != nil {
+			var r any
+			if jsonOut {
+				r = upgradeReport{Version: 1, App: root, Changes: []string{}, Warnings: []string{}, Error: err.Error()}
+			}
+			usageError(c, err, r)
+		}
+		opts.run, opts.selected = runCommand, selectedMorph
+		r, err := runUpgrade(root, opts)
+		code := 0
+		if err != nil {
+			// to names the release that go.mod requires only after a complete upgrade. A failed init
+			// keeps it: go.mod has the new release, and the init report has the error.
+			r.To, r.Error, code = "", err.Error(), 1
+		}
+		if !jsonOut {
+			if err == nil || len(r.Changes) > 0 {
+				printUpgrade(r, err != nil)
+			}
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+			}
+		}
+		// The new release finishes the work, also when the versions did not change: a retry after
+		// a failed init then completes it.
+		if err == nil && !opts.dryRun {
+			r.Init, code, err = runNewInit(root, jsonOut)
+			if err != nil {
+				r.Error = err.Error()
+				if !jsonOut {
+					fmt.Fprintln(os.Stderr, err)
+				}
+			}
+		}
+		if jsonOut {
+			writeJSON(r)
+		}
+		os.Exit(code)
 	case "packages":
 		flags := flag.NewFlagSet("packages", flag.ContinueOnError)
 		flags.SetOutput(io.Discard)

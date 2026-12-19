@@ -283,15 +283,23 @@ Use the package manager of your lockfile. The examples use npm. With pnpm, Yarn 
 
 1. Install the app dependencies first, for example with `npm install` or `pnpm install`. A fresh checkout can list `@morphtools/core` in `package.json` without having its command installed. Use `npx --no` so npm cannot download an unrelated package named `morph`.
 
-2. Update the Go tool.
+2. Run [`upgrade`](/docs/cli#upgrade).
+
+   ```bash
+   npx --no morph upgrade
+   ```
+
+   It installs the latest `@morphtools/core` and each listed `@morphtools/swr` and `@morphtools/tanstack` adapter, updates the Go tool in `go.mod` to the version that the package manager installed, and runs `init` with the new version. To choose a release, give it, as in `npx --no morph upgrade 0.1.3`. Follow any manual steps of `init` and run `npx --no morph init`.
+
+   A Morph release from before `upgrade`, Yarn Plug'n'Play and a local copy of Morph in `go.mod` need the steps by hand. First update the Go tool:
 
    ```bash
    go get -tool github.com/morphtools/morph/cmd/morph@latest
    ```
 
-   Go prints the old and the new version, for example `upgraded github.com/morphtools/morph vA.B.C => vX.Y.Z`.
+   Go prints the old and the new version, for example `upgraded github.com/morphtools/morph vA.B.C => vX.Y.Z`. Then run `npx --no morph init`. Follow any manual steps and run it again.
 
-3. Run `npx --no morph init`. Follow any manual steps and run it again. It completes the [setup steps](#what-init-changes) that the app still needs.
+3. Both ways, `init` completes the [setup steps](#what-init-changes) that the app still needs:
 
    - Morph always needs `@morphtools/core`. If it is missing from `package.json`, `init` adds it. It updates core and any listed `@morphtools/swr` and `@morphtools/tanstack` adapters to match the Go tool. It never adds an unlisted adapter: to add one, use [`morph adapter add`](/docs/cli#adapter). A separate command with `-D` keeps development dependencies in `devDependencies`.
    - It adds the client folder, `morph` or `src/morph`, to the ignored files of your linter and formatter.
@@ -316,6 +324,6 @@ Different releases can use the same contract version. Run `npx --no morph check`
 
 ### Match package versions
 
-If an installed Morph package differs from the Go tool, `check`, `generate`, `dev` and `watch` report [`MORPH502`](/docs/diagnostics#commands) even when the client is current. If `@morphtools/core` is newer than the Go tool, the `morph` command reports it before it starts the Go tool, also for `add` and `routes` and for an older Go tool that does not compare versions. A package manager can keep an older version without an error, for example when pnpm uses `minimumReleaseAge`. If the release is too new for pnpm, wait until it meets the minimum age. Run `init` as in step 3 to install the exact version of the Go tool. If the package manager still keeps the old version, install the version from step 2 without the `v` yourself, for example `npm install --save-exact @morphtools/core@X.Y.Z` or `pnpm add --save-exact @morphtools/core@X.Y.Z`. Install each mismatched adapter at the same version. Use `-D` for packages in `devDependencies`. If you want to keep a newer npm version, use the `go get -tool` command in the diagnostic and repeat `init`. Run the check again.
+If an installed Morph package differs from the Go tool, `check`, `generate`, `dev` and `watch` report [`MORPH502`](/docs/diagnostics#commands) even when the client is current. If `@morphtools/core` is newer than the Go tool, the `morph` command reports it before it starts the Go tool, also for `add` and `routes` and for an older Go tool that does not compare versions. A package manager can keep an older version without an error, for example when pnpm uses `minimumReleaseAge`. If the release is too new for pnpm, wait until it meets the minimum age. Run `init` to install the exact version of the Go tool. If the package manager still keeps the old version, install the version of the Go tool in `go.mod` without the `v` yourself, for example `npm install --save-exact @morphtools/core@X.Y.Z` or `pnpm add --save-exact @morphtools/core@X.Y.Z`. Install each mismatched adapter at the same version. Use `-D` for packages in `devDependencies`. If you want to keep a newer npm version, use the `go get -tool` command in the diagnostic and repeat `init`. Run the check again.
 
 `init`, `generate` and `check` skip version comparisons for listed packages whose installed version they cannot read from `node_modules`, for example with Yarn Plug'n'Play. A local `replace` for `github.com/morphtools/morph` in `go.mod` also disables automatic version alignment and `MORPH502`. In these cases, keep the versions in sync yourself.
