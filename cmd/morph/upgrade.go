@@ -19,6 +19,9 @@ type upgradeOptions struct {
 	dryRun  bool
 	// run runs a command in the app. Tests replace it.
 	run func(dir string, name string, args ...string) error
+	// selected returns the Morph release that Go uses in the app and the go.work file that chose
+	// it, or "" for both outside a Go workspace. nil skips the check. Tests replace it.
+	selected func(root string) (version, work string, err error)
 }
 
 // upgradeReport is the JSON report of morph upgrade.
@@ -28,7 +31,8 @@ type upgradeReport struct {
 	DryRun  bool   `json:"dryRun"`
 	// From is the Morph release that go.mod required before the upgrade, such as v0.1.2.
 	From string `json:"from"`
-	// To is the Morph release after the upgrade, or "" when a dry run cannot know it.
+	// To is the Morph release that go.mod requires after the upgrade, or "" when the command
+	// failed or a dry run cannot know it.
 	To       string   `json:"to"`
 	Changes  []string `json:"changes"`
 	Warnings []string `json:"warnings"`
@@ -87,9 +91,14 @@ func runUpgrade(root string, opts upgradeOptions) (r upgradeReport, err error) {
 	if r.From == "" {
 		return r, fmt.Errorf("go.mod replaces %s with a local copy or does not require a release, so morph upgrade cannot choose the versions. Update the Go tool and the Morph npm packages yourself, then run %s", modulePath, initCommand(root))
 	}
-	if installedVersion(root, corePkg) == "" {
-		manager, _ := packageManager(root)
-		return r, fmt.Errorf("morph upgrade cannot read the installed version of %s in node_modules. Run %s install first. With Yarn Plug'n'Play, which has no node_modules, upgrade Morph by hand as the installation guide shows", corePkg, manager)
+	// installPackages skips a listed package that node_modules does not have, as after an install
+	// without devDependencies. Go would then move without it, so stop before any change.
+	names := pkg.morphPackages()
+	for _, name := range names {
+		if installedVersion(root, name) == "" {
+			manager, _ := packageManager(root)
+			return r, fmt.Errorf("morph upgrade cannot read the installed version of %s in node_modules. Run %s install first, with the devDependencies. With Yarn Plug'n'Play, which has no node_modules, upgrade Morph by hand as the installation guide shows", name, manager)
+		}
 	}
 
 	record := func(text string) {
@@ -100,7 +109,6 @@ func runUpgrade(root string, opts upgradeOptions) (r upgradeReport, err error) {
 	command := func(files []string, name string, args ...string) error {
 		return runChange(root, opts.dryRun, opts.run, record, files, name, args...)
 	}
-	names := pkg.morphPackages()
 	if err := installPackages(root, pkg, names, cmp.Or(opts.version, "latest"), nil, command); err != nil {
 		return r, fmt.Errorf("%w. go.mod did not change", err)
 	}
@@ -140,13 +148,62 @@ func runUpgrade(root string, opts upgradeOptions) (r upgradeReport, err error) {
 	if err := installPackages(root, pkg, pkg.morphPackages(), to, nil, command); err != nil {
 		return r, fmt.Errorf("%w. go.mod did not change", err)
 	}
-	r.To = "v" + to
-	if r.To != r.From {
-		if err := command([]string{"go.mod", "go.sum"}, "go", "get", "-tool", toolPath+"@"+r.To); err != nil {
-			return r, fmt.Errorf("%w. The Morph npm packages are at %s, but go.mod still requires Morph %s. Run go get -tool %s@%s, then run %s", err, to, r.From, toolPath, r.To, initCommand(root))
+	target := "v" + to
+	if target != r.From {
+		if err := command([]string{"go.mod", "go.sum"}, "go", "get", "-tool", toolPath+"@"+target); err != nil {
+			return r, fmt.Errorf("%w. The Morph npm packages are at %s, but go.mod still requires Morph %s. Run go get -tool %s@%s, then run %s", err, to, r.From, toolPath, target, initCommand(root))
+		}
+	}
+	r.To = target
+	// In a Go workspace, Go uses the highest release that a module of the workspace requires, so
+	// go tool morph init could run another release than go.mod requires.
+	if opts.selected != nil {
+		got, work, err := opts.selected(root)
+		if err != nil {
+			return r, err
+		}
+		if work != "" && got != target {
+			return r, fmt.Errorf("go.mod and the Morph npm packages are at %s, but the Go workspace %s makes Go use Morph %s, so morph init did not run. Require %s in the other modules of the workspace, or set GOWORK=off for Morph, then run %s", target, work, got, target, initCommand(root))
 		}
 	}
 	return r, nil
+}
+
+// selectedMorph returns the Morph release that Go uses in root and the go.work file that chose it,
+// or "" for both when Go does not use a workspace there. A replacement in go.work shows as the
+// version and its target.
+func selectedMorph(root string) (version, work string, err error) {
+	output := func(args ...string) ([]byte, error) {
+		cmd := exec.Command("go", args...)
+		cmd.Dir = root
+		out, err := cmd.Output()
+		if err != nil {
+			return nil, fmt.Errorf("go %s: %w", strings.Join(args, " "), err)
+		}
+		return out, nil
+	}
+	out, err := output("env", "GOWORK")
+	if err != nil {
+		return "", "", err
+	}
+	work = strings.TrimSpace(string(out))
+	if work == "" || work == "off" {
+		return "", "", nil
+	}
+	if out, err = output("list", "-m", "-json", modulePath); err != nil {
+		return "", "", err
+	}
+	var m struct {
+		Version string
+		Replace *struct{ Path, Version string }
+	}
+	if err := json.Unmarshal(out, &m); err != nil {
+		return "", "", fmt.Errorf("go list -m %s: %w", modulePath, err)
+	}
+	if m.Replace != nil {
+		return m.Version + " => " + strings.TrimSpace(m.Replace.Path+" "+m.Replace.Version), work, nil
+	}
+	return m.Version, work, nil
 }
 
 // runNewInit runs morph init with the Go tool that go.mod now requires. The running binary is the
@@ -183,12 +240,17 @@ func runNewInit(root string, jsonOut bool) (report *setupReport, code int, err e
 	return &r, code, nil
 }
 
-// printUpgrade prints the text output of morph upgrade, before the output of morph init.
-func printUpgrade(r upgradeReport) {
+// printUpgrade prints the text output of morph upgrade, before the output of morph init. failed
+// is true when upgrade stopped with an error after some changes.
+func printUpgrade(r upgradeReport, failed bool) {
 	// A command such as pnpm add @morphtools/core@latest runs on every upgrade. Only a changed file
 	// shows that it did something.
 	changedFiles := slices.ContainsFunc(r.Changes, func(c string) bool { return !strings.Contains(c, " ") })
 	switch {
+	case failed && r.DryRun:
+		fmt.Printf("Dry run. morph upgrade stopped. Before the error, it would run these commands in %s:\n", r.App)
+	case failed:
+		fmt.Printf("morph upgrade stopped after these changes in %s:\n", r.App)
 	case r.DryRun && r.To == "":
 		fmt.Printf("Dry run. morph upgrade would run these commands in %s:\n", r.App)
 	case r.DryRun:

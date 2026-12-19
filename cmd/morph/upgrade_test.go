@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -136,8 +137,50 @@ func TestUpgradeGoGetFails(t *testing.T) {
 	var calls []string
 	run := fakeUpgrade(t, root, &calls, map[string][]string{coreLatest: {"core@0.1.3"}, swrLatest: {"swr@0.1.3"}}, goGet013)
 	r, err := runUpgrade(root, upgradeOptions{run: run})
-	if err == nil || !strings.Contains(err.Error(), "Run "+goGet013+", then run pnpm exec morph init") || !slices.Contains(r.Changes, swrLatest) {
+	// go.mod still requires v0.1.2, so the report does not name v0.1.3.
+	if err == nil || !strings.Contains(err.Error(), "Run "+goGet013+", then run pnpm exec morph init") || !slices.Contains(r.Changes, swrLatest) || r.To != "" {
 		t.Fatal(err, r)
+	}
+}
+
+// In a Go workspace, another module can make Go use another release than go.mod requires. Then
+// upgrade stops before morph init.
+func TestUpgradeWorkspaceRelease(t *testing.T) {
+	for _, tc := range []struct {
+		version, work string
+		ok            bool
+	}{
+		{"", "", true},
+		{"v0.1.3", "/repo/go.work", true},
+		{"v0.1.4", "/repo/go.work", false},
+	} {
+		root := upgradeApp(t, "v0.1.2", "0.1.2")
+		var calls []string
+		run := fakeUpgrade(t, root, &calls, map[string][]string{coreLatest: {"core@0.1.3"}, swrLatest: {"swr@0.1.3"}}, "")
+		selected := func(string) (string, string, error) { return tc.version, tc.work, nil }
+		r, err := runUpgrade(root, upgradeOptions{run: run, selected: selected})
+		if tc.ok != (err == nil) || !slices.Contains(calls, goGet013) {
+			t.Fatal(tc, err, calls)
+		}
+		if !tc.ok && (!strings.Contains(err.Error(), "the Go workspace /repo/go.work makes Go use Morph v0.1.4") || r.To != "v0.1.3") {
+			t.Fatal(err, r)
+		}
+	}
+}
+
+func TestSelectedMorph(t *testing.T) {
+	t.Setenv("GOWORK", "")
+	root := t.TempDir()
+	app := filepath.Join(root, "app")
+	write(t, app, "go.mod", "module example.test/app\ngo 1.27\nrequire "+modulePath+" v0.1.2\n")
+	if version, work, err := selectedMorph(app); err != nil || version != "" || work != "" {
+		t.Fatal(version, work, err)
+	}
+	write(t, root, "morph/go.mod", "module "+modulePath+"\ngo 1.27\n")
+	write(t, root, "go.work", "go 1.27\nuse ./app\nreplace "+modulePath+" => ./morph\n")
+	version, work, err := selectedMorph(app)
+	if err != nil || version != "v0.1.2 => ./morph" || work != filepath.Join(root, "go.work") {
+		t.Fatal(version, work, err)
 	}
 }
 
@@ -164,6 +207,13 @@ func TestUpgradeNeedsRelease(t *testing.T) {
 	root = upgradeApp(t, "v0.1.2", "0.1.2")
 	write(t, root, "node_modules/@morphtools/core/package.json", "")
 	if _, err := runUpgrade(root, upgradeOptions{run: never}); err == nil || !strings.Contains(err.Error(), "Run pnpm install first") {
+		t.Fatal(err)
+	}
+
+	// An install without devDependencies leaves out the swr adapter, so upgrade could not move it.
+	root = upgradeApp(t, "v0.1.2", "0.1.2")
+	write(t, root, "node_modules/@morphtools/swr/package.json", "")
+	if _, err := runUpgrade(root, upgradeOptions{run: never}); err == nil || !strings.Contains(err.Error(), "version of @morphtools/swr") {
 		t.Fatal(err)
 	}
 

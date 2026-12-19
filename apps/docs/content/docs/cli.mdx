@@ -117,15 +117,17 @@ The package manager chooses the version first, because it is the step that refus
 
 If the package manager fails, `upgrade` stops with exit code 1 and `go.mod` does not change. If `go get` fails, the npm packages already have the new version: the error gives the `go get -tool` command and the `init` command to run by hand. Until you run them, the other commands report [`MORPH502`](/docs/diagnostics#commands).
 
+In a Go workspace, Go uses the highest Morph release that a module of the workspace requires, also when the `go.mod` of the app requires an older one. If Go would then use another release than the new one, `upgrade` stops before `init` and names the `go.work` file. Require the same release in the other modules of the workspace, or set `GOWORK=off` for Morph, then run `init`.
+
 `upgrade` runs `init` also when the version does not change, so after a failed `init` you fix the error and run `upgrade` again. Its exit code is then the exit code of `init`.
 
-`upgrade` needs a Morph release in `go.mod` and the installed packages in `node_modules`. It stops and changes nothing if `go.mod` replaces Morph with a local copy, or if it cannot read the installed version of `@morphtools/core`, for example before `npm install` or with Yarn Plug'n'Play. Then follow [Upgrade Morph](/docs/installation#upgrade-morph) by hand. A Morph release before `upgrade` existed does not have the command: upgrade it once by hand.
+`upgrade` needs a Morph release in `go.mod` and the installed packages in `node_modules`. It stops and changes nothing if `go.mod` replaces Morph with a local copy, or if it cannot read the installed version of `@morphtools/core` or of a listed adapter, for example before `npm install`, after an install without `devDependencies`, or with Yarn Plug'n'Play. Then follow [Upgrade Morph](/docs/installation#upgrade-morph) by hand. A Morph release before `upgrade` existed does not have the command: upgrade it once by hand.
 
 | Option | Meaning |
 | --- | --- |
 | `VERSION` | A Morph release, such as `0.1.3` or `v0.1.3`. Without it, `upgrade` installs the `latest` release of npm |
 | `--dry-run` | Show the package manager commands, and the `go get` command when you give `VERSION`, and change nothing. Without `VERSION`, the dry run cannot know the version that the package manager installs. `init` does not run |
-| `--json` | Print one JSON object. `from` and `to` are the Morph releases in `go.mod` before and after, such as `v0.1.2`. `to` is `""` in a dry run without `VERSION`. `changes` lists the commands and the files that they changed, `warnings` the problems that do not stop the command, and `error` the error. `init` is the [JSON report of init](#init), when it ran |
+| `--json` | Print one JSON object. `from` and `to` are the Morph releases in `go.mod` before and after, such as `v0.1.2`. `to` is `""` in a dry run without `VERSION`, and when `upgrade` stops with an error. `changes` lists the commands and the files that they changed, `warnings` the problems that do not stop the command, and `error` the error. `init` is the [JSON report of init](#init), when it ran |
 
 ## add
 

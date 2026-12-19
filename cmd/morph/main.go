@@ -267,15 +267,16 @@ func main() {
 			}
 			usageError(c, err, r)
 		}
-		opts.run = runCommand
+		opts.run, opts.selected = runCommand, selectedMorph
 		r, err := runUpgrade(root, opts)
 		code := 0
 		if err != nil {
-			r.Error, code = err.Error(), 1
+			// to names the release that go.mod requires only after a complete upgrade.
+			r.To, r.Error, code = "", err.Error(), 1
 		}
 		if !jsonOut {
 			if err == nil || len(r.Changes) > 0 {
-				printUpgrade(r)
+				printUpgrade(r, err != nil)
 			}
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
