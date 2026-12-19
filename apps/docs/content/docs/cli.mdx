@@ -20,6 +20,7 @@ The `morph` command comes with `@morphtools/core`. It runs `go tool morph`, the 
 | Command | Use it when you want to |
 | --- | --- |
 | [`init`](#init) | Set up Morph in a project, once |
+| [`upgrade`](#upgrade) | Change Morph to a new release |
 | [`add`](#add) | Create a new route |
 | [`adapter`](#adapter) | Use TanStack Query or SWR, or stop using them |
 | [`dev`](#dev) | Work on the app. Runs `next dev` and keeps the generated files up to date |
@@ -83,6 +84,48 @@ One editor folder has one driver, for one app. If the editor folder already has 
 - `manual` lists the steps that you must do by hand. For example, `init` can leave a custom `dev` script unchanged. If this list is not empty, `init` exits with code 1. It still generates the bindings. Do the steps and run `init` again.
 - `diagnostics` lists route errors from generation, and a refused symbolic link as [`MORPH500`](/docs/diagnostics#commands). `check` also lists a `basePath` or `trailingSlash` that is different in `next.config` and `morph.config.json` as `MORPH500`, see [check](#check). `init` checks the symbolic links before it changes any file. A failed setup command appears in `error`. Both give exit code 1. Wrong arguments give exit code 2.
 - `warnings` lists problems that do not change the exit code, such as a `basePath` that Morph cannot read or `--webpack` in a script. Without `--json`, each warning starts with `warning:`. When a warning says that Morph cannot tell whether the config sets `experimental: { goRoutes: true }` and `init` changes nothing, the output does not say `Morph is already set up`. It says that `init` cannot tell whether Next.js receives the setting.
+
+## upgrade
+
+Changes Morph to the latest release, or to `VERSION`: the npm packages, the Go tool in `go.mod`, and then everything that [`init`](#init) updates, such as the Morph section of `AGENTS.md` and the generated files.
+
+```bash
+npx --no morph upgrade [VERSION] [--dry-run] [--json]
+```
+
+```text title="Output, shortened"
+Upgraded Morph from vA.B.C to vX.Y.Z in /path/to/app:
+  npm install --save-exact @morphtools/core@latest
+  package.json
+  package-lock.json
+  go get -tool github.com/morphtools/morph/cmd/morph@vX.Y.Z
+  go.mod
+  go.sum
+Updated Morph in /path/to/app:
+  AGENTS.md
+  src/morph/operations.ts
+```
+
+`upgrade` does these steps in this order:
+
+1. It installs `@morphtools/core` and each adapter that `package.json` lists, `@morphtools/swr` or `@morphtools/tanstack`, at `latest` or at `VERSION`. It uses the package manager of your lockfile and the exact version, as `init` does. A package in `devDependencies` stays there.
+2. It reads the version of `@morphtools/core` that the package manager installed, `X.Y.Z` in the example. If an adapter has another version, it installs the adapter at `X.Y.Z`.
+3. It runs `go get -tool` with `vX.Y.Z`, so the Go tool has the same version as the npm packages.
+4. It runs `init` with the new Go tool. The `upgrade` command that you started is the old release, so the new release does this step. The output of `init` follows the output of `upgrade`.
+
+The package manager chooses the version first, because it is the step that refuses a release most often, for example with `minimumReleaseAge` in pnpm. When the package manager keeps the old version, `go.mod` keeps it too, so the versions always match. If the package manager installs a release that is older than the one in `go.mod`, for example when `go.mod` has a prerelease, `upgrade` installs the release of `go.mod` again, keeps `go.mod` and shows a warning. To go back to an older release, give it as `VERSION`, as in `npx --no morph upgrade 0.1.3`.
+
+If the package manager fails, `upgrade` stops with exit code 1 and `go.mod` does not change. If `go get` fails, the npm packages already have the new version: the error gives the `go get -tool` command and the `init` command to run by hand. Until you run them, the other commands report [`MORPH502`](/docs/diagnostics#commands).
+
+`upgrade` runs `init` also when the version does not change, so after a failed `init` you fix the error and run `upgrade` again. Its exit code is then the exit code of `init`.
+
+`upgrade` needs a Morph release in `go.mod` and the installed packages in `node_modules`. It stops and changes nothing if `go.mod` replaces Morph with a local copy, or if it cannot read the installed version of `@morphtools/core`, for example before `npm install` or with Yarn Plug'n'Play. Then follow [Upgrade Morph](/docs/installation#upgrade-morph) by hand. A Morph release before `upgrade` existed does not have the command: upgrade it once by hand.
+
+| Option | Meaning |
+| --- | --- |
+| `VERSION` | A Morph release, such as `0.1.3` or `v0.1.3`. Without it, `upgrade` installs the `latest` release of npm |
+| `--dry-run` | Show the package manager commands, and the `go get` command when you give `VERSION`, and change nothing. Without `VERSION`, the dry run cannot know the version that the package manager installs. `init` does not run |
+| `--json` | Print one JSON object. `from` and `to` are the Morph releases in `go.mod` before and after, such as `v0.1.2`. `to` is `""` in a dry run without `VERSION`. `changes` lists the commands and the files that they changed, `warnings` the problems that do not stop the command, and `error` the error. `init` is the [JSON report of init](#init), when it ran |
 
 ## add
 
@@ -429,7 +472,7 @@ It is the Go packages driver that `init` sets up: `GOPACKAGESDRIVER` in `.vscode
 
 ## JSON output
 
-`add`, `adapter`, `generate`, `check` and `routes` accept `--json`. `init` too, with [its own format](#init). They print one JSON object on one line to standard output. If the app does not declare the Morph tool, `npx morph` prints a report with the code `MORPH500`. A direct `go tool morph` call then prints only the error of Go, see [Exit codes](#exit-codes). Here it is formatted:
+`add`, `adapter`, `generate`, `check` and `routes` accept `--json`. `init` and `upgrade` too, each with its own format: see [init](#init) and [upgrade](#upgrade). They print one JSON object on one line to standard output. If the app does not declare the Morph tool, `npx morph` prints a report with the code `MORPH500`. A direct `go tool morph` call then prints only the error of Go, see [Exit codes](#exit-codes). Here it is formatted:
 
 ```bash
 npx morph check --json

@@ -100,6 +100,12 @@ test("explains how to set up Morph outside a module that declares the tool", (t)
 		const report = JSON.parse(morph([command, "--json"], { cwd, env }).stdout);
 		assert.equal(report.diagnostics[0].message, "The Morph tool is not declared here.", command);
 	}
+	// upgrade gives the fields of its own report.
+	const upgrade = JSON.parse(morph(["upgrade", "--dry-run", "--json"], { cwd, env }).stdout);
+	assert.deepEqual(
+		{ ...upgrade, app: "" },
+		{ version: 1, app: "", dryRun: true, from: "", to: "", changes: [], warnings: [], error: "The Morph tool is not declared here." }
+	);
 });
 
 test("gives the setup command of the package manager that runs the launcher", (t) => {
