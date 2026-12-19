@@ -9,30 +9,28 @@ The file paths on this page are for an app with a `src` folder. If the root of y
 
 ## Enable it
 
-Install the packages:
-
-```package-install
-npm install --save-exact @morphtools/swr swr
-```
-
-With pnpm, the setting `minimumReleaseAge` can skip new releases and install an older release, or the placeholder version `0.0.0`. Then `check`, `generate`, `dev` and `watch` stop with [`MORPH502`](/docs/diagnostics#commands). The fix that they print, `pnpm exec morph init`, installs the version of the Go tool, so the versions match again. See [Match package versions](/docs/installation#match-package-versions).
-
-Add the adapter to `morph.config.json`:
-
-```json title="morph.config.json"
-{
-  "basePath": "",
-  "adapters": ["swr"]
-}
-```
+Run this command in the root of the app:
 
 ```bash
-npx morph generate
+npx morph adapter add swr
 ```
 
 ```text title="Output"
+npm install --save-exact @morphtools/swr@X.Y.Z swr
+package.json
+package-lock.json
+morph.config.json
 src/morph/swr.ts
+Enabled adapter swr.
 ```
+
+The command does these steps:
+
+1. It installs `@morphtools/swr` at the version of the Go tool in `go.mod`, `X.Y.Z` in the example, with the package manager of your lockfile. It also installs `swr`, unless `package.json` lists it or a `node_modules` folder of the app or of a parent folder has it, as in the root of a monorepo.
+2. It adds `"swr"` to `adapters` in `morph.config.json`.
+3. It generates the adapter files.
+
+If the package manager fails, for example because the pnpm setting `minimumReleaseAge` holds back a new release, the command stops with exit code 1 and does not change `morph.config.json`. Fix the problem and run the command again. See [adapter](/docs/cli#adapter) for all options.
 
 ## Read and write
 

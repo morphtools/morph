@@ -34,7 +34,7 @@ test("bundles every docs page as plain Markdown", (t) => {
 	assert.match(readFileSync(join(out, "how-it-works.md"), "utf8"), /^> \*\*Go variables are not shared in dev\*\*$/m);
 	// A package-install block gives the npm command and the same command for the other package managers.
 	assert.match(
-		readFileSync(join(out, "swr.md"), "utf8"),
-		/^npm install --save-exact @morphtools\/swr swr\n# pnpm: pnpm add --save-exact @morphtools\/swr swr\n# Yarn: yarn add --exact @morphtools\/swr swr\n# Bun: bun add --exact @morphtools\/swr swr$/m
+		readFileSync(join(out, "installation.md"), "utf8"),
+		/^npm install --save-exact @morphtools\/core\n# pnpm: pnpm add --save-exact @morphtools\/core\n# Yarn: yarn add --exact @morphtools\/core\n# Bun: bun add --exact @morphtools\/core$/m
 	);
 });

@@ -293,7 +293,7 @@ Use the package manager of your lockfile. The examples use npm. With pnpm, Yarn 
 
 3. Run `npx --no morph init`. Follow any manual steps and run it again. It completes the [setup steps](#what-init-changes) that the app still needs.
 
-   - Morph always needs `@morphtools/core`. If it is missing from `package.json`, `init` adds it. It updates core and any listed `@morphtools/swr` and `@morphtools/tanstack` adapters to match the Go tool. It never adds an unlisted adapter. A separate command with `-D` keeps development dependencies in `devDependencies`.
+   - Morph always needs `@morphtools/core`. If it is missing from `package.json`, `init` adds it. It updates core and any listed `@morphtools/swr` and `@morphtools/tanstack` adapters to match the Go tool. It never adds an unlisted adapter: to add one, use [`morph adapter add`](/docs/cli#adapter). A separate command with `-D` keeps development dependencies in `devDependencies`.
    - It adds the client folder, `morph` or `src/morph`, to the ignored files of your linter and formatter.
    - It updates the Morph section of `AGENTS.md` and [sets up the Claude Code import](#write-the-instructions-for-coding-agents) when needed.
    - If the app has Go routes, it generates the handlers, any required `params.go` files and the client with the new version. It lists changed and removed files. If your Go code has an error, `init` shows it and exits with code 1. Fix the error and run `npx --no morph generate`.
