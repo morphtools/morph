@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -361,11 +362,83 @@ func orphaned(ppid int) bool {
 	}
 }
 
+// morphRequirement describes the Morph that go.mod in root requires: a version such as v0.1.12,
+// or the local copy that replaces it. As in Go, a replacement of the required version wins over
+// one without a version, and a replacement of another version does not apply. It returns "" when
+// go.mod does not require Morph or cannot be read, as while a tool writes it.
+func morphRequirement(root string) string {
+	mod, err := readModule(root)
+	if err != nil || mod == nil {
+		return ""
+	}
+	required := ""
+	for _, r := range mod.Require {
+		if r.Path == modulePath {
+			required = r.Version
+		}
+	}
+	if required == "" {
+		return ""
+	}
+	replacement := ""
+	for _, r := range mod.Replace {
+		if r.Old.Path != modulePath {
+			continue
+		}
+		local := strings.TrimSpace("the local copy " + r.New.Path + " " + r.New.Version)
+		if r.Old.Version == required {
+			return local
+		}
+		if r.Old.Version == "" {
+			replacement = local
+		}
+	}
+	return cmp.Or(replacement, required)
+}
+
+// requirementWatch notices when go.mod starts to require another Morph, as after morph upgrade or
+// go get -tool. The watcher runs the release that go.mod required when it started, so after such a
+// change each run would write the generated files of the old release over the files of the new one.
+type requirementWatch struct {
+	root    string
+	started string // The requirement when the watcher started, or "" to watch nothing.
+	mod     []byte // The content of go.mod at the last check.
+}
+
+func newRequirementWatch(root string) *requirementWatch {
+	mod, _ := os.ReadFile(filepath.Join(root, "go.mod"))
+	return &requirementWatch{root: root, started: morphRequirement(root), mod: mod}
+}
+
+// changed returns the new requirement when go.mod requires another Morph than at the start, or "".
+// It reads go.mod and parses it only when the content changed.
+func (w *requirementWatch) changed() string {
+	if w.started == "" {
+		return ""
+	}
+	mod, err := os.ReadFile(filepath.Join(w.root, "go.mod"))
+	if err != nil || bytes.Equal(mod, w.mod) {
+		return ""
+	}
+	w.mod = mod
+	if now := morphRequirement(w.root); now != "" && now != w.started {
+		return now
+	}
+	return ""
+}
+
+// stopForRequirement returns the error that stops morph dev or morph watch, named by command,
+// after go.mod changed the Morph that it requires.
+func (w *requirementWatch) stopForRequirement(command, now string) error {
+	return fmt.Errorf("go.mod changed Morph from %s to %s. morph %s stopped, because it still runs the old release and would generate the files with it. Start it again, for example with %s.", w.started, now, command, morphCommand(w.root, command))
+}
+
 func watch(ctx context.Context, root string, args []string) error {
 	ppid := os.Getppid()
 	if orphaned(ppid) {
 		return nil
 	}
+	requirement := newRequirementWatch(root)
 	// Before the first run, the imports of the routes are unknown, so the snapshot only walks.
 	before, err := snapshot(root, nil)
 	if err != nil {
@@ -453,6 +526,9 @@ func watch(ctx context.Context, root string, args []string) error {
 		case <-tick.C:
 			if os.Getppid() != ppid {
 				return nil
+			}
+			if changed := requirement.changed(); changed != "" {
+				return requirement.stopForRequirement(args[0], changed)
 			}
 			now, err := snapshot(root, state.packages)
 			if err != nil {

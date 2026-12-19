@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -921,5 +922,97 @@ func BenchmarkSnapshot(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func TestMorphRequirement(t *testing.T) {
+	root := t.TempDir()
+	if got := morphRequirement(root); got != "" {
+		t.Fatalf("without go.mod: %q", got)
+	}
+	write(t, root, "go.mod", "module example.com/app\n\ngo 1.27\n\ntool github.com/morphtools/morph/cmd/morph\n\nrequire github.com/morphtools/morph v0.1.12 // indirect\n")
+	if got := morphRequirement(root); got != "v0.1.12" {
+		t.Fatalf("release: %q", got)
+	}
+	write(t, root, "go.mod", "module example.com/app\n\ngo 1.27\n\nrequire github.com/morphtools/morph v0.1.12\n\nreplace github.com/morphtools/morph => ../morph\n")
+	if got := morphRequirement(root); got != "the local copy ../morph" {
+		t.Fatalf("replacement: %q", got)
+	}
+	write(t, root, "go.mod", "module example.com/app\n\ngo 1.27\n\nrequire github.com/morphtools/morph v0.1.12\n\nreplace github.com/morphtools/morph => example.com/fork v0.2.0\n")
+	if got := morphRequirement(root); got != "the local copy example.com/fork v0.2.0" {
+		t.Fatalf("module replacement: %q", got)
+	}
+	// Go applies a replacement of one version only to that version, and it prefers it to a
+	// replacement without a version.
+	versioned := "module example.com/app\n\ngo 1.27\n\nrequire github.com/morphtools/morph %s\n\nreplace github.com/morphtools/morph v0.1.12 => ../a\n\nreplace github.com/morphtools/morph v0.1.13 => ../b\n%s"
+	for _, c := range []struct{ version, extra, want string }{
+		{"v0.1.12", "", "the local copy ../a"},
+		{"v0.1.13", "", "the local copy ../b"},
+		{"v0.1.14", "", "v0.1.14"},
+		{"v0.1.14", "\nreplace github.com/morphtools/morph => ../c\n", "the local copy ../c"},
+		{"v0.1.13", "\nreplace github.com/morphtools/morph => ../c\n", "the local copy ../b"},
+	} {
+		write(t, root, "go.mod", fmt.Sprintf(versioned, c.version, c.extra))
+		if got := morphRequirement(root); got != c.want {
+			t.Fatalf("%s %q: %q, want %q", c.version, c.extra, got, c.want)
+		}
+	}
+	write(t, root, "go.mod", "module example.com/app\n\ngo 1.27\n\nrequire (\n")
+	if got := morphRequirement(root); got != "" {
+		t.Fatalf("broken go.mod: %q", got)
+	}
+}
+
+// After morph upgrade or go get -tool, the watcher runs the old release. It stops instead of
+// writing the generated files of that release over the files of the new one. Another change of
+// go.mod keeps it running.
+func TestWatchStopsWhenMorphChanges(t *testing.T) {
+	root := rootApp(t)
+	write(t, root, "app/api/posts/list.go", listPosts)
+	var stderr strings.Builder
+	cmd := exec.Command(os.Args[0], "watch")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "MORPH_TEST_MAIN=1")
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	t.Cleanup(func() {
+		cmd.Process.Signal(syscall.SIGTERM)
+		<-done
+	})
+	for until := time.Now().Add(20 * time.Second); !exists(root, "morph/operations.ts"); time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(until) {
+			t.Fatal("watch did not generate")
+		}
+	}
+	mod := read(t, root, "go.mod")
+	write(t, root, "go.mod", mod+"\n// A comment keeps the same Morph.\n")
+	select {
+	case err := <-done:
+		done <- err
+		t.Fatalf("watch stopped after a change that keeps Morph: %v\n%s", err, stderr.String())
+	case <-time.After(2 * time.Second):
+	}
+	sdk, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "go.mod", "module example.com/fixture\n\ngo 1.27\n\nrequire github.com/morphtools/morph v0.1.13\n")
+	select {
+	case err := <-done:
+		done <- err
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			t.Fatalf("exit: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("watch did not stop after go.mod changed Morph")
+	}
+	want := "go.mod changed Morph from the local copy " + sdk + " to v0.1.13. morph watch stopped, because it still runs the old release and would generate the files with it. Start it again, for example with npx --no morph watch."
+	if !strings.Contains(stderr.String(), want) {
+		t.Fatalf("stderr:\n%s", stderr.String())
 	}
 }
