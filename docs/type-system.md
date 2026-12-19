@@ -93,7 +93,7 @@ Infer the application payload alone. Exclude the request, context, signal, adapt
 | Tagged struct | Object | Apply the same rules recursively to exported JSON fields |
 | `[]T` | `Array<T>`, never null | The server encodes a nil slice as `[]` at any depth, so the client rejects null. The Go decoder still reads null as nil. Apply element rules recursively |
 | `[]T` with `omitempty` | Optional `Array<T>` | Missing key gives nil, `[]` an empty non-nil slice, null is rejected. Go omits nil and empty slices in a response |
-| `[]T` with `omitzero` | Optional `Array<T>` | Same input rules as `omitempty`. Go omits only a nil slice in a response and sends an empty slice as `[]` |
+| `[]T` with `omitzero` | Optional `Array<T>` | Same input rules as `omitempty`. Go omits only a nil slice in a response and sends an empty slice as `[]`, unless the slice type has an `IsZero() bool` method, which then decides |
 | `[N]T` | Tuple of N elements | Check exact length before Go decoding. Limit generated tuples to 32 entries in v0 |
 | `*T` | `T \| null` | Required key without an omission option. Reject multiple pointer levels |
 

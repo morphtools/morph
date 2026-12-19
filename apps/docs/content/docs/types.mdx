@@ -106,7 +106,7 @@ func edit(r *http.Request, in EditInput) (posts.Post, error) {
 }
 ```
 
-In a response, `omitempty` leaves out an empty slice too, not only a `nil` slice. The client then gets no key, not `[]`. If the client must tell an empty list from a missing one, use `omitzero`: Go leaves out a `nil` slice and sends an empty slice as `[]`.
+In a response, `omitempty` leaves out an empty slice too, not only a `nil` slice. The client then gets no key, not `[]`. If the client must tell an empty list from a missing one, use `omitzero`: Go leaves out a `nil` slice and sends an empty slice as `[]`. If the slice type has an `IsZero() bool` method, Go calls it instead, so the method decides which lists Go leaves out.
 
 In an input type, an optional property also accepts `undefined`, for example `wait?: boolean | undefined`. The client does not send a field that is `undefined`. So `{ wait: flag ? true : undefined }` works, also with `exactOptionalPropertyTypes`.
 
