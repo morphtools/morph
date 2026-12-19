@@ -1,5 +1,11 @@
 # @morphtools/core
 
+## 0.1.14
+
+### Patch Changes
+
+- [#54](https://github.com/morphtools/morph/pull/54) [`a6053f5`](https://github.com/morphtools/morph/commit/a6053f59d1ce0150a945ceced3c1c28c1e6887ae) Thanks [@TheEdoRan](https://github.com/TheEdoRan)! - `morph dev` and `morph watch` now stop with a message when `go.mod` starts to require another Morph release, as after `morph upgrade` or `go get -tool`. Before, they kept the old release running and wrote its generated files over the files of the new release, so `morph check` failed with `MORPH301` until the next `morph generate`.
+
 ## 0.1.13
 
 ### Patch Changes
