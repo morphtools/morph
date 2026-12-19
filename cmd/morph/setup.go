@@ -878,8 +878,11 @@ func readPackage(root string) (packageJSON, error) {
 
 type goModule struct {
 	Require []struct{ Path, Version string }
-	Replace []struct{ Old struct{ Path string } }
-	Tool    []struct{ Path string }
+	Replace []struct {
+		Old struct{ Path string }
+		New struct{ Path, Version string }
+	}
+	Tool []struct{ Path string }
 }
 
 // readModule reads go.mod in root, or returns nil when there is none.
