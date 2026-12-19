@@ -1,5 +1,5 @@
 ---
-"@morphtools/core": minor
+"@morphtools/core": patch
 ---
 
 A list is never `null` now. A Go route sends a `nil` slice as `[]`, also inside other slices and structs, so the TypeScript type of `[]T` is `Array<T>` and not `Array<T> | null`. You can return `nil` for an empty list, and the client does not need `?? []`. For all other values, the route writes the same JSON as `encoding/json`.
