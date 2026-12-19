@@ -1,5 +1,12 @@
 # @morphtools/swr
 
+## 0.1.14
+
+### Patch Changes
+
+- Updated dependencies [[`a6053f5`](https://github.com/morphtools/morph/commit/a6053f59d1ce0150a945ceced3c1c28c1e6887ae)]:
+  - @morphtools/core@0.1.14
+
 ## 0.1.13
 
 ### Patch Changes
