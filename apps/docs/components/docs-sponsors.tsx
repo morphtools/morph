@@ -28,7 +28,8 @@ export function DocsSponsors({ special, partner }: { special: Sponsor[]; partner
 	// The list can get shorter after the site reads GitHub again, so the index wraps.
 	const shown = special[current % Math.max(special.length, 1)];
 	// The same outlines as the places on the home page: dashed while empty, solid with a sponsor.
-	const slot = "mt-3.5 grid h-21 place-items-center rounded-l-full rounded-r-[6px]";
+	const slot =
+		"mt-3.5 grid h-21 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] place-items-center rounded-l-full rounded-r-[6px]";
 	const empty = "border-[1.5px] border-dashed transition-colors";
 
 	return (

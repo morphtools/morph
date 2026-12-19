@@ -47,7 +47,10 @@ export async function Sponsors() {
 								key={company.login}
 								sponsor={company}
 								tier={tier.key}
-								className={cn("grid place-items-center border bg-card", tier.className)}
+								className={cn(
+									"grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] place-items-center border bg-card",
+									tier.className
+								)}
 							>
 								<img
 									src={company.image}
@@ -72,7 +75,7 @@ export async function Sponsors() {
 					</div>
 				);
 			})}
-			<div className="mt-1.5 flex flex-wrap justify-center gap-2">
+			<div className="mt-1.5 flex flex-wrap items-center justify-center gap-2">
 				{people.map(({ person, backer }) => (
 					<SponsorPlace key={person.login} sponsor={person} tier={backer ? "backer" : "supporter"}>
 						<img
