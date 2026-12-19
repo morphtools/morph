@@ -333,7 +333,12 @@ func applyAdapters(root string, a adapterArgs, skip []string, record func(string
 			}
 		}
 	}
+	// Like generate, warn when the URL settings of next.config and morph.config.json differ,
+	// because the generated adapter calls then fail.
 	var gen report
+	for _, s := range urlSettings(root, cfg) {
+		gen.Warnings = append(gen.Warnings, s.warning())
+	}
 	err = gen.runRoutes(root, cfg, args, nil, scan.Analyze(root, "", nil))
 	r.Changes = append(r.Changes, gen.Changes...)
 	r.Removed = append(r.Removed, gen.Removed...)

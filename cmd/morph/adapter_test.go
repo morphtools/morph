@@ -311,3 +311,23 @@ func TestAdapterKeepsConfigLayout(t *testing.T) {
 		t.Fatal(err, r, calls)
 	}
 }
+
+// Like generate, morph adapter warns when the URL settings of next.config and morph.config.json
+// differ, because the generated adapter calls then fail.
+func TestAdapterURLSettings(t *testing.T) {
+	root := readyApp(t, app(t))
+	write(t, root, "package-lock.json", "{}")
+	write(t, root, "package.json", `{"dependencies":{"next":"16.5.1","@morphtools/core":"0.1.0","@morphtools/swr":"0.1.0","swr":"2.3.0"}}`)
+	write(t, root, "next.config.mjs", "export default {\n  experimental: { goRoutes: true },\n  basePath: '/docs',\n  trailingSlash: true,\n};\n")
+	invoke(t, root, "add", "GET", "/books")
+	run := func(dir, name string, args ...string) error {
+		t.Fatalf("unexpected command %s %v", name, args)
+		return nil
+	}
+	for _, dryRun := range []bool{true, false} {
+		r, _, err := runAdapter(root, adapterArgs{sub: "add", names: []string{"swr"}, dryRun: dryRun}, run)
+		if err != nil || len(r.Diagnostics) > 0 || !slices.ContainsFunc(r.Warnings, func(w string) bool { return strings.Contains(w, "trailingSlash: true") }) || !slices.ContainsFunc(r.Warnings, func(w string) bool { return strings.Contains(w, "basePath: \"/docs\"") }) {
+			t.Fatal(dryRun, err, r)
+		}
+	}
+}

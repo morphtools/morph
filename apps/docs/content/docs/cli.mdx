@@ -376,7 +376,7 @@ Use it in CI and before the production build:
 
 `next build` alone does not see that the TypeScript types are out of date.
 
-`check` fails with [`MORPH500`](/docs/diagnostics#commands) and exit code 1 in the following cases, because the generated client then calls the wrong URLs. `add`, `generate`, `dev` and `watch` print them as warnings.
+`check` fails with [`MORPH500`](/docs/diagnostics#commands) and exit code 1 in the following cases, because the generated client then calls the wrong URLs. `add`, `adapter`, `generate`, `dev` and `watch` print them as warnings.
 
 - `next.config` sets `trailingSlash: true`, but `morph.config.json` does not.
 - `basePath` in `next.config` and in `morph.config.json` are different.
