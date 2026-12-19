@@ -368,11 +368,11 @@ func TestRefresh(t *testing.T) {
 	}
 	for _, rule := range []string{
 		"move the file aside, check it for your own code, then run `npx --no morph generate`",
-		"`go test` also fails inside a catch-all folder", "only Next.js builds provide `ParamValues`",
-		"counts, sizes and limits, including in path and query fields", "safe integers only",
-		"`json:\"id,string\" morph:\"bigint\"`", "For such an ID in a path or query field, use `morph:\"bigint\"` (TypeScript `bigint`) or a Go `string`",
+		"For IDs and large integers, read `types.md`",
+		"not in subfolders", "With Cache Components, put the Server Component that calls a route inside `<Suspense>`",
+		"`go test` also fails inside a catch-all folder, see `limits.md`",
 		"each route folder has its own copy of in-memory Go data",
-		"If the items of a catch-all are user data, such as file names, put other routes in a different folder",
+		"test it with `go test ./internal/...`",
 	} {
 		if !strings.Contains(got, rule) {
 			t.Errorf("refreshed section is missing %q", rule)
