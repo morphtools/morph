@@ -19,6 +19,8 @@
   <a href="benchmarks/load/v2.md"><b>Benchmarks</b></a>
   &nbsp;·&nbsp;
   <a href="https://github.com/morphtools/morph/releases"><b>Releases</b></a>
+  &nbsp;·&nbsp;
+  <a href="#sponsors"><b>Sponsor</b></a>
 </p>
 
 <br>
@@ -125,6 +127,23 @@ With 100 concurrent clients, the Morph Go route served **2.30× as many requests
 - **Safe defaults.** Morph rejects cross-origin POST, PUT, PATCH and DELETE requests from browser pages and limits request bodies to 1 MiB.
 - **A CLI for the full loop.** `add`, `generate`, `watch`, `check` and `routes`, with numbered [diagnostics](https://morphtools.dev/docs/diagnostics) and JSON output for tools and AI agents.
 - **Editor support.** A Go packages driver lets gopls understand dynamic route folders such as `[id]`.
+
+## Sponsors
+
+Morph is free and MIT licensed. Sponsors keep it maintained. [Become a sponsor](https://github.com/sponsors/TheEdoRan) to claim a spot here, on [morphtools.dev](https://morphtools.dev) and in the sidebar of the docs.
+
+<p align="center">
+  <a href="https://github.com/sponsors/TheEdoRan">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/TheEdoRan/sponsors-data/main/generated/morph-dark.svg">
+      <img src="https://raw.githubusercontent.com/TheEdoRan/sponsors-data/main/generated/morph-light.svg" alt="Morph sponsors, with open spots for special sponsors, partners, sponsors, backers and supporters" width="800">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <b>Special</b> $500 &nbsp;·&nbsp; <b>Partner</b> $250 &nbsp;·&nbsp; <b>Sponsor</b> $100 &nbsp;·&nbsp; <b>Backer</b> $25 &nbsp;·&nbsp; <b>Supporter</b> $5 &nbsp;a month
+</p>
 
 ## Documentation
 
