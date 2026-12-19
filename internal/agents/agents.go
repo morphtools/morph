@@ -38,15 +38,15 @@ var Pages = []struct{ Name, Topic string }{
 	{"installation", "what morph init changes, the folder layout, upgrades"},
 	{"quick-start", "a first GET and PATCH route called from React"},
 	{"how-it-works", "which files you write and which files Morph writes"},
-	{"writing-routes", "route functions, path, query and body fields, status codes, headers, shared types"},
+	{"writing-routes", "route functions, path, query and body fields, catch-all folders, which route Next.js picks for a URL, status codes, headers, shared types"},
 	{"calling-routes", "the api client in client components, Server Components and Server Actions"},
 	{"tanstack-query", "the TanStack Query adapter"},
 	{"swr", "the SWR adapter"},
 	{"validation-and-errors", "Validate, morph.Fail, morph.Invalid and errors in React"},
-	{"standard-schema", "inputSchema and outputSchema for forms and tests"},
-	{"middleware", "code that runs before the routes of a folder"},
+	{"standard-schema", "inputSchema and outputSchema for forms and tests, in place of a Zod copy of a Go type"},
+	{"middleware", "code that runs before the routes of a folder, requests from other origins"},
 	{"authentication", "check the caller in middleware and in routes"},
-	{"types", "how Go types become TypeScript types, and what is not supported"},
+	{"types", "how Go types become TypeScript types, IDs and large integers, what is not supported"},
 	{"deployment", "build and run in production"},
 	{"cli", "every command, option, JSON field and exit code"},
 	{"diagnostics", "every MORPH error code and its fix"},
@@ -95,28 +95,22 @@ func Block(l layout.Layout, manager string) string {
 	line(routes)
 	line("")
 	for _, rule := range []string{
-		fmt.Sprintf("List all routes: `%s routes --json`. Each entry has the TypeScript name, the Go file and the line.", morph),
+		fmt.Sprintf("List all routes: `%s routes --json`.", morph),
 		fmt.Sprintf("Create a route: `%s add METHOD '/path/[id]' --name NAME --body key:type --query 'key?:type' --json`. Then edit the Go file that it creates.", morph),
-		fmt.Sprintf("After each change to a Go route, run `%s generate --json`. If `diagnostics` is not empty, apply `fix` and run it again. Then run `%s --noEmit`. If there is no `.next` folder, run `%s typegen` before `tsc`.", morph, tsc, next),
-		fmt.Sprintf("Never edit `route.go`, `params.go` or the files in `%s`. Never format that folder. If a command reports \"unowned or modified file\", move the file aside, check it for your own code, then run `%s generate`.", l.Client, morph),
+		fmt.Sprintf("After each change to a Go route, run `%s generate --json` and apply the `fix` of each diagnostic until there are none. Then run `%s --noEmit`. If there is no `.next` folder, run `%s typegen` before `tsc`.", morph, tsc, next),
+		fmt.Sprintf("Never edit or format `route.go`, `params.go` or the files in `%s`. If a command reports \"unowned or modified file\", move the file aside, check it for your own code, then run `%s generate`.", l.Client, morph),
 		"One route function per file. The file name is the function name. Rename a route by renaming its file.",
-		"Do not use `map` or `any` in route types, or a pointer as a return value. Use structs and slices. `int` is fine for counts, sizes and limits, including in path and query fields. `int`, `int64`, `uint` and `uint64` map to TypeScript `number` (safe integers only, otherwise an error). For an ID that can reach 2^53, use `json:\"id,string\"` (TypeScript `string`) or `json:\"id,string\" morph:\"bigint\"` (TypeScript `bigint`) in JSON. For such an ID in a path or query field, use `morph:\"bigint\"` (TypeScript `bigint`) or a Go `string`.",
-		"A catch-all folder `[...slug]` or `[[...slug]]` must be the last segment. `PathParams` gets `Slug []string`, and TypeScript passes `slug: [\"a\", \"b\"]`. Do not declare `ParamValues` yourself.",
-		"Next.js sends a URL to a static folder first, then to `[id]`, then to a catch-all, whatever the method. So `{ id: \"search\" }` next to a `search` folder, or one catch-all item next to `[id]`, reaches the other route, and the client rejects the call with an `invalid_path` error that names it. Use another value or call that route. If the items of a catch-all are user data, such as file names, put other routes in a different folder, such as `files-search` or `search/files`, not next to the catch-all: each static route there takes a name from the data for good.",
-		"Return errors with `morph.Fail(status, \"CODE\", \"message\")`. Return field errors with `morph.Invalid(\"field\", \"message\")`.",
-		"Check the user in Go, in `Middleware` or in the route. Every route is a public URL.",
-		"A `GET` route must not change data. Morph rejects `POST`, `PUT`, `PATCH` and `DELETE` from other origins with 403 `CROSS_ORIGIN_REQUEST`. To allow an origin, return `morph.TrustOrigins(next, \"https://app.example.com\")` from `Middleware`.",
-		"`func Middleware(next http.Handler) http.Handler` in a route folder runs before every route in that folder only, not in subfolders. For an auth check, add a `middleware.go` to each folder that needs it. To stop a request, call `morph.WriteError(w, morph.Fail(...))` and do not call `next`.",
-		"To check form or other client data, use `api.NAME.inputSchema` or `api.NAME.outputSchema`. They are Standard Schemas with `safeParse`. Do not write a Zod copy of a Go type. The schemas do not run the Go `Validate` method, so also handle the 422 error.",
-		"Put structs and code that more than one route folder uses in `internal/`. Do not define the same struct in two folders.",
-		"Keep shared data in a database. In `next dev`, each route folder has its own copy of in-memory Go data. In production (`next start`), the folders share it only through one variable in a package that they all import, such as a package in `internal/`.",
-		"In client components import `api` from `@/morph`, or from `@/morph/tanstack` or `@/morph/swr` with those adapters. In server code use `createServerApi` from `@/morph/server`. In a Server Component, put the component that calls a route inside `<Suspense>`: with Cache Components, `next build` fails without it.",
-		"`go test ./...`, `go build ./...` and `go mod tidy` fail in the app, because Go does not accept folder names such as `[id]`. `go test` also fails inside a catch-all folder because only Next.js builds provide `ParamValues`. Keep route logic in `internal/`, test it with `go test ./internal/...`, and add dependencies with `go get`.",
+		"Route types use structs, slices and scalars. No `map`, no `any`, no pointer as a return value. For IDs and large integers, read `types.md`.",
+		"Every route is a public URL. Check the user in Go, in the route or in `Middleware`. A `Middleware` runs only for the routes in its own folder, not in subfolders. A `GET` route must not change data.",
+		"Return errors with `morph.Fail(status, \"CODE\", \"message\")` and field errors with `morph.Invalid(\"field\", \"message\")`.",
+		"In client components import `api` from `@/morph`, or from `@/morph/tanstack` or `@/morph/swr`. In server code use `createServerApi` from `@/morph/server`, and put the Server Component that calls a route inside `<Suspense>`, or `next build` fails.",
+		"In `next dev`, each route folder has its own copy of in-memory Go data. Keep shared data in a database.",
+		"`go build ./...`, `go test ./...` and `go mod tidy` fail in the app, because Go does not accept folder names such as `[id]`. Put shared types and route logic in `internal/`, test it with `go test ./internal/...`, and add dependencies with `go get`.",
 	} {
 		line("- %s", rule)
 	}
 	line("")
-	line("`morph init` writes this section and `morph dev` keeps it up to date. Do not edit it, because the next update replaces it. Write your own instructions outside the BEGIN and END lines.")
+	line("`morph init` and `morph dev` replace this section. Write your own instructions outside the BEGIN and END lines.")
 	line("")
 	b.WriteString(End)
 	return b.String()
