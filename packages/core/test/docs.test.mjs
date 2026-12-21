@@ -28,13 +28,33 @@ test("bundles every docs page as plain Markdown", (t) => {
 		const prose = text.replace(/^(`{3,})[^\n]*\n[\s\S]*?^\1\s*$/gm, "");
 		assert.doesNotMatch(prose, /<\/?(Steps?|Callout)\b/, file);
 		assert.doesNotMatch(prose, /\]\(\/docs/, file);
-		assert.doesNotMatch(text, /```package-install/, file);
+		assert.doesNotMatch(text, /```(package-install|npm)\b/, file);
 	}
 	assert.match(readFileSync(join(out, "middleware.md"), "utf8"), /\]\(diagnostics\.md#routes\)/);
 	assert.match(readFileSync(join(out, "how-it-works.md"), "utf8"), /^> \*\*Go variables are not shared in dev\*\*$/m);
 	// A package-install block gives the npm command and the same command for the other package managers.
 	assert.match(
 		readFileSync(join(out, "installation.md"), "utf8"),
-		/^npm install --save-exact @morphtools\/core\n# pnpm: pnpm add --save-exact @morphtools\/core\n# Yarn: yarn add --exact @morphtools\/core\n# Bun: bun add --exact @morphtools\/core$/m
+		/^npm install --save-exact @morphtools\/core\n# pnpm: pnpm add --save-exact @morphtools\/core\n# Bun: bun add --exact @morphtools\/core$/m
 	);
+	// npx --no and a bare command name run the installed command; a package with a version is downloaded.
+	assert.match(
+		readFileSync(join(out, "installation.md"), "utf8"),
+		/^ {3}npx --no morph upgrade\n {3}# pnpm: pnpm exec morph upgrade\n {3}# Bun: bun run morph upgrade$/m
+	);
+	assert.match(
+		readFileSync(join(out, "installation.md"), "utf8"),
+		/^npx @morphtools\/core@latest init\n# pnpm: pnpm dlx @morphtools\/core@latest init\n# Bun: bunx @morphtools\/core@latest init$/m
+	);
+	const agents = readFileSync(join(out, "ai-agents.md"), "utf8");
+	assert.match(agents, /^npx --no -- tsc --noEmit\n# pnpm: pnpm exec tsc --noEmit\n# Bun: bun run tsc --noEmit$/m);
+	assert.match(
+		agents,
+		/^npx -y @morphtools\/core@latest init --json\n# pnpm: pnpm dlx @morphtools\/core@latest init --json$/m
+	);
+	assert.match(
+		readFileSync(join(out, "quick-start.md"), "utf8"),
+		/^npm run dev\n# pnpm: pnpm dev\n# Bun: bun run dev$/m
+	);
+	assert.match(readFileSync(join(out, "cli.md"), "utf8"), /^npx morph watch\n# pnpm: pnpm exec morph watch\n/m);
 });

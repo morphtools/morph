@@ -7,7 +7,7 @@ This page shows how a coding agent works in a project with Morph, and the instru
 
 The Morph CLI works without a running app, prints JSON with `--json` and never asks questions. Exit code 0 means success.
 
-The commands on this page use `npx --no`. An agent runs without a terminal, and there npx installs a missing package without a question. If `@morphtools/core` or `typescript` is missing, plain `npx morph` or `npx tsc` would download unrelated npm packages with those names. With `--no`, npx stops with an error.
+The commands on this page use `npx --no`. The code blocks also have tabs with the commands for pnpm and Bun, which do not download a missing package. An agent runs without a terminal, and there npx installs a missing package without a question. If `@morphtools/core` or `typescript` is missing, plain `npx morph` or `npx tsc` would download unrelated npm packages with those names. With `--no`, npx stops with an error.
 
 Write `--` before `tsc`, as in `npx --no -- tsc --noEmit`. Without it, npm reads `--noEmit` as its own option, and `tsc` does not get it.
 
@@ -21,7 +21,7 @@ If `package.json` lists `@morphtools/core`, install the app dependencies first a
 
 For a new installation, run this command in the root of the Next.js app.
 
-```bash
+```npm
 npx -y @morphtools/core@latest init --json
 ```
 
@@ -31,7 +31,7 @@ If `manual` in the output is not empty, do those steps and run `npx --no morph i
 
 ## Find a route
 
-```bash
+```npm
 npx --no morph routes --json
 ```
 
@@ -54,7 +54,7 @@ The examples on this page come from an app with a `src` folder. In an app with a
 
 ## Create a route
 
-```bash
+```npm
 npx --no morph add PATCH '/posts/[id]' --name rename --body title:string --json
 ```
 
@@ -86,7 +86,7 @@ Then edit the file in `add.source`. The new function returns status 501 until it
 
 To call routes with TanStack Query or SWR, enable the adapter with one command. Do not edit `adapters` in `morph.config.json` or install the packages yourself: the adapter package must have the exact version of the Go tool.
 
-```bash
+```npm
 npx --no morph adapter add tanstack --json
 ```
 
@@ -112,7 +112,7 @@ Use `swr` in place of `tanstack` for SWR. It is safe to run the command twice: t
 
 After each change to a Go route:
 
-```bash
+```npm
 npx --no morph generate --json
 npx --no -- tsc --noEmit
 ```

@@ -13,7 +13,7 @@ The examples show an app with a `src` folder. If the root of your app has an `ap
 
 ### Create the GET route
 
-```bash
+```npm
 npx --no morph add GET '/posts/[id]'
 ```
 
@@ -53,7 +53,7 @@ func byId(r *http.Request, in ByIdInput) (ByIdResult, error) {
 
 The route already works. Start the app:
 
-```bash
+```npm
 npm run dev
 ```
 
@@ -124,7 +124,7 @@ Save the file and call the route again:
 
 ### Add the PATCH route
 
-```bash
+```npm
 npx --no morph add PATCH '/posts/[id]' --name rename --body title:string
 ```
 

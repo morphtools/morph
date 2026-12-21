@@ -279,13 +279,13 @@ Now create your first route in the [Quick start](/docs/quick-start).
 
 ## Upgrade Morph
 
-Use the package manager of your lockfile. The examples use npm. With pnpm, Yarn or Bun, use `pnpm morph`, `yarn morph` or `bun run morph` in place of `npx --no morph`. `morph init`, its fix texts and the Morph section that it writes to `AGENTS.md` name the command of your package manager, such as `pnpm exec morph`, which does the same. Other messages, and the client error at run time, show `npx --no morph` or only `morph`: run that command with your package manager.
+Use the package manager of your lockfile. The code blocks have a tab for npm, pnpm and Bun. The text uses npm: with pnpm or Bun, use `pnpm exec morph` or `bun run morph` in place of `npx --no morph`. `morph init`, its fix texts and the Morph section that it writes to `AGENTS.md` use the command of your package manager. Other messages, and the client error at run time, show `npx --no morph` or only `morph`: run that command with your package manager.
 
 1. Install the app dependencies first, for example with `npm install` or `pnpm install`. A fresh checkout can list `@morphtools/core` in `package.json` without having its command installed. Use `npx --no` so npm cannot download an unrelated package named `morph`.
 
 2. Run [`upgrade`](/docs/cli#upgrade).
 
-   ```bash
+   ```npm
    npx --no morph upgrade
    ```
 

@@ -9,7 +9,7 @@ Run it with `npx morph` from the root of the Next.js app, the folder that contai
 
 The `morph` command comes with `@morphtools/core`. It runs `go tool morph`, the Morph CLI that `go.mod` declares, with the same options. So the CLI always has the version in `go.mod`.
 
-- With pnpm or Yarn, use `pnpm morph` or `yarn morph`.
+- With pnpm or Bun, use `pnpm exec morph` or `bun run morph`. The code blocks have a tab for npm, pnpm and Bun.
 - In `package.json` scripts, write only `morph`, as in `"dev": "morph dev"`.
 - Without Node.js, for example in a CI step that runs only Go, use `go tool morph`. It is the same CLI.
 
@@ -39,7 +39,7 @@ In daily work you need two commands: `npm run dev`, which runs `morph dev`, and 
 
 Sets up Morph in a Next.js app: `go.mod`, the npm package, `next.config.ts`, the `package.json` scripts, `morph.config.json`, VS Code, the ignored files of linters and formatters, and the Morph section of `AGENTS.md` for coding agents. [Installation](/docs/installation#what-init-changes) shows each step.
 
-```bash
+```npm
 npx --no morph init [--dry-run] [--module PATH] [--workspace DIR] [--no-agent-files] [--json]
 ```
 
@@ -89,7 +89,7 @@ One editor folder has one driver, for one app. If the editor folder already has 
 
 Changes Morph to the latest release, or to `VERSION`: the npm packages, the Go tool in `go.mod`, and then everything that [`init`](#init) updates, such as the Morph section of `AGENTS.md` and the generated files.
 
-```bash
+```npm
 npx --no morph upgrade [VERSION] [--dry-run] [--json]
 ```
 
@@ -135,13 +135,13 @@ A `dev` or `watch` that runs while you upgrade stops when `go.mod` changes the M
 
 Creates the Go file for a new route and updates the generated files.
 
-```bash
+```npm
 npx morph add METHOD PATH [options]
 ```
 
 `METHOD` is `GET`, `POST`, `PUT`, `PATCH` or `DELETE`. Lower case, such as `get`, works too. `PATH` starts after `/api`, so `/posts/[id]` means `/api/posts/[id]`. Put the path in quotes, because the shell gives `[` and `?` a special meaning.
 
-```bash
+```npm
 npx morph add PATCH '/posts/[id]' --name rename --body title:string
 ```
 
@@ -161,7 +161,7 @@ The output has three parts:
 
 Use the same parameter name for dynamic segments of the same kind at the same level, also when a page or route file that Morph does not manage has the other name. For example, if `/posts/[id]` exists, use `/posts/[id]/comments`, not `/posts/[postId]/comments`: `next build` passes, but `next dev` and `next start` stop with an error. `add` refuses such a path with `MORPH401`. A catch-all segment, `[...slug]` or `[[...slug]]`, must be the last segment of the path. Its field is a list of strings, see [Catch-all folders](/docs/writing-routes#catch-all-folders):
 
-```bash
+```npm
 npx morph add GET '/docs/[...slug]'
 ```
 
@@ -224,7 +224,7 @@ func rename(r *http.Request, in RenameInput) (RenameResult, error) {
 
 More examples:
 
-```bash
+```npm
 # GET /api/posts?limit=10, called as api.posts.list({ limit: 10 })
 npx morph add GET /posts --query 'limit?:int'
 
@@ -249,13 +249,13 @@ If the name has an underscore or is `params`, the file name ends in `.operation.
 
 Lists, enables and disables the [TanStack Query](/docs/tanstack-query) and [SWR](/docs/swr) adapters. It installs the packages, changes `adapters` in [morph.config.json](#morphconfigjson) and updates the generated files, so you do not do these steps by hand.
 
-```bash
+```npm
 npx morph adapter [list | add NAME... | remove NAME...] [--dry-run] [--json]
 ```
 
 `NAME` is `tanstack` or `swr`. You can give both, as in `npx morph adapter add tanstack swr`.
 
-```bash
+```npm
 npx morph adapter add tanstack
 ```
 
@@ -307,7 +307,7 @@ Runs `next dev` and updates the generated files when you save a Go file. Use it 
 "dev": "morph dev"
 ```
 
-```bash
+```npm
 npm run dev
 ```
 
@@ -348,7 +348,7 @@ All options go to `next dev`:
 
 Does the same as `dev` but does not start Next.js, and does not update the Morph section of `AGENTS.md` or `CLAUDE.md`. Use it when Next.js already runs in another way. It stops in the same way as `dev`.
 
-```bash
+```npm
 npx morph watch
 ```
 
@@ -358,7 +358,7 @@ It prints the path of each file that it updates. Stop it with Ctrl+C. It has no 
 
 Prints the version of the Morph CLI. `morph --version` does the same, but with `npx --no` write `--` before `morph`, as in `npx --no -- morph --version`. Without it, `npx --no morph --version` prints the version of npm.
 
-```bash
+```npm
 npx morph version
 ```
 
@@ -372,7 +372,7 @@ morph vX.Y.Z
 
 Reads your Go routes once and updates the generated files. If installed Morph packages differ from the Go tool in `go.mod`, `generate` reports [`MORPH502`](/docs/diagnostics#commands) and exits with code 1 before writing files.
 
-```bash
+```npm
 npx morph generate [--json]
 ```
 
@@ -402,7 +402,7 @@ Morph cannot tell if a tool changed the file or if it is your own code. Do not d
 
 Checks that your Go routes are correct and that the generated files match them. It writes nothing.
 
-```bash
+```npm
 npx morph check [--json]
 ```
 
@@ -448,7 +448,7 @@ A warning does not change the exit code. See [morph.config.json](#morphconfigjso
 
 Lists all Morph routes from your Go code. The app does not need to run.
 
-```bash
+```npm
 npx morph routes [--json]
 ```
 
@@ -463,7 +463,7 @@ The columns are the method, the URL, the TypeScript name and the line of the Go 
 
 Your editor runs this command to load Go packages from folders such as `[id]`. You do not run it yourself.
 
-```bash
+```npm
 npx morph packages [--workspace DIR] [--cwd DIR] [patterns...]
 ```
 
@@ -479,7 +479,7 @@ It is the Go packages driver that `init` sets up: `GOPACKAGESDRIVER` in `.vscode
 
 `add`, `adapter`, `generate`, `check` and `routes` accept `--json`. `init` and `upgrade` too, each with its own format: see [init](#init) and [upgrade](#upgrade). They print one JSON object on one line to standard output. If the app does not declare the Morph tool, `npx morph` prints a report with the code `MORPH500`. A direct `go tool morph` call then prints only the error of Go, see [Exit codes](#exit-codes). Here it is formatted:
 
-```bash
+```npm
 npx morph check --json
 ```
 
