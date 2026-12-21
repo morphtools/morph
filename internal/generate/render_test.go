@@ -454,6 +454,10 @@ func everyType() []contract.Operation {
 	loop := contract.Type{Kind: "array", Length: 1, Name: "Self", Identity: "app/models.Self", Elem: &self}
 	page := contract.Type{Kind: "struct", Name: "PageComment", Identity: "app/models.PageComment[app/models.Comment]", Fields: []contract.Field{field("items", list(ref("struct", "Comment")))}}
 
+	// Generated code uses only lowercase names, so these models keep theirs.
+	descriptor := contract.Type{Kind: "struct", Name: "Descriptor", Identity: "app/models.Descriptor", Fields: []contract.Field{field("kind", text)}}
+	k := contract.Type{Kind: "struct", Name: "K", Identity: "app/models.K", Fields: []contract.Field{field("by", dict(status, ref("struct", "K")))}}
+
 	model := contract.Type{Kind: "struct", Name: "Every", Identity: "app/models.Every", Fields: []contract.Field{
 		field("id", contract.Type{Kind: "string", Name: "UUID", Identity: "uuid.UUID"}),
 		field("counts", dict(contract.Type{Kind: "int64"}, contract.Type{Kind: "int32"})),
@@ -464,6 +468,7 @@ func everyType() []contract.Operation {
 		optional("extra", contract.Type{Kind: "json"}),
 		optional("labels", dict(text, list(status))),
 		field("comment", comment), field("tree", tree), field("forest", forest), field("pair", pair), field("self", loop), field("page", page),
+		field("descriptor", descriptor), optional("k", k),
 	}}
 	output := model
 	output.Name, output.Identity = "Output", "app/models.Output"
@@ -483,26 +488,28 @@ func TestEveryType(t *testing.T) {
 	files := render(t, everyType())
 	code := files["src/morph/operations.ts"]
 	contains(t, code,
-		"import { operation, type Descriptor, type JsonValue, type ServerConfig } from \"@morphtools/core\";\n",
-		`"id": string; "counts": { [key: string]: number }; "byStatus": { [K in Status]?: string | undefined }; "thumbnail": Uint8Array<ArrayBuffer>; "raw": string; "meta": JsonValue; "extra"?: JsonValue | undefined; "labels"?: { [key: string]: Array<Status> } | undefined; "comment": Comment;`,
+		"import { operation, type Descriptor as descriptor, type JsonValue, type ServerConfig } from \"@morphtools/core\";\n",
+		`"id": string; "counts": { [key: string]: number }; "byStatus": { [key in Status]?: string | undefined }; "thumbnail": Uint8Array<ArrayBuffer>; "raw": string; "meta": JsonValue; "extra"?: JsonValue | undefined; "labels"?: { [key: string]: Array<Status> } | undefined; "comment": Comment;`,
 		`export type Comment = { "text": string; "state": Status; "replies": Array<Comment>; "parent": Comment | null; };`,
 		`export type Tree = { [key: string]: Tree };`,
 		`export type Forest = Array<Forest>;`,
+		`export type Descriptor = { "kind": string; };`,
+		`export type K = { "by": { [key in Status]?: K | undefined }; };`,
 		`export type Pair = [Branch | null, Branch | null];`,
 		`export type Branch = { "pair"?: Pair | undefined; "same": Pair | null; };`,
 		`export type PageComment = { "items": Array<Comment>; };`,
-		`operation<void, { [K in Color]?: string }, "GET">`,
+		`operation<void, { [key in Color]?: string }, "GET">`,
 		`operation<void, Comment | null, "GET">`,
 		`"output":{...CommentDescriptor,"nullable":true}}`,
 		`{"name":"counts","source":"json","type":{"kind":"map","key":{"kind":"int64"},"elem":{"kind":"int32"}}}`,
 		`"type":{"kind":"map","key":StatusDescriptor,"elem":{"kind":"string"}}`,
 		`"type":{"kind":"bytes"}}`, `"type":{"kind":"bytes","codec":"base64"}}`, `"type":{"kind":"json"}}`,
-		`const CommentDescriptor: Descriptor = {"kind":"struct","fields":[{"name":"text","source":"json","type":{"kind":"string"}},{"name":"state","source":"json","type":StatusDescriptor},{"name":"replies","source":"json","type":{"kind":"slice",get "elem"() { return CommentDescriptor; }}},{"name":"parent","source":"json",get "type"() { return {...CommentDescriptor,"nullable":true}; }}]};`,
-		`const TreeDescriptor: Descriptor = {"kind":"map","key":{"kind":"string"},get "elem"() { return TreeDescriptor; }};`,
+		`const CommentDescriptor: descriptor = {"kind":"struct","fields":[{"name":"text","source":"json","type":{"kind":"string"}},{"name":"state","source":"json","type":StatusDescriptor},{"name":"replies","source":"json","type":{"kind":"slice",get "elem"() { return CommentDescriptor; }}},{"name":"parent","source":"json",get "type"() { return {...CommentDescriptor,"nullable":true}; }}]};`,
+		`const TreeDescriptor: descriptor = {"kind":"map","key":{"kind":"string"},get "elem"() { return TreeDescriptor; }};`,
 		`const PageCommentDescriptor = {"kind":"struct","fields":[{"name":"items","source":"json","type":{"kind":"slice","elem":CommentDescriptor}}]} as const;`,
 	)
 	contains(t, files["src/morph/index.ts"], "type JsonValue")
-	contains(t, files["app/api/save/route.go"], `morph.Handler(save, morph.Enum("byStatus,key", "draft", "published"), morph.Enum("labels,value", "draft", "published"), morph.Enum("comment.state", "draft", "published"))`)
+	contains(t, files["app/api/save/route.go"], `morph.Handler(save, morph.Enum("byStatus,key", "draft", "published"), morph.Enum("labels,value", "draft", "published"), morph.Enum("comment.state", "draft", "published"), morph.Enum("k.by,key", "draft", "published"))`)
 	// The other apps import neither type, which noUnusedLocals reports.
 	contains(t, render(t, fixture())["src/morph/operations.ts"], "import { operation, type ServerConfig } from")
 
@@ -535,7 +542,7 @@ func TestEnumPathsInMaps(t *testing.T) {
 }
 
 func TestReservedNames(t *testing.T) {
-	for _, name := range []string{"K", "JsonValue", "Uint8Array", "ArrayBuffer", "Descriptor"} {
+	for _, name := range []string{"JsonValue", "Uint8Array", "ArrayBuffer"} {
 		ops := fixture()
 		ops[1].Output = contract.Type{Kind: "struct", Name: name, Identity: "app/models." + name}
 		contains(t, render(t, ops)["src/morph/operations.ts"], "export type Models"+name+" =")
@@ -614,6 +621,8 @@ const every: Every = {
 	pair: [null, { pair: [null, null], same: [{ same: null }, null] }],
 	self: [[[null]]],
 	page: { items: [comment] },
+	descriptor: { kind: "a" },
+	k: { by: { draft: { by: {} } } },
 };
 const saved = async () => {
 	const output = await api.save(every);

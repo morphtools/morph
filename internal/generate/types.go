@@ -226,8 +226,7 @@ func supported(t contract.Type) bool {
 
 func reserved(name string) bool {
 	switch name {
-	// K is the type parameter of a map with enum keys.
-	case "Date", "Array", "Uint8Array", "ArrayBuffer", "K", "Descriptor", "JsonValue", "ServerConfig", "InputOf", "OutputOf", "MorphError":
+	case "Date", "Array", "Uint8Array", "ArrayBuffer", "JsonValue", "ServerConfig", "InputOf", "OutputOf", "MorphError":
 		return true
 	}
 	return false
@@ -351,7 +350,7 @@ func (all models) definition(t contract.Type, input bool) string {
 		if input {
 			elem += " | undefined"
 		}
-		return "{ [K in " + all.ref(*t.Key, input) + "]?: " + elem + " }"
+		return "{ [key in " + all.ref(*t.Key, input) + "]?: " + elem + " }"
 	case "slice":
 		return "Array<" + all.ref(*t.Elem, input) + ">"
 	case "array":

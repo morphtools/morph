@@ -71,7 +71,7 @@ func operations(ops []contract.Operation, all models) []byte {
 		t.Nullable = false
 		if m.recursive {
 			recursive = true
-			fmt.Fprintf(&b, "const %s: Descriptor = %s;\n\n", descriptorName(m), all.descriptor(t, true))
+			fmt.Fprintf(&b, "const %s: descriptor = %s;\n\n", descriptorName(m), all.descriptor(t, true))
 		} else {
 			fmt.Fprintf(&b, "const %s = %s as const;\n\n", descriptorName(m), all.descriptor(t, true))
 		}
@@ -108,7 +108,7 @@ func operations(ops []contract.Operation, all models) []byte {
 	// Import only the types in use, so the file compiles with noUnusedLocals.
 	imports := "operation"
 	if recursive {
-		imports += ", type Descriptor"
+		imports += ", type Descriptor as descriptor"
 	}
 	if slices.ContainsFunc(ops, func(op contract.Operation) bool { return hasJSON(op.Input) || hasJSON(&op.Output) }) {
 		imports += ", type JsonValue"
