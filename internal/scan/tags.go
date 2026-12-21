@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -46,6 +47,12 @@ func (e urlOptionError) fix() string {
 	return fix + "A path field is always required."
 }
 
+// errNoSource is a field without a path, query or json tag. An embedded struct needs none.
+var errNoSource = errors.New("missing source tag")
+
+// errEmptyName is a tag with only options, such as json:",inline" on an embedded struct.
+var errEmptyName = errors.New("empty field name")
+
 // Read each key explicitly because reflect.StructTag.Lookup hides duplicate tags.
 func tags(raw string, input bool) (string, fieldOptions, error) {
 	var opt fieldOptions
@@ -89,7 +96,7 @@ func tags(raw string, input bool) (string, fieldOptions, error) {
 				continue
 			}
 			if name == "" {
-				return "", opt, fmt.Errorf("empty field name")
+				return "", opt, errEmptyName
 			}
 			if contract.ReservedName(name) {
 				return "", opt, reservedNameError{key, name}
@@ -116,7 +123,7 @@ func tags(raw string, input bool) (string, fieldOptions, error) {
 		}
 	}
 	if opt.source == "" {
-		return "", opt, fmt.Errorf("missing source tag")
+		return "", opt, errNoSource
 	}
 	if name == "" && opt.codec != "" {
 		return "", opt, fmt.Errorf("conversion on ignored field")

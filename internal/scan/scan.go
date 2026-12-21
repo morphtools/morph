@@ -38,6 +38,8 @@ type scanState struct {
 	diagnostics []contract.Diagnostic
 	operations  []contract.Operation
 	enums       map[*types.TypeName][]string
+	definitions map[*types.TypeName]types.Type // The named type in the definition of another, see readDefinitions.
+	recursion   map[*types.Named]bool          // See recursive.
 	validators  map[*types.Func]*ast.FuncDecl
 	pathParams  types.Type
 	info        *types.Info
@@ -119,15 +121,17 @@ func PreviewModule(root, goMod string) Result {
 
 func analyze(root, source string, code []byte, previewMod string) Result {
 	s := &scanState{
-		previewMod: previewMod,
-		root:       root,
-		sources:    map[*ast.File][]byte{},
-		build:      build.Default,
-		files:      token.NewFileSet(),
-		enums:      map[*types.TypeName][]string{},
-		validators: map[*types.Func]*ast.FuncDecl{},
-		info:       &types.Info{Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}},
-		packages:   []string{},
+		previewMod:  previewMod,
+		root:        root,
+		sources:     map[*ast.File][]byte{},
+		build:       build.Default,
+		files:       token.NewFileSet(),
+		enums:       map[*types.TypeName][]string{},
+		definitions: map[*types.TypeName]types.Type{},
+		recursion:   map[*types.Named]bool{},
+		validators:  map[*types.Func]*ast.FuncDecl{},
+		info:        &types.Info{Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}},
+		packages:    []string{},
 	}
 	s.build.CgoEnabled = false // Next always disables CGO for Go routes.
 	for _, flag := range strings.Fields(os.Getenv("GOFLAGS")) {

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/morphtools/morph/internal/contract"
 )
@@ -206,11 +207,11 @@ func TestDiagnostics(t *testing.T) {
  // morph:GET
  func get(*http.Request,In)(bool,error){panic(0)}`},
 		{"bare", "201", "// morph:GET\nfunc get(*http.Request)(uintptr,error){panic(0)}"},
-		{"result", "201", "// morph:GET\nfunc get(*http.Request)(*string,error){panic(0)}"},
+		{"result", "201", "// morph:GET\nfunc get(*http.Request)(**string,error){panic(0)}"},
 		{"empty", "202", "// morph:enum\ntype E string\n// morph:GET\nfunc get(*http.Request)(E,error){panic(0)}"},
 		{"grouped", "202", "// morph:enum\ntype (E string)\n// morph:GET\nfunc get(*http.Request)(E,error){panic(0)}"},
 		{"codec", "201", "type E string\nfunc (*E) UnmarshalJSON([]byte)error{return nil}\n// morph:GET\nfunc get(*http.Request)(E,error){panic(0)}"},
-		{"text", "201", "type E string\nfunc (E) MarshalText()([]byte,error){panic(0)}\n// morph:GET\nfunc get(*http.Request)(E,error){panic(0)}"},
+		{"text", "201", "type E string\nfunc (*E) MarshalText()([]byte,error){panic(0)}\n// morph:GET\nfunc get(*http.Request)(E,error){panic(0)}"},
 		{"broken", "002", "// morph:GET\nfunc get(*http.Request)(Missing,error){panic(0)}"},
 		{"syntax", "002", "// morph:GET\nfunc get("},
 	}
@@ -240,7 +241,7 @@ func TestDiagnostics(t *testing.T) {
 func TestInvalidFields(t *testing.T) {
 	root := fixture(t)
 	cases := []string{
-		"A uintptr", "A complex128", "A []uintptr", "A map[string]int", "A any", "A []byte", "A []B", "A [33]string", "A **string", "A *[]string", "A *Input",
+		"A uintptr", "A complex128", "A []uintptr", "A map[bool]int", "A any", "A *[]byte", "A []B", "A [33]string", "A **string", "A *[]string", "A *map[string]int",
 		"A int64 §json:\"x\" morph:\"bigint\"§", "A []uint64 §json:\"x,string\"§", "A float32 §json:\"x,string\"§", "A int8 §json:\"x,string\"§",
 		"A float32 §path:\"x\"§", "A int32 §path:\"x\"§", "A [2]int §query:\"x\"§", "A []time.Time §query:\"x\"§",
 		"A [][]string §query:\"x\"§", "A []*string §query:\"x\"§", "A []struct{} §query:\"x\"§", "A *[]string §query:\"x\"§",
@@ -881,8 +882,8 @@ func get(*http.Request)(models.Post,error){panic(0)}`)
 	}
 }
 
-func TestOnlyGeneratedParamsMayBeEmbedded(t *testing.T) {
-	for _, fields := range []string{"*PathParams", "PathParams §json:\"params\"§", "PathParams; ID string §query:\"other\"§", "Other", "PathParams; Other string §query:\"id\"§"} {
+func TestPathParamsConflicts(t *testing.T) {
+	for _, fields := range []string{"*PathParams", "PathParams §json:\"params\"§", "PathParams; ID string §query:\"other\"§", "*Other", "PathParams; Other", "PathParams; Other string §query:\"id\"§"} {
 		t.Run(fields, func(t *testing.T) {
 			root := fixture(t)
 			write(t, root, "app/api/products/[id]/read.go", `package route
@@ -896,21 +897,6 @@ func read(r *http.Request,in Input)(string,error){return "",nil}
 				t.Fatal("accepted invalid embedding")
 			}
 		})
-	}
-}
-
-func TestEmbeddedOutputDiagnostic(t *testing.T) {
-	root := fixture(t)
-	write(t, root, "app/api/op.go", `package route
-import "net/http"
-type Base struct{ ID string §json:"id"§ }
-type Result struct{ Base }
-// morph:GET
-func get(*http.Request)(Result,error){panic(0)}
-`)
-	_, ds := Scan(root)
-	if len(ds) != 1 || ds[0].Code != "MORPH203" || ds[0].Message != "Result.Base is embedded." || ds[0].Fix != "Write the fields in the struct. An output cannot embed a struct." {
-		t.Fatalf("%+v", ds)
 	}
 }
 
@@ -1004,7 +990,7 @@ func TestElementAndNumberDiagnostics(t *testing.T) {
 		{"A []int64 §json:\"a\" morph:\"bigint\"§", "conversion bigint does not apply to elements", "morph:\"bigint\"§"},
 		{"A []string §json:\"a\" morph:\"date\"§", "Input.A: morph:\"date\" applies only to a time.Time JSON field.", "change the field type to time.Time"},
 		{"A []string §json:\"a\" morph:\"bigint\"§", "Input.A: morph:\"bigint\" applies only to an int, int64, uint or uint64 field.", "int64 or uint64"},
-		{"A string §json:\"a\" morph:\"uuid\"§", "Input.A: unknown conversion uuid.", "morph:\"bigint\" or morph:\"date\""},
+		{"A string §json:\"a\" morph:\"uuid\"§", "Input.A: unknown conversion uuid.", "Use morph:\"bigint\", morph:\"date\", morph:\"base64\" or morph:\"string\"."},
 	}
 	for _, c := range cases {
 		t.Run(c.field, func(t *testing.T) {
@@ -1134,9 +1120,9 @@ func patch(*http.Request,Input)(Note,error){panic(0)}
 
 func TestListDiagnostics(t *testing.T) {
 	for _, tc := range []struct{ field, message, fix string }{
-		{"A string §json:\"a,omitempty\"§", "Input.A: omitempty and omitzero require a pointer or a slice.", "Use a single pointer such as *string, a slice such as []string, or remove the option."},
-		{"A string §json:\"a,omitzero\"§", "Input.A: omitempty and omitzero require a pointer or a slice.", "or remove the option."},
-		{"A [2]string §json:\"a,omitempty\"§", "Input.A: omitempty and omitzero require a pointer or a slice.", "a slice such as []string"},
+		{"A string §json:\"a,omitempty\"§", "Input.A: omitempty and omitzero require a pointer, a slice or a map.", "Use a single pointer such as *string, a slice such as []string, a map such as map[string]string, or remove the option."},
+		{"A string §json:\"a,omitzero\"§", "Input.A: omitempty and omitzero require a pointer, a slice or a map.", "or remove the option."},
+		{"A [2]string §json:\"a,omitempty\"§", "Input.A: omitempty and omitzero require a pointer, a slice or a map.", "a slice such as []string"},
 		{"A *[]string §json:\"a,omitempty\"§", "Input.A: pointer to slice.", "Use the slice without the pointer. For an optional JSON list, add omitzero, such as []string with json:\"tags,omitzero\"."},
 		{"A *[]string §query:\"a\"§", "Input.A: pointer to slice.", "Use the slice without the pointer. A query list is always optional."},
 		{"A []time.Time §query:\"a\"§", "Input.A: invalid query list item type.", "Use a slice of a supported scalar, such as []string or []int64."},
@@ -1528,5 +1514,565 @@ func TestClientNameConflicts(t *testing.T) {
 	_, ds := Scan(root)
 	if len(ds) != 1 || ds[0].Code != "MORPH105" || !strings.HasPrefix(ds[0].Message, "The client namespace posts.details of posts.details.details conflicts with details at app/api/posts/[id]/details.go:") {
 		t.Fatalf("%+v", ds)
+	}
+}
+
+// shape writes a type in one line: names before the braces, ? for an optional field, |null for a
+// nullable type and ^Name for a Ref.
+func shape(t contract.Type) string {
+	text := t.Kind
+	switch {
+	case t.Ref:
+		text = "^" + t.Name
+	case t.Kind == "struct":
+		var fields []string
+		for _, f := range t.Fields {
+			name := f.Name
+			if f.Source != "json" {
+				name = f.Source + "." + name
+			}
+			if f.Optional {
+				name += "?"
+			}
+			fields = append(fields, name+":"+shape(f.Type))
+		}
+		text = t.Name + "{" + strings.Join(fields, " ") + "}"
+	case t.Kind == "slice":
+		text = "[]" + shape(*t.Elem)
+	case t.Kind == "array":
+		text = fmt.Sprintf("[%d]%s", t.Length, shape(*t.Elem))
+	case t.Kind == "map":
+		text = "map[" + shape(*t.Key) + "]" + shape(*t.Elem)
+	}
+	if t.Codec != "" {
+		text += ":" + t.Codec
+	}
+	if t.Nullable {
+		text += "|null"
+	}
+	return text
+}
+
+const typePrelude = `package route
+import ("encoding/json"; "encoding/json/jsontext"; "math/big"; "net"; "net/http"; "net/netip"; "time"; "uuid")
+var ( _ json.Number; _ jsontext.Value; _ big.Int; _ net.IP; _ netip.Addr; _ time.Time; _ uuid.UUID )
+// morph:enum
+type State string
+const Draft State = "draft"
+type Money struct{ cents int }
+func (Money) MarshalJSON()([]byte,error){panic(0)}
+func (*Money) UnmarshalJSON([]byte)error{panic(0)}
+type Stream struct{ n int }
+func (Stream) MarshalJSONTo(*jsontext.Encoder)error{panic(0)}
+func (*Stream) UnmarshalJSONFrom(*jsontext.Decoder)error{panic(0)}
+type Append struct{ n int }
+func (Append) AppendText([]byte)([]byte,error){panic(0)}
+func (*Append) UnmarshalText([]byte)error{panic(0)}
+type Handle string
+func (Handle) MarshalText()([]byte,error){panic(0)}
+func (*Handle) UnmarshalText([]byte)error{panic(0)}
+type Level int
+func (Level) MarshalText()([]byte,error){panic(0)}
+func (*Level) UnmarshalText([]byte)error{panic(0)}
+type Pointers struct{ n int }
+func (*Pointers) MarshalText()([]byte,error){panic(0)}
+func (*Pointers) UnmarshalText([]byte)error{panic(0)}
+type WriteOnly struct{ n int }
+func (WriteOnly) MarshalText()([]byte,error){panic(0)}
+type ReadOnly struct{ n int }
+func (*ReadOnly) UnmarshalText([]byte)error{panic(0)}
+type JSONReadOnly struct{ n int }
+func (*JSONReadOnly) UnmarshalJSON([]byte)error{panic(0)}
+type Wrapped struct{ uuid.UUID }
+type Meta json.RawMessage
+type Meta2 Meta
+type Data []byte
+type B uint8
+type Post struct{ ID string §json:"id"§ }
+type Page[T any] struct{ Items []T §json:"items"§ }
+type Pair[A, B any] struct{ A A §json:"a"§; B B §json:"b"§ }
+`
+
+// scanEach scans one route folder for each source, item0 and so on, in one app. It returns the
+// operation and the diagnostics of each folder.
+func scanEach(t *testing.T, sources []string) ([]contract.Operation, [][]contract.Diagnostic) {
+	t.Helper()
+	root := fixture(t)
+	for i, src := range sources {
+		write(t, root, fmt.Sprintf("app/api/item%d/op.go", i), src)
+	}
+	found, all := Scan(root)
+	ops, ds := make([]contract.Operation, len(sources)), make([][]contract.Diagnostic, len(sources))
+	index := func(source string) (i int) {
+		fmt.Sscanf(source, "app/api/item%d/", &i)
+		return i
+	}
+	for _, op := range found {
+		ops[index(op.Source)] = op
+	}
+	for _, d := range all {
+		ds[index(d.Source)] = append(ds[index(d.Source)], d)
+	}
+	return ops, ds
+}
+
+func TestOutputTypes(t *testing.T) {
+	tests := []struct{ typ, want string }{
+		{"*Post", "Post{id:string}|null"},
+		{"*string", "string|null"},
+		{"*uuid.UUID", "string|null"},
+		{"*Pointers", "string|null"},
+		{"[]uuid.UUID", "[]string"},
+		{"netip.Addr", "string"},
+		{"net.IP", "string"},
+		{"*net.IP", "string|null"},
+		{"Append", "string"},
+		{"WriteOnly", "string"},
+		{"[]byte", "bytes"},
+		{"Data", "bytes"},
+		{"[][]byte", "[]bytes"},
+		{"[16]byte", "[16]uint8"},
+		{"json.RawMessage", "json"},
+		{"jsontext.Value", "json"},
+		{"[]json.RawMessage", "[]json"},
+		{"map[string]*Post", "map[string]Post{id:string}|null"},
+		{"map[State][]int", "map[enum][]int64"},
+		{"map[int]string", "map[int64]string"},
+		{"map[uint8]string", "map[uint8]string"},
+		{"map[time.Duration]string", "map[int64]string"},
+		{"map[uuid.UUID]map[Level]bool", "map[string]map[string]bool"},
+		{"[]map[string]Raw", "[]map[string]json"},
+		{"Page[Page[Post]]", "PagePagePost{items:[]PagePost{items:[]Post{id:string}}}"},
+		{"struct{ M map[string]int §json:\"m,omitempty\"§; B []byte §json:\"b,omitzero\" morph:\"base64\"§; R json.RawMessage §json:\"r,omitempty\"§ }", "{m?:map[string]int64 b?:bytes:base64 r?:json}"},
+		{"struct{ A Money §json:\"a\" morph:\"string\"§; B *Stream §json:\"b\" morph:\"string\"§; C *big.Int §json:\"c,omitempty\" morph:\"string\"§ }", "{a:string b:string|null c?:string}"},
+	}
+	var sources []string
+	for _, tc := range tests {
+		sources = append(sources, typePrelude+"type Raw = json.RawMessage\n// morph:GET\nfunc op(*http.Request)("+tc.typ+",error){panic(0)}\n")
+	}
+	ops, ds := scanEach(t, sources)
+	for i, tc := range tests {
+		if len(ds[i]) > 0 {
+			t.Errorf("%s: %+v", tc.typ, ds[i])
+		} else if got := shape(ops[i].Output); got != tc.want {
+			t.Errorf("got %s, want %s", got, tc.want)
+		}
+	}
+}
+
+func TestInputTypes(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "app/api/[id]/op.go", typePrelude+`
+type Input struct{
+ ID uuid.UUID §path:"id"§
+ IP net.IP §query:"ip"§
+ After *uuid.UUID §query:"after"§
+ IDs []uuid.UUID §query:"ids"§
+ Level Level §query:"level"§
+ Slog ReadOnly §query:"slog"§
+ Owner uuid.UUID §json:"owner"§
+ Ref *uuid.UUID §json:"ref"§
+ Opt *net.IP §json:"opt,omitempty"§
+ Read ReadOnly §json:"read"§
+ Read2 JSONReadOnly §json:"read2" morph:"string"§
+ Labels map[string]string §json:"labels,omitzero"§
+ By map[Append]State §json:"by"§
+ File []byte §json:"file"§
+ Text *Handle §json:"text"§
+ Meta json.RawMessage §json:"meta,omitempty"§
+}
+// morph:PUT
+func op(*http.Request,Input)(bool,error){panic(0)}
+`)
+	const want = "Input{path.id:string query.ip:string query.after?:string query.ids?:[]string query.level:string query.slog:string owner:string ref:string|null opt?:string read:string read2:string labels?:map[string]string by:map[string]enum file:bytes text:string|null meta?:json}"
+	op := valid(t, root)[0]
+	if got := shape(*op.Input); got != want {
+		t.Fatal(got)
+	}
+	if id := op.Input.Fields[0].Type; id.Name != "UUID" || id.Identity != "uuid.UUID" {
+		t.Fatalf("%+v", id)
+	}
+}
+
+func TestTypeDiagnostics(t *testing.T) {
+	const field = "struct{ A %s §json:\"a\"§ }"
+	tests := []struct{ typ, message, fix string }{
+		{"*[]string", "[]string: pointer to slice.", "Use the slice without the pointer. Morph sends a nil slice as []."},
+		{"*map[string]int", "map[string]int: pointer to map.", "Use the map without the pointer. Morph sends a nil map as {}."},
+		{"**Post", "*Post: pointer to pointer.", "Use a single pointer, such as *string."},
+		{"*json.RawMessage", "pointer to json.RawMessage.", "Use json.RawMessage without the pointer. It already holds a JSON null."},
+		{"any", "any: interface type any has no TypeScript type.", "Use a concrete type, or json.RawMessage for JSON that Morph does not check."},
+		{"map[string]error", "map[string]error[]: interface type error has no TypeScript type.", "Use a concrete type"},
+		{"func()", "func(): unsupported type func().", "Use a supported scalar, struct, slice, array or map."},
+		{"Meta", "Meta: Meta is defined from json.RawMessage but does not have its methods, so encoding/json sends base64.", "Use json.RawMessage, or an alias such as type Meta = json.RawMessage."},
+		{"Meta2", "Meta2 is defined from json.RawMessage", "type Meta2 = json.RawMessage."},
+		{"[]B", "[]B: slice of the byte type B.", "Use []byte for binary data"},
+		{"Money", "Money: Money has its own JSON methods, so Morph cannot tell what it sends.", "use a struct with a field such as Value Money §json:\"value\" morph:\"string\"§."},
+		{"map[string]Money", "map[string]Money[]: Money has its own JSON methods", "Use string or a struct without JSON methods."},
+		{fmt.Sprintf(field, "Money"), "A: Money has its own JSON methods, so Morph cannot tell what it sends.", "Add morph:\"string\" if the type writes a JSON string. Otherwise use string or a struct without JSON methods."},
+		{"ReadOnly", "ReadOnly: ReadOnly has no MarshalText method.", "Add func (v ReadOnly) MarshalText() ([]byte, error), or use string or a struct without text methods."},
+		{"JSONReadOnly", "JSONReadOnly has no MarshalJSON method.", "Add func (v JSONReadOnly) MarshalJSON() ([]byte, error)"},
+		{"Pointers", "Pointers: Pointers has MarshalText only on a pointer receiver, so encoding/json does not call it here.", "Use a value receiver: func (v Pointers) MarshalText() ([]byte, error). Or use the pointer *Pointers."},
+		{"struct{ A big.Int §json:\"a\" morph:\"string\"§ }", "Int has MarshalJSON only on a pointer receiver", "Or use the pointer *Int."},
+		{"Wrapped", "Wrapped: Wrapped gets MarshalText, AppendText and UnmarshalText from an embedded field, so encoding/json sends the whole struct as that one value.", "Give the embedded type a field name, such as ID uuid.UUID §json:\"id\"§."},
+		{"struct{ uuid.UUID §json:\"-\"§; A int §json:\"a\"§ }", "from an embedded field", "Give the embedded type a field name"},
+		{"struct{ time.Time §json:\"at\"§; A int §json:\"a\"§ }", "from an embedded field", "Give the embedded type a field name"},
+		{"map[bool]int", "map[bool]int[key]: invalid map key type bool.", "Use a string, an enum, an integer or a text type such as uuid.UUID as the key."},
+		{"map[float64]int", "invalid map key type float64.", "Use a string"},
+		{"map[Post]int", "invalid map key type Post.", "Use a string"},
+		{"map[time.Time]int", "invalid map key type Time.", "Use a string"},
+		{"map[*uuid.UUID]int", "invalid map key type *UUID.", "Use a string"},
+		{"map[uintptr]int", "invalid map key type uintptr.", "Use a string"},
+		{"map[Money]int", "invalid map key type Money.", "Use a string"},
+		{"map[any]int", "invalid map key type any.", "Use a string"},
+		{"map[Handle]int", "map[Handle]int[key]: encoding/json writes the map key Handle without its text methods but reads it with them.", "Use string or a named string type without text methods as the key."},
+		{"map[Pointers]int", "Pointers has MarshalText only on a pointer receiver", "Use a value receiver"},
+		{"struct{ A map[string]int64 §json:\"a,string\"§ }", "the JSON string option does not apply to elements.", "Remove the option"},
+		{"struct{ A map[string]time.Time §json:\"a\" morph:\"date\"§ }", "conversion date does not apply to elements.", "Value time.Time §json:\"value\" morph:\"date\"§"},
+		{"struct{ A map[string]int64 §json:\"a\" morph:\"bigint\"§ }", "conversion bigint does not apply to elements.", "Value int64 §json:\"value,string\" morph:\"bigint\"§"},
+		{"struct{ A map[string]string §json:\"a\" morph:\"bigint\"§ }", "morph:\"bigint\" applies only", "Remove the tag"},
+		{"struct{ A []Money §json:\"a\" morph:\"string\"§ }", "conversion string does not apply to elements.", "Value Money §json:\"value\" morph:\"string\"§"},
+		{"struct{ A [][]byte §json:\"a\" morph:\"base64\"§ }", "conversion base64 does not apply to elements.", "Value []byte §json:\"value\" morph:\"base64\"§"},
+		{"struct{ A string §json:\"a\" morph:\"base64\"§ }", "morph:\"base64\" applies only to a []byte JSON field.", "Remove the tag, or change the field type to []byte."},
+		{"struct{ A json.RawMessage §json:\"a\" morph:\"base64\"§ }", "morph:\"base64\" applies only to a []byte JSON field.", "Remove the tag"},
+		{"struct{ A []byte §json:\"a,string\"§ }", "unexpected JSON string option.", "Use the string option only for"},
+		{"struct{ A uuid.UUID §json:\"a\" morph:\"string\"§ }", "morph:\"string\" applies only to a JSON field with a type that has its own JSON methods.", "Remove the tag. Morph already sends UUID as a string."},
+		{"struct{ A int64 §json:\"a\" morph:\"string\"§ }", "morph:\"string\" applies only", "use the JSON string option, such as json:\"id,string\"."},
+		{"struct{ A Money §json:\"a,string\" morph:\"string\"§ }", "unexpected JSON string option.", "Use the string option only for"},
+		{"struct{ A uuid.UUID §json:\"a,omitempty\"§ }", "omitempty and omitzero require a pointer, a slice or a map.", "Use a single pointer"},
+		{"struct{ A net.IP §json:\"a,omitzero\"§ }", "omitempty and omitzero require a pointer, a slice or a map.", "Use a single pointer"},
+		{"struct{ A *map[string]int §json:\"a,omitempty\"§ }", "pointer to map.", "For an optional JSON map, add omitzero, such as map[string]string with json:\"tags,omitzero\"."},
+		{"Page[struct{ A int }]", "Page[struct{A int}]: a type argument of Page has no name.", "Declare a named type for struct{A int} and use it as the type argument."},
+		{"Page[any]", "interface type any has no TypeScript type.", "Use a concrete type"},
+	}
+	var sources []string
+	for _, tc := range tests {
+		sources = append(sources, typePrelude+"// morph:GET\nfunc op(*http.Request)("+tc.typ+",error){panic(0)}\n")
+	}
+	_, all := scanEach(t, sources)
+	for i, tc := range tests {
+		if ds := all[i]; len(ds) != 1 || ds[0].Code != "MORPH201" || !strings.Contains(ds[0].Message, tc.message) || !strings.Contains(ds[0].Fix, strings.ReplaceAll(tc.fix, "§", "`")) {
+			t.Errorf("%s: %+v", tc.typ, ds)
+		}
+	}
+}
+
+func TestInputTypeDiagnostics(t *testing.T) {
+	tests := []struct{ field, message, fix string }{
+		{"A WriteOnly §json:\"a\"§", "Input.A: WriteOnly has no UnmarshalText method.", "Add func (v *WriteOnly) UnmarshalText([]byte) error, or use string or a struct without text methods."},
+		{"A Money §query:\"a\"§", "Input.A: invalid query type.", "Other types need a JSON field."},
+		{"A map[string]string §query:\"a\"§", "Input.A: invalid query type.", "Use a supported scalar, or a slice of one, such as []string."},
+		{"A []byte §query:\"a\"§", "Input.A: invalid query type.", "Use a supported scalar"},
+		{"A json.RawMessage §query:\"a\"§", "Input.A: invalid query type.", "Use a supported scalar"},
+		{"A []*uuid.UUID §query:\"a\"§", "Input.A: invalid query list item type.", "Use a slice of a supported scalar"},
+		{"A []map[string]int §query:\"a\"§", "Input.A: invalid query list item type.", "Use a slice of a supported scalar"},
+		{"A *any §query:\"a\"§", "Input.A: interface type any has no TypeScript type.", "Use a supported scalar, such as string."},
+		{"A uuid.UUID §query:\"a\" morph:\"string\"§", "Input.A: morph:\"string\" applies only to a JSON field", "Remove the tag."},
+		{"A Wrapped §query:\"a\"§", "Input.A: Wrapped gets MarshalText, AppendText and UnmarshalText from an embedded field", "Give the embedded type a field name"},
+		{"uuid.UUID §json:\"id\"§", "Input: the operation input has its own or promoted text methods.", "give an embedded type that has them a field name"},
+		{"A []Input §json:\"a\"§; B *string §query:\"b\"§", "Input: a recursive input can have only JSON fields.", "Move the recursive JSON fields to their own struct"},
+	}
+	var sources []string
+	for _, tc := range tests {
+		sources = append(sources, typePrelude+"type Input struct{ "+tc.field+" }\n// morph:PUT\nfunc op(*http.Request,Input)(bool,error){panic(0)}\n")
+	}
+	_, all := scanEach(t, sources)
+	for i, tc := range tests {
+		if ds := all[i]; len(ds) != 1 || ds[0].Code != "MORPH201" || !strings.Contains(ds[0].Message, tc.message) || !strings.Contains(ds[0].Fix, tc.fix) {
+			t.Errorf("%s: %+v", tc.field, ds)
+		}
+	}
+}
+
+func TestEnumWithCodec(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "app/api/op.go", `package route
+import "net/http"
+// morph:enum
+type Status string
+const Draft Status = "draft"
+func (s *Status) UnmarshalText([]byte)error{return nil}
+// morph:GET
+func op(*http.Request)(bool,error){panic(0)}
+`)
+	_, ds := Scan(root)
+	if len(ds) != 1 || ds[0].Code != "MORPH202" || ds[0].Message != "Status has morph:enum and its own text methods, which can send other values than its constants." || ds[0].Line != 4 {
+		t.Fatalf("%+v", ds)
+	}
+}
+
+func TestGenericNames(t *testing.T) {
+	const app = "@" // The package path of the route folder and a dot.
+	tests := []struct{ typ, name, identity string }{
+		{"Page[Post]", "PagePost", app + "PagePost[" + app + "Post]"},
+		{"Page[string]", "PageString", app + "PageString[string]"},
+		{"Page[int64]", "PageInt64", app + "PageInt64[int64]"},
+		{"Page[byte]", "PageUint8", app + "PageUint8[uint8]"},
+		{"Page[uuid.UUID]", "PageUUID", app + "PageUUID[uuid.UUID]"},
+		{"Page[time.Time]", "PageTime", app + "PageTime[time.Time]"},
+		{"Page[[]Post]", "PagePostList", app + "PagePostList[[]" + app + "Post]"},
+		{"Page[[2]Post]", "PagePostArray2", app + "PagePostArray2[[2]" + app + "Post]"},
+		{"Page[*Post]", "PagePostOrNull", app + "PagePostOrNull[*" + app + "Post]"},
+		{"Page[map[string]Post]", "PagePostMap", app + "PagePostMap[map[string]" + app + "Post]"},
+		{"Page[map[State]Post]", "PagePostMapByState", app + "PagePostMapByState[map[" + app + "State]" + app + "Post]"},
+		{"Page[Page[Post]]", "PagePagePost", app + "PagePagePost[" + app + "PagePost[" + app + "Post]]"},
+		{"Pair[Post, State]", "PairPostState", app + "PairPostState[" + app + "Post," + app + "State]"},
+		{"Page[json.RawMessage]", "PageJSON", app + "PageJSON[encoding/json.RawMessage]"},
+		{"Page[jsontext.Value]", "PageJSON", app + "PageJSON[encoding/json.RawMessage]"},
+		{"Page[[]byte]", "PageBytes", app + "PageBytes[[]uint8]"},
+		{"*Page[lower]", "PageLower", app + "PageLower[" + app + "lower]"},
+		{"Alias", "PagePost", app + "PagePost[" + app + "Post]"},
+		{"Page[PostAlias]", "PagePost", app + "PagePost[" + app + "Post]"},
+		{"OpResult[Post]", "OpResultPost", app + "OpResultPost[" + app + "Post]"},
+	}
+	var sources []string
+	for _, tc := range tests {
+		sources = append(sources, typePrelude+"type lower struct{ A int §json:\"a\"§ }\ntype Alias = Page[Post]\ntype PostAlias = Post\ntype OpResult[T any] struct{ V T §json:\"v\"§ }\n// morph:GET\nfunc op(*http.Request)("+tc.typ+",error){panic(0)}\n")
+	}
+	ops, ds := scanEach(t, sources)
+	for i, tc := range tests {
+		identity := strings.ReplaceAll(tc.identity, app, fmt.Sprintf("example.test/app/app/api/item%d.", i))
+		if out := ops[i].Output; len(ds[i]) > 0 || out.Name != tc.name || out.Identity != identity || out.OperationLocal || out.Declaration.Line == 0 {
+			t.Errorf("%s: %+v %+v", tc.typ, out, ds[i])
+		}
+	}
+}
+
+func TestGenericInput(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "app/api/op.go", `package route
+import ("net/http"; "github.com/morphtools/morph")
+type ListInput[T any] struct{ Filter *T §json:"filter"§ }
+func (in ListInput[T]) Validate()error{return morph.Invalid("filters","")}
+type Post struct{ ID string §json:"id"§ }
+// morph:POST
+func op(*http.Request,ListInput[Post])(bool,error){panic(0)}
+`)
+	_, ds := Scan(root)
+	if len(ds) != 1 || ds[0].Message != `Unknown validation field "filters".` {
+		t.Fatalf("%+v", ds)
+	}
+	write(t, root, "app/api/op.go", `package route
+import "net/http"
+type ListInput[T any] struct{ Filter *T §json:"filter"§ }
+func (in *ListInput[T]) Validate()error{return nil}
+// morph:POST
+func op(*http.Request,ListInput[string])(bool,error){panic(0)}
+`)
+	_, ds = Scan(root)
+	if len(ds) != 1 || ds[0].Fix != "Use func (in ListInput[T]) Validate() error." {
+		t.Fatalf("%+v", ds)
+	}
+	write(t, root, "app/api/op.go", strings.ReplaceAll(`package route
+import "net/http"
+type ListInput[T any] struct{ Filter *T §json:"filter"§ }
+// morph:POST
+func op(*http.Request,ListInput[string])(bool,error){panic(0)}
+`, "§", "`"))
+	in := valid(t, root)[0].Input
+	if shape(*in) != "ListInputString{filter:string|null}" || in.OperationLocal {
+		t.Fatal(shape(*in))
+	}
+}
+
+func TestRecursiveModels(t *testing.T) {
+	const models = `
+type Comment struct{ Body string §json:"body"§; Replies []Comment §json:"replies"§ }
+type Node struct{ Next *Node §json:"next"§; Kids map[string]Node §json:"kids"§ }
+type Tree []Tree
+type Index map[string]Index
+type User struct{ Posts []Article §json:"posts"§ }
+type Article struct{ Author *User §json:"author"§; Related []*Article §json:"related,omitempty"§ }
+type Folder struct{ Parent *Folder §json:"-"§; parent *Folder; Name string §json:"name"§ }
+type Base struct{ Children []Item §json:"children"§ }
+type Item struct{ Base; ID string §json:"id"§ }
+type Linked[T any] struct{ Value T §json:"value"§; Next *Linked[T] §json:"next"§ }
+type Two struct{ A Comment §json:"a"§; B *Comment §json:"b"§; C map[string]Tree §json:"c"§; D Tree §json:"d"§ }
+type Leaves struct{ A Post §json:"a"§; B Post §json:"b"§ }
+type Text struct{ Up []Text §json:"up"§ }
+func (Text) MarshalText()([]byte,error){panic(0)}
+`
+	tests := map[string]string{
+		"Comment":      "Comment{body:string replies:[]^Comment}",
+		"[]*Comment":   "[]Comment{body:string replies:[]^Comment}|null",
+		"Node":         "Node{next:^Node|null kids:map[string]^Node}",
+		"Tree":         "[]^Tree",
+		"Index":        "map[string]^Index",
+		"User":         "User{posts:[]Article{author:^User|null related?:[]^Article|null}}",
+		"Article":      "Article{author:User{posts:[]^Article}|null related?:[]^Article|null}",
+		"[]Folder":     "[]Folder{name:string}",
+		"Item":         "Item{children:[]^Item id:string}",
+		"Linked[Post]": "LinkedPost{value:Post{id:string} next:^LinkedPost|null}",
+		"Two":          "Two{a:Comment{body:string replies:[]^Comment} b:^Comment|null c:map[string][]^Tree d:^Tree}",
+		"Leaves":       "Leaves{a:Post{id:string} b:Post{id:string}}",
+		"[]Text":       "[]string",
+	}
+	var types, sources []string
+	for typ := range tests {
+		types = append(types, typ)
+		sources = append(sources, typePrelude+models+"// morph:GET\nfunc op(*http.Request)("+typ+",error){panic(0)}\n")
+	}
+	ops, ds := scanEach(t, sources)
+	for i, typ := range types {
+		if len(ds[i]) > 0 {
+			t.Errorf("%s: %+v", typ, ds[i])
+		} else if got := shape(ops[i].Output); got != tests[typ] {
+			t.Errorf("got %s, want %s", got, tests[typ])
+		}
+	}
+	// An input that uses a recursive type twice, and a recursive input. The output has its own
+	// definitions.
+	root := fixture(t)
+	write(t, root, "app/api/op.go", typePrelude+models+`
+type Input struct{ A Comment §json:"a"§; B []Comment §json:"b"§; C *Input §json:"c,omitempty"§ }
+// morph:POST
+func op(*http.Request,Input)(Comment,error){panic(0)}
+`)
+	op := valid(t, root)[0]
+	if got := shape(*op.Input); got != "Input{a:Comment{body:string replies:[]^Comment} b:[]^Comment c?:^Input}" {
+		t.Fatal(got)
+	}
+	if got := shape(op.Output); got != "Comment{body:string replies:[]^Comment}" {
+		t.Fatal(got)
+	}
+	if ref := op.Input.Fields[1].Type.Elem; ref.Identity != "example.test/app/app/api.Comment" || ref.Kind != "struct" || ref.Fields != nil {
+		t.Fatalf("%+v", ref)
+	}
+}
+
+// Every model of an ORM can refer to every other one. The contract has each definition once.
+func TestMutuallyRecursiveModels(t *testing.T) {
+	const n = 14
+	src := "package route\nimport \"net/http\"\n"
+	for i := range n {
+		src += fmt.Sprintf("type M%d struct{", i)
+		for j := range n {
+			src += fmt.Sprintf(" F%d []M%d §json:\"f%d\"§;", j, j, j)
+		}
+		src += "}\n"
+	}
+	root := fixture(t)
+	write(t, root, "app/api/op.go", src+"// morph:GET\nfunc op(*http.Request)(M0,error){panic(0)}\n")
+	start := time.Now()
+	got := shape(valid(t, root)[0].Output)
+	if len(got) > 20*n*n || time.Since(start) > 10*time.Second {
+		t.Fatalf("%d bytes in %v", len(got), time.Since(start))
+	}
+	for i := range n {
+		if strings.Count(got, fmt.Sprintf("M%d{", i)) != 1 {
+			t.Fatalf("M%d: %s", i, got)
+		}
+	}
+}
+
+func TestEmbedding(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "models/models.go", `package models
+type Audit struct{ By string §json:"by"§ }
+type Base struct{ Audit; ID string §json:"baseId"§; hidden int }
+`)
+	write(t, root, "app/api/items/[id]/op.go", `package route
+import ("net/http"; "example.test/app/models"; "github.com/morphtools/morph")
+type Common struct{ PathParams; Lang *string §query:"lang"§ }
+type paging struct{ Limit int §query:"limit"§ }
+func (paging) Validate()error{return morph.Invalid("limit","")}
+type Named struct{ X int §json:"x"§ }
+type Kind string
+type Input struct{
+ Title string §json:"title"§
+ Common
+ paging §validate:"dive"§
+ models.Base
+ ID string §json:"id2"§
+ Named §json:"named"§
+ Kind §json:"kind"§
+ Skip §json:"-"§
+}
+type Skip struct{ Bad any }
+type Result struct{ First bool §json:"first"§; models.Base; Last bool §json:"last"§ }
+// morph:PUT
+func op(*http.Request,Input)(Result,error){panic(0)}
+`)
+	op := valid(t, root)[0]
+	if got := shape(*op.Input); got != "Input{title:string path.id:string query.lang?:string query.limit:int64 by:string baseId:string id2:string named:Named{x:int64} kind:string}" {
+		t.Fatal(got)
+	}
+	if got := shape(op.Output); got != "Result{first:bool by:string baseId:string last:bool}" {
+		t.Fatal(got)
+	}
+}
+
+func TestEmbeddingDiagnostics(t *testing.T) {
+	const models = `
+type Base struct{ ID string §json:"id"§ }
+type Other struct{ Base; N int §json:"n"§ }
+type base struct{ X string §json:"x"§ }
+type Paging struct{ Limit any §query:"limit"§ }
+type Kind string
+type T1 struct{ A int §json:"a"§ }
+func (T1) MarshalText()([]byte,error){panic(0)}
+type T2 struct{ B int §json:"b"§ }
+func (T2) MarshalText()([]byte,error){panic(0)}
+type V1 struct{ A int §json:"a"§ }
+func (V1) Validate()error{return nil}
+type V2 struct{ B int §json:"b"§ }
+func (V2) Validate()error{return nil}
+type V3 struct{ C int §json:"c"§ }
+func (*V3) Validate()error{return nil}
+`
+	for _, tc := range []struct{ fields, code, message, fix string }{
+		{"*Base", "203", "Input.Base is an embedded pointer.", "Embed the struct by value. For an optional object, give the field a name, such as Base *Base §json:\"base,omitempty\"§."},
+		{"*Base §json:\"base\"§", "203", "Input.Base is an embedded pointer.", "Embed the struct by value."},
+		{"Kind", "203", "Input.Kind is embedded but is not a struct.", "Give the field a name, such as Kind Kind §json:\"kind\"§."},
+		{"base §json:\"base\"§", "203", "Input.base is an embedded field with a tag, but its type is not exported.", "such as Base base §json:\"base\"§. Without the tag"},
+		{"Base §json:\",inline\"§", "203", "Input.Base: empty field name", "Remove the tag. Without one, the fields of an embedded struct go into the outer object."},
+		{"Base §morph:\"date\"§", "203", "Input.Base: missing source tag", "Use one explicit wire name"},
+		{"Base; ID string §json:\"id\"§", "203", "Input.ID duplicates \"id\" at app/api/op.go:3:19.", "Choose a unique wire name. Go drops one or both of the fields when an embedded struct repeats a name."},
+		{"Name string §json:\"id\"§; Base", "203", "Input.Base.ID duplicates \"id\" at", "Go drops one or both"},
+		{"Other; Name string §json:\"id\"§", "203", "Input.Name duplicates \"id\" at", "Go drops one or both"},
+		{"A int §json:\"a\"§; B int §json:\"a\"§", "203", "Input.B duplicates \"a\" at", "Choose a unique wire name."},
+		{"Paging", "201", "Input.Paging.Limit: interface type any has no TypeScript type.", "Use a supported scalar, such as string."},
+		{"T1; T2", "203", "Input.T1 is embedded but has its own JSON or text methods.", "Give the field a name, such as T1 T1 §json:\"t1\"§."},
+		{"V1; V2", "107", "Input embeds more than one type with a Validate method, so Go promotes none of them and no validation runs.", "Write func (in Input) Validate() error that calls the Validate method of each embedded type."},
+		{"V3", "107", "Invalid Validate method.", "Use func (in V3) Validate() error."},
+	} {
+		t.Run(tc.fields, func(t *testing.T) {
+			root := fixture(t)
+			write(t, root, "app/api/op.go", "package route\nimport \"net/http\""+models+"type Input struct{ "+tc.fields+" }\n// morph:POST\nfunc op(*http.Request,Input)(bool,error){panic(0)}\n")
+			_, ds := Scan(root)
+			if len(ds) == 0 || ds[0].Code != "MORPH"+tc.code || !strings.Contains(ds[0].Message, tc.message) || !strings.Contains(ds[0].Fix, strings.ReplaceAll(tc.fix, "§", "`")) || len(ds) > 1 && tc.fields != "T1; T2" {
+				t.Fatalf("%+v", ds)
+			}
+		})
+	}
+	root := fixture(t)
+	write(t, root, "app/api/[id]/op.go", "package route\nimport \"net/http\"\ntype Result struct{ PathParams }\n// morph:POST\nfunc op(*http.Request, struct2)(Result,error){panic(0)}\ntype struct2 struct{ PathParams }\n")
+	if _, ds := Scan(root); len(ds) != 1 || ds[0].Source != "app/api/[id]/op.go" || ds[0].Message != "Result.PathParams embeds PathParams outside the fields of an operation input." {
+		t.Fatalf("%+v", ds)
+	}
+	// An input with its own Validate can embed several types that have one.
+	root = fixture(t)
+	write(t, root, "app/api/op.go", "package route\nimport \"net/http\""+models+"type Input struct{ V1; V2 }\nfunc (Input) Validate()error{return nil}\n// morph:POST\nfunc op(*http.Request,Input)(bool,error){panic(0)}\n")
+	valid(t, root)
+}
+
+func TestPointerResultRename(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "app/api/items/get.go", `package route
+import "net/http"
+type FetchResult struct { Name string §json:"name"§; Parent *FetchResult §json:"parent"§ }
+// morph:GET
+func fetch(*http.Request)(*FetchResult,error){return nil,nil}
+`)
+	ops, edits, ds, _ := Plan(root, "", nil)
+	if len(ds) != 0 || len(edits) != 1 || !ops[0].Output.OperationLocal || shape(ops[0].Output) != "GetResult{name:string parent:^GetResult|null}|null" {
+		t.Fatalf("%+v %+v", ops, ds)
+	}
+	// The key of a map in another operation keeps the name shared.
+	root = fixture(t)
+	write(t, root, "app/api/items/get.go", "package route\nimport \"net/http\"\ntype FetchResult string\n// morph:GET\nfunc fetch(*http.Request)(*FetchResult,error){return nil,nil}\n")
+	write(t, root, "app/api/items/save.go", "package route\nimport \"net/http\"\n// morph:POST\nfunc save(*http.Request)(map[FetchResult]int,error){return nil,nil}\n")
+	if ops := valid(t, root); ops[0].Output.Name != "FetchResult" || ops[0].Output.OperationLocal || ops[1].Output.Key.Name != "FetchResult" {
+		t.Fatalf("%+v", ops)
 	}
 }
