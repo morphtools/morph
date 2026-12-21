@@ -459,8 +459,12 @@ func (s *scanState) validate(n *types.Named, input contract.Type, fn *ast.FuncDe
 		return
 	}
 	obj, index, _ := types.LookupFieldOrMethod(n, true, nil, "Validate")
-	if obj == nil && index != nil || hidesValidate(n, index) {
+	if obj == nil && index != nil && embedsValidate(n, map[types.Type]bool{}) || hidesValidate(n, index) {
 		s.report(s.at(n.Obj().Pos()), "MORPH107", n.Obj().Name()+" embeds more than one type with a Validate method, but Go promotes at most one of them.", "Write func (in "+receiver(n)+") Validate() error that calls the Validate method of each embedded type.")
+		return
+	}
+	if _, field := obj.(*types.Var); field && embedsValidate(n, map[types.Type]bool{}) {
+		s.report(s.at(n.Obj().Pos()), "MORPH107", n.Obj().Name()+".Validate is a field, so it hides the Validate method of an embedded type, and Go does not promote that method.", "Rename the Go field, for example to Validated. The wire name in the tag can stay. Then the Validate method of the embedded type runs.")
 		return
 	}
 	method, ok := obj.(*types.Func)
@@ -501,6 +505,32 @@ func hidesValidate(t types.Type, index []int) bool {
 			}
 		}
 		t = st.Field(index[0]).Type()
+	}
+	return false
+}
+
+// embedsValidate reports whether a struct embedded in t, at any depth, has a Validate method.
+func embedsValidate(t types.Type, seen map[types.Type]bool) bool {
+	if p, ok := t.Underlying().(*types.Pointer); ok {
+		t = p.Elem()
+	}
+	st, ok := t.Underlying().(*types.Struct)
+	if !ok || seen[t] {
+		return false
+	}
+	seen[t] = true
+	for f := range st.Fields() {
+		if !f.Embedded() {
+			continue
+		}
+		if obj, _, _ := types.LookupFieldOrMethod(f.Type(), true, nil, "Validate"); obj != nil {
+			if _, ok := obj.(*types.Func); ok {
+				return true
+			}
+		}
+		if embedsValidate(f.Type(), seen) {
+			return true
+		}
 	}
 	return false
 }

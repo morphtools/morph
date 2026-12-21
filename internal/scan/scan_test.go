@@ -2029,6 +2029,8 @@ func (V2) Validate()error{return nil}
 type Near struct{ V1 }
 type V3 struct{ C int §json:"c"§ }
 func (*V3) Validate()error{return nil}
+type Hider struct{ V1; Validate bool §json:"validate"§ }
+type Deep struct{ Hider }
 `
 	for _, tc := range []struct{ fields, code, message, fix string }{
 		{"*Base", "203", "Input.Base is an embedded pointer.", "Embed the struct by value. For an optional object, give the field a name, such as Base *Base §json:\"base,omitempty\"§."},
@@ -2045,6 +2047,9 @@ func (*V3) Validate()error{return nil}
 		{"T1; T2", "203", "Input.T1 is embedded but has its own JSON or text methods.", "Give the field a name, such as T1 T1 §json:\"t1\"§."},
 		{"V1; V2", "107", "Input embeds more than one type with a Validate method, but Go promotes at most one of them.", "Write func (in Input) Validate() error that calls the Validate method of each embedded type."},
 		{"Near; V2", "107", "Input embeds more than one type with a Validate method, but Go promotes at most one of them.", "calls the Validate method of each embedded type."},
+		{"V1; Validate bool §json:\"validate\"§", "107", "Input.Validate is a field, so it hides the Validate method of an embedded type, and Go does not promote that method.", "Rename the Go field, for example to Validated. The wire name in the tag can stay. Then the Validate method of the embedded type runs."},
+		{"Hider", "107", "Input.Validate is a field, so it hides", "Rename the Go field"},
+		{"Deep", "107", "Input.Validate is a field, so it hides", "Rename the Go field"},
 		{"V3", "107", "Invalid Validate method.", "Use func (in V3) Validate() error."},
 	} {
 		t.Run(tc.fields, func(t *testing.T) {
@@ -2065,6 +2070,12 @@ func (*V3) Validate()error{return nil}
 	root = fixture(t)
 	write(t, root, "app/api/op.go", "package route\nimport \"net/http\""+models+"type Input struct{ V1; V2 }\nfunc (Input) Validate()error{return nil}\n// morph:POST\nfunc op(*http.Request,Input)(bool,error){panic(0)}\n")
 	valid(t, root)
+	// A field named Validate is fine when no embedded type has a Validate method.
+	for _, fields := range []string{"Base; Validate bool §json:\"validate\"§", "F1; F2"} {
+		root = fixture(t)
+		write(t, root, "app/api/op.go", "package route\nimport \"net/http\""+models+"type F1 struct{ Validate bool §json:\"f1\"§ }\ntype F2 struct{ Validate bool §json:\"f2\"§ }\ntype Input struct{ "+fields+" }\n// morph:POST\nfunc op(*http.Request,Input)(bool,error){panic(0)}\n")
+		valid(t, root)
+	}
 }
 
 func TestPointerResultRename(t *testing.T) {
