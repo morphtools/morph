@@ -28,8 +28,8 @@ export interface Issue {
 	message: string;
 }
 
-// Issues for an integer outside the safe range of a 64-bit integer field without ,string. Go can
-// send such a value to a fresh client, so a decode error with only these does not suggest to
+// Issues for an integer outside the safe range of a 64-bit integer field without ,string, or for a
+// value that is nested too deep. Go can send such a value to a fresh client, so a decode error with only these does not suggest to
 // generate again. Go cannot send a value outside the range of any other type: there the client
 // is stale, for example after Go widened int32 to int64.
 const rangeIssues = new WeakSet<Issue>();
@@ -129,14 +129,20 @@ function plainObject(value: unknown): value is Record<string, unknown> {
 	return prototype === null || Object.getPrototypeOf(prototype) === null;
 }
 
-// Go writes a map key as text, so an integer key has the full range of its type.
-function validKey(type: Descriptor, key: string): boolean {
-	if (type.kind === "string") return !loneSurrogate.test(key);
-	if (type.kind === "enum") return type.values?.includes(key) ?? false;
-	if (!decimal(key, !type.kind.startsWith("u"))) return false;
-	if (!Object.hasOwn(ranges, type.kind)) return true;
-	const [min, max] = ranges[type.kind as keyof typeof ranges];
-	return Number(key) >= min && Number(key) <= max;
+// Returns why a map key is not valid. Go writes a key as text, so an integer key has the full range of
+// its type.
+function keyProblem(type: Descriptor, key: string): string | undefined {
+	if (type.kind === "string") return loneSurrogate.test(key) ? "Invalid Unicode text in a map key" : undefined;
+	if (type.kind === "enum") return type.values?.includes(key) ? undefined : "Invalid enum value as a map key";
+	const signed = !type.kind.startsWith("u");
+	let valid = decimal(key, signed);
+	let min: number | string = signed ? minInt64 : 0;
+	let max: number | string = signed ? maxInt64 : maxUint64;
+	if (Object.hasOwn(ranges, type.kind)) {
+		[min, max] = ranges[type.kind as keyof typeof ranges];
+		valid &&= Number(key) >= min && Number(key) <= max;
+	}
+	return valid ? undefined : `Expected a map key with decimal text between ${min} and ${max} (${type.kind}).`;
 }
 
 // A Node.js Buffer and an array from another realm are a Uint8Array too. Other views are not.
@@ -188,7 +194,7 @@ export function convert(
 		if (range) rangeIssues.add(issue);
 		issues.push(issue);
 	};
-	if (path.length > maxDepth) return fail(`Nested deeper than ${maxDepth} levels`);
+	if (path.length > maxDepth) return fail(`Nested deeper than ${maxDepth} levels`, true);
 	if (value === null && type.nullable) return null;
 	if (type.kind === "json" && !encode) return value;
 	if (typeof value === "string" && loneSurrogate.test(value)) return fail("Invalid Unicode text");
@@ -254,10 +260,11 @@ export function convert(
 				// The client omits undefined, as with an optional property.
 				if (item === undefined) continue;
 				const child = [...path, key];
-				if (validKey(type.key, key)) {
+				const problem = keyProblem(type.key, key);
+				if (problem === undefined) {
 					entries.push([key, convert(type.elem, item, direction, issues, child, "value", chain)]);
 				} else {
-					issues.push({ path: child, code: "invalid_type", message: `Invalid ${type.key.kind} map key` });
+					issues.push({ path: child, code: "invalid_type", message: problem });
 				}
 			}
 			// fromEntries defines __proto__ as an ordinary property and never sets a prototype.
@@ -265,7 +272,10 @@ export function convert(
 		}
 		case "bytes": {
 			if (encode && type.codec !== "base64") {
-				return byteArray(value) ? toBase64(value) : fail("Expected a Uint8Array");
+				if (!byteArray(value)) return fail("Expected a Uint8Array");
+				// The bytes are gone after a transfer, for example with postMessage, and the length is 0.
+				if ((value.buffer as ArrayBuffer).detached) return fail("Expected a Uint8Array that is not detached");
+				return toBase64(value);
 			}
 			const binary = fromBase64(value);
 			if (binary === undefined) return fail("Expected standard base64 text with padding");

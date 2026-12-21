@@ -183,7 +183,8 @@ func (w *walk) model(t types.Type, pos token.Pos, path string, opt fieldOptions)
 		return fail("json.Number has no exact TypeScript type.", fix)
 	default:
 		if n, ok := t.(*types.Named); ok {
-			if reason, fix := w.name(&m, n); reason != "" {
+			// A type with a codec is a string in TypeScript, so it needs no name.
+			if reason, fix := w.name(&m, n); reason != "" && c == kindCodec {
 				return fail(reason, fix)
 			}
 		}
@@ -192,7 +193,7 @@ func (w *walk) model(t types.Type, pos token.Pos, path string, opt fieldOptions)
 		if opt.input {
 			return fail(fmt.Sprintf("the operation input has its own or promoted %s methods.", c), "Remove the methods, or give an embedded type that has them a field name. Morph reads the fields of the input itself.")
 		}
-		if reason, fix := w.codecProblem(t, c, pointer); reason != "" {
+		if reason, fix := w.codecProblem(t, c, pointer, false); reason != "" {
 			return fail(reason, fix)
 		}
 		if c == jsonCodec && opt.codec != "string" {
@@ -389,13 +390,13 @@ func (w *walk) key(t types.Type, pos token.Pos, path string) contract.Type {
 	case hasText && basic != nil && basic.Kind() == types.String:
 		return fail("encoding/json writes the map key "+label(t)+" without its text methods but reads it with them.", "Use string or a named string type without text methods as the key.")
 	case hasText:
-		if reason, fix := w.codecProblem(t, textCodec, false); reason != "" {
+		if reason, fix := w.codecProblem(t, textCodec, false, true); reason != "" {
 			return fail(reason, fix)
 		}
 		m.Kind = "string"
 	}
 	if n, ok := t.(*types.Named); ok {
-		if reason, fix := w.name(&m, n); reason != "" {
+		if reason, fix := w.name(&m, n); reason != "" && !hasText {
 			return fail(reason, fix)
 		}
 	}

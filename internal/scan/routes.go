@@ -459,8 +459,8 @@ func (s *scanState) validate(n *types.Named, input contract.Type, fn *ast.FuncDe
 		return
 	}
 	obj, index, _ := types.LookupFieldOrMethod(n, true, nil, "Validate")
-	if obj == nil && index != nil {
-		s.report(s.at(n.Obj().Pos()), "MORPH107", n.Obj().Name()+" embeds more than one type with a Validate method, so Go promotes none of them and no validation runs.", "Write func (in "+receiver(n)+") Validate() error that calls the Validate method of each embedded type.")
+	if obj == nil && index != nil || hidesValidate(n, index) {
+		s.report(s.at(n.Obj().Pos()), "MORPH107", n.Obj().Name()+" embeds more than one type with a Validate method, but Go promotes at most one of them.", "Write func (in "+receiver(n)+") Validate() error that calls the Validate method of each embedded type.")
 		return
 	}
 	method, ok := obj.(*types.Func)
@@ -479,6 +479,30 @@ func (s *scanState) validate(n *types.Named, input contract.Type, fn *ast.FuncDe
 	} else if decl := s.validators[method]; decl != nil {
 		check(decl.Body)
 	}
+}
+
+// hidesValidate reports whether t gets the Validate method at index from an embedded struct while
+// another embedded struct next to it has one too. Go then runs only the first.
+func hidesValidate(t types.Type, index []int) bool {
+	for ; len(index) > 1; index = index[1:] {
+		st, ok := t.Underlying().(*types.Struct)
+		if !ok {
+			return false
+		}
+		for i := range st.NumFields() {
+			f := st.Field(i)
+			if i == index[0] || !f.Embedded() {
+				continue
+			}
+			if obj, _, _ := types.LookupFieldOrMethod(f.Type(), true, nil, "Validate"); obj != nil {
+				if _, ok := obj.(*types.Func); ok {
+					return true
+				}
+			}
+		}
+		t = st.Field(index[0]).Type()
+	}
+	return false
 }
 
 // receiver returns the type of a method receiver as a method declaration writes it, such as

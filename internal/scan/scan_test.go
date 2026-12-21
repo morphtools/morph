@@ -1583,6 +1583,13 @@ type ReadOnly struct{ n int }
 func (*ReadOnly) UnmarshalText([]byte)error{panic(0)}
 type JSONReadOnly struct{ n int }
 func (*JSONReadOnly) UnmarshalJSON([]byte)error{panic(0)}
+type Encoder = jsontext.Encoder
+type Aliased struct{ n int }
+func (Aliased) MarshalJSONTo(*Encoder)error{panic(0)}
+func (*Aliased) UnmarshalJSONFrom(*jsontext.Decoder)error{panic(0)}
+type Tagged[T any] struct{ n int }
+func (Tagged[T]) MarshalText()([]byte,error){panic(0)}
+func (*Tagged[T]) UnmarshalText([]byte)error{panic(0)}
 type Wrapped struct{ uuid.UUID }
 type Meta json.RawMessage
 type Meta2 Meta
@@ -1640,6 +1647,7 @@ func TestOutputTypes(t *testing.T) {
 		{"map[int]string", "map[int64]string"},
 		{"map[uint8]string", "map[uint8]string"},
 		{"map[time.Duration]string", "map[int64]string"},
+		{"map[Tagged[struct{}]]Tagged[struct{}]", "map[string]string"},
 		{"map[uuid.UUID]map[Level]bool", "map[string]map[string]bool"},
 		{"[]map[string]Raw", "[]map[string]json"},
 		{"Page[Page[Post]]", "PagePagePost{items:[]PagePost{items:[]Post{id:string}}}"},
@@ -1697,6 +1705,7 @@ func op(*http.Request,Input)(bool,error){panic(0)}
 func TestTypeDiagnostics(t *testing.T) {
 	const field = "struct{ A %s §json:\"a\"§ }"
 	tests := []struct{ typ, message, fix string }{
+		{"struct{ A Aliased §json:\"a\"§ }", "A: Aliased has its own JSON methods", "Add morph:\"string\""},
 		{"*[]string", "[]string: pointer to slice.", "Use the slice without the pointer. Morph sends a nil slice as []."},
 		{"*map[string]int", "map[string]int: pointer to map.", "Use the map without the pointer. Morph sends a nil map as {}."},
 		{"**Post", "*Post: pointer to pointer.", "Use a single pointer, such as *string."},
@@ -1712,7 +1721,7 @@ func TestTypeDiagnostics(t *testing.T) {
 		{fmt.Sprintf(field, "Money"), "A: Money has its own JSON methods, so Morph cannot tell what it sends.", "Add morph:\"string\" if the type writes a JSON string. Otherwise use string or a struct without JSON methods."},
 		{"ReadOnly", "ReadOnly: ReadOnly has no MarshalText method.", "Add func (v ReadOnly) MarshalText() ([]byte, error), or use string or a struct without text methods."},
 		{"JSONReadOnly", "JSONReadOnly has no MarshalJSON method.", "Add func (v JSONReadOnly) MarshalJSON() ([]byte, error)"},
-		{"Pointers", "Pointers: Pointers has MarshalText only on a pointer receiver, so encoding/json does not call it here.", "Use a value receiver: func (v Pointers) MarshalText() ([]byte, error). Or use the pointer *Pointers."},
+		{"Pointers", "Pointers: Pointers has MarshalText only on a pointer receiver, so encoding/json does not always call it.", "Use a value receiver: func (v Pointers) MarshalText() ([]byte, error). Or use the pointer *Pointers."},
 		{"struct{ A big.Int §json:\"a\" morph:\"string\"§ }", "Int has MarshalJSON only on a pointer receiver", "Or use the pointer *Int."},
 		{"Wrapped", "Wrapped: Wrapped gets MarshalText, AppendText and UnmarshalText from an embedded field, so encoding/json sends the whole struct as that one value.", "Give the embedded type a field name, such as ID uuid.UUID §json:\"id\"§."},
 		{"struct{ uuid.UUID §json:\"-\"§; A int §json:\"a\"§ }", "from an embedded field", "Give the embedded type a field name"},
@@ -1726,7 +1735,7 @@ func TestTypeDiagnostics(t *testing.T) {
 		{"map[Money]int", "invalid map key type Money.", "Use a string"},
 		{"map[any]int", "invalid map key type any.", "Use a string"},
 		{"map[Handle]int", "map[Handle]int[key]: encoding/json writes the map key Handle without its text methods but reads it with them.", "Use string or a named string type without text methods as the key."},
-		{"map[Pointers]int", "Pointers has MarshalText only on a pointer receiver", "Use a value receiver"},
+		{"map[Pointers]int", "Pointers has MarshalText only on a pointer receiver", "Use a value receiver: func (v Pointers) MarshalText() ([]byte, error)."},
 		{"struct{ A map[string]int64 §json:\"a,string\"§ }", "the JSON string option does not apply to elements.", "Remove the option"},
 		{"struct{ A map[string]time.Time §json:\"a\" morph:\"date\"§ }", "conversion date does not apply to elements.", "Value time.Time §json:\"value\" morph:\"date\"§"},
 		{"struct{ A map[string]int64 §json:\"a\" morph:\"bigint\"§ }", "conversion bigint does not apply to elements.", "Value int64 §json:\"value,string\" morph:\"bigint\"§"},
@@ -2017,6 +2026,7 @@ type V1 struct{ A int §json:"a"§ }
 func (V1) Validate()error{return nil}
 type V2 struct{ B int §json:"b"§ }
 func (V2) Validate()error{return nil}
+type Near struct{ V1 }
 type V3 struct{ C int §json:"c"§ }
 func (*V3) Validate()error{return nil}
 `
@@ -2033,7 +2043,8 @@ func (*V3) Validate()error{return nil}
 		{"A int §json:\"a\"§; B int §json:\"a\"§", "203", "Input.B duplicates \"a\" at", "Choose a unique wire name."},
 		{"Paging", "201", "Input.Paging.Limit: interface type any has no TypeScript type.", "Use a supported scalar, such as string."},
 		{"T1; T2", "203", "Input.T1 is embedded but has its own JSON or text methods.", "Give the field a name, such as T1 T1 §json:\"t1\"§."},
-		{"V1; V2", "107", "Input embeds more than one type with a Validate method, so Go promotes none of them and no validation runs.", "Write func (in Input) Validate() error that calls the Validate method of each embedded type."},
+		{"V1; V2", "107", "Input embeds more than one type with a Validate method, but Go promotes at most one of them.", "Write func (in Input) Validate() error that calls the Validate method of each embedded type."},
+		{"Near; V2", "107", "Input embeds more than one type with a Validate method, but Go promotes at most one of them.", "calls the Validate method of each embedded type."},
 		{"V3", "107", "Invalid Validate method.", "Use func (in V3) Validate() error."},
 	} {
 		t.Run(tc.fields, func(t *testing.T) {

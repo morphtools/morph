@@ -362,7 +362,7 @@ test("decode errors suggest generating again only for a possibly stale client", 
 	t.mock.method(globalThis, "fetch", async () => Response.json({ count: 2 ** 53 }));
 	await assert.rejects(wide(), {
 		kind: "decode",
-		message: "Invalid response: a value is outside the range of its type. See the issues.",
+		message: "Invalid response: a value is outside the limits of the client. See the issues.",
 	});
 });
 
@@ -394,7 +394,7 @@ test("a value outside a range that Go cannot send means a stale client", async (
 
 test("a fraction or malformed decimal text for an integer is a wrong type, not a range issue", async (t) => {
 	const stale = "Invalid response. If the Go route changed, run morph generate.";
-	const range = "Invalid response: a value is outside the range of its type. See the issues.";
+	const range = "Invalid response: a value is outside the limits of the client. See the issues.";
 	const cases = [
 		// A route that now returns float64 1.5 to a client generated for int64.
 		[{ kind: "int64" }, 1.5, stale],
@@ -975,7 +975,7 @@ test("an unsafe integer in a map suggests a Go type that fits a map", async (t) 
 	const { op, respond } = echo(t, map({ kind: "int64" }));
 	respond('{"value":{"a":9007199254740993}}');
 	await assert.rejects(op({ value: {} }), (error) => {
-		assert.match(error.message, /outside the range/);
+		assert.match(error.message, /outside the limits/);
 		assert.match(error.issues[0].message, /map\[string\]string with decimal text/);
 		return true;
 	});
@@ -1002,6 +1002,10 @@ test("bytes are a Uint8Array and canonical base64 on the wire", async (t) => {
 	for (const value of [null, "AQI=", [1], buffer, new DataView(buffer), new Uint8ClampedArray(1), new Int8Array(1)]) {
 		assert.deepEqual(issuePaths(op.inputSchema.safeParse({ value }).issues), [["value"]]);
 	}
+	// A transfer leaves an empty array, which must not go out as no data.
+	const moved = new Uint8Array([1, 2, 3]);
+	structuredClone(moved.buffer, { transfer: [moved.buffer] });
+	assert.deepEqual(issuePaths(op.inputSchema.safeParse({ value: moved }).issues), [["value"]]);
 });
 
 const malformed = [
@@ -1205,7 +1209,9 @@ test("cyclic and very deep values give an issue", async (t) => {
 			await assert.rejects(op({ value }), { kind: "input" });
 			// Build the text by hand: JSON.stringify can overflow the stack.
 			respond(`{"value":${'{"a":'.repeat(depth)}{}${"}".repeat(depth)}}`);
-			if (type === TreeDescriptor) await assert.rejects(op({ value: {} }), { kind: "decode" });
+			// Go sends such a value, so a new generation does not help.
+			if (type === TreeDescriptor)
+				await assert.rejects(op({ value: {} }), { kind: "decode", message: /outside the limits of the client/ });
 		}
 		const { op } = echo(t, json);
 		assert.equal(op.inputSchema.safeParse({ value: nest(depth, (inner) => [inner], 1) }).issues.length, 1);

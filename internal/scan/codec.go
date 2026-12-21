@@ -62,13 +62,18 @@ func (m codecMethod) on(t types.Type) (depth int, ok bool) {
 	return len(index), strings.Join(params, ", ") == m.params && strings.Join(results, "") == m.results
 }
 
+// tuple returns the types with full package paths. It resolves aliases, which types.TypeString keeps.
 func tuple(vars *types.Tuple) []string {
 	var list []string
 	for v := range vars.Variables() {
-		if types.Identical(v.Type(), types.NewSlice(types.Typ[types.Uint8])) {
+		t := types.Unalias(v.Type())
+		if p, ok := t.(*types.Pointer); ok {
+			t = types.NewPointer(types.Unalias(p.Elem()))
+		}
+		if types.Identical(t, types.NewSlice(types.Typ[types.Uint8])) {
 			list = append(list, "[]byte")
 		} else {
-			list = append(list, types.TypeString(v.Type(), (*types.Package).Path))
+			list = append(list, types.TypeString(t, (*types.Package).Path))
 		}
 	}
 	return list
@@ -96,8 +101,9 @@ func readsText(t types.Type) bool {
 
 // codecProblem explains why Morph cannot use the methods of codec c on t, or returns no reason. A
 // pointer value has the methods with a pointer receiver in both directions. Without a pointer,
-// encoding/json ignores such a method when it writes a struct field, an array item or a map value.
-func (w *walk) codecProblem(t types.Type, c codec, pointer bool) (reason, fix string) {
+// encoding/json calls such a method only when it writes a value that is addressable, such as a slice
+// item, so what it sends for one type depends on the place of the value.
+func (w *walk) codecProblem(t types.Type, c codec, pointer, key bool) (reason, fix string) {
 	name := label(t)
 	var usual codecMethod
 	var promoted []string
@@ -132,8 +138,11 @@ func (w *walk) codecProblem(t types.Type, c codec, pointer bool) (reason, fix st
 	case ready:
 		return "", ""
 	case onPointer != "":
-		return fmt.Sprintf("%s has %s only on a pointer receiver, so encoding/json does not call it here.", name, onPointer),
-			fmt.Sprintf("Use a value receiver: %s. Or use the pointer *%s.", usual.declaration(name), name)
+		fix = fmt.Sprintf("Use a value receiver: %s.", usual.declaration(name))
+		if !key {
+			fix += fmt.Sprintf(" Or use the pointer *%s.", name)
+		}
+		return fmt.Sprintf("%s has %s only on a pointer receiver, so encoding/json does not always call it.", name, onPointer), fix
 	}
 	return fmt.Sprintf("%s has no %s method.", name, usual.name),
 		fmt.Sprintf("Add %s, or use string or a struct without %s methods.", usual.declaration(name), c)
