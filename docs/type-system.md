@@ -102,7 +102,7 @@ Infer the application payload alone. Exclude the request, context, signal, adapt
 | `map[K]T` | `{ [key: string]: T }`, never null | The server encodes a nil map as `{}` at any depth. The Go decoder still reads null as nil. K has a string kind, an integer kind or text methods. Integer keys are canonical decimal text with the full range of the Go type. `omitempty` and `omitzero` follow the slice rules |
 | `map[Enum]T` | `{ [key in Enum]?: T }` | Reject a key outside the enum. Every key is optional |
 | `[]byte` | `Uint8Array<ArrayBuffer>`, or `string` with `morph:"base64"`, never null | Standard base64 with padding, canonical only: no line breaks and no nonzero trailing bits. The server encodes nil as `""`. The Go decoder still reads null as nil. `omitempty` and `omitzero` follow the slice rules |
-| `json.RawMessage` | `JsonValue` | Unchecked JSON, null included. The client checks on encoding that the value is JSON, and returns the parsed response value as it is |
+| `json.RawMessage` | `JsonValue` | JSON of any shape, null included. In both directions the client checks that the value is a `JsonValue`, so a response with `1e999`, a lone surrogate or more than 500 levels is a decode error. Go rejects duplicate names: 400 `INVALID_INPUT` in a request, 500 `INTERNAL_ERROR` in a result |
 | `[N]T` | Tuple of N elements | Check exact length before Go decoding. Limit generated tuples to 32 entries in v0 |
 | `*T` | `T \| null` | Required key without an omission option. As a result, a nil pointer sends `null`. Reject multiple pointer levels |
 
@@ -163,7 +163,7 @@ Apply conversions only to the declared field, including inside nested models. Ta
 - For an opted-in response, truncate fractional seconds to milliseconds before parsing. For an opted-in request, require a valid Date and encode it in UTC with [toISOString()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString). Reject invalid dates and UTC years outside 0000 through 9999.
 - Example: `2026-12-14T10:30:00.123456789+01:00` stays unchanged as a string. A Date sent back becomes `2026-12-14T09:30:00.123Z`. Use strings when sub-millisecond precision or the original offset matters.
 
-### Bytes and unchecked JSON
+### Bytes and raw JSON
 
 - Use standard base64 in both directions and for both application types. Accept only what the Go encoder writes. A `Uint8Array` from another realm and a Node.js `Buffer` are byte arrays too.
 - The request body limit of 1 MiB counts the base64 text, so a request holds less than 768 KiB of data.

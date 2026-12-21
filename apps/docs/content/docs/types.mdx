@@ -373,7 +373,7 @@ The tag does not work with `*big.Int`, because `big.Int` writes a number. Use a 
 
 ## Raw JSON
 
-`json.RawMessage` holds JSON that Morph does not check, such as a JSON column of a database. In TypeScript, it is `JsonValue`, which you can import from `@/morph`:
+`json.RawMessage` holds JSON whose fields Morph does not check, such as a JSON column of a database. In TypeScript, it is `JsonValue`, which you can import from `@/morph`:
 
 ```go
 Meta json.RawMessage `json:"meta"` // TypeScript: JsonValue
@@ -381,7 +381,8 @@ Meta json.RawMessage `json:"meta"` // TypeScript: JsonValue
 
 - `JsonValue` includes `null`. A `nil` value in a required field also sends `null`.
 - An integer above 2^53-1 loses digits in TypeScript, without an error. Use a typed field for such a value.
-- A repeated name in an object of the value gives 500 `INTERNAL_ERROR`, as in a request.
+- A repeated name in an object of the value is an error. In a request, the route answers 400 `INVALID_INPUT`. In a result, it answers 500 `INTERNAL_ERROR`.
+- If a response has a number that is too large for JavaScript, such as `1e999`, the call fails with a `MorphError` of kind `decode`.
 - A TypeScript `interface` does not fit `JsonValue`, but a `type` does. Declare the value with a `type`.
 
 If you know the fields, use a struct. Then Morph checks them.
