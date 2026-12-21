@@ -1,5 +1,12 @@
 # @morphtools/tanstack
 
+## 0.1.15
+
+### Patch Changes
+
+- Updated dependencies [[`73bdae1`](https://github.com/morphtools/morph/commit/73bdae1a19c8a4687cedf9e3ef615b4ee6ad21b0)]:
+  - @morphtools/core@0.1.15
+
 ## 0.1.14
 
 ### Patch Changes
