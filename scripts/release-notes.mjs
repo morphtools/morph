@@ -69,8 +69,7 @@ npx @morphtools/core@${version} init
 Update an app that uses Morph:
 
 \`\`\`sh
-go get -tool github.com/morphtools/morph/cmd/morph@v${version}
-npm install --save-exact @morphtools/core@${version}
+npx --no morph upgrade ${version}
 \`\`\`
 
 ## Changes
