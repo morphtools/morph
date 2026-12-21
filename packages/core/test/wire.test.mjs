@@ -76,3 +76,113 @@ test("Go decodes the catch-all segments of client URLs, including an encoded sla
 		.map((line) => JSON.parse(line));
 	assert.deepEqual(decoded, [["a"], ["a/b", "c"], ["%2F", "é x", "?#&"], [], []]);
 });
+
+const string = { kind: "string" };
+const field = (name, type, optional = false) => ({ name, source: "json", optional, type });
+const node = {
+	kind: "struct",
+	fields: [
+		field("name", string),
+		field("children", {
+			kind: "slice",
+			get elem() {
+				return node;
+			},
+		}),
+		{
+			name: "next",
+			source: "json",
+			optional: true,
+			get type() {
+				return node;
+			},
+		},
+	],
+};
+const model = {
+	kind: "struct",
+	fields: [
+		field("id", string),
+		field("counts", { kind: "map", key: { kind: "int64" }, elem: { kind: "int32" } }),
+		field("names", { kind: "map", key: string, elem: string }),
+		field("data", { kind: "bytes" }),
+		field("text", { kind: "bytes", codec: "base64" }),
+		field("tree", node),
+		field("raw", { kind: "json" }),
+		field("note", { kind: "json" }, true),
+	],
+};
+const id = "6ba7b810-9dad-11d1-80b4-00c04fd430c8";
+const types = (...bodies) =>
+	execFileSync("go", ["run", "./testdata/types.go", ...bodies], { cwd: import.meta.dirname, encoding: "utf8" })
+		.trim()
+		.split("\n");
+
+test("the client decodes maps, bytes, recursive structs, raw JSON and UUIDs from Go", async (t) => {
+	const read = operation(
+		{ contractVersion: 1, name: "types", method: "GET", path: "/api/types", output: model },
+		{ origin: "https://example.org" }
+	);
+	const responses = types();
+	t.mock.method(globalThis, "fetch", async () => new Response(responses.shift()));
+	// The zero value: a nil map, slice and byte slice are empty, and nil raw JSON is null.
+	assert.deepEqual(await read(), {
+		id: "00000000-0000-0000-0000-000000000000",
+		counts: {},
+		names: {},
+		data: new Uint8Array(),
+		text: "",
+		tree: { name: "", children: [] },
+		raw: null,
+	});
+	assert.deepEqual(await read(), {
+		id,
+		counts: { "-9223372036854775808": 1, "7": -2 },
+		names: { [id]: "a" },
+		data: new Uint8Array([251, 255, 0]),
+		text: "aGk=",
+		tree: { name: "a", children: [{ name: "b", children: [] }], next: { name: "c", children: [] } },
+		raw: JSON.parse('{"__proto__":[1,null]}'),
+		note: null,
+	});
+});
+
+test("Go accepts maps, bytes, recursive structs, raw JSON and UUIDs from the client", async (t) => {
+	const op = operation(
+		{ contractVersion: 1, name: "types", method: "POST", path: "/api/types", input: model, output: model },
+		{ origin: "https://example.org" }
+	);
+	const empty = {
+		id,
+		counts: {},
+		names: {},
+		data: new Uint8Array(),
+		text: "",
+		tree: { name: "", children: [] },
+		raw: [],
+	};
+	const inputs = [
+		empty,
+		{ ...empty, raw: null, note: null },
+		{
+			id,
+			counts: { "9223372036854775807": 1, "-1": -2147483648 },
+			names: { [id]: "é" },
+			data: new Uint8Array([0, 251, 255, 62]),
+			text: "AA==",
+			tree: { name: "a", children: [{ name: "b", children: [], next: { name: "c", children: [] } }] },
+			raw: JSON.parse('{"__proto__":{"a":[1.5,true,null]}}'),
+			note: { b: "\u2028" },
+		},
+	];
+	const bodies = [];
+	let responses = [];
+	t.mock.method(globalThis, "fetch", async (_url, init) => {
+		bodies.push(init.body);
+		return new Response(responses.shift());
+	});
+	for (const input of inputs) await op(input).catch(() => {});
+	assert.equal(bodies.length, inputs.length);
+	responses = types(...bodies).slice(2);
+	for (const input of inputs) assert.deepEqual(await op(input), input);
+});

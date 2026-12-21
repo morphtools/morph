@@ -1,6 +1,6 @@
 import { convert, outOfRange, type Descriptor, type Issue } from "./codec.ts";
 
-export type { Descriptor, Issue } from "./codec.ts";
+export type { Descriptor, Issue, JsonValue } from "./codec.ts";
 
 export interface ServerConfig {
 	origin: string;

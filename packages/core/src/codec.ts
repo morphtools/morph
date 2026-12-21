@@ -2,10 +2,12 @@
 export interface Descriptor {
 	kind: string;
 	nullable?: boolean;
-	codec?: "bigint" | "date";
+	codec?: "bigint" | "date" | "base64";
 	text?: boolean;
 	fields?: readonly Field[];
-	elem?: Descriptor;
+	key?: Descriptor;
+	// A getter in a recursive model. It can return the elem of another descriptor.
+	elem?: Descriptor | undefined;
 	length?: number;
 	values?: readonly string[];
 }
@@ -16,6 +18,9 @@ interface Field {
 	optional?: boolean;
 	type: Descriptor;
 }
+
+/** JSON that Morph does not check, from a Go json.RawMessage. */
+export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 
 export interface Issue {
 	path: (string | number)[];
@@ -33,8 +38,9 @@ export function outOfRange(issue: Issue): boolean {
 	return rangeIssues.has(issue);
 }
 
-// Where a value is: a JSON field, a path or query field, a slice or array item or the whole result.
-type Place = "json" | "url" | "item" | "result";
+// Where a value is: a JSON field, a path or query field, a slice or array item, a map value or the
+// whole result.
+type Place = "json" | "url" | "item" | "value" | "result";
 
 // The Go change that allows a 64-bit integer above 2^53-1 at each place. See the Integers section
 // of the type docs. A JSON field gets its own name in the tag, see largeInteger.
@@ -42,6 +48,8 @@ const largeIntegers: Record<Place, string> = {
 	json: 'For larger values, use a Go struct field tagged json:"id,string". For TypeScript bigint, also add morph:"bigint".',
 	url: 'For larger values, add morph:"bigint" to the Go field for TypeScript bigint, or use a Go string field.',
 	item: 'For larger items, use []string with decimal text, or a slice of structs with a field tagged json:"value,string".',
+	value:
+		'For larger values, use map[string]string with decimal text, or a map of structs with a field tagged json:"value,string".',
 	result: 'For larger values, return a struct with a field tagged json:"id,string", or a Go string.',
 };
 
@@ -114,13 +122,65 @@ function validDate(value: unknown): value is Date {
 	return value instanceof Date && value.getUTCFullYear() >= 0 && value.getUTCFullYear() <= 9999;
 }
 
+// Object.prototype has no prototype, also in another realm such as an iframe or a test sandbox.
+function plainObject(value: unknown): value is Record<string, unknown> {
+	if (typeof value !== "object" || value === null) return false;
+	const prototype: unknown = Object.getPrototypeOf(value);
+	return prototype === null || Object.getPrototypeOf(prototype) === null;
+}
+
+// Go writes a map key as text, so an integer key has the full range of its type.
+function validKey(type: Descriptor, key: string): boolean {
+	if (type.kind === "string") return !loneSurrogate.test(key);
+	if (type.kind === "enum") return type.values?.includes(key) ?? false;
+	if (!decimal(key, !type.kind.startsWith("u"))) return false;
+	if (!Object.hasOwn(ranges, type.kind)) return true;
+	const [min, max] = ranges[type.kind as keyof typeof ranges];
+	return Number(key) >= min && Number(key) <= max;
+}
+
+// A Node.js Buffer and an array from another realm are a Uint8Array too. Other views are not.
+function byteArray(value: unknown): value is Uint8Array {
+	return ArrayBuffer.isView(value) && (value as Uint8Array)[Symbol.toStringTag] === "Uint8Array";
+}
+
+function toBase64(bytes: Uint8Array): string {
+	let binary = "";
+	// A call has a limited number of arguments.
+	for (let start = 0; start < bytes.length; start += 8192) {
+		binary += String.fromCharCode(...bytes.subarray(start, start + 8192));
+	}
+	return btoa(binary);
+}
+
+// The bytes of the text as a binary string. atob also accepts spaces, missing padding and nonzero
+// trailing bits, which the Go decoder rejects, so the text must be what btoa writes.
+function fromBase64(text: unknown): string | undefined {
+	if (typeof text !== "string") return undefined;
+	try {
+		const binary = atob(text);
+		return btoa(binary) === text ? binary : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+// An unchecked JSON value is a scalar, a list or an object of unchecked JSON values.
+const json: Descriptor = { kind: "json" };
+const jsonList: Descriptor = { kind: "slice", elem: json };
+const jsonObject: Descriptor = { kind: "map", key: { kind: "string" }, elem: json };
+
+// Recursive models have no depth of their own. This limit is far below the stack size of a browser.
+const maxDepth = 500;
+
 export function convert(
 	type: Descriptor,
 	value: unknown,
 	direction: "encode" | "decode",
 	issues: Issue[],
 	path: Issue["path"] = [],
-	place: Place = "result"
+	place: Place = "result",
+	parents: readonly unknown[] = []
 ): unknown {
 	const encode = direction === "encode";
 	const fail = (message: string, range = false) => {
@@ -128,8 +188,21 @@ export function convert(
 		if (range) rangeIssues.add(issue);
 		issues.push(issue);
 	};
+	if (path.length > maxDepth) return fail(`Nested deeper than ${maxDepth} levels`);
 	if (value === null && type.nullable) return null;
+	if (type.kind === "json" && !encode) return value;
 	if (typeof value === "string" && loneSurrogate.test(value)) return fail("Invalid Unicode text");
+	if (type.kind === "json") {
+		if (value === null || typeof value === "string" || typeof value === "boolean" || Number.isFinite(value))
+			return value;
+		if (!Array.isArray(value) && !plainObject(value)) {
+			return fail("Expected a JSON value: null, a boolean, a finite number, a string, an array or a plain object");
+		}
+		type = Array.isArray(value) ? jsonList : jsonObject;
+	}
+	const object = typeof value === "object" && value !== null;
+	if (object && parents.includes(value)) return fail("Cyclic value");
+	const chain = object ? [...parents, value] : parents;
 
 	switch (type.kind) {
 		case "struct": {
@@ -152,13 +225,13 @@ export function convert(
 					continue;
 				}
 				// As in the Go decoder, an optional field is left out and is never null, also with a
-				// descriptor that allows null for its type.
-				if (item === null && field.optional) {
+				// descriptor that allows null for its type. In unchecked JSON, null is a value.
+				if (item === null && field.optional && field.type.kind !== "json") {
 					issues.push({ path: child, code: "invalid_type", message: "Expected a value, not null" });
 					continue;
 				}
 				const at = field.source === "json" ? "json" : "url";
-				const converted = convert(field.type, item, direction, issues, child, at);
+				const converted = convert(field.type, item, direction, issues, child, at, chain);
 				if (field.source === "path" && converted !== undefined) checkPath(field, converted, child, issues);
 				result[key] = converted;
 			}
@@ -170,9 +243,36 @@ export function convert(
 			if (type.kind === "array" && value.length !== (type.length ?? 0)) return fail("Incorrect array length");
 			const items: unknown[] = [];
 			for (let index = 0; index < value.length; index++) {
-				items.push(convert(type.elem, value[index], direction, issues, [...path, index], "item"));
+				items.push(convert(type.elem, value[index], direction, issues, [...path, index], "item", chain));
 			}
 			return items;
+		}
+		case "map": {
+			if (!plainObject(value) || !type.key || !type.elem) return fail("Expected a plain object");
+			const entries: [string, unknown][] = [];
+			for (const [key, item] of Object.entries(value)) {
+				// The client omits undefined, as with an optional property.
+				if (item === undefined) continue;
+				const child = [...path, key];
+				if (validKey(type.key, key)) {
+					entries.push([key, convert(type.elem, item, direction, issues, child, "value", chain)]);
+				} else {
+					issues.push({ path: child, code: "invalid_type", message: `Invalid ${type.key.kind} map key` });
+				}
+			}
+			// fromEntries defines __proto__ as an ordinary property and never sets a prototype.
+			return Object.fromEntries(entries);
+		}
+		case "bytes": {
+			if (encode && type.codec !== "base64") {
+				return byteArray(value) ? toBase64(value) : fail("Expected a Uint8Array");
+			}
+			const binary = fromBase64(value);
+			if (binary === undefined) return fail("Expected standard base64 text with padding");
+			if (type.codec === "base64") return value;
+			const bytes = new Uint8Array(binary.length);
+			for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+			return bytes;
 		}
 		case "enum":
 			if (typeof value === "string" && type.values?.includes(value)) return value;
