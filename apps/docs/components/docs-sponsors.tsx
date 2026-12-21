@@ -37,8 +37,10 @@ export function DocsSponsors({
 	// The list can get shorter after the site reads GitHub again, so the index wraps.
 	const shown = special[current % Math.max(special.length, 1)];
 	// The same outlines as the places on the home page: dashed while empty, solid with a sponsor.
+	// The round side is half the height, not "full": an infinite radius scales the 6px corners down to 0, and then Safari
+	// on 3x screens does not draw the right edge of the dashed border.
 	const slot =
-		"mt-3.5 grid h-21 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] place-items-center rounded-l-full rounded-r-[6px]";
+		"mt-3.5 grid h-21 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] place-items-center rounded-[2.625rem_6px_6px_2.625rem]";
 	const empty = "border-[1.5px] border-dashed transition-colors";
 
 	return (
