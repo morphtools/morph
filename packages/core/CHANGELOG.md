@@ -1,5 +1,15 @@
 # @morphtools/core
 
+## 0.1.16
+
+### Patch Changes
+
+- [#61](https://github.com/morphtools/morph/pull/61) [`90ff6ff`](https://github.com/morphtools/morph/commit/90ff6ff0be949cbab9d515e33f4695f2c6c76e67) Thanks [@TheEdoRan](https://github.com/TheEdoRan)! - Routes can use more Go types. In inputs and results you can write maps such as `map[string]int` or `map[Status]int`, `[]byte` (a `Uint8Array`, or a base64 `string` with `morph:"base64"`), `json.RawMessage` (the new `JsonValue` type), generic structs such as `Page[Post]`, recursive structs such as a comment with replies, and embedded structs, whose fields go into the outer object.
+  
+  A type with text methods, such as `uuid.UUID` or `netip.Addr`, is a `string` in JSON, path and query fields and in map keys. A type with its own JSON methods, such as `decimal.Decimal`, is a `string` with the field tag `morph:"string"`.
+  
+  A route can also return a pointer such as `*Post`. The TypeScript type is then `Post | null`.
+
 ## 0.1.15
 
 ### Patch Changes
