@@ -25,7 +25,7 @@
 
 <br>
 
-Morph turns a Go function into a Next.js API route and a typed TypeScript function. You save the file. Morph writes the code in between.
+Morph turns a Go function into a Next.js API route and a typed TypeScript function. You save the file, Morph writes the code in between.
 
 > [!IMPORTANT]
 > Morph needs **Next.js 16.5.0 or later** with Turbopack and the App Router. It uses the experimental Go routes of Next.js (`experimental.goRoutes`). Morph is on 0.x, so minor releases can break the API. Read the [release notes](https://github.com/morphtools/morph/releases) before you update.

@@ -21,7 +21,7 @@ export function Hero() {
 				call it in TypeScript
 			</h1>
 			<p className="mx-auto mt-5 max-w-[34em] text-lg leading-relaxed text-pretty text-muted-foreground">
-				Morph turns a Go function into a Next.js API route and a typed TypeScript function. You save the file. Morph
+				Morph turns a Go function into a Next.js API route and a typed TypeScript function. You save the file, Morph
 				writes the code in between.
 			</p>
 			<div className="relative mt-7 flex flex-wrap justify-center gap-2.5">
