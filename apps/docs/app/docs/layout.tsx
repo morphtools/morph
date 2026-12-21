@@ -1,6 +1,8 @@
 import { DocsLayout } from "fumadocs-ui/layouts/docs";
 import type { LinkItemType } from "fumadocs-ui/layouts/shared";
 import type { ReactNode } from "react";
+import { DocsSponsors } from "@/components/docs-sponsors";
+import { getSponsors } from "@/lib/github-sponsors";
 import { baseLayoutOptions } from "@/lib/shared-layout";
 import { site } from "@/lib/site";
 import { source } from "@/lib/source";
@@ -50,9 +52,20 @@ const links: LinkItemType[] = [
 	},
 ];
 
-export default function Layout({ children }: { children: ReactNode }) {
+export default async function Layout({ children }: { children: ReactNode }) {
+	const sponsors = await getSponsors();
+
 	return (
-		<DocsLayout tree={source.getPageTree()} {...baseLayoutOptions} githubUrl={undefined} links={links}>
+		<DocsLayout
+			tree={source.getPageTree()}
+			{...baseLayoutOptions}
+			githubUrl={undefined}
+			links={links}
+			sidebar={{
+				// Fumadocs hides the table of contents, which has the sponsors, below the xl breakpoint.
+				footer: <DocsSponsors special={sponsors.special} partner={sponsors.partner} className="mt-3 xl:hidden" />,
+			}}
+		>
 			{children}
 		</DocsLayout>
 	);

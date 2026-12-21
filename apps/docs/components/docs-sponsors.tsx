@@ -11,10 +11,19 @@ import { cn } from "@/lib/utils";
 const interval = 6000;
 
 /**
- * The sponsors in the side column of each docs page. One special sponsor shows at a time. With two or more, they
- * take turns. With one or none, the place does not change.
+ * The sponsors on each docs page: under the table of contents on wide screens, and at the bottom of the sidebar on the
+ * others. One special sponsor shows at a time. With two or more, they take turns. With one or none, the place does not
+ * change.
  */
-export function DocsSponsors({ special, partner }: { special: Sponsor[]; partner: Sponsor[] }) {
+export function DocsSponsors({
+	special,
+	partner,
+	className,
+}: {
+	special: Sponsor[];
+	partner: Sponsor[];
+	className?: string;
+}) {
 	const [current, setCurrent] = useState(0);
 	const [paused, setPaused] = useState(false);
 
@@ -34,7 +43,7 @@ export function DocsSponsors({ special, partner }: { special: Sponsor[]; partner
 
 	return (
 		<div
-			className="mt-8 text-sm"
+			className={cn("text-sm", className)}
 			onMouseEnter={() => setPaused(true)}
 			onMouseLeave={() => setPaused(false)}
 			onFocus={() => setPaused(true)}
