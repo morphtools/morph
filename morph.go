@@ -3,6 +3,7 @@ package morph
 
 import (
 	"encoding/json"
+	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
@@ -146,7 +147,7 @@ func run[I, O any](c *Context, schema input, fn func(*Context, I) (O, error)) (d
 	return data, nil
 }
 
-var resultOptions = jsonv2.JoinOptions(json.DefaultOptionsV1(), jsonv2.FormatNilSliceAsNull(false), jsonv2.FormatNilMapAsNull(false))
+var resultOptions = jsonv2.JoinOptions(json.DefaultOptionsV1(), jsontext.AllowDuplicateNames(false), jsonv2.FormatNilSliceAsNull(false), jsonv2.FormatNilMapAsNull(false))
 
 func logf(r *http.Request, format string, args ...any) {
 	log.Printf("morph: %s %s: %s", printable(r.Method), printable(r.URL.Path), fmt.Sprintf(format, args...))
