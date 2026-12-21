@@ -1,5 +1,11 @@
 # @morphtools/core
 
+## 0.1.15
+
+### Patch Changes
+
+- [#56](https://github.com/morphtools/morph/pull/56) [`73bdae1`](https://github.com/morphtools/morph/commit/73bdae1a19c8a4687cedf9e3ef615b4ee6ad21b0) Thanks [@TheEdoRan](https://github.com/TheEdoRan)! - The bundled docs show the pnpm and Bun form of each `morph` command in a code block, such as `pnpm exec morph upgrade`, next to the npm one.
+
 ## 0.1.14
 
 ### Patch Changes
