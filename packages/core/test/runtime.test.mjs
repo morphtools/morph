@@ -1056,7 +1056,7 @@ test("megabytes of bytes and base64 convert without a stack or argument limit", 
 	await assert.rejects(text.op({ value: encoded }), { kind: "decode" });
 });
 
-test("an unchecked JSON value is checked on request and passed through on response", async (t) => {
+test("a raw JSON value is checked on request and keeps its value on response", async (t) => {
 	const { op, sent, respond } = echo(t, { kind: "json" });
 	for (const value of [
 		null,
@@ -1097,6 +1097,44 @@ test("an unchecked JSON value is checked on request and passed through on respon
 	assert.deepEqual(op.inputSchema.safeParse({}).issues, [
 		{ path: ["value"], code: "required", message: "Required field" },
 	]);
+});
+
+test("a raw JSON response is checked, and a problem in it is a range issue", async (t) => {
+	const range = "Invalid response: a value is outside the limits of the client. See the issues.";
+	const { op, respond } = echo(t, { kind: "json" });
+	for (const [text, ...path] of [
+		["1e999", "value"],
+		["-1e999", "value"],
+		['{"a":[1,1e999]}', "value", "a", 1],
+		['"\\ud800"', "value"],
+		['{"a":["\\udc00"]}', "value", "a", 0],
+		['{"\\ud800":1}', "value", "\ud800"],
+		[
+			`${'{"a":'.repeat(600)}{}${"}".repeat(600)}`,
+			...Array(501)
+				.fill(0)
+				.map((_, i) => (i === 0 ? "value" : "a")),
+		],
+	]) {
+		respond(`{"value":${text}}`);
+		await assert.rejects(op({ value: null }), (error) => {
+			assert.equal(error.kind, "decode");
+			assert.equal(error.message, range, text);
+			assert.deepEqual(error.issues[0].path, path, text);
+			return true;
+		});
+	}
+	respond('{"value":1e999}');
+	await assert.rejects(op({ value: null }), (error) => {
+		assert.equal(error.issues[0].message, "Expected a finite number, not Infinity.");
+		return true;
+	});
+	// A response that resolves passes its own output schema.
+	respond('{"value":{"__proto__":{"x":[null,12345678901234567890]},"a":null}}');
+	const data = await op({ value: null });
+	assert.equal(op.outputSchema.safeParse(data).success, true);
+	assert.equal(Object.hasOwn(data.value, "__proto__"), true);
+	assert.equal(Object.getPrototypeOf(data.value), Object.prototype);
 });
 
 test("an optional field accepts null only for an unchecked JSON value", async (t) => {

@@ -176,6 +176,10 @@ const json: Descriptor = { kind: "json" };
 const jsonList: Descriptor = { kind: "slice", elem: json };
 const jsonObject: Descriptor = { kind: "map", key: { kind: "string" }, elem: json };
 
+function rawJson(type: Descriptor): boolean {
+	return type.kind === "json" || type === jsonList || type === jsonObject;
+}
+
 // Recursive models have no depth of their own. This limit is far below the stack size of a browser.
 const maxDepth = 500;
 
@@ -189,18 +193,19 @@ export function convert(
 	parents: readonly unknown[] = []
 ): unknown {
 	const encode = direction === "encode";
-	const fail = (message: string, range = false) => {
+	// Go sent the raw JSON in a response, so a problem in it is not caused by a stale client.
+	const fail = (message: string, range = !encode && rawJson(type)) => {
 		const issue = { path, code: "invalid_type", message };
 		if (range) rangeIssues.add(issue);
 		issues.push(issue);
 	};
 	if (path.length > maxDepth) return fail(`Nested deeper than ${maxDepth} levels`, true);
 	if (value === null && type.nullable) return null;
-	if (type.kind === "json" && !encode) return value;
 	if (typeof value === "string" && loneSurrogate.test(value)) return fail("Invalid Unicode text");
 	if (type.kind === "json") {
 		if (value === null || typeof value === "string" || typeof value === "boolean" || Number.isFinite(value))
 			return value;
+		if (typeof value === "number") return fail(`Expected a finite number, not ${value}.`);
 		if (!Array.isArray(value) && !plainObject(value)) {
 			return fail("Expected a JSON value: null, a boolean, a finite number, a string, an array or a plain object");
 		}
@@ -264,7 +269,9 @@ export function convert(
 				if (problem === undefined) {
 					entries.push([key, convert(type.elem, item, direction, issues, child, "value", chain)]);
 				} else {
-					issues.push({ path: child, code: "invalid_type", message: problem });
+					const issue = { path: child, code: "invalid_type", message: problem };
+					if (!encode && type === jsonObject) rangeIssues.add(issue);
+					issues.push(issue);
 				}
 			}
 			// fromEntries defines __proto__ as an ordinary property and never sets a prototype.
