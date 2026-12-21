@@ -314,12 +314,12 @@ type Stats struct {
 ```ts title="TypeScript"
 type Stats = {
   labels: { [key: string]: string };
-  counts: { [K in Status]?: number };
+  counts: { [key in Status]?: number };
   users: { [key: string]: number };
 };
 ```
 
-The key is a string, an enum, an integer or a [text type](#uuids-and-other-text-types) such as `uuid.UUID`. An integer key is text in JSON, so it has the full range of its Go type, also above 2^53-1.
+The key is a string, an enum, an integer or a [text type](#uuids-and-other-text-types) such as `uuid.UUID`. An integer key is text in JSON, so it has the full range of its Go type, also above 2^53-1. Two keys must not give the same text. If they do, the route answers 500 `INTERNAL_ERROR`, because the object would have a repeated name.
 
 A map can have no value for a key. With an enum key, each property is optional. With other keys, TypeScript gives `stats.labels["x"]` the type `string`, also when the key is missing. Set `noUncheckedIndexedAccess` in `tsconfig.json` to get `string | undefined`.
 
@@ -381,6 +381,7 @@ Meta json.RawMessage `json:"meta"` // TypeScript: JsonValue
 
 - `JsonValue` includes `null`. A `nil` value in a required field also sends `null`.
 - An integer above 2^53-1 loses digits in TypeScript, without an error. Use a typed field for such a value.
+- A repeated name in an object of the value gives 500 `INTERNAL_ERROR`, as in a request.
 - A TypeScript `interface` does not fit `JsonValue`, but a `type` does. Declare the value with a `type`.
 
 If you know the fields, use a struct. Then Morph checks them.

@@ -53,7 +53,7 @@ The schemas check these rules on TypeScript values.
 - A fixed array, such as `[3]T`, has the correct length.
 - A map is a plain object, and each key fits the key type of the Go map: an enum value, or an integer in the range of its type.
 - A `[]byte` field is a `Uint8Array`, or standard base64 text with `morph:"base64"`.
-- A `json.RawMessage` field has only JSON values: no `Date`, `bigint`, `Map` or `NaN`.
+- A `json.RawMessage` field has only JSON values: no `Date`, `bigint`, `Map`, `NaN` or `Infinity`. A number such as `1e999` in a response is an error.
 - A UUID or another [text type](/docs/types#uuids-and-other-text-types) is a string. Only the Go route checks its format.
 - A path field is not empty, `.` or `..`. For a `[...slug]` field, the list has at least one item, and each item follows the same rule. For a `[[...slug]]` field, the list can be empty.
 - The path values do not give a URL that Next.js sends to another route, such as `{ id: "search" }` next to a `search` folder, or a list with one item for a catch-all next to `[id]`. Morph checks this only when the input has no other issue. See [Routes that Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first).

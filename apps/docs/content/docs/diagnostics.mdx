@@ -97,6 +97,7 @@ For `morph:"bigint"` on the wrong type in a path or query, the fix is `Remove th
 | `MORPH203` | `Post.Base is an embedded pointer.` | ``Embed the struct by value. For an optional object, give the field a name, such as Base *Base `json:"base,omitempty"`.`` |
 | `MORPH203` | `Post.ID duplicates "id" at internal/posts/base.go:4:2.` | `Choose a unique wire name. Go drops one or both of the fields when an embedded struct repeats a name.` |
 | `MORPH107` | `ListInput embeds more than one type with a Validate method, but Go promotes at most one of them.` | `Write func (in ListInput) Validate() error that calls the Validate method of each embedded type.` |
+| `MORPH107` | `ListInput.Validate is a field, so it hides the Validate method of an embedded type, and Go does not promote that method.` | `Rename the Go field, for example to Validated. The wire name in the tag can stay. Then the Validate method of the embedded type runs.` |
 
 ## Generated files
 

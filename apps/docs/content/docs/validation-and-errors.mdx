@@ -59,7 +59,7 @@ func (in RenameInput) Validate() error {
 
 Use a value receiver, as in `func (in RenameInput) Validate() error`. With a pointer receiver, `npx morph check` stops with error [`MORPH107`](/docs/diagnostics#routes), and Morph panics when the route loads.
 
-The `Validate` method of an [embedded struct](/docs/writing-routes#shared-input-fields) also runs, if the input has no `Validate` method of its own.
+The `Validate` method of an [embedded struct](/docs/writing-routes#shared-input-fields) also runs, if the input has no `Validate` method of its own. A Go field named `Validate` hides that method, so rename the field. The wire name in the tag can stay.
 
 The first argument of `morph.Invalid` is the name of a path, query or JSON field of the input. The response has status 422:
 
