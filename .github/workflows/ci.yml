@@ -42,7 +42,7 @@ jobs:
           fi
           printf '%s\n' "$files"
           # Files that cannot affect the Go module, the npm packages or the example apps.
-          # apps/docs reads benchmarks/load/results.json, which stays in the code set.
+          # apps/docs reads benchmarks/load/v2.json, which stays in the code set.
           text='^(apps/docs/|docs/|\.changeset/|LICENSE$|.*\.mdx?$|\.github/workflows/(release|verify)\.yml$)'
           code=false
           docs=false
