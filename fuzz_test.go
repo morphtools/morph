@@ -2,12 +2,15 @@ package morph_test
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/morphtools/morph"
 )
@@ -24,9 +27,14 @@ func FuzzDecode(f *testing.F) {
 	f.Add("id", "flag=true&count=1&ratio=1", "", "")
 	f.Add("id", "%zz", "application/json", "\xff")
 	f.Add("id", "flag=true&count=1&ratio=1", "application/json", `{"at":"2026-02-29T00:00:00Z","name":null}`)
-	f.Add("id", "flag=true&count=1&ratio=1", "application/json", `{"size":9007199254740992,"scale":3.4028236e38,"ids":[-1]}`)
-	h := morph.Handler(func(_ *http.Request, in fuzzInput) (bool, error) { return true, nil },
-		morph.Enum("state", "ok"), morph.Enum("items.state", "draft"), morph.Enum("values", "a", "b"))
+	f.Add("id", "flag=true&count=1&ratio=1", "application/json", `{"size":9007199254740992,"scale":3.4028236e38,"numbers":[-1]}`)
+	f.Add("id", "flag=true&count=1&ratio=1&owner="+id1+"&net=::1&net=10.0.0.1", "application/json", fuzzValid)
+	f.Add("id", "flag=true&count=1&ratio=1&owner=x", "application/json", `{"bytes":"AB==","ints":{"01":null},"ids":{"":{}},"price":1,"raw":[}`)
+	f.Add("id", "flag=true&count=1&ratio=1", "application/json", `{"tree":`+strings.Repeat("[", 10001))
+	// The result is the input, so a value that decodes must also encode.
+	h := morph.Handler(func(_ *http.Request, in fuzzInput) (fuzzInput, error) { return in, nil },
+		morph.Enum("state", "ok"), morph.Enum("items.state", "draft"), morph.Enum("values", "a", "b"),
+		morph.Enum("comment.state", "a"), morph.Enum("comment.byName,key", "k"), morph.Enum("states,key", "k"), morph.Enum("states,value", "v"))
 	send := func(path, query, contentType, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("PATCH", "/", strings.NewReader(body))
 		r.URL.RawQuery = query
@@ -39,8 +47,12 @@ func FuzzDecode(f *testing.F) {
 		return w
 	}
 	// The first seeds must reach the operation, so mutations start from valid input.
-	for _, query := range []string{"flag=true&count=1&ratio=0.5", "flag=false&count=-128&ratio=-2.5e-2&state=ok"} {
-		if w := send("id", query, "application/json", valid); w.Code != 200 {
+	for query, body := range map[string]string{
+		"flag=true&count=1&ratio=0.5":                                      valid,
+		"flag=false&count=-128&ratio=-2.5e-2&state=ok":                     valid,
+		"flag=true&count=1&ratio=1&owner=" + id1 + "&net=::1&net=10.0.0.1": fuzzValid,
+	} {
+		if w := send("id", query, "application/json", body); w.Code != 200 {
 			f.Fatalf("seed: %d %s", w.Code, w.Body)
 		}
 	}
@@ -57,7 +69,31 @@ func FuzzDecode(f *testing.F) {
 	})
 }
 
+var fuzzValid = valid[:len(valid)-1] + `,"embeddedId":"e","ids":{"` + id1 + `":{"state":"","pair":[1,2]}},"ints":{"-9223372036854775808":{"a":null}},"states":{"k":"v"},` +
+	`"bytes":"+/8=","blobs":{"a":["AA=="]},"raw":{"a":[null,1e999]},"price":"1.05","level":"++","addr":"::1",` +
+	`"comment":{"state":"a","replies":[{"state":"a","byName":{"k":{"state":"a","best":{"state":"a"}}}}]},"tree":[[],[[]]],"table":{"a":{"b":{}}}}`
+
+type fuzzEmbedded struct {
+	EmbeddedID *string `json:"embeddedId,omitempty"`
+}
 type fuzzInput struct {
+	fuzzEmbedded
+	Owner *uuid.UUID `query:"owner"`
+	Nets  []net.IP   `query:"net"`
+
+	ByID    map[uuid.UUID]item          `json:"ids,omitempty"`
+	Ints    map[int64]map[string]*int64 `json:"ints,omitempty"`
+	States  map[state]state             `json:"states,omitempty"`
+	Bytes   []byte                      `json:"bytes,omitzero"`
+	Blobs   map[string][][]byte         `json:"blobs,omitempty"`
+	Raw     json.RawMessage             `json:"raw,omitempty"`
+	Price   *money                      `json:"price,omitempty" morph:"string"`
+	Level   *level                      `json:"level,omitempty" morph:"string"`
+	Addr    *netip.Addr                 `json:"addr,omitempty"`
+	Comment *comment                    `json:"comment,omitempty"`
+	Tree    tree                        `json:"tree,omitempty"`
+	Table   map[string]table            `json:"table,omitempty"`
+
 	ID      string    `path:"id"`
 	State   *state    `query:"state"`
 	Flag    bool      `query:"flag"`
@@ -74,5 +110,5 @@ type fuzzInput struct {
 	At      time.Time `json:"at" morph:"date"`
 	Size    *int      `json:"size,omitempty"`
 	Scale   *float32  `json:"scale,omitempty"`
-	IDs     []uint64  `json:"ids,omitempty"`
+	IDs     []uint64  `json:"numbers,omitempty"`
 }

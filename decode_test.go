@@ -4,15 +4,22 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"encoding/json/jsontext"
+	"errors"
 	"fmt"
 	"log"
 	"math"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/morphtools/morph"
 )
@@ -572,4 +579,436 @@ func TestResultEncoding(t *testing.T) {
 	}
 	list := morph.Handler(func(*http.Request, struct{}) ([]string, error) { return nil, nil })
 	check(t, serve(list, "", "", ""), 200, "[]")
+}
+
+// A result has no null for a nil map, list or []byte. A nil pointer and a nil RawMessage are null.
+func TestNilResults(t *testing.T) {
+	type result struct {
+		Map   map[string][]int           `json:"map"`
+		Maps  []map[string][]int         `json:"maps"`
+		Bytes []byte                     `json:"bytes"`
+		Raw   json.RawMessage            `json:"raw"`
+		Next  *result                    `json:"next"`
+		Maybe map[string]int             `json:"maybe,omitempty"`
+		Kept  map[string]int             `json:"kept,omitzero"`
+		Data  []byte                     `json:"data,omitzero"`
+		JSON  json.RawMessage            `json:"json,omitempty"`
+		Raws  map[string]json.RawMessage `json:"raws"`
+	}
+	const empty = `{"map":{},"maps":[],"bytes":"","raw":null,"next":null,"raws":{}}`
+	serveResult := func(out *result) *httptest.ResponseRecorder {
+		return serve(morph.Handler0(func(*http.Request) (*result, error) { return out, nil }), "", "", "")
+	}
+	check(t, serveResult(nil), 200, "null")
+	check(t, serveResult(&result{}), 200, empty)
+	check(t, serveResult(&result{
+		Map: map[string][]int{"b": {1}, "a": nil}, Maps: []map[string][]int{nil}, Bytes: []byte{0xfb, 0xff}, Next: &result{},
+		Kept: map[string]int{}, Data: []byte{}, JSON: json.RawMessage("null"), Raws: map[string]json.RawMessage{"x": nil},
+	}), 200, `{"map":{"a":[],"b":[1]},"maps":[{}],"bytes":"+/8=","raw":null,"next":`+empty+`,"kept":{},"data":"","json":null,"raws":{"x":null}}`)
+	check(t, serve(morph.Handler0(func(*http.Request) (map[string]int, error) { return nil, nil }), "", "", ""), 200, "{}")
+	check(t, serve(morph.Handler0(func(*http.Request) ([]byte, error) { return nil, nil }), "", "", ""), 200, `""`)
+	check(t, serve(morph.Handler0(func(*http.Request) (*uuid.UUID, error) { return nil, nil }), "", "", ""), 200, "null")
+}
+
+type audit struct {
+	ID    string `json:"auditId"`
+	State state  `json:"state"`
+}
+type Paging struct {
+	audit
+	ID     string `json:"pagingId"`
+	Cursor *int   `query:"cursor"`
+	States []state
+}
+type Named struct {
+	Name string `json:"name"`
+}
+
+func (n Named) Validate() error {
+	if n.Name == "" {
+		return morph.Invalid("name", "Required")
+	}
+	return nil
+}
+
+// The wire fields of untagged embedded structs belong to the outer object, also when an outer field
+// shadows their Go name. An embedded struct with a JSON name is a normal field.
+func TestEmbedding(t *testing.T) {
+	type params struct {
+		ID string `path:"id"`
+	}
+	type input struct {
+		params
+		Paging
+		ID    string `json:"ownId"`
+		Named `json:"named"`
+		*item
+	}
+	h := morph.Handler(func(_ *http.Request, in input) (string, error) {
+		return fmt.Sprint(in.params.ID, in.Paging.audit.ID, in.Paging.State, in.Paging.ID, *in.Cursor, in.ID, in.Name), nil
+	}, morph.Enum("state", "ok"))
+	const body = `{"auditId":"a","state":"ok","pagingId":"b","ownId":"c","named":{"name":"d"}}`
+	check(t, serve(h, "cursor=1", "p", body), 200, `"paokb1cd"`)
+	for _, replacement := range []string{`"audit":{},"ownId"`, `"Paging":{},"ownId"`, `"States":[],"ownId"`, `"pair":[1,2],"ownId"`, `"ID":"","ownId"`} {
+		check(t, serve(h, "cursor=1", "p", strings.Replace(body, `"ownId"`, replacement, 1)), 400, bad)
+	}
+	for _, missing := range []string{`"auditId":"a",`, `"pagingId":"b",`, `"ownId":"c",`, `,"named":{"name":"d"}`} {
+		check(t, serve(h, "cursor=1", "p", strings.Replace(body, missing, "", 1)), 400, bad)
+	}
+	check(t, serve(h, "cursor=1", "p", strings.Replace(body, `"ok"`, `"no"`, 1)), 400, bad)
+	check(t, serve(h, "cursor=x", "p", body), 400, bad)
+
+	// encoding/json writes the same fields, so an echo of a pure JSON model has the same bytes.
+	type model struct {
+		audit
+		Named
+		ID string `json:"id"`
+	}
+	echo := morph.Handler(func(_ *http.Request, in model) (model, error) { return in, nil }, morph.Enum("state", "ok"))
+	const flat = `{"auditId":"a","state":"ok","name":"n","id":"c"}`
+	check(t, serve(echo, "", "", flat), 200, flat)
+	// Go promotes the single Validate method.
+	check(t, serve(echo, "", "", strings.Replace(flat, `"n"`, `""`, 1)), 422, `{"error":{"code":"VALIDATION_FAILED","message":"Required","field":"name"}}`)
+}
+
+const id1 = "f81d4fae-7dec-11d0-a765-00a0c91e6bf6"
+const id2 = "00000000-0000-0000-0000-000000000002"
+
+// A type with text methods is one string in every source, whatever its kind is.
+func TestText(t *testing.T) {
+	type input struct {
+		ID     uuid.UUID            `path:"id"`
+		After  *uuid.UUID           `query:"after"`
+		IDs    []uuid.UUID          `query:"ids"`
+		From   *net.IP              `query:"from"`
+		Net    net.IP               `query:"net"`
+		Big    *big.Int             `query:"big"`
+		Owner  uuid.UUID            `json:"owner"`
+		Parent *uuid.UUID           `json:"parent"`
+		Editor *uuid.UUID           `json:"editor,omitempty"`
+		Addr   netip.Addr           `json:"addr"`
+		IP     net.IP               `json:"ip"`
+		Pair   [2]uuid.UUID         `json:"pair"`
+		Items  []uuid.UUID          `json:"items"`
+		Map    map[uuid.UUID]net.IP `json:"map"`
+	}
+	calls := 0
+	h := morph.Handler(func(_ *http.Request, in input) (input, error) {
+		calls++
+		if in.ID != uuid.MustParse(id1) || in.Net.String() != "10.0.0.1" {
+			t.Errorf("%+v", in)
+		}
+		return in, nil
+	})
+	const body = `"owner":"` + id1 + `","parent":null,"addr":"::1","ip":"127.0.0.1","pair":["` + id1 + `","` + id2 + `"],"items":["` + id2 + `"],"map":{"` + id1 + `":"::1"}}`
+	check(t, serve(h, "net=10.0.0.1", id1, "{"+body), 200,
+		`{"ID":"`+id1+`","After":null,"IDs":[],"From":null,"Net":"10.0.0.1","Big":null,`+body)
+	const extra = `"editor":"` + id2 + `",`
+	want := `{"ID":"` + id1 + `","After":"` + id2 + `","IDs":["` + id1 + `","` + id2 + `"],"From":"::1","Net":"10.0.0.1","Big":123456789012345678901234567890,` +
+		strings.Replace(body, `"addr"`, extra+`"addr"`, 1)
+	full := "{" + extra + body
+	check(t, serve(h, "net=10.0.0.1&after="+id2+"&ids="+id1+"&ids="+id2+"&from=::1&big=123456789012345678901234567890", id1, full), 200, want)
+	for _, query := range []string{"", "net=x", "net=10.0.0.1&net=10.0.0.2", "net=10.0.0.1&after=", "net=10.0.0.1&after=null", "net=10.0.0.1&after=" + id1 + "&after=" + id1, "net=10.0.0.1&ids=" + id1 + "&ids=x", "net=10.0.0.1&from=1", "net=10.0.0.1&big=1.5", "net=10.0.0.1&big=%ff"} {
+		check(t, serve(h, query, id1, "{"+body), 400, bad)
+	}
+	for _, path := range []string{"", "x", "..", id1 + "0"} {
+		check(t, serve(h, "net=10.0.0.1", path, "{"+body), 400, bad)
+	}
+	for old, replacements := range map[string][]string{
+		`"owner":"` + id1 + `"`: {`"owner":null`, `"owner":""`, `"owner":"x"`, `"owner":1`, `"owner":[1]`, `"owner":{}`, `"owner":true`},
+		`"parent":null`:         {`"parent":""`, `"parent":[]`},
+		`"editor":"` + id2:      {`"editor":null,"x":"`, `"editor":"x`},
+		`"addr":"::1"`:          {`"addr":"::x"`, `"addr":null`},
+		`"ip":"127.0.0.1"`:      {`"ip":null`, `"ip":[127,0,0,1]`, `"ip":"fwAAAQ=="`},
+		`"pair":["`:             {`"pair":[null,"`, `"pair":["` + id1 + `","`},
+		`"items":["`:            {`"items":[null,"`, `"items":["x`},
+		`"::1"}}`:               {`null}}`, `"x"}}`, `[]}}`},
+		`"map":{"`:              {`"map":{"x`, `"map":{"":"::1","`, `"map":{"` + strings.ToUpper(id1) + `":"::1","`, `"map":{"` + id1 + `":"::1","`},
+	} {
+		for _, replacement := range replacements {
+			check(t, serve(h, "net=10.0.0.1", id1, strings.Replace(full, old, replacement, 1)), 400, bad)
+		}
+	}
+	if calls != 2 {
+		t.Fatal(calls)
+	}
+}
+
+type money struct{ cents int }
+
+func (m money) MarshalJSON() ([]byte, error) {
+	return fmt.Appendf(nil, `"%d.%02d"`, m.cents/100, m.cents%100), nil
+}
+
+func (m *money) UnmarshalJSON(b []byte) error {
+	var whole, cents int
+	if _, err := fmt.Sscanf(string(b), `"%d.%02d"`, &whole, &cents); err != nil {
+		return err
+	}
+	m.cents = whole*100 + cents
+	return nil
+}
+
+type level int
+
+func (l level) MarshalJSONTo(e *jsontext.Encoder) error {
+	return e.WriteToken(jsontext.String(strings.Repeat("+", int(l))))
+}
+
+func (l *level) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	token, err := d.ReadToken()
+	if err != nil {
+		return err
+	}
+	if *l = level(len(token.String())); *l > 3 {
+		return errors.New("too high")
+	}
+	return nil
+}
+
+// morph:"string" passes a JSON string, and nothing else, to the JSON methods of the type.
+func TestCodecText(t *testing.T) {
+	type input struct {
+		Price money  `json:"price" morph:"string"`
+		Old   *money `json:"old" morph:"string"`
+		Sale  *money `json:"sale,omitempty" morph:"string"`
+		Level level  `json:"level" morph:"string"`
+	}
+	h := morph.Handler(func(_ *http.Request, in input) (input, error) { return in, nil })
+	const body = `{"price":"12.05","old":null,"sale":"1.00","level":"++"}`
+	check(t, serve(h, "", "", body), 200, body)
+	const short = `{"price":"12.05","old":"0.01","level":""}`
+	check(t, serve(h, "", "", short), 200, short)
+	for old, replacements := range map[string][]string{
+		`"12.05"`: {`"x"`, `""`, `null`, `12.05`, `{}`, `["12.05"]`, `true`, `"12.05`, "\"\xff\"", `"\ud800"`},
+		`null`:    {`1`, `""`},
+		`"1.00"`:  {`null`, `1`},
+		`"++"`:    {`"++++"`, `2`, `null`, `[]`},
+	} {
+		for _, replacement := range replacements {
+			check(t, serve(h, "", "", strings.Replace(body, old, replacement, 1)), 400, bad)
+		}
+	}
+	// The JSON methods of big.Int use a number, so the type cannot read a JSON string.
+	type number struct {
+		N *big.Int `json:"n" morph:"string"`
+	}
+	n := morph.Handler(func(_ *http.Request, in number) (bool, error) { return in.N == nil, nil })
+	check(t, serve(n, "", "", `{"n":null}`), 200, "true")
+	for _, value := range []string{`"1"`, `1`, `"x"`, `""`, `[]`} {
+		check(t, serve(n, "", "", `{"n":`+value+`}`), 400, bad)
+	}
+}
+
+func TestMap(t *testing.T) {
+	type Meta map[string]string
+	type input struct {
+		Meta    Meta                       `json:"meta"`
+		Nested  map[string]map[string]item `json:"nested"`
+		IDs     map[int64][]*item          `json:"ids"`
+		Bytes   map[uint8][2]int           `json:"bytes"`
+		States  map[state]state            `json:"states"`
+		Deep    map[string]map[state]bool  `json:"deep"`
+		Maybe   map[string]*int            `json:"maybe,omitempty"`
+		Pointed []map[string]time.Time     `json:"pointed,omitzero"`
+	}
+	h := morph.Handler(func(_ *http.Request, in input) (string, error) {
+		return fmt.Sprintf("%v %v", in.Meta == nil, in.Maybe == nil), nil
+	},
+		morph.Enum("nested,value,value.state", "s"), morph.Enum("states,key", "k"), morph.Enum("states,value", "v"),
+		morph.Enum("deep,value,key", "d"))
+	echo := morph.Handler(func(_ *http.Request, in input) (input, error) { return in, nil },
+		morph.Enum("states,key", "k"), morph.Enum("states,value", "v"))
+	const body = `{"meta":{"":"","a b":"é"},"nested":{"x":{"y":{"state":"s","pair":[1,2]}},"z":{}},"ids":{"-9223372036854775808":[],"9223372036854775807":[null,{"state":"s","pair":[3,4]}]},` +
+		`"bytes":{"255":[-1,1]},"states":{"k":"v"},"deep":{"x":{"d":true}},"maybe":{"n":null,"o":0},"pointed":[{"at":"2026-12-14T09:30:00Z"}]}`
+	check(t, serve(h, "", "", body), 200, `"false false"`)
+	check(t, serve(echo, "", "", body), 200, body)
+	const empty = `{"meta":{},"nested":{},"ids":{},"bytes":{},"states":{},"deep":{}}`
+	check(t, serve(h, "", "", empty), 200, `"false true"`)
+	check(t, serve(h, "", "", strings.Replace(empty, `"deep"`, `"maybe":{},"deep"`, 1)), 200, `"false false"`)
+	check(t, serve(h, "", "", strings.ReplaceAll(empty, "{}", "null")), 200, `"true true"`)
+	for old, replacements := range map[string][]string{
+		`"meta":{`:                   {`"meta":[`, `"meta":{"":"",`, `"meta":{"x":null,`, `"meta":{"x":1,`, `"meta":{"a\u0020b":"",`, `"meta":{"\ud800":"",`, `"meta":{1:"",`, `"meta":"",{`},
+		`"meta":{"":"","a b":"é"}`:   {`"meta":[]`, `"meta":""`, `"meta":1`, `"meta":{`},
+		`"y":{"state":"s"`:           {`"y":{"state":"x"`, `"y":{"x":1,"state":"s"`, `"y":{`, `"y":null,"q":{"state":"s"`},
+		`"-9223372036854775808":`:    {`"-9223372036854775809":`, `"9223372036854775808":`, `"01":`, `"+1":`, `"-0":`, `"1.0":`, `"1e1":`, `"":`, `" 1":`, `"x":`, `"null":`},
+		`"255":`:                     {`"256":`, `"-1":`, `"0255":`},
+		`[-1,1]`:                     {`[1]`, `null`, `[1,1,1]`},
+		`"k":`:                       {`"v":`, `"":`, `"k":"v","x":`},
+		`"v"}`:                       {`"k"}`, `null}`},
+		`"d":`:                       {`"e":`},
+		`"maybe":{"n":null,"o":0}`:   {`"maybe":null`, `"maybe":{"n":""}`},
+		`"at":"2026-12-14T09:30:00Z`: {`"at":"2026-12-14`},
+	} {
+		for _, replacement := range replacements {
+			changed := strings.Replace(body, old, replacement, 1)
+			if changed == body {
+				t.Fatal(old)
+			}
+			t.Run(old+" to "+replacement, func(t *testing.T) { check(t, serve(h, "", "", changed), 400, bad) })
+		}
+	}
+}
+
+func TestBytes(t *testing.T) {
+	type Blob []byte
+	type input struct {
+		Data  []byte            `json:"data"`
+		Blob  Blob              `json:"blob"`
+		Maybe []byte            `json:"maybe,omitempty" morph:"base64"`
+		List  [][]byte          `json:"list"`
+		Map   map[string][]byte `json:"map"`
+	}
+	h := morph.Handler(func(_ *http.Request, in input) (string, error) {
+		return fmt.Sprintf("%x %x %v %v %x %x", in.Data, in.Blob, in.Data == nil, in.Maybe == nil, in.List, in.Map), nil
+	})
+	const rest = `,"list":["","AA=="],"map":{"a":"AAA="}}`
+	for value, want := range map[string]string{
+		`"+/8=","blob":"AAEC"`:       `"fbff 000102 false true [ 00] map[61:0000]"`,
+		`"","blob":"","maybe":""`:    `"  false false [ 00] map[61:0000]"`,
+		`null,"blob":null`:           `"  true true [ 00] map[61:0000]"`,
+		`"\u0041\u0041==","blob":""`: `"00  false true [ 00] map[61:0000]"`,
+	} {
+		check(t, serve(h, "", "", `{"data":`+value+rest), 200, want)
+	}
+	for _, value := range []string{
+		`"AA"`, `"AA="`, `"AA==="`, `"AB=="`, `"AAB="`, `"A"`, `"-_8="`, `"AA==\n"`, `"A\nA=="`, `"\r\n"`, `" "`, `"AA== "`, `"AA==AA=="`, `"="`, `"é==="`,
+		`[0]`, `[]`, `{}`, `1`, `true`,
+	} {
+		check(t, serve(h, "", "", `{"data":`+value+`,"blob":""`+rest), 400, bad)
+		check(t, serve(h, "", "", `{"data":"","blob":`+value+rest), 400, bad)
+		check(t, serve(h, "", "", `{"data":"","blob":"","maybe":`+value+rest), 400, bad)
+	}
+	check(t, serve(h, "", "", `{"data":"","blob":"","maybe":null`+rest), 400, bad)
+}
+
+// json.RawMessage keeps any valid JSON, and null is a value also in an optional field.
+func TestRawMessage(t *testing.T) {
+	type input struct {
+		Raw   json.RawMessage            `json:"raw"`
+		Maybe json.RawMessage            `json:"maybe,omitempty"`
+		List  []json.RawMessage          `json:"list"`
+		Map   map[string]json.RawMessage `json:"map"`
+	}
+	var kept input
+	h := morph.Handler(func(_ *http.Request, in input) (bool, error) { kept = in; return true, nil })
+	const big = `{"n":123456789012345678901234567890.10, "a":[1e999,"\u003c"]}`
+	check(t, serve(h, "", "", `{"raw": `+big+` ,"maybe":null,"list":[null,{}],"map":{"a":null,"b":[1]}}`), 200, "true")
+	first := kept
+	check(t, serve(h, "", "", `{"raw":null,"list":[],"map":null}`), 200, "true")
+	// The first message is a copy that later requests cannot change.
+	if got := fmt.Sprintf("%s %s %s %s", first.Raw, first.Maybe, first.List, first.Map); got != big+` null [null {}] map[a:null b:[1]]` {
+		t.Fatal(got)
+	}
+	if string(kept.Raw) != "null" || kept.Maybe != nil || kept.Map != nil {
+		t.Fatalf("%q", kept)
+	}
+	for _, value := range []string{``, `{`, `[1,]`, `{"a":1,"a":2}`, "\"\xff\"", `"\ud800"`, `NaN`, `nul`, `01`, `]`, `'a'`} {
+		check(t, serve(h, "", "", `{"raw":`+value+`,"list":[],"map":{}}`), 400, bad)
+		check(t, serve(h, "", "", `{"raw":0,"list":[`+value+`,1],"map":{}}`), 400, bad)
+	}
+	check(t, serve(h, "", "", `{"maybe":0,"list":[],"map":{}}`), 400, bad)
+}
+
+type comment struct {
+	State   state              `json:"state"`
+	Replies []comment          `json:"replies,omitempty"`
+	Best    *comment           `json:"best,omitempty"`
+	ByName  map[state]*comment `json:"byName,omitempty"`
+}
+type tree []tree
+type table map[state]table
+
+// The generator emits the enums of a recursive model once, with the path of its first occurrence.
+func TestRecursion(t *testing.T) {
+	type input struct {
+		Root  comment  `json:"root"`
+		Other *comment `json:"other,omitempty"`
+		Tree  tree     `json:"tree"`
+		Table table    `json:"table"`
+	}
+	h := morph.Handler(func(_ *http.Request, in input) (input, error) { return in, nil },
+		morph.Enum("root.state", "a", "b"), morph.Enum("root.byName,key", "k"), morph.Enum("table,key", "t"))
+	const body = `{"root":{"state":"a","replies":[{"state":"b","best":{"state":"a","byName":{"k":{"state":"b"}}}}]},"other":{"state":"a","replies":[{"state":"b"}]},"tree":[[],[[]]],"table":{"t":{"t":{"t":{}}}}}`
+	check(t, serve(h, "", "", body), 200, body)
+	for old, replacements := range map[string][]string{
+		`"k":{"state":"b"}`:    {`"k":{"state":"c"}`, `"x":{"state":"b"}`, `"k":{}`, `"k":{"state":"b","best":null}`},
+		`"best":{"state":"a"`:  {`"best":{"state":"c"`},
+		`"other":{"state":"a"`: {`"other":{"state":"c"`},
+		`"tree":[`:             {`"tree":[1,`, `"tree":[{},`},
+		`"t":{"t":{}}`:         {`"t":{"x":{}}`, `"t":{"t":[]}`},
+	} {
+		for _, replacement := range replacements {
+			t.Run(replacement, func(t *testing.T) {
+				check(t, serve(h, "", "", strings.Replace(body, old, replacement, 1)), 400, bad)
+			})
+		}
+	}
+	// A recursive input itself is the first occurrence, so its path has no prefix.
+	root := morph.Handler(func(_ *http.Request, in comment) (comment, error) { return in, nil }, morph.Enum("state", "a"), morph.Enum("byName,key", "k"))
+	const nested = `{"state":"a","replies":[{"state":"a","byName":{"k":{"state":"a"}}}]}`
+	check(t, serve(root, "", "", nested), 200, nested)
+	check(t, serve(root, "", "", strings.Replace(nested, `"k":{"state":"a"`, `"k":{"state":"b"`, 1)), 400, bad)
+}
+
+// jsontext limits the depth to 10000, so a body of 1 MiB cannot exhaust the stack.
+func TestDeepNesting(t *testing.T) {
+	type input struct {
+		Tree  tree            `json:"tree"`
+		Table table           `json:"table"`
+		Root  *comment        `json:"root"`
+		Raw   json.RawMessage `json:"raw"`
+	}
+	h := morph.Handler(func(_ *http.Request, in input) (input, error) { return in, nil })
+	body := func(tree, table, root, raw string) string {
+		return `{"tree":` + tree + `,"table":` + table + `,"root":` + root + `,"raw":` + raw + `}`
+	}
+	nest := func(open, middle, close string, n int) string {
+		return strings.Repeat(open, n) + middle + strings.Repeat(close, n)
+	}
+	for _, depth := range []int{9999, 10000} {
+		status := 200
+		if depth == 10000 {
+			status = 400
+		}
+		for name, b := range map[string]string{
+			"slice":   body(nest("[", "", "]", depth), "{}", "null", "0"),
+			"map":     body("[]", nest(`{"":`, "{}", "}", depth-1), "null", "0"),
+			"pointer": body("[]", "{}", nest(`{"state":"","best":`, `{"state":""}`, "}", depth-1), "0"),
+			"raw":     body("[]", "{}", "null", nest("[", "", "]", depth)),
+		} {
+			w := serve(h, "", "", b)
+			if w.Code != status || status == 200 && w.Body.String() != b {
+				t.Fatalf("%s: depth %d gives %d", name, depth, w.Code)
+			}
+		}
+	}
+	const limit = 1<<20 - 100
+	for _, open := range []string{"[", `{"":`, `{"state":"","best":`, `{"replies":[`} {
+		deep := strings.Repeat(open, limit/len(open))
+		for _, b := range []string{body(deep, "", "", ""), `{"table":` + deep, `{"root":` + deep, `{"raw":` + deep, `{"x":` + deep, deep} {
+			check(t, serve(h, "", "", b), 400, bad)
+		}
+	}
+	check(t, serve(h, "", "", body("["+strings.Repeat("[],", limit/3)+"[]]", "{}", "null", "0")[:limit]), 400, bad)
+}
+
+// All requests of a handler share one schema, so they must only read it.
+func TestConcurrentDecode(t *testing.T) {
+	h := morph.Handler(func(_ *http.Request, in comment) (comment, error) { return in, nil }, morph.Enum("state", "a"), morph.Enum("byName,key", "k"))
+	const body = `{"state":"a","replies":[{"state":"a","byName":{"k":{"state":"a"}}}]}`
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Go(func() {
+			for range 50 {
+				if w := serve(h, "", "", body); w.Code != 200 || w.Body.String() != body {
+					t.Errorf("%d %s", w.Code, w.Body)
+				}
+				if w := serve(h, "", "", strings.Replace(body, `"k"`, `"x"`, 1)); w.Code != 400 {
+					t.Errorf("%d %s", w.Code, w.Body)
+				}
+			}
+		})
+	}
+	wg.Wait()
 }
