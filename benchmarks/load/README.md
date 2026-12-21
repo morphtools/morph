@@ -7,7 +7,7 @@
 Run `pnpm bench:load` at the repository root with Docker running. Assign at least six logical CPUs to Docker. Allow about 18 minutes plus installation and build time. The launcher uses a Git archive of HEAD. Commit any changes you want to measure first. For the recorded source, use the revision linked in the [results](v2.md). Keep the machine idle during measurement.
 
 - `pnpm bench:load --check` builds the app and verifies two IDs per handler for lookup and mixed queries without a load test. CI runs the same database checks with a PostgreSQL service.
-- `node benchmarks/load/v2.mjs` regenerates the charts and tables from the saved data, including the Morph and TypeScript chart in the repository README (`compare-light.svg`, `compare-dark.svg`). Update the headline separately if measurements change.
+- `node benchmarks/load/v2.mjs` regenerates the charts and tables from the saved data, including the Morph and TypeScript chart in the repository README (`compare-light.svg`, `compare-dark.svg`). The home page of the docs site also reads `v2.json`. Update the README headline and the tables in `apps/docs/content/docs/benchmarks.mdx` separately if measurements change.
 - The [launcher](run.sh) uses the [pinned image inputs](Dockerfile), [process sampler](run.py), [seed data](seed.sql) and [HTTP client](main.go). It creates an isolated PostgreSQL cluster on loopback. A failed trial stops the run. The launcher attempts to save completed trials and failure details in a temporary file before removing the container.
 
 ## Protocol

@@ -1,26 +1,27 @@
-import results from "../../../benchmarks/load/results.json";
+import data from "../../../benchmarks/load/v2.json";
 
-export type Measure = { rps: number; p99: number; cpu: number; memory: number };
-export type Comparison = { go: Measure; ts: Measure };
+export type Comparison = { go: number; ts: number };
+
+const runs = (language: "golang" | "typescript") => data.runs.filter((run) => run.language === language);
+const go = runs("golang");
+const ts = runs("typescript");
 
 function median(values: number[]) {
-	return values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
+	const sorted = values.toSorted((a, b) => a - b);
+	return ((sorted[Math.floor((sorted.length - 1) / 2)] ?? 0) + (sorted[Math.floor(sorted.length / 2)] ?? 0)) / 2;
 }
 
-/** Median of the measured rounds, as in benchmarks/load/results.md. Zero clients means a fixed 1,000 requests per second. */
-function measure(language: "golang" | "typescript", route: string, clients: number): Measure {
-	const runs = results.runs.filter(
-		(run) => run.round > 0 && run.language === language && run.route === route && run.clients === clients
-	);
-	const sample = (key: "RPS" | "P99ms") => median(runs.map((run) => run.samples[0]?.[key] ?? 0));
-	return {
-		rps: sample("RPS"),
-		p99: sample("P99ms"),
-		cpu: median(runs.map((run) => run.cpuMsPerRequest)),
-		memory: median(runs.map((run) => run.medianRSSMiB)),
-	};
+/** Medians of the measured rounds, as in benchmarks/load/v2.md. */
+export function compare(key: "RPS" | "P99ms" | "cpuMsPerRequest"): Comparison {
+	return { go: median(go.map((run) => run[key])), ts: median(ts.map((run) => run[key])) };
 }
 
-export function compare(route: string, clients: number): Comparison {
-	return { go: measure("golang", route, clients), ts: measure("typescript", route, clients) };
+/** Geometric mean of the Go / TypeScript throughput ratio in each round, the same number as in the repository README. */
+export function throughputRatio() {
+	const logs = go.map((run) => {
+		const pair = ts.find(({ round }) => round === run.round);
+		if (!pair) throw new Error(`Round ${run.round} has no TypeScript run`);
+		return Math.log(run.RPS / pair.RPS);
+	});
+	return Math.exp(logs.reduce((sum, log) => sum + log, 0) / logs.length);
 }

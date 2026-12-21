@@ -5,54 +5,58 @@ description: Go routes with Morph compared with TypeScript routes, under load an
 
 This page helps you decide if Go routes can make your app faster. We ran the same route in Go with Morph and in TypeScript, in the same Next.js 16.5.1 production build, and measured both.
 
-In short: under heavy load Go handled 1.6 to 4.6 times as many requests per second. At 1,000 requests per second, response times were almost the same.
+In short: with 100 clients, the Go route handled 2.30 times as many requests per second. At 1,000 requests per second, response times were almost the same.
 
 ## Under heavy load
 
-Each client sends a new request as soon as the last one ends, so this shows the maximum that each version can handle. p99 is the time within which 99% of the requests finished.
+The route reads 64 rows from PostgreSQL, checks and changes them, and returns JSON. Each of the 100 clients sends a new request as soon as the last one ends, so the app runs at full load. All versions can use the same two CPUs. The numbers are medians of ten rounds of 30 seconds.
 
-**Read 64 rows from PostgreSQL, check and change them, and return JSON**
+| Version | Req/s | p99 | CPU per request | CPUs used | Memory |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Go with Morph | 15,936 | 15.2 ms | 0.085 ms | 1.35 | 321 MiB |
+| Go without Morph | 15,398 | 15.5 ms | 0.087 ms | 1.34 | 313 MiB |
+| TypeScript | 6,974 | 34.6 ms | 0.155 ms | 1.09 | 436 MiB |
 
-| Clients | Go req/s | TypeScript req/s | Go p99 | TypeScript p99 |
-| ---: | ---: | ---: | ---: | ---: |
-| 100 | 17,814 | 6,358 | 12.80 ms | 27.99 ms |
-| 500 | 14,895 | 6,166 | 75.06 ms | 107.11 ms |
-| 1,000 | 10,532 | 6,156 | 165.50 ms | 231.29 ms |
+p99 is the time within which 99% of the requests finished. CPU and memory include Next.js and its workers, but not PostgreSQL.
 
-**Read one row by its ID**
+2.30 is the average ratio of the ten rounds, with a 95% interval from 2.23 to 2.37. It is not exactly the ratio of the two medians. A part of the difference comes from the number of CPUs: Node.js runs your TypeScript code on one thread, and Go can use more. For each request, Go used about 45% less CPU time.
 
-| Clients | Go req/s | TypeScript req/s | Go p99 | TypeScript p99 |
-| ---: | ---: | ---: | ---: | ---: |
-| 100 | 19,986 | 8,756 | 11.27 ms | 17.80 ms |
-| 500 | 16,036 | 7,921 | 61.09 ms | 86.07 ms |
-| 1,000 | 12,909 | 8,030 | 127.37 ms | 215.37 ms |
+## More clients and other routes
 
-**Calculate prime numbers, without a database**
+An earlier test measured more clients and two more routes. It is less exact: it had no CPU limit, only three short rounds, and other programs ran on the machine for a part of the time. Use it to see how the difference changes, and not for the exact numbers.
 
-| Clients | Go req/s | TypeScript req/s | Go p99 | TypeScript p99 |
-| ---: | ---: | ---: | ---: | ---: |
-| 100 | 11,429 | 2,895 | 23.51 ms | 64.11 ms |
-| 500 | 13,620 | 2,940 | 78.21 ms | 206.23 ms |
-| 1,000 | 13,108 | 2,931 | 163.30 ms | 451.05 ms |
+| Route | Clients | Go req/s | TypeScript req/s |
+| --- | ---: | ---: | ---: |
+| 64 rows | 100 | 17,814 | 6,358 |
+| 64 rows | 500 | 14,895 | 6,166 |
+| 64 rows | 1,000 | 10,532 | 6,156 |
+| One row by its ID | 100 | 19,986 | 8,756 |
+| One row by its ID | 500 | 16,036 | 7,921 |
+| One row by its ID | 1,000 | 12,909 | 8,030 |
+| Prime numbers, no database | 100 | 11,429 | 2,895 |
+| Prime numbers, no database | 500 | 13,620 | 2,940 |
+| Prime numbers, no database | 1,000 | 13,108 | 2,931 |
+
+With more clients, the difference for the database routes gets smaller. The prime numbers show the largest difference, because Go calculates on many CPUs at the same time.
 
 ## At equal traffic
 
-Here both versions get 1,000 requests per second, which both can handle easily. p50 is the time within which half of the requests finished.
+In the same earlier test, both versions also got 1,000 requests per second, which both can handle easily. p50 is the time within which half of the requests finished.
 
-| Route | Version | p50 | p99 | CPU per request | Memory |
-| --- | --- | ---: | ---: | ---: | ---: |
-| 64 rows | Go | 1.68 ms | 5.58 ms | 0.344 ms | 232.7 MiB |
-| 64 rows | TypeScript | 1.72 ms | 6.12 ms | 0.382 ms | 269.6 MiB |
-| One row | Go | 1.67 ms | 5.17 ms | 0.314 ms | 229.4 MiB |
-| One row | TypeScript | 1.72 ms | 6.05 ms | 0.330 ms | 268.1 MiB |
-| Prime numbers | Go | 1.86 ms | 5.98 ms | 0.530 ms | 223.5 MiB |
-| Prime numbers | TypeScript | 1.84 ms | 5.92 ms | 0.510 ms | 263.2 MiB |
+| Route | Version | p50 | p99 | Memory |
+| --- | --- | ---: | ---: | ---: |
+| 64 rows | Go | 1.68 ms | 5.58 ms | 232.7 MiB |
+| 64 rows | TypeScript | 1.72 ms | 6.12 ms | 269.6 MiB |
+| One row | Go | 1.67 ms | 5.17 ms | 229.4 MiB |
+| One row | TypeScript | 1.72 ms | 6.05 ms | 268.1 MiB |
+| Prime numbers | Go | 1.86 ms | 5.98 ms | 223.5 MiB |
+| Prime numbers | TypeScript | 1.84 ms | 5.92 ms | 263.2 MiB |
 
-For the 64 rows, Go used 10% less CPU and 14% less memory. CPU and memory include Next.js and its workers, but not PostgreSQL.
+For the 64 rows, Go used 14% less memory. The CPU measurements at this traffic changed too much between rounds to compare the two versions.
 
 ## Where Go is not faster
 
-**At equal traffic.** In the table above, the p50 times differ by less than 0.1 ms. A user does not notice that. For the prime numbers, TypeScript was slightly faster and used slightly less CPU.
+**At equal traffic.** In the table above, the p50 times differ by less than 0.1 ms. A user does not notice that. For the prime numbers, TypeScript was slightly faster.
 
 **When the route mostly waits.** We also tested routes that only wait for a timer, like a route that waits for a slow service. With 16 clients:
 
@@ -67,12 +71,12 @@ If your routes spend their time on a slow database query or an external API, mak
 
 ## Limits of these tests
 
-- Each test used one Next.js instance. More Node.js instances can change the comparison.
+- Each test used one Next.js instance. More Node.js instances can use more CPUs for TypeScript and make the difference smaller.
 - The load tests ran on 2026-12-14 in a Linux ARM64 container on an Apple M5 Pro, with Node.js 26.15.0, Go 1.27.5 and PostgreSQL 18.7. The timer tests ran on macOS.
 - The load generator, the app and the database shared one machine, without a real network or HTTPS.
 - Both versions used at most 16 database connections. The working data fit in memory.
 - The database route in Go calls the Morph library directly and not through a generated route file.
-- The numbers are medians of three rounds for the load tests and four for the timer tests. The tests were short and do not show how the app behaves over days.
+- The numbers are medians of ten rounds for the main test, three for the earlier test and four for the timer tests. The tests were short and do not show how the app behaves over days.
 
 Do not use these numbers to plan your server. Measure your own routes.
 
@@ -85,8 +89,8 @@ pnpm install --frozen-lockfile
 pnpm bench:load
 ```
 
-This takes about seven minutes, plus the first image build. `pnpm bench --io` runs the timer tests in about two minutes. It needs Go 1.27 and does not need Docker.
+This runs the main test on the last commit and takes about 18 minutes, plus the installation and the first image build. Give Docker at least six CPUs. The command replaces the saved results in `benchmarks/load`. `pnpm bench --io` runs the timer tests in about two minutes. It needs Go 1.27 and does not need Docker.
 
-The repository has the [full results](https://github.com/morphtools/morph/blob/main/benchmarks/load/results.md) and the [method](https://github.com/morphtools/morph/blob/main/benchmarks/load/README.md).
+The repository has the [full results](https://github.com/morphtools/morph/blob/main/benchmarks/load/v2.md), the [results of the earlier test](https://github.com/morphtools/morph/blob/main/benchmarks/load/results.md) and the [method](https://github.com/morphtools/morph/blob/main/benchmarks/load/README.md).
 
 See [Limits](/docs/limits) before you decide to use Morph in production.
