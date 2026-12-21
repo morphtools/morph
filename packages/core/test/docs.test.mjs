@@ -50,7 +50,7 @@ test("bundles every docs page as plain Markdown", (t) => {
 	assert.match(agents, /^npx --no -- tsc --noEmit\n# pnpm: pnpm exec tsc --noEmit\n# Bun: bun run tsc --noEmit$/m);
 	assert.match(
 		agents,
-		/^npx -y @morphtools\/core@latest init --json\n# pnpm: pnpm dlx @morphtools\/core@latest init --json$/m
+		/^npx -y @morphtools\/core@latest init --json\n# pnpm: pnpm --silent dlx @morphtools\/core@latest init --json\n# Bun: bunx --silent @morphtools\/core@latest init --json$/m
 	);
 	assert.match(
 		readFileSync(join(out, "quick-start.md"), "utf8"),

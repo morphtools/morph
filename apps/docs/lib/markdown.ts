@@ -26,7 +26,7 @@ export function frontMatter(text: string, name: string): Page {
 // The docs site shows a package-install or npm block as npm, pnpm and Bun tabs, with the commands
 // of convert (source.config.ts). Markdown has no tabs, so the npm command comes first and the others
 // follow as comments. `exec` runs a command that the app installed, as `morph init` writes it; `dlx`
-// downloads a package and runs it.
+// downloads a package and runs it, and `script` does the same without the progress lines on standard error.
 export const managers = [
 	{
 		name: "pnpm",
@@ -36,8 +36,18 @@ export const managers = [
 		run: "pnpm",
 		exec: "pnpm exec",
 		dlx: "pnpm dlx",
+		script: "pnpm --silent dlx",
 	},
-	{ name: "Bun", install: "bun add", dev: "--dev", exact: "--exact", run: "bun run", exec: "bun run", dlx: "bunx" },
+	{
+		name: "Bun",
+		install: "bun add",
+		dev: "--dev",
+		exact: "--exact",
+		run: "bun run",
+		exec: "bun run",
+		dlx: "bunx",
+		script: "bunx --silent",
+	},
 ];
 
 export type Manager = (typeof managers)[number];
@@ -46,6 +56,7 @@ export type Manager = (typeof managers)[number];
  * Converts one npm command line to the command of another package manager, or gives undefined for a
  * line that is not an npm command. `npx --no` and a bare command name, as in `npx morph`, run the
  * installed command; a package name with an `@`, as in `npx @morphtools/core@latest`, is downloaded.
+ * `npx -y` is for scripts and agents, which can read both output streams as one, so it gets `script`.
  */
 export function convert(line: string, manager: Manager): string | undefined {
 	const command = /^(\s*)(npm install|npm run|npx)\s+(.*)$/.exec(line);
@@ -57,8 +68,8 @@ export function convert(line: string, manager: Manager): string | undefined {
 	const local = /^--no\s+(--\s+)?/.exec(rest);
 	if (local) return `${indent}${manager.exec} ${rest.slice(local[0].length)}`;
 	const args = rest.replace(/^(-y|--yes)\s+/, "");
-	const download = args.split(/\s/, 1)[0]?.includes("@");
-	return `${indent}${download ? manager.dlx : manager.exec} ${args}`;
+	const download = args === rest ? manager.dlx : manager.script;
+	return `${indent}${args.split(/\s/, 1)[0]?.includes("@") ? download : manager.exec} ${args}`;
 }
 
 /** The same command for pnpm and Bun, as comment lines, or nothing for a line that is not npm. */
