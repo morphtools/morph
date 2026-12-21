@@ -23,25 +23,61 @@ export function frontMatter(text: string, name: string): Page {
 	return { title, description, body: text.slice(match[0].length) };
 }
 
-// The docs site shows a package-install block as npm, pnpm, Yarn and Bun tabs. Markdown has no tabs,
-// so the npm command comes first and the others follow as comments.
-const managers = [
-	{ name: "pnpm", install: "pnpm add", dev: "-D", exact: "--save-exact", exec: "pnpm dlx" },
-	{ name: "Yarn", install: "yarn add", dev: "--dev", exact: "--exact", exec: "yarn dlx" },
-	{ name: "Bun", install: "bun add", dev: "--dev", exact: "--exact", exec: "bunx" },
+// The docs site shows a package-install or npm block as npm, pnpm and Bun tabs, with the commands
+// of convert (source.config.ts). Markdown has no tabs, so the npm command comes first and the others
+// follow as comments. `exec` runs a command that the app installed, as `morph init` writes it; `dlx`
+// downloads a package and runs it, and `script` does the same without the progress lines on standard error.
+export const managers = [
+	{
+		name: "pnpm",
+		install: "pnpm add",
+		dev: "-D",
+		exact: "--save-exact",
+		run: "pnpm",
+		exec: "pnpm exec",
+		dlx: "pnpm dlx",
+		script: "pnpm --silent dlx",
+	},
+	{
+		name: "Bun",
+		install: "bun add",
+		dev: "--dev",
+		exact: "--exact",
+		run: "bun run",
+		exec: "bun run",
+		dlx: "bunx",
+		script: "bunx --silent",
+	},
 ];
 
-/** The same command for pnpm, Yarn and Bun, as comment lines, or nothing for a command that is not npm. */
-function otherManagers(line: string): string[] {
-	const command = /^(\s*)(npm install|npx)\s+(.*)$/.exec(line);
-	if (!command) return [];
+export type Manager = (typeof managers)[number];
+
+/**
+ * Converts one npm command line to the command of another package manager, or gives undefined for a
+ * line that is not an npm command. `npx --no` and a bare command name, as in `npx morph`, run the
+ * installed command; a package name with an `@`, as in `npx @morphtools/core@latest`, is downloaded.
+ * `npx -y` is for scripts and agents, which can read both output streams as one, so it gets `script`.
+ */
+export function convert(line: string, manager: Manager): string | undefined {
+	const command = /^(\s*)(npm install|npm run|npx)\s+(.*)$/.exec(line);
+	if (!command) return undefined;
 	const [, indent = "", tool, rest = ""] = command;
-	return managers.map((manager) => {
-		const converted =
-			tool === "npx"
-				? `${manager.exec} ${rest}`
-				: `${manager.install} ${rest.replace(/^(-D|--save-dev)\s/, `${manager.dev} `).replace(/^(-E|--save-exact)\s/, `${manager.exact} `)}`;
-		return `${indent}# ${manager.name}: ${converted}`;
+	if (tool === "npm run") return `${indent}${manager.run} ${rest}`;
+	if (tool === "npm install")
+		return `${indent}${manager.install} ${rest.replace(/^(-D|--save-dev)\s/, `${manager.dev} `).replace(/^(-E|--save-exact)\s/, `${manager.exact} `)}`;
+	const local = /^--no\s+(--\s+)?/.exec(rest);
+	if (local) return `${indent}${manager.exec} ${rest.slice(local[0].length)}`;
+	const args = rest.replace(/^(-y|--yes)\s+/, "");
+	const download = args === rest ? manager.dlx : manager.script;
+	return `${indent}${args.split(/\s/, 1)[0]?.includes("@") ? download : manager.exec} ${args}`;
+}
+
+/** The same command for pnpm and Bun, as comment lines, or nothing for a line that is not npm. */
+function otherManagers(line: string): string[] {
+	const indent = /^\s*/.exec(line)?.[0] ?? "";
+	return managers.flatMap((manager) => {
+		const converted = convert(line, manager);
+		return converted === undefined ? [] : [`${indent}# ${manager.name}: ${converted.trimStart()}`];
 	});
 }
 
@@ -67,8 +103,8 @@ export function markdown(body: string, link: Link): string {
 		}
 		if (marker) {
 			fence = marker;
-			install = /^\s*`{3,}package-install\b/.test(line);
-			push(line.replace(/^(\s*`{3,})package-install\b/, "$1bash"));
+			install = /^\s*`{3,}(package-install|npm)\b/.test(line);
+			push(line.replace(/^(\s*`{3,})(package-install|npm)\b/, "$1bash"));
 			continue;
 		}
 		if (/^\s*<\/?Steps?>\s*$/.test(line)) continue;
