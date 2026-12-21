@@ -86,6 +86,14 @@ type ByIdInput struct {
 await api.posts.byId({ id: 42 }); // GET /api/posts/42
 ```
 
+A UUID works in the same way, with the `uuid` package of Go. In TypeScript, it is a `string`. A value that is not a UUID gets status 400. See [UUIDs and other text types](/docs/types#uuids-and-other-text-types).
+
+```go
+type ByIdInput struct {
+	ID uuid.UUID `path:"id"`
+}
+```
+
 An `int`, `int64`, `uint` or `uint64` path or query field is a TypeScript `number` by default. For IDs above 2^53-1, use `string` or add `morph:"bigint"`. See [Integers](/docs/types#integers).
 
 If you use path values as IDs or file names, check them for control characters such as NUL (`%00`), which can reach Go.
@@ -175,6 +183,32 @@ await api.bookmarks.list({ tag: ["go", "web"] }); // GET /api/bookmarks?tag=go&t
 ```
 
 A query list is always optional. An empty list sends no key, so Go gets `nil`, not an empty slice. A key with no value, as in `?tag=`, gives an empty string item: `[""]`. Each item is a single value, such as a `string`, an enum or an `int64`.
+
+### Shared input fields
+
+For fields that more than one route uses, such as paging, embed a struct from a shared package:
+
+```go title="internal/paging/paging.go"
+package paging
+
+type Paging struct {
+	Limit *int    `query:"limit"`
+	After *string `query:"after"`
+}
+```
+
+```go title="src/app/api/posts/list.go"
+type ListInput struct {
+	paging.Paging
+	Tags []string `query:"tag"`
+}
+```
+
+```ts
+await api.posts.list({ limit: 10, tag: ["go"] });
+```
+
+If `Paging` has a [`Validate`](/docs/validation-and-errors#add-your-own-checks) method and `ListInput` has none, Morph calls the one of `Paging`. If `ListInput` has its own method, call `in.Paging.Validate()` in it. See [Embedded structs](/docs/types#embedded-structs).
 
 ### Catch-all folders
 
@@ -316,9 +350,11 @@ warning: Morph cannot read next.config.ts: permission denied. It does not check 
 
 ## Outputs
 
-Return a struct, a slice, an array or a single value such as a `string`. Do not return a pointer. Each exported struct field needs a `json` tag. See [Types](/docs/types) for the types that you can use.
+Return a struct, a slice, a map, an array or a single value such as a `string`. Each exported struct field needs a `json` tag. See [Types](/docs/types) for the types that you can use.
 
 A slice result such as `[]posts.Post` is `Array<Post>` in TypeScript. Morph sends a `nil` slice as `[]`, so you can return `nil` for an empty list. This is also true for a slice in a struct field.
+
+If "no result" is a normal answer, return a pointer such as `*Post`. The TypeScript type is then `Post | null`, and each caller must check for `null`. See [Nullable results](/docs/types#nullable-results).
 
 To return an error, use `morph.Fail`:
 

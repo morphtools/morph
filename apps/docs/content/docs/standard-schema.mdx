@@ -51,6 +51,10 @@ The schemas check these rules on TypeScript values.
 - A `float32` field accepts zero and numbers that round to a finite, nonzero `float32`. Both `1e39` and `1e-46` fail.
 - A `time.Time` field is an RFC 3339 string, such as `"2026-12-14T09:30:00Z"`, or a valid `Date` with `morph:"date"`.
 - A fixed array, such as `[3]T`, has the correct length.
+- A map is a plain object, and each key fits the key type of the Go map: an enum value, or an integer in the range of its type.
+- A `[]byte` field is a `Uint8Array`, or standard base64 text with `morph:"base64"`.
+- A `json.RawMessage` field has only JSON values: no `Date`, `bigint`, `Map` or `NaN`.
+- A UUID or another [text type](/docs/types#uuids-and-other-text-types) is a string. Only the Go route checks its format.
 - A path field is not empty, `.` or `..`. For a `[...slug]` field, the list has at least one item, and each item follows the same rule. For a `[[...slug]]` field, the list can be empty.
 - The path values do not give a URL that Next.js sends to another route, such as `{ id: "search" }` next to a `search` folder, or a list with one item for a catch-all next to `[id]`. Morph checks this only when the input has no other issue. See [Routes that Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first).
 - Text has no lone UTF-16 surrogate, such as `"\ud800"`. The Go route rejects them in a request.
@@ -63,7 +67,7 @@ Each issue has a `path`, a `code` and a `message`. The path has field names and 
 | --- | --- |
 | `required` | A required field is missing |
 | `unknown_field` | The object has a field that is not in the Go struct |
-| `invalid_type` | The value has the wrong type, is out of range, is not an enum value or has a lone surrogate |
+| `invalid_type` | The value has the wrong type, is out of range, is not an enum value, has a lone surrogate or is nested too deep, or a map key does not fit |
 | `invalid_path` | A segment is empty, `.` or `..`. A catch-all list is `null` or is empty when required. Or Next.js sends the URL to another route: the message is `Next.js sends this URL to the route ...`, at the field of the first segment where that route differs. The path is `[]` when the other route comes first only because of an intercepting segment, such as `(.)[id]` before `(.)photo` |
 
 For a required `[...slug]`, `{ slug: [] }` gives `Expected at least one path segment` at `["slug"]`. Omitting `slug` gives `required`. A non-string item gives `invalid_type` at its index.
@@ -163,6 +167,8 @@ An HTML input always gives a string. The schema does not change strings to numbe
 | `int64` with `,string` | The string as it is |
 | `int64` with `morph:"bigint"` | `BigInt(value)` |
 | `time.Time` with `morph:"date"` | `new Date(value)` |
+| `uuid.UUID` and other text types | The string as it is |
+| `[]byte` | `new Uint8Array(await file.arrayBuffer())` with the `File` of a file input |
 | Optional field, such as `*string` with `omitempty` | `undefined` when the input is empty. An empty string is a value |
 
 ## Check data from other places
@@ -187,7 +193,7 @@ assert.ok(api.posts.byId.outputSchema.safeParse(mockPost).success);
 
 When you change the Go type, the test shows that the mock is old. Run the test with a runner that reads TypeScript, imports without a file extension and the `@/` alias of `tsconfig.json`, such as Vitest. Plain `node` cannot resolve `@/morph`.
 
-A field with `morph:"bigint"` or `morph:"date"` must be a `bigint` or a `Date`, as in its TypeScript type. The text from `JSON.parse` does not pass. Convert these fields before the check. See [Types](/docs/types#dates).
+A field with `morph:"bigint"` or `morph:"date"` must be a `bigint` or a `Date`, and a `[]byte` field must be a `Uint8Array`, as in its TypeScript type. The text from `JSON.parse` does not pass. Convert these fields before the check. See [Types](/docs/types#dates).
 
 ## Get the types
 
