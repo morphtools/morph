@@ -20,6 +20,9 @@ Before your function runs, Morph checks the request against your input struct. I
 - a number with a fraction, an exponent or a minus sign on zero in an integer field, such as `1.0`, `1e3` or `-0`, although JSON allows these forms
 - a number above 9,007,199,254,740,991 or below -9,007,199,254,740,991 for an `int`, `int64`, `uint` or `uint64` field: in JSON without `,string`, and in a path or query field without `morph:"bigint"`. See [Integers](/docs/types#integers)
 - a number that a `float32` field would store as infinity or as 0, such as `1e39` or `1e-46`. See [Floats](/docs/types#floats)
+- text that a [text type](/docs/types#uuids-and-other-text-types) does not accept, such as `"abc"` for a `uuid.UUID`
+- text that is not standard base64 with padding, for a `[]byte` field
+- a map key that does not fit the key type, or two keys that give the same Go key, such as one UUID in upper case and in lower case
 - an empty, `.` or `..` path segment, also as an item of a `[...slug]` folder. Next.js redirects or resolves most of these URLs before the Go route runs. See [Catch-all folders](/docs/writing-routes#catch-all-folders)
 
 The response has status 400:
@@ -55,6 +58,8 @@ func (in RenameInput) Validate() error {
 ```
 
 Use a value receiver, as in `func (in RenameInput) Validate() error`. With a pointer receiver, `npx morph check` stops with error [`MORPH107`](/docs/diagnostics#routes), and Morph panics when the route loads.
+
+The `Validate` method of an [embedded struct](/docs/writing-routes#shared-input-fields) also runs, if the input has no `Validate` method of its own. A Go field named `Validate` hides that method, so rename the field. The wire name in the tag can stay.
 
 The first argument of `morph.Invalid` is the name of a path, query or JSON field of the input. The response has status 422:
 

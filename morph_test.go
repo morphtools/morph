@@ -2,6 +2,7 @@ package morph_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -374,4 +375,51 @@ func TestFieldErrors(t *testing.T) {
 	check(t, serve(h, "", "missing", ""), 422, `{"error":{"code":"VALIDATION_FAILED","message":"Unknown post","field":"id"}}`)
 	check(t, serve(h, "limit=0", "p1", ""), 422, `{"error":{"code":"VALIDATION_FAILED","message":"Must be positive","field":"limit"}}`)
 	check(t, serve(h, "limit=1", "p1", ""), 200, "true")
+}
+
+// sameText marshals every value to one text, so two map keys collide.
+type sameText int
+
+func (sameText) MarshalText() ([]byte, error) { return []byte("k"), nil }
+
+func TestDuplicateResultNames(t *testing.T) {
+	type base struct {
+		ID string `json:"id"`
+	}
+	type embedded struct {
+		base
+		Name string `json:"name"`
+	}
+	type ordinary struct {
+		A    []int            `json:"a"`
+		M    map[string]int   `json:"m"`
+		Nil  map[string]int   `json:"nil"`
+		Raw  json.RawMessage  `json:"raw"`
+		Sub  embedded         `json:"sub"`
+		Opt  *embedded        `json:"opt,omitempty"`
+		Rows []map[string]any `json:"rows"`
+	}
+	for name, tc := range map[string]struct {
+		result any
+		status int
+		body   string
+		log    string
+	}{
+		"colliding keys": {map[sameText]int{1: 1, 2: 2}, 500, internal, `cannot encode the result as JSON, sent 500: `},
+		"nested keys":    {struct{ M map[sameText]int }{map[sameText]int{1: 1, 2: 2}}, 500, internal, `cannot encode the result as JSON, sent 500: `},
+		"raw duplicate":  {json.RawMessage(`{"a":1,"a":2}`), 500, internal, `cannot encode the result as JSON, sent 500: `},
+		"one key":        {map[sameText]int{1: 1}, 200, `{"k":1}`, ""},
+		"ordinary": {ordinary{A: []int{1}, M: map[string]int{"b": 2, "a": 1}, Raw: json.RawMessage(`{"x":[1,2]}`), Sub: embedded{base{"i"}, "n"}, Rows: []map[string]any{{"z": 1}}},
+			200, `{"a":[1],"m":{"a":1,"b":2},"nil":{},"raw":{"x":[1,2]},"sub":{"id":"i","name":"n"},"rows":[{"z":1}]}`, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLog(t)
+			w := serve(morph.Handler0(func(*http.Request) (any, error) { return tc.result, nil }), "", "", "")
+			check(t, w, tc.status, tc.body)
+			got := logs.String()
+			if tc.log == "" && got != "" || !strings.Contains(got, tc.log) || tc.log != "" && !strings.Contains(got, "duplicate object member name") {
+				t.Fatalf("log %q", got)
+			}
+		})
+	}
 }

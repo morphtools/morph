@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/morphtools/morph/internal/contract"
 )
@@ -302,9 +304,13 @@ func (s *scanState) renameType(r *route, fn *ast.FuncDecl, t types.Type, next, s
 }
 
 // Use the same ownership rule for Go renames and public TypeScript names.
+// A result can be a pointer. An instance of a generic type is never owned by one operation.
 func (s *scanState) operationType(r *route, fn *ast.FuncDecl, t types.Type, suffix string) *types.TypeName {
+	if p, ok := t.(*types.Pointer); ok {
+		t = p.Elem()
+	}
 	n, ok := t.(*types.Named)
-	if !ok {
+	if !ok || n.TypeArgs().Len() > 0 {
 		return nil
 	}
 	obj := n.Obj()
@@ -331,7 +337,10 @@ func (s *scanState) operationType(r *route, fn *ast.FuncDecl, t types.Type, suff
 	return obj
 }
 
-func title(name string) string { return strings.ToUpper(name[:1]) + name[1:] }
+func title(name string) string {
+	first, size := utf8.DecodeRuneInString(name)
+	return string(unicode.ToUpper(first)) + name[size:]
+}
 
 // Preserve a model used directly or nested in another operation's contract.
 func references(t, target types.Type, seen map[types.Type]bool) bool {
@@ -350,6 +359,8 @@ func references(t, target types.Type, seen map[types.Type]bool) bool {
 				return true
 			}
 		}
+	case *types.Map:
+		return references(u.Key(), target, seen) || references(u.Elem(), target, seen)
 	case interface{ Elem() types.Type }:
 		return references(u.Elem(), target, seen)
 	}

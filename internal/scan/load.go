@@ -243,6 +243,7 @@ func (l *loader) check(path string, files []*ast.File) (*types.Package, error) {
 			case *ast.GenDecl:
 				if d.Tok == token.TYPE {
 					l.readEnums(pkg, d)
+					l.readDefinitions(d)
 				}
 			case *ast.FuncDecl:
 				if d.Recv != nil && d.Name.Name == "Validate" {

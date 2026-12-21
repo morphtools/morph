@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"go/format"
 	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -417,4 +420,233 @@ func TestSharedCatchAllInput(t *testing.T) {
 		`export type PairGetInput = { "slug": [string, string, ...string[]]; };`,
 		`get: operation<PairGetInput, Array<string>, "GET">(`,
 	)
+}
+
+// everyType has one operation with a field of every kind that is not a plain scalar, list or tuple,
+// in its input and output, and operations with recursive and nullable results.
+func everyType() []contract.Operation {
+	text := contract.Type{Kind: "string"}
+	list := func(elem contract.Type) contract.Type { return contract.Type{Kind: "slice", Elem: &elem} }
+	dict := func(key, elem contract.Type) contract.Type { return contract.Type{Kind: "map", Key: &key, Elem: &elem} }
+	field := func(name string, typ contract.Type) contract.Field {
+		return contract.Field{Name: name, Source: "json", Type: typ}
+	}
+	optional := func(name string, typ contract.Type) contract.Field {
+		return contract.Field{Name: name, Source: "json", Optional: true, Type: typ}
+	}
+	ref := func(kind, name string) contract.Type {
+		return contract.Type{Kind: kind, Name: name, Identity: "app/models." + name, Ref: true}
+	}
+	nullable := func(typ contract.Type) contract.Type { typ.Nullable = true; return typ }
+
+	status := contract.Type{Kind: "enum", Name: "Status", Identity: "app/models.Status", Values: []string{"draft", "published"}}
+	comment := contract.Type{Kind: "struct", Name: "Comment", Identity: "app/models.Comment", Fields: []contract.Field{
+		field("text", text), field("state", status), field("replies", list(ref("struct", "Comment"))), field("parent", nullable(ref("struct", "Comment"))),
+	}}
+	tree := dict(text, ref("map", "Tree"))
+	tree.Name, tree.Identity = "Tree", "app/models.Tree"
+	forest := list(ref("slice", "Forest"))
+	forest.Name, forest.Identity = "Forest", "app/models.Forest"
+	// type Pair [2]*Branch and type Branch struct{ Same *Pair }: neither can be written before the other.
+	node := contract.Type{Kind: "struct", Name: "Branch", Identity: "app/models.Branch", Nullable: true, Fields: []contract.Field{optional("pair", ref("array", "Pair")), field("same", nullable(ref("array", "Pair")))}}
+	pair := contract.Type{Kind: "array", Length: 2, Name: "Pair", Identity: "app/models.Pair", Elem: &node}
+	self := nullable(ref("array", "Self"))
+	loop := contract.Type{Kind: "array", Length: 1, Name: "Self", Identity: "app/models.Self", Elem: &self}
+	page := contract.Type{Kind: "struct", Name: "PageComment", Identity: "app/models.PageComment[app/models.Comment]", Fields: []contract.Field{field("items", list(ref("struct", "Comment")))}}
+
+	// Generated code uses only lowercase names, so these models keep theirs.
+	descriptor := contract.Type{Kind: "struct", Name: "Descriptor", Identity: "app/models.Descriptor", Fields: []contract.Field{field("kind", text)}}
+	k := contract.Type{Kind: "struct", Name: "K", Identity: "app/models.K", Fields: []contract.Field{field("by", dict(status, ref("struct", "K")))}}
+
+	model := contract.Type{Kind: "struct", Name: "Every", Identity: "app/models.Every", Fields: []contract.Field{
+		field("id", contract.Type{Kind: "string", Name: "UUID", Identity: "uuid.UUID"}),
+		field("counts", dict(contract.Type{Kind: "int64"}, contract.Type{Kind: "int32"})),
+		field("byStatus", dict(status, text)),
+		field("thumbnail", contract.Type{Kind: "bytes"}),
+		field("raw", contract.Type{Kind: "bytes", Codec: "base64"}),
+		field("meta", contract.Type{Kind: "json"}),
+		optional("extra", contract.Type{Kind: "json"}),
+		optional("labels", dict(text, list(status))),
+		field("comment", comment), field("tree", tree), field("forest", forest), field("pair", pair), field("self", loop), field("page", page),
+		field("descriptor", descriptor), optional("k", k),
+	}}
+	output := model
+	output.Name, output.Identity = "Output", "app/models.Output"
+	output.Fields = slices.Clone(output.Fields)
+	op := func(name, method string, input *contract.Type, output contract.Type) contract.Operation {
+		return contract.Operation{Location: contract.Location{Source: "app/api/" + name + "/" + name + ".go"}, Name: name, Symbol: name, Package: "route", Method: method, Path: "/api/" + name, Input: input, Output: output}
+	}
+	return []contract.Operation{
+		op("save", "POST", &model, output),
+		op("find", "GET", nil, nullable(comment)),
+		// Only an output uses this map.
+		op("names", "GET", nil, dict(contract.Type{Kind: "enum", Name: "Color", Identity: "app/models.Color", Values: []string{"red"}}, text)),
+	}
+}
+
+func TestEveryType(t *testing.T) {
+	files := render(t, everyType())
+	code := files["src/morph/operations.ts"]
+	contains(t, code,
+		"import { operation, type Descriptor as descriptor, type JsonValue, type ServerConfig } from \"@morphtools/core\";\n",
+		`"id": string; "counts": { [key: string]: number }; "byStatus": { [key in Status]?: string | undefined }; "thumbnail": Uint8Array<ArrayBuffer>; "raw": string; "meta": JsonValue; "extra"?: JsonValue | undefined; "labels"?: { [key: string]: Array<Status> } | undefined; "comment": Comment;`,
+		`export type Comment = { "text": string; "state": Status; "replies": Array<Comment>; "parent": Comment | null; };`,
+		`export type Tree = { [key: string]: Tree };`,
+		`export type Forest = Array<Forest>;`,
+		`export type Descriptor = { "kind": string; };`,
+		`export type K = { "by": { [key in Status]?: K | undefined }; };`,
+		`export type Pair = [Branch | null, Branch | null];`,
+		`export type Branch = { "pair"?: Pair | undefined; "same": Pair | null; };`,
+		`export type PageComment = { "items": Array<Comment>; };`,
+		`operation<void, { [key in Color]?: string }, "GET">`,
+		`operation<void, Comment | null, "GET">`,
+		`"output":{...CommentDescriptor,"nullable":true}}`,
+		`{"name":"counts","source":"json","type":{"kind":"map","key":{"kind":"int64"},"elem":{"kind":"int32"}}}`,
+		`"type":{"kind":"map","key":StatusDescriptor,"elem":{"kind":"string"}}`,
+		`"type":{"kind":"bytes"}}`, `"type":{"kind":"bytes","codec":"base64"}}`, `"type":{"kind":"json"}}`,
+		`const CommentDescriptor: descriptor = {"kind":"struct","fields":[{"name":"text","source":"json","type":{"kind":"string"}},{"name":"state","source":"json","type":StatusDescriptor},{"name":"replies","source":"json","type":{"kind":"slice",get "elem"() { return CommentDescriptor; }}},{"name":"parent","source":"json",get "type"() { return {...CommentDescriptor,"nullable":true}; }}]};`,
+		`const TreeDescriptor: descriptor = {"kind":"map","key":{"kind":"string"},get "elem"() { return TreeDescriptor; }};`,
+		`const PageCommentDescriptor = {"kind":"struct","fields":[{"name":"items","source":"json","type":{"kind":"slice","elem":CommentDescriptor}}]} as const;`,
+	)
+	contains(t, files["src/morph/index.ts"], "type JsonValue")
+	contains(t, files["app/api/save/route.go"], `morph.Handler(save, morph.Enum("byStatus,key", "draft", "published"), morph.Enum("labels,value", "draft", "published"), morph.Enum("comment.state", "draft", "published"), morph.Enum("k.by,key", "draft", "published"))`)
+	// The other apps import neither type, which noUnusedLocals reports.
+	contains(t, render(t, fixture())["src/morph/operations.ts"], "import { operation, type ServerConfig } from")
+
+	ops := everyType()
+	slices.Reverse(ops)
+	if !maps.EqualFunc(files, render(t, ops), bytes.Equal) {
+		t.Fatal("order affected output")
+	}
+}
+
+// A reference that has no definition is an error of the scanner, not an empty type.
+func TestUndefinedReference(t *testing.T) {
+	ops := fixture()
+	ops[0].Output = contract.Type{Kind: "struct", Name: "Branch", Identity: "pkg.Node", Ref: true}
+	if _, ds := Render(ops, "src/morph"); len(ds) != 1 || ds[0].Code != "MORPH313" {
+		t.Fatal(ds)
+	}
+}
+
+func TestEnumPathsInMaps(t *testing.T) {
+	status := contract.Type{Kind: "enum", Name: "Status", Identity: "pkg.Status", Values: []string{"a"}}
+	item := contract.Type{Kind: "struct", Name: "Item", Identity: "pkg.Item", Fields: []contract.Field{{Name: "status", Source: "json", Type: status}}}
+	items := contract.Type{Kind: "slice", Elem: &item}
+	inner := contract.Type{Kind: "map", Key: &status, Elem: &items}
+	outer := contract.Type{Kind: "map", Key: &status, Elem: &inner}
+	input := contract.Type{Kind: "struct", Name: "Input", Identity: "pkg.Input", Fields: []contract.Field{{Name: "meta", Source: "json", Type: outer}}}
+	ops := []contract.Operation{{Location: contract.Location{Source: "app/api/edit.go"}, Name: "edit", Symbol: "edit", Package: "route", Method: "PATCH", Path: "/api", Input: &input, Output: status}}
+	contains(t, render(t, ops)["app/api/route.go"],
+		`morph.Handler(edit, morph.Enum("meta,key", "a"), morph.Enum("meta,value,key", "a"), morph.Enum("meta,value,value.status", "a"))`)
+}
+
+func TestReservedNames(t *testing.T) {
+	for _, name := range []string{"JsonValue", "Uint8Array", "ArrayBuffer"} {
+		ops := fixture()
+		ops[1].Output = contract.Type{Kind: "struct", Name: name, Identity: "app/models." + name}
+		contains(t, render(t, ops)["src/morph/operations.ts"], "export type Models"+name+" =")
+	}
+}
+
+func TestGenericNames(t *testing.T) {
+	declared := contract.Location{Source: "models/page.go", Line: 3, Column: 6}
+	page := func(pkg, argument string) contract.Type {
+		return contract.Type{Kind: "struct", Name: "PageUser", Identity: pkg + ".PageUser[" + argument + "]", Declaration: declared}
+	}
+	for _, test := range []struct {
+		first, second contract.Type
+		names         [2]string
+	}{
+		{page("app/models", "app/models.User"), page("app/other", "app/models.User"), [2]string{"ModelsPageUser", "OtherPageUser"}},
+		// The packages of the type arguments tell two instances of one generic type apart.
+		{page("app/models", "app/admin.User"), page("app/models", "app/shop.User"), [2]string{"ModelsAdminPageUser", "ModelsShopPageUser"}},
+		{page("app/models", "app/x/a.User"), page("app/models", "app/y/a.User"), [2]string{"AppModelsXAPageUser", "AppModelsYAPageUser"}},
+		{page("app/models", "app/models.Box[[]*app/admin.User,string]"), page("app/models", "app/models.Box[[]*app/shop.User,string]"), [2]string{"ModelsModelsAdminPageUser", "ModelsModelsShopPageUser"}},
+	} {
+		ops := fixture()[1:3]
+		ops[0].Output, ops[1].Output = test.first, test.second
+		contains(t, render(t, ops)["src/morph/operations.ts"], "operation<void, "+test.names[0]+",", "operation<ReadInput, "+test.names[1]+",")
+	}
+	// The package paths give one name.
+	ops := fixture()[1:3]
+	ops[0].Output, ops[1].Output = page("app/models", "app/a.User"), page("app/models", "app/a_.User")
+	_, ds := Render(ops, "src/morph")
+	if len(ds) != 1 || ds[0].Code != "MORPH312" || ds[0].Location != declared || !strings.HasPrefix(ds[0].Fix, "Rename one of the type argument types") {
+		t.Fatal(ds)
+	}
+}
+
+// The TypeScript compiler accepts the bindings with the strictest options of an app, and Node.js can
+// read every descriptor: a constant that comes too late or a getter that never ends would fail here.
+func TestGeneratedTypeScript(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tsc := filepath.Join(root, "node_modules/.bin/tsc")
+	if _, err := os.Stat(tsc); err != nil {
+		t.Skip("run pnpm install to check the generated TypeScript")
+	}
+	dir := t.TempDir()
+	write := func(name string, data []byte) {
+		t.Helper()
+		core := filepath.ToSlash(filepath.Join(root, "packages/core/src/index.ts"))
+		if err := os.WriteFile(filepath.Join(dir, name), bytes.ReplaceAll(data, []byte("@morphtools/core"), []byte(core)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := render(t, everyType())
+	write("operations.ts", files["src/morph/operations.ts"])
+	write("index.ts", files["src/morph/index.ts"])
+	write("tsconfig.json", []byte(`{"compilerOptions":{"target":"ESNext","module":"ESNext","moduleResolution":"Bundler","lib":["ESNext","DOM","DOM.Iterable"],"types":[],"strict":true,"exactOptionalPropertyTypes":true,"noUncheckedIndexedAccess":true,"noUnusedLocals":true,"isolatedModules":true,"allowImportingTsExtensions":true,"noEmit":true}}`))
+	write("check.ts", []byte(`import type { JsonValue } from "@morphtools/core";
+import { createOperations, type Comment, type Every } from "./operations.ts";
+
+const api = createOperations();
+const comment: Comment = { text: "a", state: "draft", replies: [{ text: "b", state: "draft", replies: [], parent: null }], parent: null };
+const meta: JsonValue = { a: [1, null, { b: "c" }] };
+const every: Every = {
+	id: "4e1f0c8e-2f63-4a7f-8a55-5d9d5d0b7f11",
+	counts: { "-1": 1 },
+	byStatus: { draft: "a", published: undefined },
+	thumbnail: new Uint8Array([1]),
+	raw: "AQ==",
+	meta,
+	extra: null,
+	labels: { a: ["draft"] },
+	comment,
+	tree: { a: { b: {} } },
+	forest: [[], [[]]],
+	pair: [null, { pair: [null, null], same: [{ same: null }, null] }],
+	self: [[[null]]],
+	page: { items: [comment] },
+	descriptor: { kind: "a" },
+	k: { by: { draft: { by: {} } } },
+};
+const saved = async () => {
+	const output = await api.save(every);
+	output.thumbnail satisfies Uint8Array<ArrayBuffer>;
+	output.byStatus.draft satisfies string | undefined;
+	// @ts-expect-error an index signature can miss a key
+	output.counts["1"] satisfies number;
+	// @ts-expect-error not a Status
+	output.byStatus.other;
+	// @ts-expect-error the result can be null
+	(await api.find()).text;
+};
+void saved;
+for (const result of [api.save.inputSchema.safeParse(every), api.find.outputSchema.safeParse(null)]) {
+	if (!result.success) throw new Error(JSON.stringify(result.issues));
+}
+const bad = api.save.inputSchema.safeParse({ ...every, self: [[[1]]], pair: [null, { same: [1, null] }] });
+if (bad.success || bad.issues.map((issue) => issue.path.join()).join(" ") !== "pair,1,same,0 self,0,0,0") {
+	throw new Error(JSON.stringify(bad));
+}
+`))
+	for _, command := range [][]string{{tsc, "-p", dir}, {"node", filepath.Join(dir, "check.ts")}} {
+		if out, err := exec.Command(command[0], command[1:]...).CombinedOutput(); err != nil {
+			t.Errorf("%s: %v\n%s", filepath.Base(command[0]), err, out)
+		}
+	}
 }

@@ -32,17 +32,21 @@ type Operation struct {
 	Output      Type     `json:"output"`
 }
 
-// Named models are expanded inline. Identity is the unique Go package path plus type name.
+// Named models are expanded inline, except for a recursive one: an input or output has its definition
+// once, at the first occurrence in declaration order, and the other occurrences are a Ref. Identity is
+// the unique Go package path plus type name, with the type arguments of a generic type in brackets.
 type Type struct {
 	OperationLocal bool     `json:"-"`    // Conventional input or result owned by one operation.
 	Declaration    Location `json:"-"`    // Go type declaration of a named model, if known.
-	Kind           string   `json:"kind"` // Go scalar spelling (int is int64, uint is uint64), time, struct, slice, array or enum
+	Kind           string   `json:"kind"` // Go scalar spelling (int is int64, uint is uint64), time, bytes, json, struct, slice, array, map or enum
 	Name           string   `json:"name,omitempty"`
 	Identity       string   `json:"identity,omitempty"`
 	Nullable       bool     `json:"nullable,omitempty"`
-	Codec          string   `json:"codec,omitempty"` // bigint or date
+	Codec          string   `json:"codec,omitempty"` // bigint, date or base64
 	Text           bool     `json:"text,omitempty"`  // A full-range integer (JSON string option or URL bigint).
+	Ref            bool     `json:"ref,omitempty"`   // A recursive model that is defined elsewhere in the same input or output.
 	Fields         []Field  `json:"fields,omitempty"`
+	Key            *Type    `json:"key,omitempty"` // Map keys: a string, an enum or an integer as decimal text.
 	Elem           *Type    `json:"elem,omitempty"`
 	Length         int      `json:"length,omitempty"`
 	Values         []string `json:"values,omitempty"`

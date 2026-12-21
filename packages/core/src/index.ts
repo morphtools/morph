@@ -1,6 +1,6 @@
 import { convert, outOfRange, type Descriptor, type Issue } from "./codec.ts";
 
-export type { Descriptor, Issue } from "./codec.ts";
+export type { Descriptor, Issue, JsonValue } from "./codec.ts";
 
 export interface ServerConfig {
 	origin: string;
@@ -323,9 +323,10 @@ export function operation<I, O, M extends string>(spec: Spec<M>, config?: Server
 		const output = convert(spec.output, payload, "decode", issues);
 		if (issues.length) {
 			// A common cause is a client that was generated before a change of the Go route. An integer
-			// outside the safe range of a 64-bit field comes from the route itself, and the issues say why.
+			// outside the safe range of a 64-bit field or a very deep value comes from the route itself, and
+			// the issues say why.
 			const message = issues.every(outOfRange)
-				? "Invalid response: a value is outside the range of its type. See the issues."
+				? "Invalid response: a value is outside the limits of the client. See the issues."
 				: "Invalid response. If the Go route changed, run morph generate.";
 			throw new MorphError("decode", message, { status, issues });
 		}

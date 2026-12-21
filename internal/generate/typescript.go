@@ -12,7 +12,7 @@ import (
 
 const client = `import { createOperations } from "./operations";
 
-export { isMorphError, MorphError, type InputOf, type OutputOf } from "@morphtools/core";
+export { isMorphError, MorphError, type InputOf, type JsonValue, type OutputOf } from "@morphtools/core";
 export type * from "./operations";
 
 export const api = createOperations();
@@ -29,7 +29,6 @@ export function createServerApi(config: ServerConfig) {
 
 func operations(ops []contract.Operation, all models) []byte {
 	var b bytes.Buffer
-	b.WriteString("import { operation, type ServerConfig } from \"@morphtools/core\";\n\n")
 	// Bump with contractVersion in packages/core/src/index.ts when the descriptor format changes
 	// incompatibly. Version 1 is the first published format: 0.1.4 and earlier have none.
 	b.WriteString("const contractVersion = 1;\n\n")
@@ -38,33 +37,48 @@ func operations(ops []contract.Operation, all models) []byte {
 		m := all[id]
 		fmt.Fprintf(&b, "export type %s = %s;\n\n", m.name, all.definition(m.typ, m.input))
 	}
-	// Write each model descriptor once, after the models it refers to.
-	written := map[string]bool{}
-	var write func(contract.Type)
-	write = func(t contract.Type) {
+	// Write each model descriptor once, after the models it refers to. In a recursive model one of the
+	// references must come first. It is a getter, see property, and its constant has a type annotation
+	// because TypeScript cannot infer a type from itself.
+	recursive := false
+	var write func(t contract.Type, parent *model)
+	write = func(t contract.Type, parent *model) {
 		m, ok := all[t.Identity]
-		if ok && written[t.Identity] {
-			return
-		}
 		if ok {
-			written[t.Identity] = true
-			t = m.typ
+			if m.visited {
+				if !m.written {
+					parent.recursive = true
+				}
+				return
+			}
+			m.visited = true
+			t, parent = m.typ, m
+		}
+		if t.Key != nil {
+			write(*t.Key, parent)
 		}
 		if t.Elem != nil {
-			write(*t.Elem)
+			write(*t.Elem, parent)
 		}
 		for _, f := range t.Fields {
-			write(f.Type)
+			write(f.Type, parent)
 		}
-		if ok {
-			// Each reference adds its own nullability, so the model does not depend on which field the
-			// generator saw first.
-			t.Nullable = false
+		if !ok {
+			return
+		}
+		// Each reference adds its own nullability, so the model does not depend on which field the
+		// generator saw first.
+		t.Nullable = false
+		if m.recursive {
+			recursive = true
+			fmt.Fprintf(&b, "const %s: descriptor = %s;\n\n", descriptorName(m), all.descriptor(t, true))
+		} else {
 			fmt.Fprintf(&b, "const %s = %s as const;\n\n", descriptorName(m), all.descriptor(t, true))
 		}
+		m.written = true
 	}
 	for _, id := range ids {
-		write(all[id].typ)
+		write(all[id].typ, nil)
 	}
 	b.WriteString("export function createOperations(config?: ServerConfig) {\n\treturn {\n")
 	writeTree(&b, ops, "\t\t", func(op contract.Operation) string {
@@ -90,7 +104,22 @@ func operations(ops []contract.Operation, all models) []byte {
 		return fmt.Sprintf("operation<%s, %s, %s>(%s, config)", input, all.ref(op.Output, false), quote(op.Method), spec)
 	})
 	b.WriteString("\t};\n}\n")
-	return b.Bytes()
+
+	// Import only the types in use, so the file compiles with noUnusedLocals.
+	imports := "operation"
+	if recursive {
+		imports += ", type Descriptor as descriptor"
+	}
+	if slices.ContainsFunc(ops, func(op contract.Operation) bool { return hasJSON(op.Input) || hasJSON(&op.Output) }) {
+		imports += ", type JsonValue"
+	}
+	header := "import { " + imports + ", type ServerConfig } from \"@morphtools/core\";\n\n"
+	return append([]byte(header), b.Bytes()...)
+}
+
+func hasJSON(t *contract.Type) bool {
+	return t != nil && (t.Kind == "json" || hasJSON(t.Elem) ||
+		slices.ContainsFunc(t.Fields, func(f contract.Field) bool { return hasJSON(&f.Type) }))
 }
 
 // samePathFields reports whether two types of one model have the same path fields: the scanner
@@ -102,12 +131,17 @@ func samePathFields(a, b contract.Type) bool {
 }
 
 // Model names are exported, so a suffix cannot collide with other values here.
-func descriptorName(m model) string { return m.name + "Descriptor" }
+func descriptorName(m *model) string { return m.name + "Descriptor" }
 
 // descriptor writes the codec description that the runtime reads. It leaves out
 // Go names and identities. A model is a reference to its constant unless inline.
 func (all models) descriptor(t contract.Type, inline bool) string {
 	if m, ok := all[t.Identity]; ok && !inline {
+		if t.Nullable && m.recursive && m.typ.Kind == "array" {
+			// A spread would call the elem getter at once, which can refer to a later constant or to
+			// the array itself.
+			return fmt.Sprintf(`{"kind":"array","nullable":true,get "elem"() { return %s.elem; },"length":%d}`, descriptorName(m), m.typ.Length)
+		}
 		if t.Nullable {
 			return "{..." + descriptorName(m) + `,"nullable":true}`
 		}
@@ -130,12 +164,15 @@ func (all models) descriptor(t contract.Type, inline bool) string {
 			if f.Optional {
 				optional = `,"optional":true`
 			}
-			fields[i] = fmt.Sprintf(`{"name":%s,"source":%s%s,"type":%s}`, quote(f.Name), quote(f.Source), optional, all.descriptor(f.Type, false))
+			fields[i] = fmt.Sprintf(`{"name":%s,"source":%s%s,%s}`, quote(f.Name), quote(f.Source), optional, all.property("type", f.Type))
 		}
 		parts = append(parts, `"fields":[`+strings.Join(fields, ",")+"]")
 	}
+	if t.Key != nil {
+		parts = append(parts, all.property("key", *t.Key))
+	}
 	if t.Elem != nil {
-		parts = append(parts, `"elem":`+all.descriptor(*t.Elem, false))
+		parts = append(parts, all.property("elem", *t.Elem))
 	}
 	if t.Length != 0 {
 		parts = append(parts, fmt.Sprintf(`"length":%d`, t.Length))
@@ -148,6 +185,16 @@ func (all models) descriptor(t contract.Type, inline bool) string {
 		parts = append(parts, `"values":[`+strings.Join(values, ",")+"]")
 	}
 	return "{" + strings.Join(parts, ",") + "}"
+}
+
+// property writes a descriptor as a property of another one. A model whose constant comes later is
+// read by a getter, after the module has all its constants.
+func (all models) property(name string, t contract.Type) string {
+	value := all.descriptor(t, false)
+	if m, ok := all[t.Identity]; ok && !m.written {
+		return fmt.Sprintf("get %q() { return %s; }", name, value)
+	}
+	return fmt.Sprintf("%q:%s", name, value)
 }
 
 func adapter(ops []contract.Operation, name string, serverOnly bool) []byte {

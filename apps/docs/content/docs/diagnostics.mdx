@@ -8,8 +8,8 @@ This page helps you fix an error that Morph prints. Find the code in the table.
 ## How to read an error
 
 ```text
-src/app/api/posts/[id]/byId.go:13:2 MORPH201 Post.Meta: unsupported type map[string]string.
-Use a supported scalar, struct, slice or array.
+src/app/api/posts/[id]/byId.go:13:2 MORPH201 Post.Meta: interface type any has no TypeScript type.
+Use a concrete type, or json.RawMessage for JSON that Morph does not check.
 ```
 
 The first line has the file, the line and column, the code and the problem. `Post.Meta` is the field `Meta` in the struct `Post`. The second line tells you how to fix it.
@@ -35,7 +35,7 @@ If the last line starts with `Bindings may be stale`, the generated files may no
 | `MORPH104` | The folder name or file name cannot be used, or a catch-all folder such as `[...slug]` is not the last segment of the URL. A parameter name must be an ASCII identifier, unique in the path. The message names the cause, such as a [reserved name](/docs/writing-routes#parameter-and-field-names). Go keywords are valid parameter names | Use folders such as `blog-posts`, `(group)`, `[id]`, `[...slug]` or `[[...slug]]`, and file names such as `getPost.go`. Choose another parameter name, such as `slug` or `postId`. Put a catch-all folder last |
 | `MORPH105` | A file has two routes, two routes have the same method and URL or the same TypeScript name, or two folders give the same URL, such as `(a)/items` and `(b)/items`, or `items` and `@modal/items`. Two dynamic folders of the same kind at the same place use different names, such as `[id]` and `[slug]`, also with different subfolders, such as `[id]/edit` and `[slug]/view`. Next.js also does not allow `[...slug]` and `[[...slug]]` at the same place, also in different route groups, or a route at the URL of an optional catch-all: `docs/[[...slug]]` also serves `/api/docs`, so it conflicts with a route in `docs`. These rules also apply between a route of Morph and a `route.ts`, a page or a handwritten `route.go` that Morph does not manage. `next build` accepts two names or both kinds of catch-all when the URLs of the routes differ, but `next dev` and `next start` then stop at once with an error such as `You cannot use different slug names for the same dynamic path ('id' !== 'slug')`. `morph add` refuses such a path with [`MORPH401`](#commands). `[id]` and `[...slug]` at the same place are allowed. Then the catch-all route gets only lists with two or more items, see [Catch-all next to other folders](/docs/writing-routes#catch-all-next-to-other-folders) | Put each route in its own file, keep the routes for one URL in one folder, and use one name for each kind of dynamic segment at a place. Use one kind of catch-all at a place. For an optional catch-all with a route at its parent URL, use `[...slug]` |
 | `MORPH106` | `Middleware` has the wrong signature | Use `func Middleware(next http.Handler) http.Handler` |
-| `MORPH107` | `Validate` has the wrong signature, or `morph.Invalid` uses a field that does not exist | Use `func (in Input) Validate() error`. Pass the name from the `path`, `query` or `json` tag of a top-level input field |
+| `MORPH107` | `Validate` has the wrong signature, `morph.Invalid` uses a field that does not exist, or the input embeds two structs that both have a `Validate` method, so Go uses none of them | Use `func (in Input) Validate() error`. For two embedded structs, write this method on the input and call both methods in it. Pass the name from the `path`, `query` or `json` tag of a top-level input field |
 | `MORPH108` | Morph cannot rename a function after you renamed its file | Choose another file name, or rename the declaration that has the same name |
 | `MORPH109` | Morph cannot rename a function after you renamed its file, because the old name is in a file that Morph does not change. This is a file for another platform, such as `helper_linux.go`, a test in a `_test` package, or a package that imports the folder | Change the old name in that file yourself, then run `npx morph generate`. Or give the file its old name again |
 | `MORPH110` | A route is in `src/app/api`, but the app has a root `app` or `pages` folder. Next.js does not serve the route: it ignores `src/app` next to a root `app` folder, and stops with an error when `pages` and `app` are in different folders | Move the route folder to `app/api`, at the same path |
@@ -47,8 +47,8 @@ When dynamic folders of the same kind use different names at the same place, Mor
 | Code | Meaning | Fix |
 | --- | --- | --- |
 | `MORPH201` | A Go type is not supported, or a tag does not fit the type | See [Types](/docs/types#not-supported) for what to use, and the messages below |
-| `MORPH202` | `// morph:enum` is in the wrong place, is on a type that is not a string type, such as `type Level int`, or the type has no constants | Put it above a single `type Name string`, and add typed constants in the same package |
-| `MORPH203` | A tag is missing, invalid or repeated, a field uses a [reserved name](/docs/writing-routes#parameter-and-field-names), or a struct is embedded | Give each exported field one tag, such as `json:"title"`. Only an untagged `PathParams` value can be embedded in an input. For a reserved name, rename the field, for example `query:"constructorValue"` |
+| `MORPH202` | `// morph:enum` is in the wrong place, is on a type that is not a string type, such as `type Level int`, or on a type with its own JSON or text methods, or the type has no constants | Put it above a single `type Name string`, and add typed constants in the same package |
+| `MORPH203` | A tag is missing, invalid or repeated, a field uses a [reserved name](/docs/writing-routes#parameter-and-field-names), or a type cannot be [embedded](/docs/types#embedded-structs) | Give each exported field one tag, such as `json:"title"`, and its own name, also between the fields of embedded structs. Embed only structs, without a pointer, and give any other type a field name. Embed `PathParams` only in an input. For a reserved name, rename the field, for example `query:"constructorValue"` |
 | `MORPH312` | Two types get the same name in TypeScript. Morph adds folder names to tell `a/models.User` and `b/models.User` apart. The error shows when that is not enough | [Share one struct](/docs/writing-routes#share-types-between-folders), or rename the Go type that the error shows. If the error names types that Morph generates for two routes, such as `AdminUsersByIdInput` for `admin/users/[id]` and `admin-users/[id]`, give one of the routes another function name, for example with `npx morph add --name`, or rename one of the folders |
 
 ### Messages for numbers and catch-all folders
@@ -57,14 +57,14 @@ For a struct field, a `MORPH201` message starts with a name such as `Post.ID`. T
 
 | Code | Message | Fix |
 | --- | --- | --- |
-| `MORPH102` | `Path field "slug" of bySlug does not match the segment [...slug].` | `Use a []string field with path:"slug", or embed PathParams.` For a `[id]` folder: `Use a string, enum, int, int64, uint or uint64 field.` |
+| `MORPH102` | `Path field "slug" of bySlug does not match the segment [...slug].` | `Use a []string field with path:"slug", or embed PathParams.` For a `[id]` folder: `Use a string, enum, int, int64, uint or uint64 field, or a type with an UnmarshalText method such as uuid.UUID.` |
 | `MORPH103` | `ParamValues conflicts with the helper that Next.js generates in each route package.` | `Rename the declaration. Call ParamValues to read route parameters.` |
 | `MORPH104` | `Invalid parameter [[...toString]]: toString is a reserved JavaScript name.` | `Rename the folder to [[...slug]] or another ASCII identifier that is not a reserved JavaScript name.` |
 | `MORPH104` | `catch-all segment "[...slug]" must be the last URL segment` | `Next.js requires a catch-all folder to be the last folder of the URL. Move edit out of [...slug]: before it, as in /api/docs/edit/[...slug], or next to it, as in /api/docs/edit.` |
 | `MORPH105` | `Segment [[...slug]] conflicts with [...slug] in src/app/api/docs/[...slug].` | `Next.js does not allow a catch-all and an optional catch-all at the same level: next dev and next start stop with an error, also when next build passes. Keep one of the two folders.` |
 | `MORPH105` | `Directory src/app/api/docs/[[...slug]] also serves /api/docs, the URL of src/app/api/docs.` | `Next.js does not allow a route at the URL of an optional catch-all. Use [...name] for the catch-all, or move one of the routes.` |
 | `MORPH201` | `BySlugInput.Slug: invalid catch-all path type.` | `Use []string.` |
-| `MORPH201` | `ByIdInput.ID: invalid path type.` | `Use string, an enum, int, int64, uint or uint64.` |
+| `MORPH201` | `ByIdInput.ID: invalid path type.` | `Use string, an enum, int, int64, uint or uint64, or a type with an UnmarshalText method such as uuid.UUID.` |
 | `MORPH201` | `Post.Handle: unsupported scalar uintptr.` | `Use string, bool, an integer type other than uintptr, float32 or float64.` |
 | `MORPH201` | `Post.ID: morph:"bigint" requires the JSON string option.` | `Add the string option, such as json:"id,string" morph:"bigint", or remove the tag to send a JSON number.` |
 | `MORPH201` | `Post.ID: morph:"bigint" applies only to an int, int64, uint or uint64 field.` | `Remove the tag, or change the field type to int64 or uint64 with the JSON string option, such as json:"id,string".` |
@@ -75,15 +75,29 @@ For a struct field, a `MORPH201` message starts with a name such as `Post.ID`. T
 
 For `morph:"bigint"` on the wrong type in a path or query, the fix is `Remove the tag, or change the field type to int64 or uint64.`
 
-### Messages for optional fields and lists
+### Messages for optional fields, lists and maps
 
 | Code | Message | Fix |
 | --- | --- | --- |
-| `MORPH201` | `CreateInput.Tags: omitempty and omitzero require a pointer or a slice.` | `Use a single pointer such as *string, a slice such as []string, or remove the option.` |
-| `MORPH201` | `CreateInput.Tags: pointer to slice.` | ``Use the slice without the pointer. For an optional JSON list, add omitzero, such as []string with json:"tags,omitzero".`` For a query field: `Use the slice without the pointer. A query list is always optional.` |
+| `MORPH201` | `CreateInput.Title: omitempty and omitzero require a pointer, a slice or a map.` | `Use a single pointer such as *string, a slice such as []string, a map such as map[string]string, or remove the option.` |
+| `MORPH201` | `CreateInput.Tags: pointer to slice.` | ``Use the slice without the pointer. For an optional JSON list, add omitzero, such as []string with json:"tags,omitzero".`` For a query field: `Use the slice without the pointer. A query list is always optional.` For a map, the message is `pointer to map.` |
 | `MORPH201` | `ListInput.Tags: invalid query list item type.` | `Use a slice of a supported scalar, such as []string or []int64.` |
-| `MORPH201` | `ListInput.After: invalid query type.` | `Use a supported scalar, or a slice of one, such as []string.` |
+| `MORPH201` | `ListInput.After: invalid query type.` | `Use a supported scalar, or a slice of one, such as []string. Other types need a JSON field.` |
 | `MORPH201` | `ListInput.IDs: conversion bigint does not apply to elements.` | For a query list: `Remove the tag. For items above 2^53-1, use []string with decimal text.` |
+| `MORPH201` | `Stats.Counts[key]: invalid map key type bool.` | `Use a string, an enum, an integer or a text type such as uuid.UUID as the key.` |
+
+### Messages for types with their own methods and for embedded structs
+
+| Code | Message | Fix |
+| --- | --- | --- |
+| `MORPH201` | `Order.Total: Money has its own JSON methods, so Morph cannot tell what it sends.` | `Add morph:"string" if the type writes a JSON string. Otherwise use string or a struct without JSON methods.` |
+| `MORPH201` | `Order.Code: Code has MarshalText only on a pointer receiver, so encoding/json does not always call it.` | `Use a value receiver: func (v Code) MarshalText() ([]byte, error). Or use the pointer *Code.` |
+| `MORPH201` | `Order.Code: Code has no MarshalText method.` | `Add func (v Code) MarshalText() ([]byte, error), or use string or a struct without text methods.` In an input, the missing method is `UnmarshalText` |
+| `MORPH201` | `Post.Meta: Meta is defined from json.RawMessage but does not have its methods, so encoding/json sends base64.` | `Use json.RawMessage, or an alias such as type Meta = json.RawMessage.` |
+| `MORPH203` | `Post.Base is an embedded pointer.` | ``Embed the struct by value. For an optional object, give the field a name, such as Base *Base `json:"base,omitempty"`.`` |
+| `MORPH203` | `Post.ID duplicates "id" at internal/posts/base.go:4:2.` | `Choose a unique wire name. Go drops one or both of the fields when an embedded struct repeats a name.` |
+| `MORPH107` | `ListInput embeds more than one type with a Validate method, but Go promotes at most one of them.` | `Write func (in ListInput) Validate() error that calls the Validate method of each embedded type.` |
+| `MORPH107` | `ListInput.Validate is a field, so it hides the Validate method of an embedded type, and Go does not promote that method.` | `Rename the Go field, for example to Validated. The wire name in the tag can stay. Then the Validate method of the embedded type runs.` |
 
 ## Generated files
 

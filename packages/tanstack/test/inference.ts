@@ -19,6 +19,7 @@ type Lookup = { id: string; locale?: string };
 declare const read: Operation<Lookup, Post, "GET">;
 declare const write: Operation<Post, Post, "PATCH">;
 declare const hello: Operation<void, string, "GET">;
+declare const find: Operation<Lookup, Post | null, "GET">;
 declare const reset: Operation<void, string, "DELETE">;
 
 const byId = tanstack(read);
@@ -95,6 +96,16 @@ check<Equal<typeof post.data, Post>>();
 check<Equal<typeof text.data, string>>();
 const suspended = useSuspenseQuery(byId.queryOptions(id));
 check<Equal<typeof suspended.data, Post>>();
+// A route can return null, which is not the same as data that is not there yet.
+const lookup = tanstack(find);
+const found = useQuery(lookup.queryOptions(id));
+check<Equal<typeof found.data, Post | null | undefined>>();
+const settled = useSuspenseQuery(lookup.queryOptions(id));
+check<Equal<typeof settled.data, Post | null>>();
+const stored = cache.getQueryData(lookup.queryKey(id));
+check<Equal<typeof stored, Post | null | undefined>>();
+// @ts-expect-error The result can be null
+if (found.data !== undefined) found.data.title satisfies string;
 usePrefetchQuery(byId.queryOptions(id));
 usePrefetchQuery(greeting.queryOptions());
 const every = byId.queryFilter();

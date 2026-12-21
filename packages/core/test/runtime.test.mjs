@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { runInNewContext } from "node:vm";
 import { operation, isMorphError, MorphError } from "@morphtools/core";
 
 const string = { kind: "string" };
@@ -361,7 +362,7 @@ test("decode errors suggest generating again only for a possibly stale client", 
 	t.mock.method(globalThis, "fetch", async () => Response.json({ count: 2 ** 53 }));
 	await assert.rejects(wide(), {
 		kind: "decode",
-		message: "Invalid response: a value is outside the range of its type. See the issues.",
+		message: "Invalid response: a value is outside the limits of the client. See the issues.",
 	});
 });
 
@@ -393,7 +394,7 @@ test("a value outside a range that Go cannot send means a stale client", async (
 
 test("a fraction or malformed decimal text for an integer is a wrong type, not a range issue", async (t) => {
 	const stale = "Invalid response. If the Go route changed, run morph generate.";
-	const range = "Invalid response: a value is outside the range of its type. See the issues.";
+	const range = "Invalid response: a value is outside the limits of the client. See the issues.";
 	const cases = [
 		// A route that now returns float64 1.5 to a client generated for int64.
 		[{ kind: "int64" }, 1.5, stale],
@@ -864,4 +865,416 @@ test("a query list repeats its key once per item, in order", async (t) => {
 			[path]
 		);
 	}
+});
+
+// An operation that takes and returns { value } of one type, and a function that sets its response.
+function echo(t, type, optional = false) {
+	const model = struct(field("value", type, "json", optional));
+	const op = operation({ ...write, path: "/api/test", input: model, output: model });
+	let body = "{}";
+	const fetch = t.mock.method(globalThis, "fetch", async () => new Response(body));
+	return {
+		op,
+		sent: () => JSON.parse(fetch.mock.calls.at(-1).arguments[1].body),
+		respond(text) {
+			body = text;
+		},
+	};
+}
+
+const issuePaths = (issues) => issues.map((issue) => issue.path);
+const map = (elem, key = string) => ({ kind: "map", key, elem });
+
+test("maps convert their values and check their keys", async (t) => {
+	const { op, sent, respond } = echo(t, map({ kind: "int64", codec: "bigint", text: true }));
+	respond('{"value":{"a":"1","":"-2","toString":"3"}}');
+	const value = { "a": 1n, "": -2n, "toString": 3n };
+	assert.deepEqual(await op({ value: { ...value, skip: undefined } }), { value });
+	assert.deepEqual(sent(), { value: { "a": "1", "": "-2", "toString": "3" } });
+	assert.equal(op.inputSchema["~standard"].validate({ value }).issues, undefined);
+	assert.deepEqual(issuePaths(op.outputSchema.safeParse({ value: { a: "1" } }).issues), [["value", "a"]]);
+	assert.deepEqual(issuePaths(op.inputSchema.safeParse({ value: { "a\ud800": 1n } }).issues), [["value", "a\ud800"]]);
+	// Go sends a nil map as {}, so a map is never null.
+	for (const text of ["null", "[]", '"a"', '{"a":null}', '{"a":1}']) {
+		respond(`{"value":${text}}`);
+		await assert.rejects(op({ value: {} }), { kind: "decode" }, text);
+	}
+});
+
+test("a map accepts plain objects only, and its result is an ordinary object", async (t) => {
+	const { op, sent, respond } = echo(t, map({ kind: "int32" }));
+	class Counts {
+		a = 1;
+	}
+	for (const value of [
+		null,
+		[],
+		[1],
+		new Map([["a", 1]]),
+		new Date(),
+		new Set(),
+		new Counts(),
+		new Uint8Array(2),
+		"a",
+	]) {
+		assert.deepEqual(issuePaths(op.inputSchema.safeParse({ value }).issues), [["value"]]);
+		await assert.rejects(op({ value }), { kind: "input" });
+	}
+	const bare = Object.assign(Object.create(null), { a: 1 });
+	for (const value of [bare, runInNewContext("({ a: 1 })")]) {
+		await op({ value }).catch(() => {});
+		assert.deepEqual(sent(), { value: { a: 1 } });
+	}
+	// __proto__ is an ordinary key: it does not set a prototype, on the way in or out.
+	const text = '{"value":{"__proto__":1,"constructor":2}}';
+	respond(text);
+	const { value } = await op(JSON.parse(text));
+	assert.equal(JSON.stringify(sent()), text);
+	assert.equal(JSON.stringify({ value }), text);
+	assert.equal(Object.hasOwn(value, "__proto__"), true);
+	assert.equal(Object.getPrototypeOf(value), Object.prototype);
+	assert.equal({}.constructor, Object);
+});
+
+test("map keys follow the enum or the integer range of the Go type", async (t) => {
+	for (const [key, good, bad] of [
+		[{ kind: "enum", values: ["a", "b"] }, ["a", "b"], ["c", "", "toString"]],
+		[{ kind: "int8" }, ["-128", "0", "127"], ["-129", "128", "-0", "01", "+1", "1.0", "1e1", " 1", "", "a"]],
+		[{ kind: "uint8" }, ["0", "255"], ["256", "-1"]],
+		[{ kind: "int32" }, ["-2147483648", "2147483647"], ["2147483648"]],
+		[{ kind: "uint32" }, ["4294967295"], ["4294967296"]],
+		// A key is text, so a 64-bit key has the full range.
+		[
+			{ kind: "int64" },
+			["-9223372036854775808", "9223372036854775807"],
+			["-9223372036854775809", "9223372036854775808"],
+		],
+		[{ kind: "uint64" }, ["18446744073709551615"], ["18446744073709551616", "-1"]],
+	]) {
+		const { op, sent, respond } = echo(t, map({ kind: "bool" }, key));
+		for (const name of good) {
+			const data = { value: { [name]: true } };
+			respond(JSON.stringify(data));
+			assert.deepEqual(await op(data), data);
+			assert.deepEqual(sent(), data);
+		}
+		for (const name of bad) {
+			const data = { value: { [name]: true } };
+			assert.deepEqual(issuePaths(op.inputSchema.safeParse(data).issues), [["value", name]], `${key.kind} ${name}`);
+			respond(JSON.stringify(data));
+			await assert.rejects(op({ value: {} }), (error) => {
+				assert.equal(error.kind, "decode");
+				assert.deepEqual(issuePaths(error.issues), [["value", name]]);
+				return true;
+			});
+		}
+	}
+});
+
+test("an unsafe integer in a map suggests a Go type that fits a map", async (t) => {
+	const { op, respond } = echo(t, map({ kind: "int64" }));
+	respond('{"value":{"a":9007199254740993}}');
+	await assert.rejects(op({ value: {} }), (error) => {
+		assert.match(error.message, /outside the limits/);
+		assert.match(error.issues[0].message, /map\[string\]string with decimal text/);
+		return true;
+	});
+});
+
+test("bytes are a Uint8Array and canonical base64 on the wire", async (t) => {
+	const { op, sent, respond } = echo(t, { kind: "bytes" });
+	for (const bytes of [[], [0], [255, 254], [1, 2, 3], [251, 255, 191, 62]]) {
+		const text = Buffer.from(bytes).toString("base64");
+		respond(JSON.stringify({ value: text }));
+		// A view on a part of a larger buffer sends only its own bytes.
+		const view = new Uint8Array([9, ...bytes, 9]).subarray(1, bytes.length + 1);
+		for (const value of [new Uint8Array(bytes), Buffer.from(bytes), view]) {
+			const data = await op({ value });
+			assert.deepEqual(sent(), { value: text });
+			assert.deepEqual(data, { value: new Uint8Array(bytes) });
+			assert.equal(Object.getPrototypeOf(data.value), Uint8Array.prototype);
+			assert.equal(op.outputSchema.safeParse({ value }).success, true);
+		}
+	}
+	const other = runInNewContext("new Uint8Array([1, 2, 3])");
+	assert.equal(op.inputSchema.safeParse({ value: other }).success, true);
+	const buffer = new ArrayBuffer(8);
+	for (const value of [null, "AQI=", [1], buffer, new DataView(buffer), new Uint8ClampedArray(1), new Int8Array(1)]) {
+		assert.deepEqual(issuePaths(op.inputSchema.safeParse({ value }).issues), [["value"]]);
+	}
+	// A transfer leaves an empty array, which must not go out as no data.
+	const moved = new Uint8Array([1, 2, 3]);
+	structuredClone(moved.buffer, { transfer: [moved.buffer] });
+	assert.deepEqual(issuePaths(op.inputSchema.safeParse({ value: moved }).issues), [["value"]]);
+});
+
+const malformed = [
+	"A",
+	"AA",
+	"AAA",
+	"AB==",
+	"AAB=",
+	"AA==\n",
+	"A A=",
+	"AA=",
+	"AAAA=",
+	"A===",
+	"====",
+	"-_-_",
+	"AA==AA==",
+];
+
+test("base64 is accepted in its canonical form only, in both codecs", async (t) => {
+	const bytes = echo(t, { kind: "bytes" });
+	for (const value of malformed) {
+		bytes.respond(JSON.stringify({ value }));
+		await assert.rejects(bytes.op({ value: new Uint8Array() }), { kind: "decode" }, value);
+	}
+	const text = echo(t, { kind: "bytes", codec: "base64" });
+	for (const value of ["", "AA==", "AAA=", "AAAA", "+/+/"]) {
+		text.respond(JSON.stringify({ value }));
+		assert.deepEqual(await text.op({ value }), { value });
+		assert.deepEqual(text.sent(), { value });
+	}
+	for (const value of [...malformed, new Uint8Array(1), null]) {
+		assert.deepEqual(issuePaths(text.op.inputSchema.safeParse({ value }).issues), [["value"]]);
+		text.respond(JSON.stringify({ value }));
+		await assert.rejects(text.op({ value: "" }), { kind: "decode" });
+	}
+});
+
+test("megabytes of bytes and base64 convert without a stack or argument limit", async (t) => {
+	const value = new Uint8Array(3 << 20).map((_, index) => index * 31);
+	const encoded = Buffer.from(value).toString("base64");
+	const bytes = echo(t, { kind: "bytes" });
+	bytes.respond(JSON.stringify({ value: encoded }));
+	const data = await bytes.op({ value });
+	assert.equal(Buffer.compare(data.value, value), 0);
+	assert.equal(bytes.sent().value, encoded);
+	const text = echo(t, { kind: "bytes", codec: "base64" });
+	text.respond(JSON.stringify({ value: encoded + "A" }));
+	await assert.rejects(text.op({ value: encoded }), { kind: "decode" });
+});
+
+test("a raw JSON value is checked on request and keeps its value on response", async (t) => {
+	const { op, sent, respond } = echo(t, { kind: "json" });
+	for (const value of [
+		null,
+		true,
+		-1.5,
+		"é",
+		[],
+		{},
+		[1, [null, { a: "b" }]],
+		{ "a": { b: [false] }, "": 0 },
+		JSON.parse('{"__proto__":{"x":1}}'),
+	]) {
+		respond(JSON.stringify({ value }));
+		assert.deepEqual(await op({ value }), { value });
+		assert.equal(JSON.stringify(sent()), JSON.stringify({ value }));
+		assert.equal(op.outputSchema.safeParse({ value }).success, true);
+	}
+	await op({ value: { a: 1, b: undefined, c: [{ d: undefined }] } });
+	assert.deepEqual(sent(), { value: { a: 1, c: [{}] } });
+	for (const [value, ...path] of [
+		[NaN],
+		[1n],
+		["\ud800"],
+		[new Date()],
+		[new Map()],
+		[new Uint8Array(1)],
+		[() => 1],
+		[Symbol("a")],
+		[[1, undefined], 1],
+		[Array(1), 0],
+		[{ a: [{ b: Infinity }] }, "a", 0, "b"],
+		[{ a: { toJSON: () => 1 } }, "a", "toJSON"],
+		[{ "\udc00": 1 }, "\udc00"],
+	]) {
+		assert.deepEqual(issuePaths(op.inputSchema.safeParse({ value }).issues), [["value", ...path]]);
+		await assert.rejects(op({ value }), { kind: "input" });
+	}
+	assert.deepEqual(op.inputSchema.safeParse({}).issues, [
+		{ path: ["value"], code: "required", message: "Required field" },
+	]);
+});
+
+test("a raw JSON response is checked, and a problem in it is a range issue", async (t) => {
+	const range = "Invalid response: a value is outside the limits of the client. See the issues.";
+	const { op, respond } = echo(t, { kind: "json" });
+	for (const [text, ...path] of [
+		["1e999", "value"],
+		["-1e999", "value"],
+		['{"a":[1,1e999]}', "value", "a", 1],
+		['"\\ud800"', "value"],
+		['{"a":["\\udc00"]}', "value", "a", 0],
+		['{"\\ud800":1}', "value", "\ud800"],
+		[
+			`${'{"a":'.repeat(600)}{}${"}".repeat(600)}`,
+			...Array(501)
+				.fill(0)
+				.map((_, i) => (i === 0 ? "value" : "a")),
+		],
+	]) {
+		respond(`{"value":${text}}`);
+		await assert.rejects(op({ value: null }), (error) => {
+			assert.equal(error.kind, "decode");
+			assert.equal(error.message, range, text);
+			assert.deepEqual(error.issues[0].path, path, text);
+			return true;
+		});
+	}
+	respond('{"value":1e999}');
+	await assert.rejects(op({ value: null }), (error) => {
+		assert.equal(error.issues[0].message, "Expected a finite number, not Infinity.");
+		return true;
+	});
+	// A response that resolves passes its own output schema.
+	respond('{"value":{"__proto__":{"x":[null,12345678901234567890]},"a":null}}');
+	const data = await op({ value: null });
+	assert.equal(op.outputSchema.safeParse(data).success, true);
+	assert.equal(Object.hasOwn(data.value, "__proto__"), true);
+	assert.equal(Object.getPrototypeOf(data.value), Object.prototype);
+});
+
+test("an optional field accepts null only for an unchecked JSON value", async (t) => {
+	const json = echo(t, { kind: "json" }, true);
+	json.respond('{"value":null}');
+	assert.deepEqual(await json.op({ value: null }), { value: null });
+	assert.deepEqual(json.sent(), { value: null });
+	assert.deepEqual(await json.op({ value: undefined }), { value: null });
+	assert.deepEqual(json.sent(), {});
+	for (const [type, empty] of [
+		[map(string), {}],
+		[{ kind: "bytes", codec: "base64" }, ""],
+	]) {
+		const { op, sent, respond } = echo(t, type, true);
+		respond("{}");
+		assert.deepEqual(await op({ value: empty }), {});
+		assert.deepEqual(sent(), { value: empty });
+		assert.deepEqual(await op({}), {});
+		assert.deepEqual(sent(), {});
+		assert.deepEqual(issuePaths(op.inputSchema.safeParse({ value: null }).issues), [["value"]]);
+		respond('{"value":null}');
+		await assert.rejects(op({}), { kind: "decode" });
+	}
+});
+
+// The descriptors of recursive models, as the generator writes them.
+const CommentDescriptor = {
+	kind: "struct",
+	fields: [
+		field("text"),
+		{
+			name: "replies",
+			source: "json",
+			type: {
+				kind: "slice",
+				get elem() {
+					return CommentDescriptor;
+				},
+			},
+		},
+		{
+			name: "parent",
+			source: "json",
+			optional: true,
+			get type() {
+				return CommentDescriptor;
+			},
+		},
+	],
+};
+const TreeDescriptor = {
+	kind: "map",
+	key: string,
+	get elem() {
+		return TreeDescriptor;
+	},
+};
+
+test("recursive models convert at every level", async (t) => {
+	const { op, sent, respond } = echo(t, CommentDescriptor);
+	const value = { text: "a", replies: [{ text: "b", replies: [], parent: { text: "c", replies: [] } }] };
+	respond(JSON.stringify({ value }));
+	assert.deepEqual(await op({ value }), { value });
+	assert.deepEqual(sent(), { value });
+	value.replies[0].parent.text = 1;
+	assert.deepEqual(issuePaths(op.inputSchema.safeParse({ value }).issues), [["value", "replies", 0, "parent", "text"]]);
+	const tree = echo(t, TreeDescriptor);
+	assert.equal(tree.op.inputSchema.safeParse({ value: { a: { b: {} }, c: {} } }).success, true);
+	assert.deepEqual(issuePaths(tree.op.inputSchema.safeParse({ value: { a: { b: 1 } } }).issues), [["value", "a", "b"]]);
+});
+
+function nest(depth, wrap, value) {
+	for (let i = 0; i < depth; i++) value = wrap(value);
+	return value;
+}
+
+test("cyclic and very deep values give an issue", async (t) => {
+	const comment = { text: "a", replies: [] };
+	// Two references per level would double the work at each level without a check for cycles.
+	comment.replies.push(comment, comment);
+	const tree = {};
+	tree.a = tree;
+	const list = [];
+	list.push([list]);
+	const json = { kind: "json" };
+	for (const [type, value, path] of [
+		[CommentDescriptor, comment, ["value", "replies", 0]],
+		[TreeDescriptor, tree, ["value", "a"]],
+		[json, tree, ["value", "a"]],
+		[json, list, ["value", 0, 0]],
+	]) {
+		const { op } = echo(t, type);
+		await assert.rejects(op({ value }), (error) => {
+			assert.equal(error.kind, "input");
+			assert.deepEqual(error.issues[0], { path, code: "invalid_type", message: "Cyclic value" });
+			return true;
+		});
+		assert.equal(op.outputSchema.safeParse({ value }).success, false);
+	}
+	for (const depth of [501, 20_000]) {
+		for (const [type, value] of [
+			[
+				CommentDescriptor,
+				nest(depth, (inner) => ({ text: "a", replies: [], parent: inner }), { text: "a", replies: [] }),
+			],
+			[TreeDescriptor, nest(depth, (inner) => ({ a: inner }), {})],
+		]) {
+			const { op, respond } = echo(t, type);
+			assert.equal(op.inputSchema.safeParse({ value }).issues[0].path.length, 501);
+			await assert.rejects(op({ value }), { kind: "input" });
+			// Build the text by hand: JSON.stringify can overflow the stack.
+			respond(`{"value":${'{"a":'.repeat(depth)}{}${"}".repeat(depth)}}`);
+			// Go sends such a value, so a new generation does not help.
+			if (type === TreeDescriptor)
+				await assert.rejects(op({ value: {} }), { kind: "decode", message: /outside the limits of the client/ });
+		}
+		const { op } = echo(t, json);
+		assert.equal(op.inputSchema.safeParse({ value: nest(depth, (inner) => [inner], 1) }).issues.length, 1);
+	}
+	// The same object at two places is not a cycle.
+	const shared = { b: {} };
+	const { op } = echo(t, TreeDescriptor);
+	assert.equal(op.inputSchema.safeParse({ value: { x: shared, y: shared } }).success, true);
+	assert.equal(op.inputSchema.safeParse({ value: nest(499, (inner) => ({ a: inner }), {}) }).success, true);
+
+	const read = operation({ ...hello, input: struct(field("q", string, "query")) });
+	for (const q of [tree, nest(20_000, (inner) => [inner], 1)]) {
+		assert.match(read.readKey({ q })[3], /^invalid:/);
+		await assert.rejects(read({ q }), { kind: "input" });
+	}
+});
+
+test("a nullable result can be null", async (t) => {
+	const post = struct(field("title"));
+	const op = operation({ ...hello, output: { ...post, nullable: true } });
+	const fetch = t.mock.method(globalThis, "fetch", async () => new Response("null"));
+	assert.equal(await op(), null);
+	assert.deepEqual(op.outputSchema.safeParse(null), { success: true, data: null });
+	fetch.mock.mockImplementation(async () => Response.json({ title: "a" }));
+	assert.deepEqual(await op(), { title: "a" });
+	fetch.mock.mockImplementation(async () => new Response("null"));
+	await assert.rejects(operation({ ...hello, output: post })(), { kind: "decode" });
 });

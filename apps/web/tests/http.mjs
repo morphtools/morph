@@ -213,3 +213,97 @@ test("disconnect cancels an active Go request", async () => {
 	}
 	await until((state) => state.canceled > before.canceled && state.waiting === before.waiting);
 });
+
+const kitID = "0b1a2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+
+function shape(override = {}) {
+	return {
+		createdBy: "ada",
+		counts: { a: 1, b: Number.MAX_SAFE_INTEGER },
+		byStatus: { open: 2 },
+		authors: { x: { name: "Ada" } },
+		blob: new Uint8Array([0, 1, 254, 255]),
+		token: "AAH+/w==",
+		raw: { any: [1, null, "x"] },
+		thread: { text: "root", replies: [{ text: "child", replies: [] }] },
+		id: kitID,
+		parent: null,
+		version: "1.2",
+		...override,
+	};
+}
+
+function postKit(body) {
+	return request("/api/kit", null, { method: "POST", headers: { "Content-Type": "application/json" }, body });
+}
+
+test("maps, bytes, raw JSON, recursion and text types round trip through the client", async () => {
+	const api = createOperations({ origin });
+	const input = shape({ extra: null, parent: kitID.toUpperCase() });
+	const output = await api.kit.echo(input);
+	assert.deepEqual(output, { ...input, parent: kitID });
+	assert.ok(output.blob instanceof Uint8Array);
+	// null is a real raw value, also in an optional field.
+	assert.equal(output.extra, null);
+	const missing = await api.kit.echo(shape());
+	assert.equal("extra" in missing, false);
+	assert.deepEqual(await api.kit.echo(shape({ counts: {}, blob: new Uint8Array(), authors: {} })), {
+		...shape(),
+		counts: {},
+		blob: new Uint8Array(),
+		authors: {},
+	});
+});
+
+test("a map key named __proto__ stays an own key in both directions", async () => {
+	const api = createOperations({ origin });
+	const counts = JSON.parse('{"__proto__":7}');
+	const output = await api.kit.echo(shape({ counts }));
+	assert.equal(Object.getPrototypeOf(output.counts), Object.prototype);
+	assert.deepEqual(Object.keys(output.counts), ["__proto__"]);
+	assert.equal(Object.getOwnPropertyDescriptor(output.counts, "__proto__").value, 7);
+	const wire = JSON.stringify(shape({ blob: "AA==" })).replace(/"counts":\{[^}]*\}/, '"counts":{"__proto__":7}');
+	const response = await postKit(wire);
+	assert.equal(response.status, 200);
+	assert.match(await response.text(), /"counts":\{"__proto__":7\}/);
+});
+
+test("the paged route returns a page, or null for an unknown ID", async () => {
+	const api = createOperations({ origin });
+	const other = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+	assert.deepEqual(await api.kit.items({ id: kitID, tag: [other, kitID], offset: 5 }), {
+		items: [
+			{ id: other, title: "tag a" },
+			{ id: kitID, title: "tag b" },
+		],
+		offset: 5,
+		limit: 10,
+	});
+	assert.deepEqual(await api.kit.items({ id: kitID }), { items: [], offset: 0, limit: 10 });
+	assert.equal(await api.kit.items({ id: other }), null);
+	const response = await request("/api/kit/" + other);
+	assert.equal(response.status, 200);
+	assert.equal(await response.text(), "null");
+});
+
+test("bad UUIDs, base64 and enum keys fail with 400", async () => {
+	for (const url of ["/api/kit/nope", "/api/kit/" + kitID + "?tag=nope", "/api/kit/" + kitID + "?limit=x"]) {
+		await failure(await request(url), 400, "INVALID_INPUT");
+	}
+	const wire = JSON.stringify({ ...shape({ blob: "AA==" }) });
+	assert.equal((await postKit(wire)).status, 200);
+	for (const body of [
+		wire.replace(kitID, "not-a-uuid"),
+		wire.replace('"blob":"AA=="', '"blob":"AA"'),
+		wire.replace('"blob":"AA=="', '"blob":"AB=="'),
+		wire.replace('"blob":"AA=="', '"blob":"AA==\\n"'),
+		wire.replace('"token":"AAH+/w=="', '"token":"AAH-_w=="'),
+		wire.replace('"open":2', '"archived":2'),
+		wire.replace('"a":1', '"a":1,"a":2'),
+		wire.replace('"version":"1.2"', '"version":1.2'),
+		wire.replace('"counts":{"a":1,"b":9007199254740991}', '"counts":{"a":1.5}'),
+	]) {
+		assert.notEqual(body, wire);
+		await failure(await postKit(body), 400, "INVALID_INPUT");
+	}
+});

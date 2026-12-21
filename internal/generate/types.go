@@ -17,9 +17,12 @@ type model struct {
 	name     string
 	location contract.Location
 	input    bool // Reachable from an operation input.
+	// State of the descriptor constants, see operations.
+	visited, written bool
+	recursive        bool // Its descriptor constant refers to a later one or to itself.
 }
 
-type models map[string]model
+type models map[string]*model
 
 func collectModels(ops []contract.Operation) (models, []contract.Diagnostic) {
 	all := models{}
@@ -36,15 +39,19 @@ func collectModels(ops []contract.Operation) (models, []contract.Diagnostic) {
 	var diagnostics []contract.Diagnostic
 	var visit func(contract.Type, contract.Location, bool)
 	visit = func(t contract.Type, loc contract.Location, input bool) {
-		if !supported(t) {
+		m, seen := all[t.Identity]
+		if !supported(t) || t.Ref && !seen {
 			diagnostics = append(diagnostics, contract.Diagnostic{Location: loc, Code: "MORPH313",
 				Message: fmt.Sprintf("Cannot emit TypeScript for %q.", t.Kind),
-				Fix:     "Use a supported scalar, struct, nonempty enum, slice or fixed array of up to 32 elements.",
+				Fix:     "Use a supported scalar, struct, nonempty enum, slice, map or fixed array of up to 32 elements.",
 			})
 			return
 		}
+		if t.Ref {
+			// The visit of the definition is complete or in progress.
+			return
+		}
 		if isModel(t) {
-			m, seen := all[t.Identity]
 			if seen && (m.input || !input) {
 				return
 			}
@@ -54,11 +61,14 @@ func collectModels(ops []contract.Operation) (models, []contract.Diagnostic) {
 					name = t.Name
 					counts[name]++
 				}
-				m = model{typ: plain(t), name: name, location: loc}
+				m = &model{typ: plain(t), name: name, location: loc}
+				all[t.Identity] = m
 			}
 			// A model first seen in an output is visited again for an input.
 			m.input = m.input || input
-			all[t.Identity] = m
+		}
+		if t.Key != nil {
+			visit(*t.Key, loc, input)
 		}
 		if t.Elem != nil {
 			visit(*t.Elem, loc, input)
@@ -74,7 +84,8 @@ func collectModels(ops []contract.Operation) (models, []contract.Diagnostic) {
 		visit(op.Output, op.Location, false)
 	}
 
-	// Qualify shared names with as many package path segments as needed.
+	// Qualify shared names with as many package path segments as needed. Instances of one generic type
+	// can differ only in the packages of their type arguments, so then use those packages too.
 	// Resolve names as a set so discovery order never gives one model priority.
 	groups := map[string][]string{}
 	for _, id := range slices.Sorted(maps.Keys(all)) {
@@ -84,22 +95,8 @@ func collectModels(ops []contract.Operation) (models, []contract.Diagnostic) {
 		}
 	}
 	for _, ids := range groups {
-		for depth := 1; ; depth++ {
-			names := map[string]bool{}
-			complete := true
-			for _, id := range ids {
-				name, whole := qualify(all[id].typ, depth)
-				names[name] = true
-				complete = complete && whole
-			}
-			if len(names) == len(ids) || complete {
-				for _, id := range ids {
-					m := all[id]
-					m.name, _ = qualify(m.typ, depth)
-					all[id] = m
-				}
-				break
-			}
+		if !all.qualify(ids, false) {
+			all.qualify(ids, true)
 		}
 	}
 
@@ -121,6 +118,9 @@ func collectModels(ops []contract.Operation) (models, []contract.Diagnostic) {
 				// The package paths cannot tell the models apart, so the Go type must change.
 				d.Location = m.typ.Declaration
 				d.Fix = fmt.Sprintf("Rename the Go type %s to give it a unique TypeScript name.", m.typ.Name)
+				if strings.Contains(id, "[") {
+					d.Fix = "Rename one of the type argument types, or the generic Go type, to give this instance a unique TypeScript name."
+				}
 			}
 			diagnostics = append(diagnostics, d)
 		}
@@ -148,31 +148,76 @@ func plain(t contract.Type) contract.Type {
 }
 
 func isModel(t contract.Type) bool {
-	return t.Identity != "" && (t.Kind == "struct" || t.Kind == "enum" || t.Kind == "array" || t.Kind == "slice")
+	return t.Identity != "" && (t.Kind == "struct" || t.Kind == "enum" || t.Kind == "array" || t.Kind == "slice" || t.Kind == "map")
 }
 
-// qualify prefixes a model name with the last depth static segments of its
-// package path. whole reports that no segment is left to add.
-func qualify(t contract.Type, depth int) (name string, whole bool) {
-	var segments []string
-	// Virtual dynamic segments and groups repeat across resources. Skip them.
-	for _, s := range strings.Split(strings.TrimSuffix(t.Identity, "."+t.Name), "/") {
-		if !strings.HasPrefix(s, "_morph_") {
-			segments = append(segments, s)
+// qualify gives the models of ids names with the fewest package path segments that make them
+// unique. It reports whether they are unique. If not, the names have all segments.
+func (all models) qualify(ids []string, arguments bool) bool {
+	for depth := 1; ; depth++ {
+		names := map[string]bool{}
+		complete := true
+		for _, id := range ids {
+			name, whole := qualifiedName(all[id].typ, depth, arguments)
+			all[id].name = name
+			names[name] = true
+			complete = complete && whole
+		}
+		if len(names) == len(ids) || complete {
+			return len(names) == len(ids)
 		}
 	}
-	depth = min(depth, len(segments))
-	return modulePrefix(strings.Join(segments[len(segments)-depth:], "/")) + t.Name, depth == len(segments)
+}
+
+// qualifiedName prefixes a model name with the last depth static segments of its package path and,
+// when arguments is set, of the package paths of its type arguments. whole reports that no segment
+// is left to add.
+func qualifiedName(t contract.Type, depth int, arguments bool) (name string, whole bool) {
+	identity, args, _ := strings.Cut(t.Identity, "[")
+	packages := []string{strings.TrimSuffix(identity, "."+t.Name)}
+	if arguments {
+		for _, arg := range strings.FieldsFunc(args, func(r rune) bool { return strings.ContainsRune("[]*, ", r) }) {
+			// A predeclared type such as string has no package.
+			if i := strings.LastIndexByte(arg, '.'); i > 0 {
+				packages = append(packages, arg[:i])
+			}
+		}
+	}
+	whole = true
+	for _, pkg := range packages {
+		var segments []string
+		// Virtual dynamic segments and groups repeat across resources. Skip them.
+		for _, s := range strings.Split(pkg, "/") {
+			if !strings.HasPrefix(s, "_morph_") {
+				segments = append(segments, s)
+			}
+		}
+		whole = whole && depth >= len(segments)
+		name += modulePrefix(strings.Join(segments[max(0, len(segments)-depth):], "/"))
+	}
+	return name + t.Name, whole
 }
 
 func supported(t contract.Type) bool {
 	switch t.Kind {
-	case "string", "bool", "time", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "float32", "float64", "struct":
+	case "map":
+		if t.Ref {
+			return true
+		}
+		if t.Key == nil || t.Elem == nil {
+			return false
+		}
+		switch t.Key.Kind {
+		case "string", "enum", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64":
+			return true
+		}
+		return false
+	case "string", "bytes", "json", "bool", "time", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "float32", "float64", "struct":
 		return true
 	case "array":
-		return t.Length >= 0 && t.Length <= 32 && t.Elem != nil
+		return t.Ref || t.Length >= 0 && t.Length <= 32 && t.Elem != nil
 	case "slice":
-		return t.Elem != nil
+		return t.Ref || t.Elem != nil
 	case "enum":
 		return len(t.Values) != 0
 	}
@@ -181,7 +226,7 @@ func supported(t contract.Type) bool {
 
 func reserved(name string) bool {
 	switch name {
-	case "Date", "Array", "ServerConfig", "InputOf", "OutputOf", "MorphError":
+	case "Date", "Array", "Uint8Array", "ArrayBuffer", "JsonValue", "ServerConfig", "InputOf", "OutputOf", "MorphError":
 		return true
 	}
 	return false
@@ -249,6 +294,13 @@ func (all models) definition(t contract.Type, input bool) string {
 			return "Date"
 		}
 		return "string"
+	case "bytes":
+		if t.Codec == "base64" {
+			return "string"
+		}
+		return "Uint8Array<ArrayBuffer>"
+	case "json":
+		return "JsonValue"
 	case "int64", "uint64":
 		switch {
 		case t.Codec == "bigint":
@@ -288,6 +340,17 @@ func (all models) definition(t contract.Type, input bool) string {
 			b.WriteString(";")
 		}
 		return b.String() + " }"
+	case "map":
+		elem := all.ref(*t.Elem, input)
+		// Record cannot refer to itself in a recursive type.
+		if t.Key.Kind != "enum" {
+			return "{ [key: string]: " + elem + " }"
+		}
+		// Go can leave out any enum key. The client omits undefined, as in a struct.
+		if input {
+			elem += " | undefined"
+		}
+		return "{ [key in " + all.ref(*t.Key, input) + "]?: " + elem + " }"
 	case "slice":
 		return "Array<" + all.ref(*t.Elem, input) + ">"
 	case "array":

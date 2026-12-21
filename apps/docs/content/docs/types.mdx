@@ -57,18 +57,23 @@ A Go struct or enum keeps its Go name in TypeScript, such as `Post`. There are t
 | `float32`, `float64` | `number` |
 | `int`, `int64`, `uint`, `uint64` | `number` up to 2^53-1. With `,string`: `string`, or `bigint` if you ask for it. See [Integers](#integers) |
 | `time.Time` | `string`, or `Date` if you ask for it |
-| struct | object |
+| struct | object. See [Structs](#structs) for embedded, generic and recursive structs |
 | `[]T` | `Array<T>`, never `null` |
-| `[]T` with `omitempty` or `omitzero` | an optional property: `Array<T>` |
+| `map[K]T` | `{ [key: string]: T }`, never `null`. See [Maps](#maps) |
+| `[]T` or `map[K]T` with `omitempty` or `omitzero` | an optional property |
 | `[3]T` (up to 32 items) | `[T, T, T]` |
 | `*T` | `T \| null` |
 | `*T` with `omitempty` or `omitzero` | an optional property |
 | `type UserID string` | `string` |
-| string type with `// morph:enum` | union of string values |
+| string type with `// morph:enum` | union of string values. See [Enums](#enums) |
+| `[]byte` | `Uint8Array`, or a base64 `string` if you ask for it. See [Binary data](#binary-data) |
+| `uuid.UUID`, `netip.Addr` and other types with text methods | `string`. See [UUIDs and other text types](#uuids-and-other-text-types) |
+| type with its own JSON methods | `string`, if you ask for it. See [Types with their own JSON methods](#types-with-their-own-json-methods) |
+| `json.RawMessage` | `JsonValue`. See [Raw JSON](#raw-json) |
 
-Each exported struct field needs a `json` tag. Use `json:"-"` to leave a field out.
+Each exported struct field needs a `json` tag, but an [embedded struct](#embedded-structs) does not. Use `json:"-"` to leave a field out.
 
-A path field is a `string`, an enum, `int`, `int64`, `uint` or `uint64`. A `[...slug]` or `[[...slug]]` folder gives a `[]string` path field. See [Catch-all folders](/docs/writing-routes#catch-all-folders). A query field can be any single value except `time.Time`, or a slice of these values, such as `[]string`. See [Optional lists](/docs/writing-routes#optional-lists).
+A path field is a `string`, an enum, `int`, `int64`, `uint`, `uint64` or a [text type](#uuids-and-other-text-types) such as `uuid.UUID`. A `[...slug]` or `[[...slug]]` folder gives a `[]string` path field. See [Catch-all folders](/docs/writing-routes#catch-all-folders). A query field can be a `string`, an enum, a `bool`, a number or a text type, or a slice of these values, such as `[]string`. See [Optional lists](/docs/writing-routes#optional-lists).
 
 A number in a path or query field follows the same rules as in JSON. An `int`, `int64`, `uint` or `uint64` path or query field is a TypeScript `number`, limited to 2^53-1. See [Integers](#integers). In the URL, the client writes the number as decimal text. For a value that can be above 2^53-1, use a Go `string` field, which accepts any text, or add `morph:"bigint"` to get a `bigint` with the full range of the Go type. A path or query field does not take `,string`.
 
@@ -82,6 +87,10 @@ A number in a path or query field follows the same rules as in JSON. An `int`, `
 | `` []string `json:"tags"` `` | `tags: Array<string>` | Error | Accepted as `nil` |
 | `` []string `json:"tags,omitempty"` `` | `tags?: Array<string>` | Accepted | Error |
 | `` []string `json:"tags,omitzero"` `` | `tags?: Array<string>` | Accepted | Error |
+| `` json.RawMessage `json:"meta"` `` | `meta: JsonValue` | Error | Accepted as the JSON text `null` |
+| `` json.RawMessage `json:"meta,omitempty"` `` | `meta?: JsonValue` | Accepted | Accepted as the JSON text `null` |
+
+A map and a `[]byte` follow the same rules as a list.
 
 Use the `omitempty` or `omitzero` forms for optional fields in a `PATCH` route. In an input, the two options are the same. `nil` means that the caller did not send the field. An empty string, `0` or `false` is a real value.
 
@@ -106,15 +115,34 @@ func edit(r *http.Request, in EditInput) (posts.Post, error) {
 }
 ```
 
-In a response, `omitempty` leaves out an empty slice too, not only a `nil` slice. The client then gets no key, not `[]`. If the client must tell an empty list from a missing one, use `omitzero`: Go leaves out a `nil` slice and sends an empty slice as `[]`. If the slice type has an `IsZero() bool` method, Go calls it instead, so the method decides which lists Go leaves out.
+In a response, `omitempty` leaves out an empty slice or map too, not only a `nil` one. The client then gets no key, not `[]`. If the client must tell an empty list from a missing one, use `omitzero`: Go leaves out a `nil` slice and sends an empty slice as `[]`. If the slice type has an `IsZero() bool` method, Go calls it instead, so the method decides which lists Go leaves out.
 
 In an input type, an optional property also accepts `undefined`, for example `wait?: boolean | undefined`. The client does not send a field that is `undefined`. So `{ wait: flag ? true : undefined }` works, also with `exactOptionalPropertyTypes`.
 
 Morph writes each named type once. If an input also uses a type, the type gets `| undefined` everywhere, also where an output uses it. In the example above, `Post` is only an output, so it has `summary?: string`. If an input also used `Post`, it would have `summary?: string | undefined`.
 
-`omitempty` and `omitzero` work only with pointers and slices. `*[]T` is not supported: use `[]T`.
+`omitempty` and `omitzero` work only with pointers, slices and maps. `*[]T` and `*map[K]T` are not supported: use `[]T` and `map[K]T`.
 
-Morph sends a `nil` slice as `[]`, also inside other slices and structs. So a list is never `null` in TypeScript, and you can return `nil` for an empty list. For all other values, Morph writes the same JSON as `encoding/json`.
+Morph sends a `nil` slice as `[]`, a `nil` map as `{}` and a `nil` `[]byte` as empty data, also inside other values. So these are never `null` in TypeScript, and you can return `nil` for an empty list. For all other values, Morph writes the same JSON as `encoding/json`.
+
+### Nullable results
+
+A route can return a pointer. A `nil` result is `null` in TypeScript:
+
+```go
+// morph:GET
+func find(r *http.Request, in FindInput) (*posts.Post, error) {
+	return posts.Find(r.Context(), in.ID) // nil if there is no post.
+}
+```
+
+```ts
+const post = await api.posts.find({ id }); // Post | null
+```
+
+With `*Post`, TypeScript asks for a `null` check in each place that uses the result. So return `*Post` only when "no post" is a normal answer. If the route always gives a post, return `Post`. If a missing post is an error, return `Post` and use [`morph.Fail`](/docs/validation-and-errors#return-an-error).
+
+In TanStack Query and SWR, `data` is `null` for this result, and `undefined` while there is no result yet.
 
 ## Numbers
 
@@ -149,7 +177,7 @@ After int64  `query:"after" morph:"bigint"`       // TypeScript: bigint
 
 `create-next-app` sets the TypeScript `target` to `ES2017`. With this target, a `bigint` literal such as `123n` fails `tsc`. Write `BigInt("123")`, or set `target` to `ES2020` or later in `tsconfig.json`.
 
-`[]int64` is `Array<number>`, and `[2]int64` is `[number, number]`. Each item has the same limit. A `json` tag cannot change the items of a slice, so `,string` and `morph:"bigint"` do not work on a slice. For items that can be above 2^53-1, use `[]string` with decimal text, or a slice of structs with a tagged field:
+`[]int64` is `Array<number>`, and `[2]int64` is `[number, number]`. Each item has the same limit. A `json` tag cannot change the items of a slice, so `,string` and `morph:"bigint"` do not work on a slice. The same is true for the values of a map. For items that can be above 2^53-1, use `[]string` with decimal text, or a slice of structs with a tagged field:
 
 ```go
 type ID struct {
@@ -196,29 +224,191 @@ Morph checks the values in two places:
 
 Without the comment, a string type becomes `string`.
 
+## Structs
+
+### Embedded structs
+
+Embed a struct without a tag to put its fields in the outer object, as in `encoding/json`:
+
+```go title="Go"
+type Timestamps struct {
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+type Post struct {
+	ID string `json:"id"`
+	Timestamps
+}
+```
+
+```ts title="TypeScript"
+type Post = {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+};
+```
+
+This also works in an input, see [Shared input fields](/docs/writing-routes#shared-input-fields). With a tag such as `json:"timestamps"`, the struct is a normal field.
+
+- Two fields with the same name in the JSON object are an error, because Go drops one or both of them.
+- A pointer such as `*Timestamps` cannot be embedded. Embed the struct itself, or give the pointer a field name.
+- Give a `time.Time` or a `uuid.UUID` a field name too. If you embed one, Go writes the whole struct as that one value.
+
+### Generic types
+
+The TypeScript name has the name of the generic type and the names of its type arguments. `Page[Post]` becomes `PagePost`:
+
+```go title="Go"
+type Page[T any] struct {
+	Items []T     `json:"items"`
+	Next  *string `json:"next"`
+}
+
+// morph:GET
+func list(r *http.Request, in ListInput) (Page[Post], error) {
+```
+
+```ts title="TypeScript"
+type PagePost = {
+  items: Array<Post>;
+  next: string | null;
+};
+```
+
+To choose another name, declare a type, such as `type PostPage Page[Post]`.
+
+### Recursive types
+
+A struct can contain its own type in a slice, a map or a pointer:
+
+```go title="Go"
+type Comment struct {
+	Body    string    `json:"body"`
+	Replies []Comment `json:"replies"`
+}
+```
+
+```ts title="TypeScript"
+type Comment = {
+  body: string;
+  replies: Array<Comment>;
+};
+```
+
+The client rejects a value with more than 500 levels, where each object and each list is one level.
+
+## Maps
+
+A map is an object in TypeScript. In an input, give a plain object, not a `Map`.
+
+```go title="Go"
+type Stats struct {
+	Labels map[string]string   `json:"labels"`
+	Counts map[Status]int      `json:"counts"`
+	Users  map[uuid.UUID]int64 `json:"users"`
+}
+```
+
+```ts title="TypeScript"
+type Stats = {
+  labels: { [key: string]: string };
+  counts: { [key in Status]?: number };
+  users: { [key: string]: number };
+};
+```
+
+The key is a string, an enum, an integer or a [text type](#uuids-and-other-text-types) such as `uuid.UUID`. An integer key is text in JSON, so it has the full range of its Go type, also above 2^53-1. Two keys must not give the same text. If they do, the route answers 500 `INTERNAL_ERROR`, because the object would have a repeated name.
+
+A map can have no value for a key. With an enum key, each property is optional. With other keys, TypeScript gives `stats.labels["x"]` the type `string`, also when the key is missing. Set `noUncheckedIndexedAccess` in `tsconfig.json` to get `string | undefined`.
+
+## Binary data
+
+`[]byte` is a `Uint8Array`. In JSON, it is standard base64 text with padding. To get this text in TypeScript, add `morph:"base64"`:
+
+```go title="Go"
+type SaveInput struct {
+	Name string `json:"name"`
+	Data []byte `json:"data"`                // TypeScript: Uint8Array<ArrayBuffer>
+	Hash []byte `json:"hash" morph:"base64"` // TypeScript: string
+}
+```
+
+```ts title="TypeScript"
+const data = new Uint8Array(await file.arrayBuffer());
+await api.files.save({ name: file.name, data, hash });
+```
+
+- A request body can be up to 1 MiB, and base64 text is one third larger than the data. So a request can hold less than 768 KiB of data. Upload large files directly to your file storage.
+- `JSON.stringify` does not keep a `Uint8Array`. If you save your query cache in the browser, use `morph:"base64"`.
+- The type `Uint8Array<ArrayBuffer>` needs TypeScript 5.7 or later. If a library gives you a plain `Uint8Array`, send a copy: `new Uint8Array(bytes)`.
+- In Go, `[]uint8` is the same type as `[]byte`. For a list of small numbers, use `[]uint16`. `[16]byte` is a list of 16 numbers.
+
+## UUIDs and other text types
+
+A type with `MarshalText` and `UnmarshalText` methods is a `string`, such as `uuid.UUID`, `netip.Addr` or your own type. You can use it in JSON, path and query fields, and as a map key:
+
+```go
+type FindInput struct {
+	ID uuid.UUID `path:"id"` // TypeScript: string
+}
+```
+
+The TypeScript client checks only that the value is a string. The Go route calls `UnmarshalText`. If it returns an error, the response has status 400 and your function does not run.
+
+For an optional field, use a pointer, such as `*uuid.UUID`.
+
+## Types with their own JSON methods
+
+A type with a `MarshalJSON` method can send any JSON, so Morph cannot know its TypeScript type. If the type writes a JSON string, add `morph:"string"`. For example, `decimal.Decimal` from `github.com/shopspring/decimal` writes `"12.5"`:
+
+```go
+Total decimal.Decimal `json:"total" morph:"string"` // TypeScript: string
+```
+
+The tag is a promise that the client checks: a response with another JSON value fails with a `MorphError` of kind `decode`. In a request, the Go route accepts only a JSON string and gives it to `UnmarshalJSON`.
+
+The tag does not work with `*big.Int`, because `big.Int` writes a number. Use a `string` field, and convert the value in your function. The tag works only on a field. For a list or a map of these values, use structs with a tagged field.
+
+## Raw JSON
+
+`json.RawMessage` holds JSON whose fields Morph does not check, such as a JSON column of a database. In TypeScript, it is `JsonValue`, which you can import from `@/morph`:
+
+```go
+Meta json.RawMessage `json:"meta"` // TypeScript: JsonValue
+```
+
+- `JsonValue` includes `null`. A `nil` value in a required field also sends `null`.
+- An integer above 2^53-1 loses digits in TypeScript, without an error. Use a typed field for such a value.
+- A repeated name in an object of the value is an error. In a request, the route answers 400 `INVALID_INPUT`. In a result, it answers 500 `INTERNAL_ERROR`.
+- If a response has a number that is too large for JavaScript, such as `1e999`, the call fails with a `MorphError` of kind `decode`.
+- A TypeScript `interface` does not fit `JsonValue`, but a `type` does. Declare the value with a `type`.
+
+If you know the fields, use a struct. Then Morph checks them.
+
 ## Not supported
 
 Morph reports an error when you use one of these types, in a JSON, path or query field. It never changes a type to `any`.
 
 | Go type | Use instead |
 | --- | --- |
+| `any` and other interfaces | A concrete type, or `json.RawMessage` for [JSON that Morph does not check](#raw-json) |
 | `json.Number` | `float64`, an integer type such as `int64`, or `int64` with `,string`. In a path or query field, use `string`, `int64` or `int64` with `morph:"bigint"` |
 | `uintptr`, `complex64`, `complex128` | An integer type or `float64` |
-| `map[string]T` | A slice of structs with a key and a value |
-| `any` and other interfaces | A concrete struct |
-| `[]byte` | `string`, or a fixed array such as `[16]byte` |
-| Embedded structs | Write the fields in the struct. Only `PathParams` can be embedded |
-| Generic types such as `Page[T]` | A normal struct such as `PostPage` |
-| Structs that contain themselves | The ID of the other item |
-| Types with their own `MarshalJSON` or `MarshalText`, such as many UUID types | `string`, and convert it in your function |
-| `*[]T` or `**T` | `[]T` or `*T`. For an optional list, use `[]T` with `omitzero` |
-| A pointer as the return value, such as `*Post` | `Post`, with `morph.Fail` when there is no result |
+| `*[]T`, `*map[K]T` or `**T` | `[]T`, `map[K]T` or `*T`. For an optional list or map, add `omitzero` |
+| `*json.RawMessage` | `json.RawMessage`, which can hold `null` |
+| A map with another key type, such as `bool`, `float64` or a struct | A string, an enum, an integer or a text type as the key |
+| A type with its own JSON methods that does not write a string | `string` or a struct, and convert it in your function |
+| A list of a named byte type, such as `[]Level` with `type Level uint8` | `[]byte`, or a wider integer such as `[]uint16` |
+| An array with more than 32 items | A slice |
+| Channels and functions | `json:"-"` to leave the field out |
 
 The error gives the exact field:
 
 ```text
-src/app/api/posts/[id]/byId.go:13:2 MORPH201 Post.Meta: unsupported type map[string]string.
-Use a supported scalar, struct, slice or array.
+src/app/api/posts/[id]/byId.go:13:2 MORPH201 Post.Meta: interface type any has no TypeScript type.
+Use a concrete type, or json.RawMessage for JSON that Morph does not check.
 ```
 
 See [Diagnostics](/docs/diagnostics) for the other error codes.

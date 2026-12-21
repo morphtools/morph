@@ -11,6 +11,7 @@ type Lookup = { id: string; locale?: string };
 declare const read: Operation<Lookup, Post, "GET">;
 declare const write: Operation<Post, Post, "PATCH">;
 declare const hello: Operation<void, string, "GET">;
+declare const find: Operation<Lookup, Post | null, "GET">;
 declare const reset: Operation<void, string, "DELETE">;
 
 const byId = swr(read);
@@ -59,6 +60,12 @@ const [nullable] = byId.swr(selected ? { id: selected } : null);
 check<Equal<typeof nullable, ReturnType<typeof read.readKey> | null>>();
 const [always] = byId.swr(id);
 check<Equal<typeof always, ReturnType<typeof read.readKey>>>();
+// A route can return null, which is not the same as data that is not there yet.
+const found = useSWR(...swr(find).swr(id));
+check<Equal<typeof found.data, Post | null | undefined>>();
+check<Equal<OutputOf<typeof find>, Post | null>>();
+// @ts-expect-error The result can be null
+if (found.data !== undefined) found.data.title satisfies string;
 useSWR(...greeting.swr(null));
 useSWRMutation(...swr(reset).swrMutation()).trigger();
 const { mutate } = useSWRConfig();

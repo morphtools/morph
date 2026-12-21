@@ -104,6 +104,8 @@ func route(ops []contract.Operation) ([]byte, error) {
 	return format.Source(b.Bytes())
 }
 
+// writeEnums writes the values of each enum at its path in the input: the wire names of the fields
+// with dots, and ,key or ,value for a map. A recursive reference has no fields, so it ends here.
 func writeEnums(b *bytes.Buffer, t contract.Type, prefix string) {
 	if t.Kind == "enum" {
 		fmt.Fprintf(b, ", morph.Enum(%q", prefix)
@@ -111,6 +113,10 @@ func writeEnums(b *bytes.Buffer, t contract.Type, prefix string) {
 			fmt.Fprintf(b, ", %q", v)
 		}
 		b.WriteString(")")
+	}
+	if t.Key != nil {
+		writeEnums(b, *t.Key, prefix+",key")
+		prefix += ",value"
 	}
 	if t.Elem != nil {
 		writeEnums(b, *t.Elem, prefix)

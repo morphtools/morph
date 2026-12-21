@@ -5,6 +5,7 @@ import {
 	type Descriptor,
 	type InputOf,
 	type Issue,
+	type JsonValue,
 	type MorphFailure,
 	type OutputOf,
 	type Operation,
@@ -108,6 +109,63 @@ const create = operation<Bookmark, string, "POST">({
 	},
 	output: { kind: "string" },
 });
+// Maps, bytes, unchecked JSON, a recursive model and a nullable result, as the generator writes them.
+type Status = "draft" | "published";
+type Comment = { text: string; replies: Array<Comment>; parent?: Comment | undefined };
+type Upload = {
+	counts: { [key: string]: number };
+	byStatus: { [K in Status]?: string | undefined };
+	data: Uint8Array<ArrayBuffer>;
+	text: string;
+	meta?: JsonValue | undefined;
+	comment: Comment;
+};
+const CommentDescriptor: Descriptor = {
+	kind: "struct",
+	fields: [
+		{ name: "text", source: "json", type: { kind: "string" } },
+		{
+			name: "replies",
+			source: "json",
+			type: {
+				kind: "slice",
+				get elem() {
+					return CommentDescriptor;
+				},
+			},
+		},
+		{
+			name: "parent",
+			source: "json",
+			optional: true,
+			get type() {
+				return CommentDescriptor;
+			},
+		},
+	],
+};
+const upload = operation<Upload, Comment | null, "POST">({
+	contractVersion: 1,
+	name: "uploads.create",
+	method: "POST",
+	path: "/api/uploads",
+	input: {
+		kind: "struct",
+		fields: [
+			{ name: "counts", source: "json", type: { kind: "map", key: { kind: "int64" }, elem: { kind: "int32" } } },
+			{
+				name: "byStatus",
+				source: "json",
+				type: { kind: "map", key: { kind: "enum", values: ["draft", "published"] }, elem: { kind: "string" } },
+			},
+			{ name: "data", source: "json", type: { kind: "bytes" } },
+			{ name: "text", source: "json", type: { kind: "bytes", codec: "base64" } },
+			{ name: "meta", source: "json", optional: true, type: { kind: "json" } },
+			{ name: "comment", source: "json", type: CommentDescriptor },
+		],
+	},
+	output: { ...CommentDescriptor, nullable: true },
+});
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 type Assert<T extends true> = T;
 update.inputSchema satisfies StandardSchemaV1<Input>;
@@ -131,6 +189,10 @@ export type Checks = [
 	Assert<Equal<InputOf<typeof page>, Page>>,
 	Assert<Equal<InputOf<typeof files>, Files>>,
 	Assert<Equal<InputOf<typeof create>, Bookmark>>,
+	Assert<Equal<InputOf<typeof upload>, Upload>>,
+	Assert<Equal<OutputOf<typeof upload>, Comment | null>>,
+	Assert<Equal<StandardSchemaV1.InferOutput<typeof upload.outputSchema>, Comment | null>>,
+	Assert<Equal<JsonValue, string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }>>,
 ];
 
 const descriptor: Descriptor = { kind: "slice", elem: { kind: "string" } };
@@ -202,6 +264,33 @@ export function check(value: unknown, signal: AbortSignal) {
 	create({ url: "u", tags: null });
 	// @ts-expect-error a list
 	create({ url: "u", tags: "a,b" });
+	const comment: Comment = { text: "a", replies: [{ text: "b", replies: [] }] };
+	const file = { counts: { "1": 1 }, byStatus: {}, data: new Uint8Array(1), text: "AA==", comment };
+	upload(file).then((saved) => {
+		saved?.replies[0]?.text satisfies string | undefined;
+		// @ts-expect-error the result can be null
+		saved.text satisfies string;
+	});
+	upload({ ...file, byStatus: { draft: "a", published: undefined }, meta: null });
+	upload({ ...file, meta: { a: [1, null, { b: true }] } });
+	// @ts-expect-error not a Status
+	upload({ ...file, byStatus: { other: "a" } });
+	// @ts-expect-error wrong map value
+	upload({ ...file, counts: { "1": "1" } });
+	// @ts-expect-error not nullable
+	upload({ ...file, counts: null });
+	// @ts-expect-error a Map is not a plain object
+	upload({ ...file, counts: new Map([["1", 1]]) });
+	// @ts-expect-error base64 text needs morph:"base64"
+	upload({ ...file, data: "AA==" });
+	// @ts-expect-error a list of numbers is not a byte array
+	upload({ ...file, data: [1] });
+	// @ts-expect-error JSON has no bigint
+	upload({ ...file, meta: { a: 1n } });
+	// @ts-expect-error JSON has no Date
+	upload({ ...file, meta: new Date() });
+	// @ts-expect-error a reply has the type of a comment
+	upload({ ...file, comment: { text: "a", replies: [{ text: 1, replies: [] }] } });
 	if (page.isValidationError(value)) value.field satisfies "slug" | "lang";
 	if (value instanceof MorphError) value.status satisfies number | undefined;
 	if (update.isValidationError(value)) {

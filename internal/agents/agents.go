@@ -101,7 +101,7 @@ func Block(l layout.Layout, manager string) string {
 		fmt.Sprintf("After each change to a Go route, run `%s generate --json` and apply the `fix` of each diagnostic until there are none. Then run `%s --noEmit`. If there is no `.next` folder, run `%s typegen` before `tsc`.", morph, tsc, next),
 		fmt.Sprintf("Never edit or format `route.go`, `params.go` or the files in `%s`. If a command reports \"unowned or modified file\", move the file aside, check it for your own code, then run `%s generate`.", l.Client, morph),
 		"One route function per file. The file name is the function name. Rename a route by renaming its file.",
-		"Route types use structs, slices and scalars. No `map`, no `any`, no pointer as a return value. For IDs and large integers, read `types.md`.",
+		"Route types use structs, slices, maps and scalars. A pointer result such as `*Post` is `Post | null` in TypeScript. No `any`: use a concrete type, or `json.RawMessage` for JSON that Morph does not check. For IDs, large integers, UUIDs and binary data, read `types.md`.",
 		"Every route is a public URL. Check the user in Go, in the route or in `Middleware`. A `Middleware` runs only for the routes in its own folder, not in subfolders. A `GET` route must not change data.",
 		"Return errors with `morph.Fail(status, \"CODE\", \"message\")` and field errors with `morph.Invalid(\"field\", \"message\")`.",
 		"In client components import `api` from `@/morph`, or from `@/morph/tanstack` or `@/morph/swr`. In server code use `createServerApi` from `@/morph/server`. With Cache Components, put the Server Component that calls a route inside `<Suspense>`, or `next build` fails.",

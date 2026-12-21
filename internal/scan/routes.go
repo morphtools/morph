@@ -378,7 +378,10 @@ func (s *scanState) operation(r *route, pkg *types.Package, fn *ast.FuncDecl, ur
 			s.report(s.at(input.Pos()), "MORPH101", "Invalid operation input.", "Use a named struct value.")
 			return
 		}
-		model := s.model(n, input.Pos(), n.Obj().Name(), fieldOptions{input: true}, map[types.Type]bool{})
+		model := s.rootModel(n, input.Pos(), n.Obj().Name(), true)
+		if s.recursive(n) && slices.ContainsFunc(model.Fields, func(f contract.Field) bool { return f.Source != "json" }) {
+			s.report(s.at(input.Pos()), "MORPH201", n.Obj().Name()+": a recursive input can have only JSON fields.", "Move the recursive JSON fields to their own struct and use it in a field of the input.")
+		}
 		model.OperationLocal = s.operationType(r, fn, input.Type(), "Input") != nil
 		op.Input = &model
 		s.validate(n, model, fn)
@@ -396,7 +399,7 @@ func (s *scanState) operation(r *route, pkg *types.Package, fn *ast.FuncDecl, ur
 		}
 		f := &op.Input.Fields[i]
 		if slice := f.Type.Kind == "slice"; slice != param.CatchAll {
-			fix := "Use a string, enum, int, int64, uint or uint64 field."
+			fix := "Use a string, enum, int, int64, uint or uint64 field, or a type with an UnmarshalText method such as uuid.UUID."
 			if param.CatchAll {
 				fix = fmt.Sprintf("Use a []string field with path:%q, or embed PathParams.", param.Name)
 			}
@@ -416,7 +419,7 @@ func (s *scanState) operation(r *route, pkg *types.Package, fn *ast.FuncDecl, ur
 		}
 	}
 	result := out.At(0)
-	op.Output = s.model(result.Type(), result.Pos(), types.TypeString(result.Type(), func(*types.Package) string { return "" }), fieldOptions{result: true}, map[types.Type]bool{})
+	op.Output = s.rootModel(result.Type(), result.Pos(), strings.TrimPrefix(label(result.Type()), "*"), false)
 	op.Output.OperationLocal = s.operationType(r, fn, result.Type(), "Result") != nil
 	s.operations = append(s.operations, op)
 }
@@ -455,16 +458,93 @@ func (s *scanState) validate(n *types.Named, input contract.Type, fn *ast.FuncDe
 	if n == nil {
 		return
 	}
-	obj, _, _ := types.LookupFieldOrMethod(n, true, nil, "Validate")
+	obj, index, _ := types.LookupFieldOrMethod(n, true, nil, "Validate")
+	if obj == nil && index != nil && embedsValidate(n, map[types.Type]bool{}) || hidesValidate(n, index) {
+		s.report(s.at(n.Obj().Pos()), "MORPH107", n.Obj().Name()+" embeds more than one type with a Validate method, but Go promotes at most one of them.", "Write func (in "+receiver(n)+") Validate() error that calls the Validate method of each embedded type.")
+		return
+	}
+	if _, field := obj.(*types.Var); field && embedsValidate(n, map[types.Type]bool{}) {
+		s.report(s.at(n.Obj().Pos()), "MORPH107", n.Obj().Name()+".Validate is a field, so it hides the Validate method of an embedded type, and Go does not promote that method.", "Rename the Go field, for example to Validated. The wire name in the tag can stay. Then the Validate method of the embedded type runs.")
+		return
+	}
 	method, ok := obj.(*types.Func)
 	if !ok {
 		return
 	}
+	method = method.Origin() // The declaration of a method of a generic type.
 	sig := method.Signature()
-	_, pointer := types.Unalias(sig.Recv().Type()).(*types.Pointer)
+	recv := types.Unalias(sig.Recv().Type())
+	p, pointer := recv.(*types.Pointer)
+	if pointer {
+		recv = p.Elem()
+	}
 	if pointer || sig.Params().Len() != 0 || sig.Results().Len() != 1 || !isError(sig.Results().At(0).Type()) {
-		s.report(s.at(method.Pos()), "MORPH107", "Invalid Validate method.", "Use func (in "+n.Obj().Name()+") Validate() error.")
+		s.report(s.at(method.Pos()), "MORPH107", "Invalid Validate method.", "Use func (in "+receiver(recv)+") Validate() error.")
 	} else if decl := s.validators[method]; decl != nil {
 		check(decl.Body)
 	}
+}
+
+// hidesValidate reports whether t gets the Validate method at index from an embedded struct while
+// another embedded struct next to it has one too. Go then runs only the first.
+func hidesValidate(t types.Type, index []int) bool {
+	for ; len(index) > 1; index = index[1:] {
+		st, ok := t.Underlying().(*types.Struct)
+		if !ok {
+			return false
+		}
+		for i := range st.NumFields() {
+			f := st.Field(i)
+			if i == index[0] || !f.Embedded() {
+				continue
+			}
+			if obj, _, _ := types.LookupFieldOrMethod(f.Type(), true, nil, "Validate"); obj != nil {
+				if _, ok := obj.(*types.Func); ok {
+					return true
+				}
+			}
+		}
+		t = st.Field(index[0]).Type()
+	}
+	return false
+}
+
+// embedsValidate reports whether a struct embedded in t, at any depth, has a Validate method.
+func embedsValidate(t types.Type, seen map[types.Type]bool) bool {
+	if p, ok := t.Underlying().(*types.Pointer); ok {
+		t = p.Elem()
+	}
+	st, ok := t.Underlying().(*types.Struct)
+	if !ok || seen[t] {
+		return false
+	}
+	seen[t] = true
+	for f := range st.Fields() {
+		if !f.Embedded() {
+			continue
+		}
+		if obj, _, _ := types.LookupFieldOrMethod(f.Type(), true, nil, "Validate"); obj != nil {
+			if _, ok := obj.(*types.Func); ok {
+				return true
+			}
+		}
+		if embedsValidate(f.Type(), seen) {
+			return true
+		}
+	}
+	return false
+}
+
+// receiver returns the type of a method receiver as a method declaration writes it, such as
+// ListInput[T].
+func receiver(t types.Type) string {
+	n, ok := t.(*types.Named)
+	if !ok || n.Origin().TypeParams().Len() == 0 {
+		return label(t)
+	}
+	var params []string
+	for p := range n.Origin().TypeParams().TypeParams() {
+		params = append(params, p.Obj().Name())
+	}
+	return n.Obj().Name() + "[" + strings.Join(params, ", ") + "]"
 }

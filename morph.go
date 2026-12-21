@@ -3,6 +3,7 @@ package morph
 
 import (
 	"encoding/json"
+	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
@@ -24,8 +25,11 @@ type Option struct {
 }
 
 // Enum restricts a string to the given values. Use dotted wire names,
-// starting at the input field and omitting array indices. Generated route.go
-// files call Enum for string enum types. Application code does not need it.
+// starting at the input field and omitting array indices. After the name of a
+// map, ",key" selects its keys and ",value" its values, such as
+// "meta,value.status". A type that occurs more than once in the input uses the
+// path of its first occurrence in declaration order. Generated route.go files
+// call Enum for string enum types. Application code does not need it.
 func Enum(path string, values ...string) Option {
 	allowed := make(map[string]bool, len(values))
 	for _, v := range values {
@@ -72,7 +76,7 @@ func ContextHandler[I, O any](fn func(*Context, I) (O, error), opts ...Option) h
 		panic(fmt.Sprintf("morph: %v declares Validate on a pointer receiver; use a value receiver: func (in %v) Validate() error", t, t))
 	}
 	schema := newInput(t, opts)
-	if name := schema.catchAll(t); name != "" && schema.params == nil {
+	if name := schema.catchAll(); name != "" && schema.params == nil {
 		panic(fmt.Sprintf("morph: %v has the catch-all path field %q; pass morph.PathValues(ParamValues)", t, name))
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -134,7 +138,7 @@ func run[I, O any](c *Context, schema input, fn func(*Context, I) (O, error)) (d
 	if err != nil {
 		return nil, err
 	}
-	// v1 semantics, but a nil slice is [], so the TypeScript type of a list has no null.
+	// v1 semantics, but a nil slice is [] and a nil map is {}, so their TypeScript types have no null.
 	data, err = jsonv2.Marshal(out, resultOptions)
 	if err != nil {
 		logf(c.Request, "cannot encode the result as JSON, sent 500: %s", printable(err.Error()))
@@ -143,7 +147,7 @@ func run[I, O any](c *Context, schema input, fn func(*Context, I) (O, error)) (d
 	return data, nil
 }
 
-var resultOptions = jsonv2.JoinOptions(json.DefaultOptionsV1(), jsonv2.FormatNilSliceAsNull(false))
+var resultOptions = jsonv2.JoinOptions(json.DefaultOptionsV1(), jsontext.AllowDuplicateNames(false), jsonv2.FormatNilSliceAsNull(false), jsonv2.FormatNilMapAsNull(false))
 
 func logf(r *http.Request, format string, args ...any) {
 	log.Printf("morph: %s %s: %s", printable(r.Method), printable(r.URL.Path), fmt.Sprintf(format, args...))

@@ -131,8 +131,8 @@ If the Go code has a problem, `diagnostics` has the place and the fix, and the e
       "line": 13,
       "column": 2,
       "code": "MORPH201",
-      "message": "Post.Meta: unsupported type map[string]string.",
-      "fix": "Use a supported scalar, struct, slice or array."
+      "message": "Post.Meta: interface type any has no TypeScript type.",
+      "fix": "Use a concrete type, or json.RawMessage for JSON that Morph does not check."
     }
   ]
 }
@@ -180,7 +180,7 @@ The API routes in `app/api` are Go functions. Morph generates the Next.js route 
 - After each change to a Go route, run `npx --no morph generate --json` and apply the `fix` of each diagnostic until there are none. Then run `npx --no -- tsc --noEmit`. If there is no `.next` folder, run `npx --no next typegen` before `tsc`.
 - Never edit or format `route.go`, `params.go` or the files in `morph`. If a command reports "unowned or modified file", move the file aside, check it for your own code, then run `npx --no morph generate`.
 - One route function per file. The file name is the function name. Rename a route by renaming its file.
-- Route types use structs, slices and scalars. No `map`, no `any`, no pointer as a return value. For IDs and large integers, read `types.md`.
+- Route types use structs, slices, maps and scalars. A pointer result such as `*Post` is `Post | null` in TypeScript. No `any`: use a concrete type, or `json.RawMessage` for JSON that Morph does not check. For IDs, large integers, UUIDs and binary data, read `types.md`.
 - Every route is a public URL. Check the user in Go, in the route or in `Middleware`. A `Middleware` runs only for the routes in its own folder, not in subfolders. A `GET` route must not change data.
 - Return errors with `morph.Fail(status, "CODE", "message")` and field errors with `morph.Invalid("field", "message")`.
 - In client components import `api` from `@/morph`, or from `@/morph/tanstack` or `@/morph/swr`. In server code use `createServerApi` from `@/morph/server`. With Cache Components, put the Server Component that calls a route inside `<Suspense>`, or `next build` fails.

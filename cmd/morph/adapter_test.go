@@ -229,7 +229,7 @@ func TestAdapterRetryAfterFailedGeneration(t *testing.T) {
 	write(t, root, "package.json", `{"dependencies":{"next":"16.5.1","@morphtools/core":"0.1.0","@morphtools/swr":"0.1.0","swr":"2.3.0"}}`)
 	invoke(t, root, "add", "GET", "/books")
 	const broken = "src/app/api/maps/list.go"
-	write(t, root, broken, "package route\nimport \"net/http\"\n// morph:GET\nfunc list(*http.Request)(map[string]string,error){return nil,nil}\n")
+	write(t, root, broken, "package route\nimport \"net/http\"\n// morph:GET\nfunc list(*http.Request)(map[bool]string,error){return nil,nil}\n")
 	run := func(dir, name string, args ...string) error {
 		t.Fatalf("unexpected command: %s %v", name, args)
 		return nil
