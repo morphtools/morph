@@ -564,7 +564,11 @@ func execute(root string, args []string, w *watchState) bool {
 		if len(r.Diagnostics) == 0 {
 			w.warnings = nil
 		}
-		w.warnings = append(w.warnings, r.Warnings...)
+		for _, warning := range r.Warnings {
+			if !slices.Contains(w.warnings, warning) {
+				w.warnings = append(w.warnings, warning)
+			}
+		}
 		w.diagnostics = r.Diagnostics
 		w.outputs = r.outputs
 		if r.packages != nil {

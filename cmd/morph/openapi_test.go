@@ -429,6 +429,14 @@ func TestOpenAPIWatchWarnings(t *testing.T) {
 	}
 	state.before = nil
 	generate("run after it", true, 2)
+
+	// Failed runs that report the warning again keep it once.
+	write(t, root, publicDocument, "{}")
+	generate("foreign document", false, 2)
+	generate("foreign document again", false, 2)
+	if len(state.warnings) != 1 {
+		t.Fatalf("got %d warnings, want 1: %q", len(state.warnings), state.warnings)
+	}
 }
 
 func TestOpenAPIInit(t *testing.T) {
