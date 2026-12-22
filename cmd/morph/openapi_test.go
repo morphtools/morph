@@ -14,6 +14,9 @@ import (
 
 const publicDocument = "public/openapi.json"
 
+const catchAllSource = "app/api/docs/[...slug]/bySlug.go"
+const catchAll = "package route\nimport \"net/http\"\ntype Input struct { Slug []string `path:\"slug\"` }\n// morph:GET\nfunc bySlug(*http.Request, Input)(bool,error){return true,nil}\n"
+
 // openAPIFile has the parts of the document that the CLI chooses. TestOpenAPI in internal/generate
 // covers the other parts.
 type openAPIFile struct {
@@ -373,6 +376,59 @@ func TestOpenAPIWatchRun(t *testing.T) {
 	if !execute(root, []string{"generate"}, state) || exists(root, publicDocument) {
 		t.Fatal("run wrote after a source change")
 	}
+}
+
+// The watcher prints a warning once while it persists. A failed run can stop before it has all
+// warnings, so it does not end one.
+func TestOpenAPIWatchWarnings(t *testing.T) {
+	root := rootApp(t)
+	write(t, root, configFile, `{"openapi":"public/openapi.json"}`)
+	write(t, root, "app/api/posts/list.go", listPosts)
+	write(t, root, catchAllSource, catchAll)
+	log, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	old := os.Stderr
+	os.Stderr = log
+	defer func() { os.Stderr = old }()
+	state := &watchState{}
+	generate := func(step string, ok bool, printed int) {
+		t.Helper()
+		if got := execute(root, []string{"generate"}, state); got != ok {
+			t.Fatalf("%s: got %t, want %t", step, got, ok)
+		}
+		b, err := os.ReadFile(log.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Count(string(b), "(docs.bySlug) is not in the OpenAPI document"); got != printed {
+			t.Fatalf("%s: the warning is there %d times, want %d:\n%s", step, got, printed, b)
+		}
+	}
+	generate("first run", true, 1)
+	write(t, root, "app/api/posts/list.go", listPosts+"func broken(\n")
+	generate("syntax error", false, 1)
+	write(t, root, "app/api/posts/list.go", listPosts)
+	generate("repair", true, 1)
+
+	remove(t, root, catchAllSource)
+	generate("without the route", true, 1)
+	write(t, root, catchAllSource, catchAll)
+	generate("with the route again", true, 2)
+
+	// A run that stops because a source changed has all warnings.
+	if state.before, err = snapshot(root, nil); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "app/api/posts/list.go", listPosts+"\n")
+	generate("abandoned run", true, 2)
+	if state.outputs != nil {
+		t.Fatal("the run did not stop")
+	}
+	state.before = nil
+	generate("run after it", true, 2)
 }
 
 func TestOpenAPIInit(t *testing.T) {

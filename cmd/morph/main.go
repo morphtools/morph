@@ -460,7 +460,7 @@ func (r *report) addBasePath(base string) {
 // exception, because the watcher does not poll the OpenAPI document.
 type watchState struct {
 	before      []byte                // The snapshot before this run, or nil for the first run.
-	warnings    []string              // The warnings of the last run.
+	warnings    []string              // The warnings of the last run without errors and of the failed runs after it.
 	diagnostics []contract.Diagnostic // The errors of the last run.
 	// outputs are the generated files that the last run left on disk, relative to the root, or
 	// nil when it did not write. settle checks that they still exist.
@@ -560,7 +560,11 @@ func execute(root string, args []string, w *watchState) bool {
 		}
 	}
 	if w != nil {
-		w.warnings = r.Warnings
+		// A failed run can stop before it has all warnings, so it only adds to them.
+		if len(r.Diagnostics) == 0 {
+			w.warnings = nil
+		}
+		w.warnings = append(w.warnings, r.Warnings...)
 		w.diagnostics = r.Diagnostics
 		w.outputs = r.outputs
 		if r.packages != nil {

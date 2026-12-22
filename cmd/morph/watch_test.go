@@ -410,6 +410,8 @@ func TestWatchReportsRecovery(t *testing.T) {
 	write(t, root, "next.config.ts", "export default { basePath: process.env.BASE_PATH }")
 	write(t, root, "app/api/posts/list.go", listPosts)
 	write(t, root, "app/api/admin/middleware.go", "package route\nimport \"net/http\"\nfunc Middleware(next http.Handler) http.Handler { return next }\n")
+	write(t, root, configFile, `{"openapi":"public/openapi.json"}`)
+	write(t, root, catchAllSource, catchAll)
 	logs := t.TempDir()
 	stdout, err := os.Create(filepath.Join(logs, "stdout"))
 	if err != nil {
@@ -458,7 +460,7 @@ func TestWatchReportsRecovery(t *testing.T) {
 	}
 	// The watcher prints a warning once, and it never asks to run morph generate.
 	b, _ := os.ReadFile(filepath.Join(logs, "stderr"))
-	if log := string(b); strings.Count(log, "Morph cannot read basePath") != 1 || strings.Count(log, "Middleware runs for no route") != 1 || strings.Contains(log, "morph generate") || strings.Count(log, "Bindings may be stale. Fix the errors and save to update them.") != 1 {
+	if log := string(b); strings.Count(log, "Morph cannot read basePath") != 1 || strings.Count(log, "Middleware runs for no route") != 1 || strings.Count(log, "is not in the OpenAPI document") != 1 || strings.Contains(log, "morph generate") || strings.Count(log, "Bindings may be stale. Fix the errors and save to update them.") != 1 {
 		t.Fatal(log)
 	}
 }
