@@ -238,6 +238,7 @@ func (l *loader) check(path string, files []*ast.File) (*types.Package, error) {
 		return nil, err
 	}
 	for _, f := range files {
+		l.readDocs(f)
 		for _, decl := range f.Decls {
 			switch d := decl.(type) {
 			case *ast.GenDecl:

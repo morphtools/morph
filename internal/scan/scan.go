@@ -38,6 +38,7 @@ type scanState struct {
 	diagnostics []contract.Diagnostic
 	operations  []contract.Operation
 	enums       map[*types.TypeName][]string
+	docs        map[token.Pos]string           // Comments of types and fields, see readDocs.
 	definitions map[*types.TypeName]types.Type // The named type in the definition of another, see readDefinitions.
 	recursion   map[*types.Named]bool          // See recursive.
 	validators  map[*types.Func]*ast.FuncDecl
@@ -127,6 +128,7 @@ func analyze(root, source string, code []byte, previewMod string) Result {
 		build:       build.Default,
 		files:       token.NewFileSet(),
 		enums:       map[*types.TypeName][]string{},
+		docs:        map[token.Pos]string{},
 		definitions: map[*types.TypeName]types.Type{},
 		recursion:   map[*types.Named]bool{},
 		validators:  map[*types.Func]*ast.FuncDecl{},
