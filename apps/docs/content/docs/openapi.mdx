@@ -246,13 +246,13 @@ func rename(r *http.Request, in RenameInput) (Post, error) {
 | Above a route function | The `description` of the route. Its first sentence is also the `summary`, the short title in an API reference |
 | Above a path or query field, or at the end of its line | The `description` of the parameter |
 | Above a JSON field, or at the end of its line | The `description` of the field |
-| Above a struct such as `Post`, or above a string type with `// morph:enum` | The `description` of the type in `components` |
+| Above a struct such as `Post`, a named list, array or map such as `type Tags []string`, or a string type with `// morph:enum` | The `description` of the type in `components` |
 
 - **Path fields.** Morph writes `PathParams`, so you cannot add a comment to its fields. To describe `[id]`, replace `PathParams` with your own field, such as `` ID string `path:"id"` `` in the example. The TypeScript client does not change.
 - **First words.** Go comments often start with the name of the function, such as `byId returns a post.` The document shows this text as it is. Write `Returns a post.` instead.
 - **Morph comments.** Lines such as `// morph:PATCH` are not part of the description. Do not leave an empty line between the comment and the function, field or type.
 - **Input types.** The comment above an input type with path or query fields, such as `RenameInput`, is not in the document. Put the text above the function.
-- **Other named types.** A type such as `type Slug string`, without `// morph:enum`, has no entry in `components`, so the comment above it is not in the document. Put the text above each field that uses the type.
+- **Named types for a single value.** A string without `// morph:enum`, a number, a `bool` or a `[]byte` with its own name, such as `type Slug string` or `type Level int`, has no entry in `components`. The comment above such a type is not in the document. Put the text above each field that uses the type.
 
 The comment above a function is also in the TypeScript client, so your editor shows it at each call. [`npx morph routes --json`](/docs/cli#json-output) has all these comments, as `doc`.
 
@@ -283,7 +283,7 @@ The document describes the JSON that goes over the network, not the TypeScript t
 | Optional field: a pointer or a list in the query, or a JSON field with `omitempty` or `omitzero` | The type, without `null`. The field is not in the `required` list |
 | Any other `*T`, such as `` *string `json:"note"` `` or a `*Post` result | The type or `null`. A field is in the `required` list |
 
-A letter that OpenAPI does not allow in a type name becomes its code: `Café` is `Caf_00E9`. See [Types](/docs/types) for all the rules.
+A letter that OpenAPI does not allow in a type name becomes `-` and its Unicode code with six digits: `Café` is `Caf-0000E9`. See [Types](/docs/types) for all the rules.
 
 ## What the document leaves out
 
@@ -335,11 +335,11 @@ Morph never overwrites your own file. You get this error in three cases: the fil
 | --- | --- |
 | `generate`, `check`, `dev`, `watch` | `npx morph generate` |
 | `openapi` | `npx morph openapi` |
-| `add`, `init`, `adapter add`, `adapter remove` | The same command again. The error then ends with `Then run the same command again.` |
+| `add`, `init`, `upgrade`, `adapter add`, `adapter remove` | The same command again. The error then ends with `Then run the same command again.` |
 
-For the commands in the last row, `npx morph generate` does not always finish the work. After an error in `add`, the Go file of the new route does not exist, and `generate` does not create it. After an error in `adapter remove`, the package of the adapter is still installed.
+For the commands in the last row, `npx morph generate` does not always finish the work. After an error in `add`, the Go file of the new route does not exist, and `generate` does not create it. After an error in `adapter remove`, the package of the adapter is still installed. In `upgrade`, the error comes from its last step, which is `init`. The new release is already installed, and the second `upgrade` runs `init` again.
 
-Until you fix the error, Morph does not write the other generated files either, such as the TypeScript client. `add` writes nothing at all. `init` and `adapter` keep the changes that they made before the error, such as the new `adapters` list in `morph.config.json`. The second run does the other steps. `dev` and `watch` stop if the error is there at the start. Later, they print the error and continue to run.
+Until you fix the error, Morph does not write the other generated files either, such as the TypeScript client. `add` writes nothing at all. `init`, `upgrade` and `adapter` keep the changes that they made before the error, such as the new `adapters` list in `morph.config.json`. The second run does the other steps. `dev` and `watch` stop if the error is there at the start. Later, they print the error and continue to run.
 
 ### The old document is still there
 
