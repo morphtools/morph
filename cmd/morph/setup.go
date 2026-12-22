@@ -814,6 +814,7 @@ func relative(root, path string) string {
 
 type packageJSON struct {
 	Name                          string
+	Version                       json.RawMessage // Raw, so that a value that is not a string fails no command.
 	Scripts                       map[string]string
 	Dependencies, DevDependencies map[string]string
 }

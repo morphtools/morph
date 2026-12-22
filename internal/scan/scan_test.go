@@ -2116,7 +2116,7 @@ import (
 // ByIdInput selects a post.
 type ByIdInput struct {
 	// ID of the post.
-	ID string §path:"id"§
+	ID string §path:"id"§ // Not in the document.
 	Lang *string §query:"lang"§ // Language of the response.
 	Plain *string §query:"plain"§
 }
@@ -2164,7 +2164,7 @@ func save(r *http.Request, in SaveInput) (bool, error) { panic(0) }
 	}
 	in, out := ops[0].Input, ops[0].Output
 	equal("input", in.Doc, "ByIdInput selects a post.")
-	equal("comment above a field", in.Fields[0].Doc, "ID of the post.")
+	equal("comment above a field and at the end of its line", in.Fields[0].Doc, "ID of the post.")
 	equal("comment at the end of the line", in.Fields[1].Doc, "Language of the response.")
 	equal("field without a comment", in.Fields[2].Doc, "")
 	equal("generic output", out.Doc, "Page is one page of results.")

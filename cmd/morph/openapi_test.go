@@ -1,0 +1,339 @@
+package main
+
+import (
+	"encoding/json"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/morphtools/morph/internal/contract"
+)
+
+const publicDocument = "public/openapi.json"
+
+// openAPIFile has the parts of the document that the CLI chooses. TestOpenAPI in internal/generate
+// covers the other parts.
+type openAPIFile struct {
+	Info    struct{ Title, Version string }
+	Servers []struct{ URL string }
+	Paths   map[string]any
+}
+
+func readDocument(t *testing.T, root, name string) openAPIFile {
+	t.Helper()
+	var d openAPIFile
+	if err := json.Unmarshal([]byte(read(t, root, name)), &d); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func remove(t *testing.T, root, name string) {
+	t.Helper()
+	if err := os.RemoveAll(filepath.Join(root, name)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOpenAPICommand(t *testing.T) {
+	root := app(t)
+	invoke(t, root, "add", "GET", "/posts")
+	invoke(t, root, "generate")
+	if exists(root, defaultDocument) {
+		t.Fatal("a command without the key wrote the document")
+	}
+	if r := invoke(t, root, "openapi"); !slices.Equal(r.Changes, []string{defaultDocument}) || len(r.Removed) != 0 {
+		t.Fatal(r)
+	}
+	d := readDocument(t, root, defaultDocument)
+	if d.Info.Title != "API" || d.Info.Version != "0.0.0" || len(d.Servers) != 1 || d.Servers[0].URL != "/" || !slices.Equal(slices.Collect(maps.Keys(d.Paths)), []string{"/api/posts"}) {
+		t.Fatal(d)
+	}
+	if r := invoke(t, root, "openapi"); len(r.Changes) != 0 {
+		t.Fatal(r)
+	}
+
+	// Without the key, the other commands ignore an old document.
+	before := read(t, root, defaultDocument)
+	if r := invoke(t, root, "add", "GET", "/users"); slices.Contains(r.Changes, defaultDocument) {
+		t.Fatal(r)
+	}
+	invoke(t, root, "generate")
+	invoke(t, root, "check")
+	if read(t, root, defaultDocument) != before {
+		t.Fatal("a command without the key changed the document")
+	}
+
+	write(t, root, "package.json", `{"name":"shop","version":"1.2.0"}`)
+	remove(t, root, "src/morph")
+	invoke(t, root, "openapi")
+	if d := readDocument(t, root, defaultDocument); d.Info.Title != "shop" || d.Info.Version != "1.2.0" || len(d.Paths) != 2 {
+		t.Fatal(d)
+	}
+	if exists(root, "src/morph") {
+		t.Fatal("openapi wrote the client")
+	}
+}
+
+// A Go file that generate renames an identifier in stays as it is.
+func TestOpenAPICommandKeepsSources(t *testing.T) {
+	root := rootApp(t)
+	const source = "app/api/posts/all.go"
+	write(t, root, source, listPosts)
+	if r := invoke(t, root, "openapi"); !slices.Equal(r.Changes, []string{defaultDocument}) || read(t, root, source) != listPosts {
+		t.Fatal(r, read(t, root, source))
+	}
+	before := read(t, root, defaultDocument)
+	invoke(t, root, "generate")
+	if read(t, root, source) == listPosts {
+		t.Fatal("generate did not rename the function, so this test checks nothing")
+	}
+	if invoke(t, root, "openapi"); read(t, root, defaultDocument) != before {
+		t.Fatal("the document changed with the rename")
+	}
+}
+
+// A version that is not a string fails no command, because only the document uses it.
+func TestOpenAPIPackageVersion(t *testing.T) {
+	root := app(t)
+	for _, version := range []string{"2", "null", "{}", "1e999"} {
+		write(t, root, "package.json", `{"name":"shop","version":`+version+`}`)
+		invoke(t, root, "generate")
+		invoke(t, root, "openapi")
+		if d := readDocument(t, root, defaultDocument); d.Info.Title != "shop" || d.Info.Version != "0.0.0" {
+			t.Fatal(version, d)
+		}
+	}
+}
+
+func TestOpenAPIConfig(t *testing.T) {
+	root := app(t)
+	write(t, root, configFile, `{"openapi":"public/openapi.json"}`)
+	add := []string{"add", "GET", "/posts/[id]"}
+	if r := invoke(t, root, append(add, "--dry-run")...); !slices.Contains(r.Changes, publicDocument) || exists(root, "public") {
+		t.Fatal(r)
+	}
+	if r := invoke(t, root, add...); !slices.Contains(r.Changes, publicDocument) || readDocument(t, root, publicDocument).Paths["/api/posts/{id}"] == nil {
+		t.Fatal(r)
+	}
+	invoke(t, root, "check")
+
+	const source = "src/app/api/posts/[id]/byId.go"
+	write(t, root, source, strings.Replace(read(t, root, source), "// morph:GET", "// Returns one post.\n//\n// morph:GET", 1))
+	before := read(t, root, publicDocument)
+	// The comment is also in the client.
+	const client = "src/morph/operations.ts"
+	var stale report
+	if err := run(root, []string{"check"}, nil, &stale); err != nil || len(stale.Diagnostics) != 2 || stale.Diagnostics[0].Source != client || stale.Diagnostics[1].Source != publicDocument || stale.Diagnostics[1].Code != "MORPH301" || read(t, root, publicDocument) != before {
+		t.Fatal(err, stale)
+	}
+	if r := invoke(t, root, "generate"); !slices.Equal(r.Changes, []string{client, publicDocument}) || !strings.Contains(read(t, root, publicDocument), `"summary": "Returns one post."`) {
+		t.Fatal(r)
+	}
+	invoke(t, root, "check")
+
+	// The command uses the configured path.
+	remove(t, root, publicDocument)
+	if r := invoke(t, root, "openapi"); !slices.Equal(r.Changes, []string{publicDocument}) || !exists(root, publicDocument) || exists(root, defaultDocument) {
+		t.Fatal(r)
+	}
+
+	remove(t, root, source)
+	if invoke(t, root, "generate"); !strings.Contains(read(t, root, publicDocument), `"paths": {}`) || exists(root, client) {
+		t.Fatal(read(t, root, publicDocument))
+	}
+	invoke(t, root, "check")
+
+	write(t, root, configFile, `{}`)
+	if r := invoke(t, root, "generate"); len(r.Changes)+len(r.Removed) != 0 || !exists(root, publicDocument) {
+		t.Fatal(r)
+	}
+}
+
+// The document can be next to a handwritten route that serves it, also in the API folder.
+func TestOpenAPIRouteFolder(t *testing.T) {
+	for _, dir := range []string{"src/app/openapi.json/", "src/app/api/openapi.json/"} {
+		root := app(t)
+		const handler = "import document from \"./document.json\";\nexport const GET = () => Response.json(document);\n"
+		write(t, root, dir+"route.ts", handler)
+		write(t, root, configFile, `{"openapi":"`+dir+`document.json"}`)
+		write(t, root, "src/app/api/posts/list.go", listPosts)
+		if r := invoke(t, root, "generate"); !slices.Contains(r.Changes, dir+"document.json") || len(r.Warnings) != 0 {
+			t.Fatal(r)
+		}
+		invoke(t, root, "check")
+		// The routes that generate removes do not take the document with them.
+		remove(t, root, "src/app/api/posts/list.go")
+		invoke(t, root, "generate")
+		invoke(t, root, "check")
+		if read(t, root, dir+"route.ts") != handler {
+			t.Fatal("generate changed the handwritten route")
+		}
+	}
+}
+
+func TestOpenAPIURLs(t *testing.T) {
+	// The start of /api-v2 looks like a route URL without its base path.
+	for _, base := range []string{"/blog", "/api-v2"} {
+		root := app(t)
+		write(t, root, configFile, `{"openapi":"public/openapi.json","basePath":"`+base+`","trailingSlash":true}`)
+		write(t, root, "next.config.mjs", `export default { basePath: "`+base+`", trailingSlash: true };`)
+		invoke(t, root, "add", "GET", "/posts/[id]")
+		r := invoke(t, root, "add", "GET", "/docs/[...slug]")
+		d := readDocument(t, root, publicDocument)
+		if len(d.Servers) != 1 || d.Servers[0].URL != base || !slices.Equal(slices.Collect(maps.Keys(d.Paths)), []string{"/api/posts/{id}/"}) {
+			t.Fatal(d)
+		}
+		if len(r.Warnings) != 1 || !strings.HasPrefix(r.Warnings[0], "GET "+base+"/api/docs/[...slug]/ (docs.bySlug) is not in the OpenAPI document") {
+			t.Fatalf("%q", r.Warnings)
+		}
+	}
+}
+
+func TestOpenAPIForeignFile(t *testing.T) {
+	root := app(t)
+	const foreign = "{\"openapi\":\"3.1.0\"}\n"
+	const source = "src/app/api/posts/list.go"
+	write(t, root, source, listPosts)
+	invoke(t, root, "generate")
+	client := read(t, root, "src/morph/operations.ts")
+	changed := strings.Replace(listPosts, "bool", "string", 1)
+	changed = strings.Replace(changed, "true", `"a"`, 1)
+	write(t, root, source, changed)
+	write(t, root, configFile, `{"openapi":"public/openapi.json"}`)
+	write(t, root, publicDocument, foreign)
+	for _, args := range [][]string{{"add", "GET", "/users"}, {"generate"}, {"check"}, {"openapi"}} {
+		var r report
+		if err := run(root, args, nil, &r); err != nil {
+			t.Fatal(args, err)
+		}
+		command := "morph generate"
+		if args[0] == "openapi" {
+			command = "morph openapi"
+		}
+		want := contract.Diagnostic{
+			Location: contract.Location{Source: publicDocument, Line: 1, Column: 1},
+			Code:     "MORPH303",
+			Message:  "Morph did not write this file, or it was edited after Morph wrote it.",
+			Fix:      `Move or delete the file, or set another path in "openapi" in morph.config.json. Then run ` + command + ".",
+		}
+		if !slices.Equal(r.Diagnostics, []contract.Diagnostic{want}) || len(r.Changes)+len(r.Removed) != 0 {
+			t.Fatalf("%v: %+v", args, r)
+		}
+		if exists(root, "src/app/api/users") || read(t, root, source) != changed || read(t, root, "src/morph/operations.ts") != client || read(t, root, publicDocument) != foreign {
+			t.Fatal(args, "wrote a file")
+		}
+	}
+}
+
+func TestOpenAPIConfigErrors(t *testing.T) {
+	root := app(t)
+	const want = "morph.config.json: openapi must be the path of a .json file in the app, such as public/openapi.json"
+	for _, value := range []string{`true`, `null`, `""`, `"/tmp/a.json"`, `"../a.json"`, `"a/../b.json"`, `"public\\a.json"`, `"public/openapi.yaml"`, `".json"`, `"public/.json"`} {
+		write(t, root, configFile, `{"openapi":`+value+`}`)
+		if _, err := loadConfig(root); err == nil || err.Error() != want {
+			t.Errorf("%s: %v", value, err)
+		}
+	}
+}
+
+// An error names the command that failed, and wrong arguments give the usual report.
+func TestOpenAPICommandErrors(t *testing.T) {
+	root := app(t)
+	fix := func(code int, args ...string) string {
+		t.Helper()
+		stdout, stderr, got := cli(t, root, append([]string{"openapi", "--json"}, args...)...)
+		var r report
+		if json.Unmarshal([]byte(stdout), &r) != nil || got != code || stderr != "" || len(r.Diagnostics) != 1 || r.Diagnostics[0].Code != "MORPH500" {
+			t.Fatalf("exit %d %q %q", got, stdout, stderr)
+		}
+		return r.Diagnostics[0].Fix
+	}
+	if got := fix(2, "--bad"); got != "Run morph openapi --help." {
+		t.Error(got)
+	}
+	write(t, root, configFile, `{"openapi":true}`)
+	if got := fix(1); got != "Correct the issue and run morph openapi." {
+		t.Error(got)
+	}
+	write(t, root, configFile, `{"openapi":"public/openapi.json"}`)
+	if err := os.Symlink(t.TempDir(), filepath.Join(root, "public")); err != nil {
+		t.Fatal(err)
+	}
+	if got := fix(1); got != "Replace the link with a regular folder or file. Then run morph openapi." {
+		t.Error(got)
+	}
+}
+
+func TestOpenAPIWatchRun(t *testing.T) {
+	root := rootApp(t)
+	write(t, root, configFile, `{"openapi":"public/openapi.json"}`)
+	write(t, root, "app/api/posts/list.go", listPosts)
+	before, err := snapshot(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := &watchState{before: before}
+	if !execute(root, []string{"generate"}, state) || !slices.Contains(state.outputs, publicDocument) || !exists(root, publicDocument) {
+		t.Fatal("run did not record the document", state.outputs)
+	}
+	// The document is output, so writing it does not start another run.
+	if after, err := snapshot(root, nil); err != nil || !sameSources(before, after) {
+		t.Fatal("the document counts as a source", err)
+	}
+	remove(t, root, publicDocument)
+	write(t, root, "app/api/posts/list.go", listPosts+"\n")
+	if !execute(root, []string{"generate"}, state) || exists(root, publicDocument) {
+		t.Fatal("run wrote after a source change")
+	}
+}
+
+func TestOpenAPIInit(t *testing.T) {
+	root := readyApp(t, rootApp(t))
+	write(t, root, configFile, `{"openapi":"public/openapi.json"}`)
+	write(t, root, "app/api/posts/list.go", listPosts)
+	r, err := setupApp(root, setupOptions{workspace: root, dryRun: true, noAgentFiles: true})
+	if err != nil || len(r.Diagnostics) != 0 || !slices.Contains(r.Changes, publicDocument) || exists(root, "public") {
+		t.Fatal(err, r)
+	}
+	r, err = setupApp(root, setupOptions{workspace: root, noAgentFiles: true})
+	if err != nil || len(r.Diagnostics) != 0 || !slices.Contains(r.Changes, publicDocument) || readDocument(t, root, publicDocument).Paths["/api/posts"] == nil {
+		t.Fatal(err, r)
+	}
+	invoke(t, root, "check")
+}
+
+func TestOpenAPIAdapter(t *testing.T) {
+	root := rootApp(t)
+	write(t, root, "package.json", `{"dependencies":{"@morphtools/swr":"0.1.0","swr":"2.0.0"}}`)
+	write(t, root, configFile, `{"openapi":"public/openapi.json"}`)
+	write(t, root, "app/api/posts/list.go", listPosts)
+	for _, dryRun := range []bool{true, false} {
+		var r report
+		err := applyAdapters(root, adapterArgs{sub: "add", names: []string{"swr"}, dryRun: dryRun}, nil, func(string) {}, &r)
+		if err != nil || len(r.Diagnostics) != 0 || !slices.Contains(r.Changes, publicDocument) || exists(root, publicDocument) == dryRun {
+			t.Fatal(dryRun, err, r)
+		}
+	}
+}
+
+// Agents read the comments of the routes from routes --json.
+func TestRoutesJSONHasDocs(t *testing.T) {
+	root := rootApp(t)
+	write(t, root, "app/api/posts/list.go", `package route
+import "net/http"
+type ListInput struct {
+	// Most posts to return.
+	Limit *int32 `+"`query:\"limit\"`"+`
+}
+// morph:GET
+func list(*http.Request, ListInput) (bool, error) { return true, nil }
+`)
+	data, err := json.Marshal(invoke(t, root, "routes"))
+	if err != nil || !strings.Contains(string(data), `"doc":"Most posts to return."`) {
+		t.Fatal(err, string(data))
+	}
+}

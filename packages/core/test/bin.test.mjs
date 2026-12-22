@@ -96,7 +96,7 @@ test("explains how to set up Morph outside a module that declares the tool", (t)
 			},
 		],
 	});
-	for (const command of ["add", "generate", "routes"]) {
+	for (const command of ["add", "generate", "routes", "openapi"]) {
 		const report = JSON.parse(morph([command, "--json"], { cwd, env }).stdout);
 		assert.equal(report.diagnostics[0].message, "The Morph tool is not declared here.", command);
 	}
@@ -640,7 +640,7 @@ test("stops with MORPH502 when the npm package is newer than the Go tool in go.m
 	const message = "@morphtools/core 0.1.7 is installed, but go.mod requires Morph v0.1.6.";
 	const fix =
 		"Run npx --no morph init to install @morphtools/core@0.1.6. Or run go get -tool github.com/morphtools/morph/cmd/morph@v0.1.7 to update the Go tool.";
-	for (const command of ["dev", "watch", "generate", "check", "routes", "add"]) {
+	for (const command of ["dev", "watch", "generate", "check", "routes", "openapi", "add"]) {
 		const result = run([command], { cwd, env });
 		assert.equal(result.status, 1, command);
 		assert.equal(result.stdout, "", command);
