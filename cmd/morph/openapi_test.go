@@ -531,6 +531,79 @@ func TestWatchForeignDocument(t *testing.T) {
 	waitFor(publicDocument, "posts.list")
 }
 
+// Morph refuses a document behind a link. The document that is there is the same before and after the
+// user replaces the link, so the snapshot tells them apart by the refusal, and the watcher recovers.
+func TestSnapshotLinkedDocument(t *testing.T) {
+	for _, linked := range []string{"public", publicDocument} {
+		root := app(t)
+		write(t, root, configFile, `{"openapi":"public/openapi.json"}`)
+		write(t, root, publicDocument, "{}")
+		take := func() []byte {
+			t.Helper()
+			b, err := snapshot(root, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return b
+		}
+		regular := take()
+		restore := linkAway(t, root, linked)
+		link := take()
+		if slices.Equal(regular, link) || !sameSources(regular, link) {
+			t.Errorf("%s linked: changed %t, same sources %t", linked, !slices.Equal(regular, link), sameSources(regular, link))
+		}
+		// The snapshot does not read the document through the link.
+		write(t, root, publicDocument, "[]")
+		if !slices.Equal(link, take()) {
+			t.Errorf("%s: the content behind the link counts", linked)
+		}
+		write(t, root, publicDocument, "{}")
+		restore()
+		if !slices.Equal(regular, take()) {
+			t.Errorf("%s: the snapshot after the fix differs from the one before the link", linked)
+		}
+	}
+}
+
+func TestWatchLinkedDocument(t *testing.T) {
+	root := rootApp(t)
+	write(t, root, configFile, `{"openapi":"public/openapi.json"}`)
+	write(t, root, "app/api/posts/list.go", listPosts)
+	_, waitFor := startWatch(t, root)
+	waitFor(publicDocument, "posts.list")
+	restore := linkAway(t, root, "public")
+	write(t, root, "app/api/users/list.go", listPosts)
+	waitFor("stderr", "MORPH500 public is a symbolic link")
+	// The watcher takes the snapshot that it compares the next ones with after it prints the error.
+	time.Sleep(time.Second)
+	restore()
+	waitFor("stdout", "Errors fixed. Bindings are up to date.")
+	waitFor(publicDocument, "users.list")
+	invoke(t, root, "check")
+}
+
+// linkAway moves the file or folder name out of root and puts a link to it in its place. restore
+// moves it back.
+func linkAway(t *testing.T, root, name string) (restore func()) {
+	t.Helper()
+	path, target := filepath.Join(root, name), filepath.Join(t.TempDir(), "target")
+	if err := os.Rename(path, target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(target, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // The watcher prints a warning once while it persists. A failed run can stop before it has all
 // warnings, so it does not end one.
 func TestOpenAPIWatchWarnings(t *testing.T) {

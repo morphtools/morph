@@ -121,8 +121,14 @@ func snapshot(root string, packages []string) ([]byte, error) {
 	}
 	// A config with an error is a source, so its fix starts a run.
 	if cfg, err := readConfig(root); err == nil && cfg.OpenAPI != "" {
-		// The error tells a missing document from a folder or another file that Morph cannot read.
-		h, err := hashes.lookup(filepath.Join(root, filepath.FromSlash(cfg.OpenAPI)), false)
+		// The error tells a missing document from a folder or another file that Morph cannot read. A
+		// refused link counts by its error, because the document behind it can be the same as the one
+		// that replaces the link.
+		var h fileHash
+		err := output.RefuseLink(root, cfg.OpenAPI)
+		if err == nil {
+			h, err = hashes.lookup(filepath.Join(root, filepath.FromSlash(cfg.OpenAPI)), false)
+		}
 		fmt.Fprintf(generated, "%s\x00%v\x00%v\x00%x\x00", cfg.OpenAPI, err, h.mode.Type(), h.sum)
 	}
 	for _, dir := range packages {

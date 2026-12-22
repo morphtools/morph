@@ -73,7 +73,7 @@ func Plan(root string, files map[string][]byte) ([]Change, error) {
 	var changes []Change
 	for name := range candidates {
 		path := filepath.Join(root, name)
-		if err := refuseLink(root, name); err != nil {
+		if err := RefuseLink(root, name); err != nil {
 			return nil, err
 		}
 		data, wanted := files[name]
@@ -119,7 +119,7 @@ func PlanDocument(root, name string, body []byte) (*Change, error) {
 	if !fs.ValidPath(name) {
 		return nil, fmt.Errorf("unsafe output path %q", name)
 	}
-	if err := refuseLink(root, name); err != nil {
+	if err := RefuseLink(root, name); err != nil {
 		return nil, err
 	}
 	sum, _, err := checksum(body)
@@ -170,8 +170,8 @@ func checksum(doc []byte) (sum, recorded string, err error) {
 	return fmt.Sprintf("%x", sha256.Sum256(canonical)), recorded, nil
 }
 
-// refuseLink returns a LinkError when name, or one of its parent folders in root, is a symbolic link.
-func refuseLink(root, name string) error {
+// RefuseLink returns a LinkError when name, or one of its parent folders in root, is a symbolic link.
+func RefuseLink(root, name string) error {
 	for p := filepath.Join(root, name); p != root; p = filepath.Dir(p) {
 		info, err := os.Lstat(p)
 		if os.IsNotExist(err) {
