@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/morphtools/morph/internal/layout"
 	"github.com/morphtools/morph/internal/setup"
 )
 
@@ -127,6 +128,12 @@ func readConfig(root string) (appConfig, error) {
 			const ext = ".json"
 			if json.Unmarshal(value, &cfg.OpenAPI) != nil || !fs.ValidPath(cfg.OpenAPI) || strings.Contains(cfg.OpenAPI, `\`) || path.Base(cfg.OpenAPI) == ext || !strings.HasSuffix(cfg.OpenAPI, ext) {
 				return cfg, fmt.Errorf("%s: openapi must be the path of a .json file in the app, such as public/openapi.json", configFile)
+			}
+			// The document would create the folder, and the app would then have the root layout.
+			// Some file systems ignore the case of a name.
+			folder, _, nested := strings.Cut(cfg.OpenAPI, "/")
+			if nested && (strings.EqualFold(folder, "app") || strings.EqualFold(folder, "pages")) && layout.Detect(root).App == "src/app" {
+				return cfg, fmt.Errorf(`%s: openapi must not be in %q, because Next.js does not serve src/app in an app with a root app or pages folder. Use a path such as "src/app/openapi.json/document.json" or "public/openapi.json"`, configFile, folder)
 			}
 		case "adapters":
 			if json.Unmarshal(value, &cfg.Adapters) != nil || cfg.Adapters == nil {

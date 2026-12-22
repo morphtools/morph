@@ -36,7 +36,7 @@ A Morph-generated route was rejected. A file in `public` needs no route, and a h
 { "openapi": "public/openapi.json" }
 ```
 
-The path uses forward slashes, stays inside the app root and ends in `.json`. Morph creates missing folders and refuses a path through a symbolic link. The two documented uses are `public/openapi.json`, which Next.js serves directly, and `src/app/openapi.json/document.json` next to a handwritten `route.ts` that imports it. Morph does not distinguish them.
+The path uses forward slashes, stays inside the app root and ends in `.json`. In the `src` layout it cannot be in a root `app` or `pages` folder: the document would create that folder, and Next.js would stop serving `src/app`. Morph creates missing folders and refuses a path through a symbolic link. The two documented uses are `public/openapi.json`, which Next.js serves directly, and `src/app/openapi.json/document.json` next to a handwritten `route.ts` that imports it. Morph does not distinguish them.
 
 ### Commands
 
@@ -49,12 +49,12 @@ The path uses forward slashes, stays inside the app root and ends in `.json`. Mo
 
 A written document is in `changes` of the JSON report. There is no `remove` command: deleting a Go file updates the document through the watcher, or through the next `generate`.
 
-The watcher does not poll the document itself. If the user deletes it while `dev` runs, the next generation restores it, and `check` reports it.
+The watcher also watches the content of the document, as generated output and not as a source. If the user deletes it while `dev` runs, Morph writes it again, as it does for the client files. If the user edits it, `MORPH303` comes at once, and the watcher generates again when the user moves, deletes or restores the file. The first version did not watch the document: after a fix by hand, the watcher still compared the next `MORPH303` with the old one and printed nothing.
 
 ### Ownership
 
 - The document ends with `"x-morph": { "sha256": "<hex>" }`. The hash covers the canonical JSON (RFC 8785) of the document without `x-morph`, so whitespace and key order do not count.
-- An existing file without a valid `x-morph` hash is not replaced. The command reports the diagnostic `MORPH303` before it writes anything, with the path in `source`. `MORPH500` has no location and tells the user only to correct the issue, but here the fix can also be another path in the config, so the problem has a code of its own. The message is `Morph did not write this file, or it was edited after Morph wrote it.` The fix is `Move or delete the file, or set another path in "openapi" in morph.config.json. Then run morph generate.`, with `morph openapi` for that command. After `add`, `init` and `adapter`, it ends with `Then run the same command again.`, because `morph generate` does not finish their work: it creates no route and does not do the other steps of `init` or `adapter`.
+- An existing file without a valid `x-morph` hash is not replaced. The command reports the diagnostic `MORPH303` before it writes anything, with the path in `source`. `MORPH500` has no location and tells the user only to correct the issue, but here the fix can also be another path in the config, so the problem has a code of its own. The message is `Morph did not write this file, or it was edited after Morph wrote it.` The fix is `Move or delete the file, or set another path in "openapi" in morph.config.json. Then run morph generate.`, with `morph openapi` for that command. After `add`, `init` and `adapter`, it ends with `Then run the same command again.`, because `morph generate` does not finish their work: it creates no route and does not do the other steps of `init` or `adapter`. In a running watcher, it ends with `The watcher then generates again.`
 - Other problems keep their codes: a wrong `openapi` value and a refused link are `MORPH500`, a stale document is `MORPH301`, and a name conflict is `MORPH312`. An operation that OpenAPI cannot describe is a warning, because the route itself is valid.
 - A file whose canonical content is already current is not rewritten, so a formatter does not make it stale.
 - Morph never deletes the document. After the key is removed or its path changes, the old file stays, and the user deletes it. The docs warn about this, because an old file in `public` stays public.

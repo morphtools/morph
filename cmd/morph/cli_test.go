@@ -572,16 +572,16 @@ func TestLinkedGoFiles(t *testing.T) {
 		problem := c.link + " is a symbolic link. Morph reads the Go files in app/api and generates route.go and params.go there, and it does not read or write Go files through a link."
 		const fix = "Replace the link with a regular copy of its target."
 		for _, cmd := range []string{"generate", "check", "routes", "add"} {
-			args := []string{cmd, "--json"}
+			args, next := []string{cmd, "--json"}, "morph generate"
 			if cmd == "add" {
-				args = []string{cmd, "POST", "/probe", "--json"}
+				args, next = []string{cmd, "POST", "/probe", "--json"}, sameCommand
 			}
 			stdout, _, code := cli(t, root, args...)
 			var r report
 			if err := json.Unmarshal([]byte(stdout), &r); err != nil || code != 1 || len(r.Diagnostics) != 1 {
 				t.Fatalf("%s %s: exit %d %q", c.link, cmd, code, stdout)
 			}
-			if d := r.Diagnostics[0]; d.Code != "MORPH500" || d.Message != problem || d.Fix != fix+" Then run morph generate." {
+			if d := r.Diagnostics[0]; d.Code != "MORPH500" || d.Message != problem || d.Fix != fix+" Then run "+next+"." {
 				t.Fatalf("%s %s: %+v", c.link, cmd, d)
 			}
 		}

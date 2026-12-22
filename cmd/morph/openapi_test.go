@@ -2,12 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/morphtools/morph/internal/contract"
 )
@@ -327,6 +329,75 @@ func TestOpenAPIConfigErrors(t *testing.T) {
 	}
 }
 
+// A document in a root app or pages folder would create that folder, and the layout of the app would
+// change: Next.js then serves no route in src/app.
+func TestOpenAPIConfigLayout(t *testing.T) {
+	for value, folder := range map[string]string{"app/openapi.json/document.json": "app", "pages/openapi.json": "pages", "App/openapi.json": "App"} {
+		root := app(t)
+		write(t, root, "src/app/api/posts/list.go", listPosts)
+		write(t, root, configFile, `{"openapi":"`+value+`"}`)
+		want := fmt.Sprintf(`morph.config.json: openapi must not be in %q, because Next.js does not serve src/app in an app with a root app or pages folder. Use a path such as "src/app/openapi.json/document.json" or "public/openapi.json"`, folder)
+		for _, command := range []string{"generate", "openapi", "check"} {
+			if err := run(root, []string{command}, nil, &report{}); err == nil || err.Error() != want {
+				t.Errorf("%s %s: %v", command, value, err)
+			}
+		}
+		if exists(root, folder) {
+			t.Errorf("%s: created the folder %s", value, folder)
+		}
+	}
+	// These folders keep the layout.
+	for _, value := range []string{"src/app/openapi.json/document.json", "application/openapi.json", "app.json"} {
+		root := app(t)
+		write(t, root, configFile, `{"openapi":"`+value+`"}`)
+		invoke(t, root, "generate")
+	}
+	root := rootApp(t)
+	write(t, root, configFile, `{"openapi":"app/openapi.json/document.json"}`)
+	invoke(t, root, "generate")
+}
+
+// morph generate does not create the route of a failed add, so the fix asks for add again. After a
+// failure that comes when the Go file exists, only generation is left.
+func TestAddErrorFix(t *testing.T) {
+	root := app(t)
+	fix := func() string {
+		t.Helper()
+		stdout, _, code := cli(t, root, "add", "GET", "/users", "--json")
+		var r report
+		if json.Unmarshal([]byte(stdout), &r) != nil || code != 1 || len(r.Diagnostics) != 1 || r.Diagnostics[0].Code != "MORPH500" {
+			t.Fatalf("exit %d %q", code, stdout)
+		}
+		return r.Diagnostics[0].Fix
+	}
+	write(t, root, configFile, `{"openapi":true}`)
+	if got := fix(); got != "Correct the issue and run the same command again." {
+		t.Error(got)
+	}
+	write(t, root, configFile, `{"openapi":"public/openapi.json"}`)
+	write(t, root, publicDocument+"/a.txt", "")
+	if got := fix(); got != "Correct the issue and run the same command again." {
+		t.Error(got)
+	}
+	remove(t, root, "public")
+	if err := os.Symlink(t.TempDir(), filepath.Join(root, "public")); err != nil {
+		t.Fatal(err)
+	}
+	if got := fix(); got != "Replace the link with a regular folder or file. Then run the same command again." {
+		t.Error(got)
+	}
+	remove(t, root, "public")
+	if exists(root, "src/app/api/users") {
+		t.Fatal("created the route")
+	}
+	if err := os.Mkdir(filepath.Join(root, "public"), 0555); err != nil {
+		t.Fatal(err)
+	}
+	if got := fix(); got != "Correct the issue and run morph generate." || !exists(root, "src/app/api/users/list.go") {
+		t.Error(got)
+	}
+}
+
 // An error names the command that failed, and wrong arguments give the usual report.
 func TestOpenAPICommandErrors(t *testing.T) {
 	root := app(t)
@@ -376,6 +447,88 @@ func TestOpenAPIWatchRun(t *testing.T) {
 	if !execute(root, []string{"generate"}, state) || exists(root, publicDocument) {
 		t.Fatal("run wrote after a source change")
 	}
+}
+
+// Each change of the document starts a run, but it is not a source: it does not stop a run, and the
+// document that a run writes does not start another one.
+func TestSnapshotDocument(t *testing.T) {
+	root := app(t)
+	write(t, root, configFile, `{"openapi":"public/openapi.json"}`)
+	take := func() []byte {
+		t.Helper()
+		b, err := snapshot(root, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	last := take()
+	for _, step := range []struct {
+		name   string
+		change func()
+	}{
+		{"created", func() { write(t, root, publicDocument, "{}") }},
+		{"edited", func() { write(t, root, publicDocument, "[]") }},
+		{"deleted", func() { remove(t, root, publicDocument) }},
+		{"folder in its place", func() { write(t, root, publicDocument+"/a.txt", "") }},
+		{"folder removed", func() { remove(t, root, publicDocument) }},
+	} {
+		step.change()
+		now := take()
+		if slices.Equal(last, now) || !sameSources(last, now) {
+			t.Errorf("%s: changed %t, same sources %t", step.name, !slices.Equal(last, now), sameSources(last, now))
+		}
+		if !slices.Equal(now, take()) {
+			t.Errorf("%s: a snapshot without a change differs", step.name)
+		}
+		last = now
+	}
+}
+
+// The watcher sees when the user moves or restores a foreign document, so it generates again without
+// a change of a route, and it reports the next foreign document although the error is the same.
+func TestWatchForeignDocument(t *testing.T) {
+	root := rootApp(t)
+	const source = "app/api/posts/list.go"
+	write(t, root, configFile, `{"openapi":"public/openapi.json"}`)
+	write(t, root, source, listPosts)
+	logs, waitFor := startWatch(t, root)
+	waitFor(publicDocument, "posts.list")
+	// waitForCount waits until a log contains text n times.
+	waitForCount := func(name, text string, n int) {
+		t.Helper()
+		got := 0
+		for until := time.Now().Add(20 * time.Second); time.Now().Before(until); time.Sleep(100 * time.Millisecond) {
+			if got = strings.Count(read(t, logs, name), text); got >= n {
+				break
+			}
+		}
+		if got != n {
+			t.Fatalf("%s has %q %d times, want %d:\n%s", name, text, got, n, read(t, logs, name))
+		}
+	}
+	for i, fix := range []func(good string){
+		func(string) { remove(t, root, publicDocument) },
+		func(good string) { write(t, root, publicDocument, good) },
+		func(string) {
+			remove(t, root, publicDocument)
+			invoke(t, root, "generate")
+		},
+	} {
+		good := read(t, root, publicDocument)
+		write(t, root, publicDocument, strings.Replace(good, "3.1.0", "3.0.0", 1))
+		waitForCount("stderr", "MORPH303", i+1)
+		fix(good)
+		waitForCount("stdout", "Errors fixed. Bindings are up to date.", i+1)
+		invoke(t, root, "check")
+	}
+	log := read(t, logs, "stderr")
+	if want := "in morph.config.json. The watcher then generates again.\n"; strings.Count(log, want) != 3 || strings.Contains(log, "run morph generate") {
+		t.Fatal(log)
+	}
+	// A document that the user deletes comes back, as the other generated files do.
+	remove(t, root, publicDocument)
+	waitFor(publicDocument, "posts.list")
 }
 
 // The watcher prints a warning once while it persists. A failed run can stop before it has all
