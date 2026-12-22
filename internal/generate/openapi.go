@@ -234,15 +234,17 @@ func (s apiSchemas) schema(t contract.Type, input bool) *apiSchema {
 	return ref
 }
 
-// componentName replaces each rune that OpenAPI does not allow in a component name with its code
-// point. Go and TypeScript also allow letters outside ASCII, such as in Café.
+// componentName replaces each rune that OpenAPI does not allow in a component name with "-" and its
+// code point. Go and TypeScript also allow letters outside ASCII, such as in Café. Two models never
+// share a name: a Go identifier has no "-", and the fixed width of six digits tells U+1000 before a
+// digit 0 from U+10000.
 func componentName(name string) string {
 	var b strings.Builder
 	for _, r := range name {
 		if r < unicode.MaxASCII && (unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune(".-_", r)) {
 			b.WriteRune(r)
 		} else {
-			fmt.Fprintf(&b, "_%04X", r)
+			fmt.Fprintf(&b, "-%06X", r)
 		}
 	}
 	return b.String()

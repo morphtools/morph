@@ -268,22 +268,33 @@ func TestOpenAPIComponentNames(t *testing.T) {
 		jsonField("parent", nullable),
 	}
 	doc := openAPI(t, []contract.Operation{{Name: "cafe", Method: "GET", Path: "/api/cafe", Output: cafe}}, APIInfo{})
-	equalJSON(t, "output", at(doc, "paths", "/api/cafe", "get", "responses", "200", "content", "application/json", "schema"), `{"$ref":"#/components/schemas/Caf_00E9"}`)
-	equalJSON(t, "component", at(doc, "components", "schemas", "Caf_00E9"), `{
+	equalJSON(t, "output", at(doc, "paths", "/api/cafe", "get", "responses", "200", "content", "application/json", "schema"), `{"$ref":"#/components/schemas/Caf-0000E9"}`)
+	equalJSON(t, "component", at(doc, "components", "schemas", "Caf-0000E9"), `{
   "type": "object",
   "properties": {
-    "branches": { "type": "array", "items": { "$ref": "#/components/schemas/Caf_00E9" } },
-    "parent": { "anyOf": [{ "$ref": "#/components/schemas/Caf_00E9" }, { "type": "null" }] }
+    "branches": { "type": "array", "items": { "$ref": "#/components/schemas/Caf-0000E9" } },
+    "parent": { "anyOf": [{ "$ref": "#/components/schemas/Caf-0000E9" }, { "type": "null" }] }
   },
   "required": ["branches", "parent"]
 }`)
 	if n := len(at(doc, "components", "schemas").(map[string]any)); n != 2 {
-		t.Errorf("got %d components, want Caf_00E9 and MorphError", n)
+		t.Errorf("got %d components, want Caf-0000E9 and MorphError", n)
 	}
-	for name, want := range map[string]string{"Post_2": "Post_2", "Öl": "_00D6l", "A𝒳": "A_1D4B3"} {
+	for name, want := range map[string]string{"Post_2": "Post_2", "Öl": "-0000D6l", "A𝒳": "A-01D4B3", "Aက0": "A-0010000", "A𐀀": "A-010000"} {
 		if got := componentName(name); got != want {
 			t.Errorf("%s: got %s, want %s", name, got, want)
 		}
+	}
+
+	// The code of a letter never gives the name of another Go type.
+	user := func(name string) contract.Type {
+		return contract.Type{Kind: "struct", Name: name, Identity: "app/models." + name, Fields: []contract.Field{jsonField(name, text)}}
+	}
+	list := []contract.Field{jsonField("a", user("Café")), jsonField("b", user("Caf_00E9"))}
+	doc = openAPI(t, []contract.Operation{{Name: "cafes", Method: "GET", Path: "/api/cafes", Output: contract.Type{Kind: "struct", Fields: list}}}, APIInfo{})
+	equalJSON(t, "fields", at(doc, "paths", "/api/cafes", "get", "responses", "200", "content", "application/json", "schema", "properties"), `{"a":{"$ref":"#/components/schemas/Caf-0000E9"},"b":{"$ref":"#/components/schemas/Caf_00E9"}}`)
+	for component, field := range map[string]string{"Caf-0000E9": "Café", "Caf_00E9": "Caf_00E9"} {
+		equalJSON(t, component, at(doc, "components", "schemas", component), `{"type":"object","properties":{"`+field+`":{"type":"string"}},"required":["`+field+`"]}`)
 	}
 }
 
