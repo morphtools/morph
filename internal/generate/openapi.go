@@ -8,6 +8,7 @@ import (
 	"go/doc"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/morphtools/morph/internal/contract"
 )
@@ -218,18 +219,33 @@ func (s apiSchemas) schema(t contract.Type, input bool) *apiSchema {
 		}
 		return schema
 	}
-	if s.components[m.name] == nil {
+	name := componentName(m.name)
+	if s.components[name] == nil {
 		// A recursive model refers to itself, so add it before its fields.
 		component := &apiSchema{}
-		s.components[m.name] = component
+		s.components[name] = component
 		*component = *s.definition(m.typ, m.input)
 		component.Description = m.typ.Doc
 	}
-	ref := &apiSchema{Ref: "#/components/schemas/" + m.name}
+	ref := &apiSchema{Ref: "#/components/schemas/" + name}
 	if t.Nullable {
 		return &apiSchema{AnyOf: []*apiSchema{ref, {Type: "null"}}}
 	}
 	return ref
+}
+
+// componentName replaces each rune that OpenAPI does not allow in a component name with its code
+// point. Go and TypeScript also allow letters outside ASCII, such as in Café.
+func componentName(name string) string {
+	var b strings.Builder
+	for _, r := range name {
+		if r < unicode.MaxASCII && (unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune(".-_", r)) {
+			b.WriteRune(r)
+		} else {
+			fmt.Fprintf(&b, "_%04X", r)
+		}
+	}
+	return b.String()
 }
 
 // definition describes the JSON of t itself. A conversion such as date changes only the TypeScript

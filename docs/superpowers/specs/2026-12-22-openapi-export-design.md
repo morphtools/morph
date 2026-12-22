@@ -92,7 +92,7 @@ Schemas describe the JSON on the wire. Conversion tags (`date`, `bigint`, `base6
 | Struct | `object` with `properties`, and `required` for each field that is not optional |
 | Nullable | `type: [T, "null"]`, or `anyOf` with `{ "type": "null" }` around a `$ref` |
 
-Named models go into `components/schemas` under their TypeScript names, only when something refers to them. An operation input with only JSON fields is referenced. An input that also has path or query fields has an inline body schema with only its JSON fields. A struct that an input can reach has `additionalProperties: false`, because the server rejects unknown fields.
+Named models go into `components/schemas` under their TypeScript names, only when something refers to them. The exception is a name with a character outside `A-Z a-z 0-9 . - _`, because OpenAPI does not allow it in a component name: each such character becomes `_` and its code point in uppercase hex with at least four digits, so `Café` is `Caf_00E9` in the document and stays `Café` in TypeScript. An operation input with only JSON fields is referenced. An input that also has path or query fields has an inline body schema with only its JSON fields. A struct that an input can reach has `additionalProperties: false`, because the server rejects unknown fields.
 
 ## Descriptions
 

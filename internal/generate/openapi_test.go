@@ -61,6 +61,7 @@ func TestOpenAPIOperation(t *testing.T) {
 	rename := contract.Type{Kind: "struct", Name: "RenameInput", Identity: "app/posts.RenameInput", Doc: "RenameInput selects a post.", Fields: []contract.Field{
 		id,
 		{Name: "notify", Source: "query", Optional: true, Type: contract.Type{Kind: "bool"}},
+		{Name: "tag", Source: "query", Optional: true, Type: contract.Type{Kind: "slice", Elem: &text}},
 		jsonField("title", text),
 	}}
 	get := contract.Type{Kind: "struct", Name: "GetInput", Identity: "app/posts.GetInput", Fields: []contract.Field{
@@ -83,7 +84,8 @@ func TestOpenAPIOperation(t *testing.T) {
   "description": "Renames a post.\n\nOnly the owner can.",
   "parameters": [
     { "name": "id", "in": "path", "required": true, "description": "ID of the post.", "schema": { "type": "string" } },
-    { "name": "notify", "in": "query", "schema": { "type": "boolean" } }
+    { "name": "notify", "in": "query", "schema": { "type": "boolean" } },
+    { "name": "tag", "in": "query", "schema": { "type": "array", "items": { "type": "string" } } }
   ],
   "requestBody": {
     "required": true,
@@ -190,9 +192,6 @@ func TestOpenAPISchemas(t *testing.T) {
 			box := contract.Type{Kind: "struct", Name: "Box", Identity: "example.com.Box", Fields: []contract.Field{test.field}}
 			doc := openAPI(t, []contract.Operation{{Name: "box", Method: "GET", Path: "/api", Output: box}}, APIInfo{})
 			equalJSON(t, "schema", at(doc, "components", "schemas", "Box", "properties", "v"), test.want)
-			if test.name == "enum" {
-				equalJSON(t, "component", at(doc, "components", "schemas", "Status"), `{"type":"string","enum":["draft","published"]}`)
-			}
 		})
 	}
 }
@@ -231,6 +230,10 @@ func TestOpenAPIModels(t *testing.T) {
 		t.Errorf("got %d components, want Comment, Post and MorphError", n)
 	}
 
+	status := contract.Type{Kind: "enum", Name: "Status", Identity: "example.com/posts.Status", Doc: "Status of a post.", Values: []string{"draft", "published"}}
+	doc = openAPI(t, []contract.Operation{{Name: "status", Method: "GET", Path: "/api/status", Output: status}}, APIInfo{})
+	equalJSON(t, "enum", at(doc, "components", "schemas", "Status"), `{"type":"string","description":"Status of a post.","enum":["draft","published"]}`)
+
 	user := func(pkg string) contract.Type {
 		return contract.Type{Kind: "struct", Name: "User", Identity: pkg + ".User"}
 	}
@@ -250,6 +253,37 @@ func TestOpenAPIModels(t *testing.T) {
 	}, APIInfo{})
 	if data != nil || len(ds) != 1 || ds[0].Code != "MORPH312" {
 		t.Errorf("expected a conflict, got %v", ds)
+	}
+}
+
+// OpenAPI allows only ASCII letters, digits, dots, hyphens and underscores in a component name.
+func TestOpenAPIComponentNames(t *testing.T) {
+	ref := contract.Type{Kind: "struct", Name: "Café", Identity: "app/models.Café", Ref: true}
+	nullable := ref
+	nullable.Nullable = true
+	cafe := ref
+	cafe.Ref = false
+	cafe.Fields = []contract.Field{
+		jsonField("branches", contract.Type{Kind: "slice", Elem: &ref}),
+		jsonField("parent", nullable),
+	}
+	doc := openAPI(t, []contract.Operation{{Name: "cafe", Method: "GET", Path: "/api/cafe", Output: cafe}}, APIInfo{})
+	equalJSON(t, "output", at(doc, "paths", "/api/cafe", "get", "responses", "200", "content", "application/json", "schema"), `{"$ref":"#/components/schemas/Caf_00E9"}`)
+	equalJSON(t, "component", at(doc, "components", "schemas", "Caf_00E9"), `{
+  "type": "object",
+  "properties": {
+    "branches": { "type": "array", "items": { "$ref": "#/components/schemas/Caf_00E9" } },
+    "parent": { "anyOf": [{ "$ref": "#/components/schemas/Caf_00E9" }, { "type": "null" }] }
+  },
+  "required": ["branches", "parent"]
+}`)
+	if n := len(at(doc, "components", "schemas").(map[string]any)); n != 2 {
+		t.Errorf("got %d components, want Caf_00E9 and MorphError", n)
+	}
+	for name, want := range map[string]string{"Post_2": "Post_2", "Öl": "_00D6l", "A𝒳": "A_1D4B3"} {
+		if got := componentName(name); got != want {
+			t.Errorf("%s: got %s, want %s", name, got, want)
+		}
 	}
 }
 
