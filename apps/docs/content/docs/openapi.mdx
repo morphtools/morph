@@ -268,8 +268,8 @@ The document describes the JSON that goes over the network, not the TypeScript t
 | --- | --- |
 | `string`, `uuid.UUID` and other text types | `string` |
 | `bool` | `boolean` |
-| `int8` to `int32`, `uint8` to `uint32` | `integer` with the smallest and the largest value of the Go type |
-| `int`, `int64`, `uint`, `uint64` | `integer` up to 9007199254740991, which is 2^53-1 |
+| `int8` to `int32`, `uint8` to `uint32` | `integer` with the smallest and the largest value of the Go type. `uint32` also has the format `int64`, because its values do not fit in a signed 32-bit integer |
+| `int`, `int64`, `uint`, `uint64` | `integer` with the format `int64`, up to 9007199254740991, which is 2^53-1 |
 | The same types with `,string`, or in a path or query field with `morph:"bigint"` | `string` with a `pattern` for whole numbers |
 | `float32`, `float64` | `number` |
 | `time.Time` | `string` with the format `date-time` |

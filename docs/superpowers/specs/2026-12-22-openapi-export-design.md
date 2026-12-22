@@ -81,8 +81,8 @@ Schemas describe the JSON on the wire. Conversion tags (`date`, `bigint`, `base6
 | `time` | `string`, `format: date-time` |
 | `bytes` | `string`, `contentEncoding: base64` |
 | `json` | No constraints |
-| `int8` to `int32`, `uint8` to `uint32` | `integer` with the `minimum` and `maximum` of the Go type |
-| `int64`, `uint64` | `integer`, from -9007199254740991 (0 when unsigned) to 9007199254740991 |
+| `int8` to `int32`, `uint8` to `uint32` | `integer` with the `minimum` and `maximum` of the Go type. `uint32` also has `format: int64` |
+| `int64`, `uint64` | `integer`, `format: int64`, from -9007199254740991 (0 when unsigned) to 9007199254740991 |
 | `int64`, `uint64` as decimal text (`Text`) | `string` with pattern `^(0\|-?[1-9][0-9]*)$`, or `^(0\|[1-9][0-9]*)$` when unsigned |
 | `float32`, `float64` | `number`, `format: float` or `double` |
 | Enum | `string` with `enum` |

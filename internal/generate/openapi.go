@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"go/doc"
+	"math"
 	"slices"
 	"strings"
 	"unicode"
@@ -325,8 +326,14 @@ func (s apiSchemas) definition(t contract.Type, input bool) *apiSchema {
 	}
 }
 
+// integer sets a format when the range does not fit in a signed 32-bit integer. Without it, some
+// client generators use a 32-bit type.
 func integer(minimum, maximum int64) *apiSchema {
-	return &apiSchema{Type: "integer", Minimum: &minimum, Maximum: &maximum}
+	schema := &apiSchema{Type: "integer", Minimum: &minimum, Maximum: &maximum}
+	if maximum > math.MaxInt32 {
+		schema.Format = "int64"
+	}
+	return schema
 }
 
 // decimal describes an integer kind as decimal text: a map key, or a value with the full range.
