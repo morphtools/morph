@@ -140,6 +140,61 @@ If the Go code has a problem, `diagnostics` has the place and the fix, and the e
 
 `tsc` then finds the TypeScript code that uses a field or a route that changed. It also needs the route types that Next.js writes to the `.next` folder. If there is no `.next` folder, as in a fresh checkout, run `npx --no next typegen` before `tsc`. Otherwise `tsc` reports `Cannot find name 'LayoutProps'`. `npx --no morph check --json` checks the generated files without writing them. It also checks the installed Morph npm versions against `go.mod`. Even with a current client and no file changes, `MORPH502` can fail the check. [Match the versions](/docs/installation#match-package-versions) and check again.
 
+## Update the OpenAPI document
+
+If `morph.config.json` has `openapi`, the app has an [OpenAPI document](/docs/openapi). `add` and `generate` update it with the other files. No other command is necessary. The path is then in `changes`:
+
+```npm
+npx --no morph generate --json
+```
+
+```json title="Output after a change of a comment, formatted"
+{
+  "version": 1,
+  "operations": [],
+  "diagnostics": [],
+  "changes": ["public/openapi.json"]
+}
+```
+
+To describe a route or a field, write a Go comment above it. Do not edit the document. The comments are public text, so write no private notes there. See [Descriptions](/docs/openapi#descriptions).
+
+A catch-all route cannot be in the document. `warnings` then says so, and the exit code stays 0. This is not an error, so do not change the route:
+
+```json title="Output with a catch-all route, formatted"
+{
+  "version": 1,
+  "operations": [],
+  "diagnostics": [],
+  "warnings": [
+    "GET /api/docs/[...slug] (docs.bySlug) is not in the OpenAPI document, because OpenAPI has no standard form for catch-all segments."
+  ]
+}
+```
+
+If `diagnostics` has `MORPH303`, the file at this path is not from Morph, or someone edited it. Morph then writes no generated file:
+
+```json title="Output with MORPH303, formatted"
+{
+  "version": 1,
+  "operations": [],
+  "diagnostics": [
+    {
+      "source": "public/openapi.json",
+      "line": 1,
+      "column": 1,
+      "code": "MORPH303",
+      "message": "Morph did not write this file, or it was edited after Morph wrote it.",
+      "fix": "Move or delete the file, or set another path in \"openapi\" in morph.config.json. Then run morph generate."
+    }
+  ]
+}
+```
+
+Read the file first. If it can have content that the user wrote, move it aside and tell the user. If it is only an edited copy of the document, delete it. Then run `generate` again.
+
+If `morph.config.json` does not have `openapi`, do not add it without a request from the user, because a document in `public` is a public file. To write the document once, run `npx --no morph openapi --json`. It writes only `openapi.json` in the root of the app.
+
 ## The Morph section of AGENTS.md
 
 [`init`](/docs/installation#write-the-instructions-for-coding-agents) writes this section to the `AGENTS.md` of the app, and `morph dev` keeps it up to date. It sends the agent to the docs in `node_modules/@morphtools/core/dist/docs`, which are the docs of the installed version, as Markdown. If `CLAUDE.md` exists, `init` adds the line `@AGENTS.md` so Claude Code reads the section too. It skips this step if the file has its own Morph section or already imports `@AGENTS.md` or `@./AGENTS.md`. Examples in code blocks, inline code and HTML comments do not count as imports.
@@ -163,6 +218,7 @@ This app writes its API routes in Go with Morph. Morph is new, so your training 
 - `swr.md`: the SWR adapter
 - `validation-and-errors.md`: Validate, morph.Fail, morph.Invalid and errors in React
 - `standard-schema.md`: inputSchema and outputSchema for forms and tests, in place of a Zod copy of a Go type
+- `openapi.md`: the OpenAPI document, how to keep it current and serve it, descriptions from Go comments
 - `middleware.md`: code that runs before the routes of a folder, requests from other origins
 - `authentication.md`: check the caller in middleware and in routes
 - `types.md`: how Go types become TypeScript types, IDs and large integers, what is not supported
@@ -179,6 +235,7 @@ The API routes in `app/api` are Go functions. Morph generates the Next.js route 
 - For TanStack Query or SWR, run `npx --no morph adapter add tanstack --json` or `npx --no morph adapter add swr --json`, and `npx --no morph adapter remove NAME --json` to undo it. Do not install `@morphtools/tanstack` or `@morphtools/swr` or edit `adapters` in `morph.config.json` yourself.
 - After each change to a Go route, run `npx --no morph generate --json` and apply the `fix` of each diagnostic until there are none. Then run `npx --no -- tsc --noEmit`. If there is no `.next` folder, run `npx --no next typegen` before `tsc`.
 - Never edit or format `route.go`, `params.go` or the files in `morph`. If a command reports "unowned or modified file", move the file aside, check it for your own code, then run `npx --no morph generate`.
+- If `morph.config.json` has `openapi`, Morph also writes that OpenAPI document. Never edit it. Describe routes and fields with Go comments above them, and write no private notes there.
 - One route function per file. The file name is the function name. Rename a route by renaming its file.
 - Route types use structs, slices, maps and scalars. A pointer result such as `*Post` is `Post | null` in TypeScript. No `any`: use a concrete type, or `json.RawMessage` for JSON that Morph does not check. For IDs, large integers, UUIDs and binary data, read `types.md`.
 - Every route is a public URL. Check the user in Go, in the route or in `Middleware`. A `Middleware` runs only for the routes in its own folder, not in subfolders. A `GET` route must not change data.
