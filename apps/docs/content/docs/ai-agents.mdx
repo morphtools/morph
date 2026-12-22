@@ -148,7 +148,7 @@ If `morph.config.json` has `openapi`, the app has an [OpenAPI document](/docs/op
 npx --no morph generate --json
 ```
 
-```json title="Output after a change of a comment, formatted"
+```json title="Output after a change of a field comment, formatted"
 {
   "version": 1,
   "operations": [],
@@ -191,7 +191,10 @@ If `diagnostics` has `MORPH303`, the file at this path is not from Morph, or som
 }
 ```
 
-Read the file first. If it can have content that the user wrote, move it aside and tell the user. If it is only an edited copy of the document, delete it. Then run `generate` again.
+Read the file first. If it can have content that the user wrote, move it aside and tell the user. If it is only an edited copy of the document, delete it. Then run the command at the end of `fix`:
+
+- After `generate` or `check`, this is `generate`. After `openapi`, it is `openapi`.
+- After `add`, `init`, `adapter add` or `adapter remove`, `fix` ends with `Then run the same command again.` Do that, because `generate` does not always finish the work. A failed `add` has not created the Go file, although `add` is in the report, and a failed `adapter remove` has not uninstalled the package.
 
 If `morph.config.json` does not have `openapi`, do not add it without a request from the user, because a document in `public` is a public file. To write the document once, run `npx --no morph openapi --json`. It writes only `openapi.json` in the root of the app.
 

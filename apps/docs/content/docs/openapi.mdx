@@ -106,7 +106,7 @@ Then run `npx morph generate`. If `npm run dev` is running, Morph does it for yo
 | [`init`](/docs/cli#init), [`upgrade`](/docs/cli#upgrade) | Update it in their last step |
 | [`adapter add`, `adapter remove`](/docs/cli#adapter) | Update it with the other generated files |
 | [`openapi`](/docs/cli#openapi) | Updates only the document, at this path |
-| [`check`](/docs/cli#check) | Writes nothing. Fails with `MORPH301` if the document is old or missing |
+| [`check`](/docs/cli#check) | Writes nothing. Fails with [`MORPH301`](#the-document-is-old) if the document is old or missing, and with [`MORPH303`](#morph-did-not-write-the-file) if the file is not from Morph or someone edited it |
 
 With `--dry-run`, `add`, `init` and `adapter` list the document if they would change it.
 
@@ -246,12 +246,13 @@ func rename(r *http.Request, in RenameInput) (Post, error) {
 | Above a route function | The `description` of the route. Its first sentence is also the `summary`, the short title in an API reference |
 | Above a path or query field, or at the end of its line | The `description` of the parameter |
 | Above a JSON field, or at the end of its line | The `description` of the field |
-| Above a type, such as `Post` | The `description` of the type in `components` |
+| Above a struct such as `Post`, or above a string type with `// morph:enum` | The `description` of the type in `components` |
 
 - **Path fields.** Morph writes `PathParams`, so you cannot add a comment to its fields. To describe `[id]`, replace `PathParams` with your own field, such as `` ID string `path:"id"` `` in the example. The TypeScript client does not change.
 - **First words.** Go comments often start with the name of the function, such as `byId returns a post.` The document shows this text as it is. Write `Returns a post.` instead.
 - **Morph comments.** Lines such as `// morph:PATCH` are not part of the description. Do not leave an empty line between the comment and the function, field or type.
 - **Input types.** The comment above an input type with path or query fields, such as `RenameInput`, is not in the document. Put the text above the function.
+- **Other named types.** A type such as `type Slug string`, without `// morph:enum`, has no entry in `components`, so the comment above it is not in the document. Put the text above each field that uses the type.
 
 The comment above a function is also in the TypeScript client, so your editor shows it at each call. [`npx morph routes --json`](/docs/cli#json-output) has all these comments, as `doc`.
 
@@ -279,8 +280,8 @@ The document describes the JSON that goes over the network, not the TypeScript t
 | `[3]T` | `array` with exactly 3 items |
 | `map[K]T` | `object` with `additionalProperties` for the values |
 | Struct | `object`. An input also has `additionalProperties: false`, because Morph rejects unknown fields |
-| `*T` | The type or `null` |
-| Optional field | Not in the `required` list |
+| Optional field: a pointer or a list in the query, or a JSON field with `omitempty` or `omitzero` | The type, without `null`. The field is not in the `required` list |
+| Any other `*T`, such as `` *string `json:"note"` `` or a `*Post` result | The type or `null`. A field is in the `required` list |
 
 A letter that OpenAPI does not allow in a type name becomes its code: `Café` is `Caf_00E9`. See [Types](/docs/types) for all the rules.
 
@@ -315,7 +316,7 @@ public/openapi.json:1:1 MORPH301 Generated output is stale.
 Run morph generate.
 ```
 
-`npx morph check` prints this error if the document is missing, or if something changed after Morph wrote it: a route, a comment, the `basePath`, or the `name` or `version` in `package.json`. Run `npx morph generate` and commit the result.
+`npx morph check` prints this error if the document is missing, or if something changed after Morph wrote it: a route, a comment, `basePath` or `trailingSlash` in `morph.config.json`, or the `name` or `version` in `package.json`. Run `npx morph generate` and commit the result.
 
 ### Morph did not write the file
 
@@ -328,9 +329,17 @@ Morph never overwrites your own file. You get this error in three cases: the fil
 
 1. Check whether the file has something that you need. If it does, move the file.
 2. If it does not, delete the file.
-3. Run `npx morph generate`, or `npx morph openapi` if you do not use the `openapi` option.
+3. Run the command in the last sentence of the error. It is not the same for all commands:
 
-Until you fix the error, Morph does not write the other generated files either, such as the TypeScript client. `init` and `adapter` do their other steps first, so those changes stay. `dev` and `watch` stop if the error is there at the start. Later, they print the error and continue to run.
+| The error comes from | Run |
+| --- | --- |
+| `generate`, `check`, `dev`, `watch` | `npx morph generate` |
+| `openapi` | `npx morph openapi` |
+| `add`, `init`, `adapter add`, `adapter remove` | The same command again. The error then ends with `Then run the same command again.` |
+
+For the commands in the last row, `npx morph generate` does not always finish the work. After an error in `add`, the Go file of the new route does not exist, and `generate` does not create it. After an error in `adapter remove`, the package of the adapter is still installed.
+
+Until you fix the error, Morph does not write the other generated files either, such as the TypeScript client. `add` writes nothing at all. `init` and `adapter` keep the changes that they made before the error, such as the new `adapters` list in `morph.config.json`. The second run does the other steps. `dev` and `watch` stop if the error is there at the start. Later, they print the error and continue to run.
 
 ### The old document is still there
 
