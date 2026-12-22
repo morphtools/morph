@@ -123,9 +123,10 @@ With 100 concurrent clients, the Morph Go route served **2.30× as many requests
 
 - **Types from Go structs.** Inputs and results become TypeScript types. Large integers, `bigint` and `Date` have explicit rules. See [Types](https://morphtools.dev/docs/types).
 - **Validation.** Each operation has input and output schemas that work with any [Standard Schema](https://morphtools.dev/docs/standard-schema) library.
+- **OpenAPI.** `morph openapi` writes an [OpenAPI document](https://morphtools.dev/docs/openapi) from your Go types and comments, for API references and clients in other languages. One config key keeps it up to date.
 - **Data fetching.** Optional adapters for [TanStack Query](https://morphtools.dev/docs/tanstack-query) and [SWR](https://morphtools.dev/docs/swr). The core client has no React dependency.
 - **Safe defaults.** Morph rejects cross-origin POST, PUT, PATCH and DELETE requests from browser pages and limits request bodies to 1 MiB.
-- **A CLI for the full loop.** `add`, `generate`, `watch`, `check` and `routes`, with numbered [diagnostics](https://morphtools.dev/docs/diagnostics) and JSON output for tools and AI agents.
+- **A CLI for the full loop.** `add`, `generate`, `watch`, `check`, `routes` and `openapi`, with numbered [diagnostics](https://morphtools.dev/docs/diagnostics) and JSON output for tools and AI agents.
 - **Editor support.** A Go packages driver lets gopls understand dynamic route folders such as `[id]`.
 
 ## Sponsors
@@ -150,6 +151,7 @@ Morph is free and MIT licensed. Sponsors keep it maintained. [Become a sponsor](
 | [Quick start](https://morphtools.dev/docs/quick-start) | [Validation and errors](https://morphtools.dev/docs/validation-and-errors) | [Types](https://morphtools.dev/docs/types) |
 | [How it works](https://morphtools.dev/docs/how-it-works) | [Middleware](https://morphtools.dev/docs/middleware) | [Limits](https://morphtools.dev/docs/limits) |
 | [AI agents](https://morphtools.dev/docs/ai-agents) | [Authentication](https://morphtools.dev/docs/authentication) | [Deployment](https://morphtools.dev/docs/deployment) |
+| | [OpenAPI](https://morphtools.dev/docs/openapi) | |
 
 ## Repository
 

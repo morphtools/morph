@@ -28,10 +28,11 @@ The `morph` command comes with `@morphtools/core`. It runs `go tool morph`, the 
 | [`generate`](#generate) | Update the generated files once |
 | [`check`](#check) | Check in CI that the generated files are up to date |
 | [`routes`](#routes) | See all routes and where their code is |
+| [`openapi`](#openapi) | Write an OpenAPI document of your routes, for API references and other tools |
 | [`packages`](#packages) | Nothing. Your editor runs it |
 | [`version`](#version) | See the version of the Morph CLI |
 
-The generated files are `route.go`, `params.go` and everything in the client folder: `morph` if the root of the app has an `app` or `pages` folder, otherwise `src/morph`. A `src` folder for components does not change this. See [Folder layout](/docs/installation#folder-layout). The examples on this page show an app with `src/app`. In an app with a root `app` folder, the paths have no `src/`: the commands print `app/api/...` and `morph/operations.ts`. `npx morph help` prints a short version of this page. `npx morph COMMAND --help` prints the options of one command, and `npx morph add --help` also explains `METHOD`, `PATH` and `TYPE`. With `npx --no`, use `npx --no morph help`: `npx --no morph --help` prints the help of npm, as for [`--version`](#version).
+The generated files are `route.go`, `params.go` and everything in the client folder: `morph` if the root of the app has an `app` or `pages` folder, otherwise `src/morph`. A `src` folder for components does not change this. See [Folder layout](/docs/installation#folder-layout). If `morph.config.json` has [`openapi`](#morphconfigjson), the [OpenAPI document](/docs/openapi) is a generated file too. The examples on this page show an app with `src/app`. In an app with a root `app` folder, the paths have no `src/`: the commands print `app/api/...` and `morph/operations.ts`. `npx morph help` prints a short version of this page. `npx morph COMMAND --help` prints the options of one command, and `npx morph add --help` also explains `METHOD`, `PATH` and `TYPE`. With `npx --no`, use `npx --no morph help`: `npx --no morph --help` prints the help of npm, as for [`--version`](#version).
 
 In daily work you need two commands: `npm run dev`, which runs `morph dev`, and `npx morph add`.
 
@@ -179,7 +180,7 @@ Next.js serves every URL of /api/docs/[...slug] with another route, such as /api
 Choose another path, or move or remove the route /api/docs/[id]/[[...rest]].
 ```
 
-A route that you add later can take every URL of an existing operation, as when you create `/docs/[...slug]` first and `/docs/[id]/[[...rest]]` after it. Then `add` for that operation prints no example line, and `add`, `generate`, `routes`, `check`, `dev` and `watch` print a warning with the file and line of the operation, its name, and the route that takes its URLs. The command exits with code 0:
+A route that you add later can take every URL of an existing operation, as when you create `/docs/[...slug]` first and `/docs/[id]/[[...rest]]` after it. Then `add` for that operation prints no example line, and `add`, `generate`, `routes`, `openapi`, `check`, `dev` and `watch` print a warning with the file and line of the operation, its name, and the route that takes its URLs. The command exits with code 0:
 
 ```text
 warning: src/app/api/docs/[...slug]/bySlug.go:16:6 Next.js serves every URL of /api/docs/[...slug] with another route, such as /api/docs/[id]/[[...rest]], so the operation docs.bySlug is unreachable. Move the operation to another path, or move or remove the route /api/docs/[id]/[[...rest]].
@@ -334,7 +335,7 @@ All options go to `next dev`:
 - If `go.mod` starts to require another Morph release or local copy while `dev` runs, as after [`upgrade`](#upgrade) or `go get -tool`, `dev` stops `next dev` and stops with exit code 1. It still runs the old release, so it would write the generated files of the old release over the files of the new one. Start it again, for example with `npm run dev`. Other changes of `go.mod` do not stop it.
 - It runs `next` from `node_modules/.bin` in the app folder or in the nearest parent folder that has it, so `npm run dev`, `npx morph dev` and `go tool morph dev` all work. Without one, it runs `next` from your `PATH`.
 - It watches `.go` files, `go.mod` and `go.sum` in the app folder, and `package.json` and `morph.config.json` in its root. It skips `node_modules`, `vendor` and folders whose name starts with a dot, such as `.git` or `.claude`, at any depth, except in `app/api` and in the client folder. In the `app` or `src/app` folder of Next.js, it still looks for `page` and `route` files in these folders, because Next.js serves them, for example in `.well-known`. It also watches the folders of the Go packages that your routes import, directly or through other packages, even in a folder that it skips, such as `vendor/example.com/pkg` or a module in `.shared` that `go.mod` replaces. It learns these folders from the last run that loaded the imports of your routes, so a new import is watched after the run that it starts. If you change Go code in another folder of a monorepo, run `npx morph generate`.
-- If you delete a generated file or the client folder, it creates it again, also when you delete it while a run writes the generated files. Until then, Next.js can print `Module not found: Can't resolve '@/morph'` many times, for each file that imports the client. The errors stop when Morph has written the folder again, in about one second.
+- If you delete a generated file or the client folder, it creates it again, also when you delete it while a run writes the generated files. Until then, Next.js can print `Module not found: Can't resolve '@/morph'` many times, for each file that imports the client. The errors stop when Morph has written the folder again, in about one second. This is not true for the [OpenAPI document](/docs/openapi#keep-it-up-to-date): if you delete it, it comes back after the next change of a route, or when you run `npx morph generate`.
 - It also runs when you add, move or remove a `page` or `route` file in the `app` or `src/app` folder, such as `page.tsx` or `route.ts`, except in a private folder such as `_lib`, where Next.js serves nothing, or change `next.config.js`, `next.config.mjs`, `next.config.ts` or `next.config.mts` in the root of the app. If the config file is a symbolic link, a change of its target starts a run too. Next.js does not see that change and does not restart, so restart `next dev` yourself. A symbolic link counts as a `page` or `route` file while it points to a regular file, so a run also starts when its target appears or disappears. If the app has no config file, or only `next.config.mts`, it watches the config file of the parent folder that Next.js reads, see [Page extensions](/docs/writing-routes#page-extensions) and [Values from next.config](#values-from-nextconfig). These files change the [routes that Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first). A change inside a `page` or `route` file does not start a run.
 - When it starts, it updates the Morph section of `AGENTS.md` or `CLAUDE.md` to the installed version, and prints `morph: updated the Morph section in AGENTS.md`, with the name of the file, on standard error. It only replaces a section that is there. It never adds one. `init` does not update a Morph section in `CLAUDE.md`, so only `dev` keeps that one current. `"agentFiles": false` in `morph.config.json` turns this off.
 - It skips folders that it cannot read, such as the data folder of a database container.
@@ -398,6 +399,8 @@ Bindings may be stale. Fix errors and run morph generate.
 
 Morph cannot tell if a tool changed the file or if it is your own code. Do not delete it. Move the file aside, for example to a folder outside the app, check it for your own code, then run `generate` again. If a formatter caused this, [exclude the client folder](/docs/installation#ignore-the-generated-code) from it.
 
+If `morph.config.json` has `openapi`, `generate` also updates the [OpenAPI document](/docs/openapi). If the file at that path is not from Morph, or someone edited it, `generate` reports [`MORPH303`](/docs/diagnostics#generated-files) and writes nothing.
+
 ## check
 
 Checks that your Go routes are correct and that the generated files match them. It writes nothing.
@@ -406,7 +409,7 @@ Checks that your Go routes are correct and that the generated files match them. 
 npx morph check [--json]
 ```
 
-If the checks pass, the exit code is 0. `generate`, `check`, `dev` and `watch` compare installed Morph npm versions with the Go tool in `go.mod`. A mismatch gives [`MORPH502`](/docs/diagnostics#commands) and exit code 1 even when the generated client is current and the list of changes is empty. A local Go replacement or an unknown installed version skips this comparison. The `morph` command of `@morphtools/core` also compares its own version with the Go tool in `go.mod` before it starts the Go tool. If the npm package is newer, `add`, `adapter`, `check`, `dev`, `generate`, `routes` and `watch` stop with `MORPH502` before they start, also when the older Go tool does not compare versions itself. See [Match package versions](/docs/installation#match-package-versions).
+If the checks pass, the exit code is 0. `generate`, `check`, `dev` and `watch` compare installed Morph npm versions with the Go tool in `go.mod`. A mismatch gives [`MORPH502`](/docs/diagnostics#commands) and exit code 1 even when the generated client is current and the list of changes is empty. A local Go replacement or an unknown installed version skips this comparison. The `morph` command of `@morphtools/core` also compares its own version with the Go tool in `go.mod` before it starts the Go tool. If the npm package is newer, `add`, `adapter`, `check`, `dev`, `generate`, `openapi`, `routes` and `watch` stop with `MORPH502` before they start, also when the older Go tool does not compare versions itself. See [Match package versions](/docs/installation#match-package-versions).
 
 If the generated files are stale, `check` lists the files that `generate` would change and exits with code 1.
 
@@ -416,6 +419,8 @@ Run morph generate.
 Bindings may be stale. Fix errors and run morph generate.
 ```
 
+With `openapi` in `morph.config.json`, `check` also fails if the [OpenAPI document](/docs/openapi) is old or missing. A formatter does not make the document old.
+
 Use it in CI and before the production build:
 
 ```json title="package.json"
@@ -424,7 +429,7 @@ Use it in CI and before the production build:
 
 `next build` alone does not see that the TypeScript types are out of date.
 
-`check` fails with [`MORPH500`](/docs/diagnostics#commands) and exit code 1 in the following cases, because the generated client then calls the wrong URLs. `add`, `adapter`, `generate`, `dev` and `watch` print them as warnings.
+`check` fails with [`MORPH500`](/docs/diagnostics#commands) and exit code 1 in the following cases, because the generated client then calls the wrong URLs. `add`, `adapter`, `generate`, `openapi`, `dev` and `watch` print them as warnings.
 
 - `next.config` sets `trailingSlash: true`, but `morph.config.json` does not.
 - `basePath` in `next.config` and in `morph.config.json` are different.
@@ -432,13 +437,14 @@ Use it in CI and before the production build:
 
 Set the value from `next.config` in `morph.config.json` and run `npx morph generate`.
 
-`add`, `generate` and `check` print warnings in the following cases. `dev` and `watch` print each warning once while it persists.
+`add`, `generate`, `openapi` and `check` print warnings in the following cases. `dev` and `watch` print each warning once while it persists.
 
 - `next.config` sets a `basePath` that Morph does not support, such as `/~team`. See [Base path](/docs/deployment#base-path).
 - Morph cannot read `basePath` in `next.config`, and `morph.config.json` sets `basePath` or `next.config` has the name `basePath`, for example in a spread or a plugin option. Make sure that both values are the same. See [Values from next.config](/docs/cli#values-from-nextconfig).
 - Morph cannot read `trailingSlash` in `next.config`, and `next.config` has the name `trailingSlash` or `exportTrailingSlash`. Make sure that both values are the same.
 - A `middleware.go` is in a folder that has no routes, so it runs for no route.
 - Next.js serves every URL of an operation with another route, so no call reaches the operation. See [add](#add).
+- A catch-all route is not in the OpenAPI document. Only `openapi` prints this warning if `morph.config.json` does not have `openapi`. See [What the document leaves out](/docs/openapi#what-the-document-leaves-out).
 
 `check` and `init` also warn if the `dev` or `build` script uses `--webpack`. Go routes require Turbopack.
 
@@ -457,7 +463,26 @@ GET    /api/posts/[id]  api.posts.byId  src/app/api/posts/[id]/byId.go:24
 PATCH  /api/posts/[id]  api.posts.rename  src/app/api/posts/[id]/rename.go:15
 ```
 
-The columns are the method, the URL, the TypeScript name and the line of the Go function. With `--json` you also get the input and output types. The list does not include `route.ts` files or Go routes that you wrote without Morph.
+The columns are the method, the URL, the TypeScript name and the line of the Go function. With `--json` you also get the input and output types, and the Go comments of the functions, types and fields. The list does not include `route.ts` files or Go routes that you wrote without Morph.
+
+## openapi
+
+Writes an [OpenAPI document](/docs/openapi) of your routes: one JSON file that API references and tools in other languages can read. The app does not need to run.
+
+```npm
+npx morph openapi [--json]
+```
+
+```text title="Output"
+openapi.json
+```
+
+It writes the document to the path in `openapi` of [morph.config.json](#morphconfigjson), or to `openapi.json` in the root of the app without this option. It writes no other file, so the Go files, the TypeScript client and `route.go` stay as they are. If the document is already up to date, it prints nothing.
+
+You need this command only to write the document by hand. With `openapi` in `morph.config.json`, `init`, `add`, `adapter`, `generate`, `dev` and `watch` update the document too, and `check` reports an old one.
+
+- It does not replace a file that Morph did not write, or a document that someone edited. It then reports [`MORPH303`](/docs/diagnostics#generated-files) and exits with code 1.
+- It prints a warning for each catch-all route, such as `docs/[...slug]`, because OpenAPI cannot describe it. The exit code stays 0.
 
 ## packages
 
@@ -477,7 +502,7 @@ It is the Go packages driver that `init` sets up: `GOPACKAGESDRIVER` in `.vscode
 
 ## JSON output
 
-`add`, `adapter`, `generate`, `check` and `routes` accept `--json`. `init` and `upgrade` too, each with its own format: see [init](#init) and [upgrade](#upgrade). They print one JSON object on one line to standard output. If the app does not declare the Morph tool, `npx morph` prints a report with the code `MORPH500`. A direct `go tool morph` call then prints only the error of Go, see [Exit codes](#exit-codes). Here it is formatted:
+`add`, `adapter`, `generate`, `check`, `routes` and `openapi` accept `--json`. `init` and `upgrade` too, each with its own format: see [init](#init) and [upgrade](#upgrade). They print one JSON object on one line to standard output. If the app does not declare the Morph tool, `npx morph` prints a report with the code `MORPH500`. A direct `go tool morph` call then prints only the error of Go, see [Exit codes](#exit-codes). Here it is formatted:
 
 ```npm
 npx morph check --json
@@ -506,11 +531,11 @@ npx morph check --json
 | `version` | The version of this format, now `1` |
 | `operations` | The routes. Only `routes` fills it. In the other commands it is empty |
 | `diagnostics` | The problems. Empty when the command succeeds. A problem without a file, such as a wrong argument of `add` or a new route that `add` cannot create, has the `source` `""` and the `line` and `column` `0`. When the new route conflicts with an existing route, the diagnostic points to the function of the existing route. See [Diagnostics](/docs/diagnostics) |
-| `changes` | Files written or planned. For `check` and `add`, this list includes deletions. For `adapter`, it also lists the package manager commands, before the files that they changed. Missing when there are no changes |
+| `changes` | Files written or planned, also the [OpenAPI document](/docs/openapi). For `check` and `add`, this list includes deletions. For `adapter`, it also lists the package manager commands, before the files that they changed. Missing when there are no changes |
 | `removed` | Generated files deleted by `generate`, `init` or `adapter`, or marked for deletion by their `--dry-run`. Missing when there are none |
 | `add` | The new route: `method`, `name`, `path`, `source`, `example`, `existing` and `dryRun`. Only for `add` |
 | `adapters` | Only for `adapter list`. One entry for each adapter: `name`, `enabled` (listed in `morph.config.json`), `package`, `declared` (listed in the `package.json` of the app), `version` (installed version of `package`, or `""`), `peer` (the library of the adapter) and `peerVersion` |
-| `warnings` | Problems that do not stop the command, as plain strings. They have no separate file, line or code. `add`, `adapter`, `generate`, `routes` and `check` fill it. Missing when there are none |
+| `warnings` | Problems that do not stop the command, as plain strings. They have no separate file, line or code. `add`, `adapter`, `generate`, `routes`, `openapi` and `check` fill it. Missing when there are none |
 
 This is one entry of `operations` from `routes --json`:
 
@@ -545,6 +570,8 @@ This is one entry of `operations` from `routes --json`:
 }
 ```
 
+The Go comments are in `doc`: for the operation, for each named type and for each field that has a comment. For example, the operation above can have `"doc": "Renames a post. The ID of the post stays the same."`. The lines with `// morph:` are not in it. Without a comment, `doc` is absent. The [OpenAPI document](/docs/openapi#descriptions) shows the same comments.
+
 For an operation that shares URLs with other routes, `competitors` lists the [routes that Next.js tries first](/docs/writing-routes#routes-that-nextjs-tries-first), in the order in which Next.js tries them. Each entry is a full URL path pattern with the base path, such as `/blog/api/docs/search` with `"basePath": "/blog"`, and with a slash at the end when `trailingSlash` is `true`, like `path`. A route whose last segment looks like a file name, such as `/api/docs/v1.0`, gets no slash, because Next.js serves it without one. For example, the operation of `docs/[...slug]` can have `"competitors": ["/api/docs/search", "/api/docs/deep/[q]", "/api/docs/[id]"]`. The field is absent if there are no such routes. The client rejects a call whose URL matches one of them.
 
 ## Exit codes
@@ -576,12 +603,13 @@ Without `--json`, errors and warnings go to standard error, and everything else 
 
 | Option | Meaning |
 | --- | --- |
-| `basePath` | The same value as `basePath` in `next.config.ts`, for example `"/blog"`. No slash at the end. Each segment has only letters, digits, `_` and `-`. `init` copies the value from `next.config.ts` when it creates the file and can read the value. If the two values are different, `check` fails and `add`, `generate`, `dev` and `watch` warn |
-| `trailingSlash` | `true` if `next.config.ts` sets `trailingSlash: true`. The generated client then adds a slash at the end of each URL. Without it, Next.js redirects each call and the call fails. The client adds no slash when the last segment of the URL looks like a file name, such as `v1.0` in `/api/versions/v1.0`, because Next.js redirects that URL to the URL without the slash. A segment that starts with a dot and has no other dot, such as `.env`, gets the slash. `init` sets it when it can read `trailingSlash: true`. If `next.config.ts` sets `trailingSlash: true` and this file does not, `check` fails and `add`, `generate`, `dev` and `watch` warn |
+| `basePath` | The same value as `basePath` in `next.config.ts`, for example `"/blog"`. No slash at the end. Each segment has only letters, digits, `_` and `-`. `init` copies the value from `next.config.ts` when it creates the file and can read the value. If the two values are different, `check` fails and `add`, `generate`, `openapi`, `dev` and `watch` warn |
+| `trailingSlash` | `true` if `next.config.ts` sets `trailingSlash: true`. The generated client then adds a slash at the end of each URL. Without it, Next.js redirects each call and the call fails. The client adds no slash when the last segment of the URL looks like a file name, such as `v1.0` in `/api/versions/v1.0`, because Next.js redirects that URL to the URL without the slash. A segment that starts with a dot and has no other dot, such as `.env`, gets the slash. `init` sets it when it can read `trailingSlash: true`. If `next.config.ts` sets `trailingSlash: true` and this file does not, `check` fails and `add`, `generate`, `openapi`, `dev` and `watch` warn |
 | `adapters` | Extra TypeScript helpers: `"tanstack"` for [TanStack Query](/docs/tanstack-query), `"swr"` for [SWR](/docs/swr), or both. Change it with [`adapter`](#adapter), which also installs the npm packages. If you edit it yourself, install `@morphtools/NAME` in the app first |
 | `agentFiles` | `false` to stop `init` and `dev` from changing `AGENTS.md` and `CLAUDE.md`. The default is `true`. See [Installation](/docs/installation#write-the-instructions-for-coding-agents) |
+| `openapi` | The path of the [OpenAPI document](/docs/openapi#keep-it-up-to-date), for example `"public/openapi.json"`. With it, Morph updates the document together with the other generated files. The path starts in the root of the app, uses `/` and ends with `.json`. It cannot be outside the app or go through a symbolic link. By default, there is no path, and only [`openapi`](#openapi) writes the document |
 
-Run `npx morph generate` after a change. If you remove an adapter from the list, Morph deletes its files from the client folder.
+Run `npx morph generate` after a change. If you remove an adapter from the list, Morph deletes its files from the client folder. If you change or remove `openapi`, Morph does not delete the old document. Delete it yourself.
 
 ### Values from next.config
 
