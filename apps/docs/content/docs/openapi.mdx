@@ -285,6 +285,8 @@ The document describes the JSON that goes over the network, not the TypeScript t
 
 A letter that OpenAPI does not allow in a type name becomes `-` and its Unicode code with six digits: `Café` is `Caf-0000E9`. See [Types](/docs/types) for all the rules.
 
+The document has the same rules as the TypeScript client, also in two places where the Go server is less strict. The server accepts `null` for a required list, map or `[]byte` in a request, but the document does not allow it. The server can also send an integer above 2^53-1, but the document does not allow a larger value. For IDs in JSON that can be larger, use `,string`, as [Integers](/docs/types#integers) shows.
+
 ## What the document leaves out
 
 Morph writes only what it can read from your Go types and comments. A reader of the document does not see these parts of your API:
