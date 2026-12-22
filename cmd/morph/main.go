@@ -40,6 +40,7 @@ var commands = []command{
 	{"adapter", "[list | add NAME... | remove NAME...] [--dry-run] [--json]", "List, enable or disable the TanStack Query and SWR adapters: packages, morph.config.json and generated files"},
 	{"generate", "[--json]", "Update owned bindings and HTTP handlers"},
 	{"routes", "[--json]", "List operations from source"},
+	{"openapi", "[--json]", "Write the OpenAPI document of the Go routes: to \"openapi\" in morph.config.json, or to openapi.json"},
 	{"check", "[--json]", "Fail if generated files are stale"},
 	{"watch", "", "Regenerate when sources or configuration change"},
 	{"dev", "[--] [next dev options]", "Watch and run next dev with the options"},
@@ -57,7 +58,7 @@ func usage() string {
 			fmt.Fprintf(&b, "  %s\n%18s%s\n", line, "", c.help)
 		}
 	}
-	b.WriteString("\nUse --json with init, upgrade, add, adapter, generate, routes or check. Run morph <command> --help for one command.\nRun from the Next app root.")
+	b.WriteString("\nUse --json with init, upgrade, add, adapter, generate, routes, openapi or check. Run morph <command> --help for one command.\nRun from the Next app root.")
 	return b.String()
 }
 
@@ -162,7 +163,8 @@ func usageError(c command, err error, jsonReport any) {
 	os.Exit(2)
 }
 
-// commandReport is the JSON report of add, generate, routes and check with a single diagnostic.
+// commandReport is the JSON report of add, generate, routes, openapi and check with a single
+// diagnostic.
 func commandReport(code string, err error, fix string) report {
 	return report{Version: 1, Operations: []contract.Operation{}, Diagnostics: []contract.Diagnostic{{Code: code, Message: err.Error(), Fix: fix}}}
 }
@@ -393,7 +395,7 @@ func main() {
 		if len(r.Diagnostics) > 0 {
 			os.Exit(1)
 		}
-	case "generate", "routes", "check":
+	case "generate", "routes", "openapi", "check":
 		if len(args) > 2 || len(args) == 2 && !wantsJSON(args[1:]) {
 			err := fmt.Errorf("unexpected arguments: %v", args[1:])
 			var r any
@@ -431,6 +433,7 @@ type report struct {
 	Warnings    []string              `json:"warnings,omitempty"`
 	packages    []string              // See scan.Result.Packages.
 	outputs     []string              // The generated files that the run left on disk, after Apply.
+	written     bool                  // The run changed Go sources, so after an error only generation is left.
 }
 
 // apiURL matches a URL of a route in a message: /api at the start of the text or after a space,
@@ -454,10 +457,10 @@ func (r *report) addBasePath(base string) {
 }
 
 // watchState is what the watcher keeps between generation runs. The watcher generates again
-// after each change, so its output never asks the user to run morph generate.
+// after each change, so its output does not ask the user to run morph generate.
 type watchState struct {
 	before      []byte                // The snapshot before this run, or nil for the first run.
-	warnings    []string              // The warnings of the last run.
+	warnings    []string              // The warnings of the last run without errors and of the failed runs after it.
 	diagnostics []contract.Diagnostic // The errors of the last run.
 	// outputs are the generated files that the last run left on disk, relative to the root, or
 	// nil when it did not write. settle checks that they still exist.
@@ -475,17 +478,33 @@ func (w *watchState) retries() bool {
 	return w != nil && !w.final
 }
 
+// rerun is the command that finishes the work of args after the user fixed an error. morph generate
+// creates no route for add and finishes no step of init or adapter, which generates as init.
+func rerun(args []string) string {
+	switch args[0] {
+	case "openapi":
+		return "morph openapi"
+	case "add", "init":
+		return "the same command again"
+	}
+	return "morph generate"
+}
+
 // execute runs a command and prints its report. w is nil outside the watcher.
 func execute(root string, args []string, w *watchState) bool {
 	r := report{Version: 1, Operations: []contract.Operation{}}
 	if err := run(root, args, w, &r); err != nil {
-		fix := "Correct the issue and run morph generate."
+		next := rerun(args)
+		if r.written {
+			next = "morph generate"
+		}
+		fix := "Correct the issue and run " + next + "."
 		if w.retries() {
 			fix = "Correct the issue. The watcher generates again after the next change."
 		}
 		// A refused link has its own fix, such as replacing the link with a regular folder.
 		if link, ok := errors.AsType[*output.LinkError](err); ok {
-			fix = link.Fix + " Then run morph generate."
+			fix = link.Fix + " Then run " + next + "."
 			if w.retries() {
 				fix = link.Fix + " The watcher generates again after the next change."
 			}
@@ -549,7 +568,15 @@ func execute(root string, args []string, w *watchState) bool {
 		}
 	}
 	if w != nil {
-		w.warnings = r.Warnings
+		// A failed run can stop before it has all warnings, so it only adds to them.
+		if len(r.Diagnostics) == 0 {
+			w.warnings = nil
+		}
+		for _, warning := range r.Warnings {
+			if !slices.Contains(w.warnings, warning) {
+				w.warnings = append(w.warnings, warning)
+			}
+		}
 		w.diagnostics = r.Diagnostics
 		w.outputs = r.outputs
 		if r.packages != nil {
@@ -628,7 +655,12 @@ func run(root string, args []string, w *watchState, r *report) error {
 
 // runRoutes uses the effective config and scan, including those planned by init --dry-run.
 func (r *report) runRoutes(root string, cfg appConfig, args []string, w *watchState, scanned scan.Result) error {
-	defer r.addBasePath(cfg.BasePath)
+	var documentWarnings []string
+	defer func() {
+		r.addBasePath(cfg.BasePath)
+		// Their URLs come from the operations and have the base path already.
+		r.Warnings = append(r.Warnings, documentWarnings...)
+	}()
 	// A refused link comes first: the scan does not read linked Go files, and a planned removal of
 	// the output of their operations must not run.
 	if err := output.CheckLinks(root); err != nil {
@@ -676,17 +708,56 @@ func (r *report) runRoutes(root string, cfg appConfig, args []string, w *watchSt
 		r.Operations = append(r.Operations, ops...)
 		return nil
 	}
-	l := layout.Detect(root)
-	client := l.Client
-	files, ds := generate.Render(ops, client)
-	if len(ds) > 0 {
-		r.Diagnostics = append(r.Diagnostics, ds...)
-		return nil
+	var changes []output.Change
+	var outputs []string
+	document := cfg.OpenAPI
+	if args[0] == "openapi" {
+		// The command writes only the document.
+		document, edits = cmp.Or(document, defaultDocument), nil
+	} else {
+		client := layout.Detect(root).Client
+		files, ds := generate.Render(ops, client)
+		if len(ds) > 0 {
+			r.Diagnostics = append(r.Diagnostics, ds...)
+			return nil
+		}
+		cfg.filterAdapters(files, client)
+		var err error
+		if changes, err = output.Plan(root, files); err != nil {
+			return err
+		}
+		outputs = slices.Sorted(maps.Keys(files))
 	}
-	cfg.filterAdapters(files, client)
-	changes, err := output.Plan(root, files)
-	if err != nil {
-		return err
+	if document != "" {
+		var version string
+		_ = json.Unmarshal(cfg.pkg.Version, &version) // Without a version string, the document has a fallback.
+		body, warnings, ds := generate.OpenAPI(ops, generate.APIInfo{Title: cfg.pkg.Name, Version: version, BasePath: cfg.BasePath})
+		if len(ds) > 0 {
+			r.Diagnostics = append(r.Diagnostics, ds...)
+			return nil
+		}
+		documentWarnings = warnings
+		change, err := output.PlanDocument(root, document, body)
+		if errors.Is(err, output.ErrForeignDocument) {
+			next := "Then run " + rerun(args) + "."
+			if w.retries() {
+				next = "The watcher then generates again."
+			}
+			r.Diagnostics = append(r.Diagnostics, contract.Diagnostic{
+				Location: contract.Location{Source: document, Line: 1, Column: 1},
+				Code:     "MORPH303",
+				Message:  err.Error(),
+				Fix:      fmt.Sprintf(`Move or delete the file, or set another path in "openapi" in %s. %s`, configFile, next),
+			})
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if change != nil {
+			changes = append(changes, *change)
+		}
+		outputs = append(outputs, document)
 	}
 	// The watcher passes its snapshot: when a source changed since, it stops and runs again. A
 	// change of generated files only, such as a deleted client file, does not stop it.
@@ -721,7 +792,6 @@ func (r *report) runRoutes(root string, cfg appConfig, args []string, w *watchSt
 	if args[0] == "init" && slices.Contains(args, "--dry-run") {
 		return nil
 	}
-	written := false
 	if r.Add != nil {
 		if !r.Add.Existing {
 			r.Changes = append([]string{r.Add.Source}, r.Changes...)
@@ -732,13 +802,13 @@ func (r *report) runRoutes(root string, cfg appConfig, args []string, w *watchSt
 		if err := r.Add.Write(root); err != nil {
 			return err
 		}
-		written = !r.Add.Existing
+		r.written = !r.Add.Existing
 	}
 	// Sources change first: EditSources checks every file before it writes one, so the common
 	// failure leaves everything as it was. A later failure needs one more generation.
 	regenerate := func(err error) error {
 		// The watcher sees the changed sources and generates again by itself.
-		if err != nil && written && !w.retries() {
+		if err != nil && r.written && !w.retries() {
 			return fmt.Errorf("%w. The Go sources are already updated, so run morph generate again", err)
 		}
 		return err
@@ -746,11 +816,11 @@ func (r *report) runRoutes(root string, cfg appConfig, args []string, w *watchSt
 	if err := output.EditSources(root, edits); err != nil {
 		return regenerate(err)
 	}
-	written = written || len(edits) > 0
+	r.written = r.written || len(edits) > 0
 	if err := output.Apply(root, changes); err != nil {
 		return regenerate(err)
 	}
-	r.outputs = slices.Sorted(maps.Keys(files))
+	r.outputs = outputs
 	return nil
 }
 

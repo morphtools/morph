@@ -2098,3 +2098,85 @@ func fetch(*http.Request)(*FetchResult,error){return nil,nil}
 		t.Fatalf("%+v", ops)
 	}
 }
+
+func TestModelDocs(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "models/page.go", `package models
+// Page is one page of results.
+type Page[T any] struct {
+	// Items on this page.
+	Items []T §json:"items"§
+}
+`)
+	write(t, root, "app/api/posts/[id]/byId.go", `package posts
+import (
+	"net/http"
+	"example.test/app/models"
+)
+// ByIdInput selects a post.
+type ByIdInput struct {
+	// ID of the post.
+	ID string §path:"id"§ // Not in the document.
+	Lang *string §query:"lang"§ // Language of the response.
+	Plain *string §query:"plain"§
+}
+// Returns one post.
+//
+// morph:GET
+func byId(r *http.Request, in ByIdInput) (models.Page[string], error) { panic(0) }
+`)
+	write(t, root, "app/api/posts/[id]/save.go", `package posts
+import (
+	"net/http"
+	"example.test/app/models"
+)
+// State of a post.
+// morph:enum
+type State string
+const Draft State = "draft"
+// These types have no comment of their own.
+type (
+	// Meta has details.
+	Meta struct { Note string §json:"note"§ }
+	Plain struct { Note string §json:"note"§ }
+)
+type SaveInput struct {
+	PathParams
+	State State §json:"state"§
+	// morph:unused
+	Meta §json:"meta"§ // Details of the post.
+	// Page of links.
+	models.Page[string] §json:"page"§
+	Plain §json:"plain"§
+	Nested struct {
+		Deep string §json:"deep"§ // A nested field.
+	} §json:"nested"§
+}
+// morph:POST
+func save(r *http.Request, in SaveInput) (bool, error) { panic(0) }
+`)
+	ops := valid(t, root)
+	equal := func(what, got, want string) {
+		t.Helper()
+		if got != want {
+			t.Errorf("%s: got %q, want %q", what, got, want)
+		}
+	}
+	in, out := ops[0].Input, ops[0].Output
+	equal("input", in.Doc, "ByIdInput selects a post.")
+	equal("comment above a field and at the end of its line", in.Fields[0].Doc, "ID of the post.")
+	equal("comment at the end of the line", in.Fields[1].Doc, "Language of the response.")
+	equal("field without a comment", in.Fields[2].Doc, "")
+	equal("generic output", out.Doc, "Page is one page of results.")
+	equal("field of a generic output", out.Fields[0].Doc, "Items on this page.")
+
+	in = ops[1].Input
+	equal("input without a comment", in.Doc, "")
+	equal("generated path field", in.Fields[0].Doc, "")
+	equal("enum", in.Fields[1].Type.Doc, "State of a post.")
+	equal("field with a directive above", in.Fields[2].Doc, "Details of the post.")
+	equal("type in a group", in.Fields[2].Type.Doc, "Meta has details.")
+	equal("embedded field with a tag", in.Fields[3].Doc, "Page of links.")
+	equal("type without its own comment in a group", in.Fields[4].Type.Doc, "")
+	equal("nested field", in.Fields[5].Type.Fields[0].Doc, "A nested field.")
+}

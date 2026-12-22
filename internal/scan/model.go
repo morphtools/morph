@@ -64,6 +64,60 @@ func (s *scanState) readDefinitions(d *ast.GenDecl) {
 	}
 }
 
+// readDocs records the comments of the types and struct fields in f by the position of the declared
+// name. It is the position of their go/types object, also for a field of a generic instance.
+func (s *scanState) readDocs(f *ast.File) {
+	record := func(name *ast.Ident, groups ...*ast.CommentGroup) {
+		for _, group := range groups {
+			if _, text := directives(group); text != "" {
+				s.docs[name.Pos()] = text
+				return
+			}
+		}
+	}
+	ast.Inspect(f, func(node ast.Node) bool {
+		switch n := node.(type) {
+		case *ast.GenDecl:
+			for _, spec := range n.Specs {
+				ts, ok := spec.(*ast.TypeSpec)
+				switch {
+				case !ok:
+				case n.Lparen.IsValid():
+					record(ts.Name, ts.Doc)
+				default:
+					record(ts.Name, ts.Doc, n.Doc)
+				}
+			}
+		case *ast.StructType:
+			for _, field := range n.Fields.List {
+				names := field.Names
+				if len(names) == 0 {
+					names = []*ast.Ident{embeddedName(field.Type)}
+				}
+				for _, name := range names {
+					record(name, field.Doc, field.Comment)
+				}
+			}
+		}
+		return true
+	})
+}
+
+// embeddedName returns the identifier that names an embedded field of the type e.
+func embeddedName(e ast.Expr) *ast.Ident {
+	switch e := e.(type) {
+	case *ast.StarExpr:
+		return embeddedName(e.X)
+	case *ast.IndexExpr:
+		return embeddedName(e.X)
+	case *ast.IndexListExpr:
+		return embeddedName(e.X)
+	case *ast.SelectorExpr:
+		return e.Sel
+	}
+	return e.(*ast.Ident) // The type check passed, so nothing else is possible.
+}
+
 // catchAll returns the contract type of a []string path field.
 func catchAll() contract.Type {
 	return contract.Type{Kind: "slice", Elem: &contract.Type{Kind: "string"}}
@@ -313,7 +367,7 @@ func (w *walk) model(t types.Type, pos token.Pos, path string, opt fieldOptions)
 	return m
 }
 
-// name sets the name and the enum values of a named type, or returns why Morph cannot name it.
+// name sets the name, the comment and the enum values of a named type, or returns why Morph cannot name it.
 func (w *walk) name(m *contract.Type, n *types.Named) (reason, fix string) {
 	name, identity, unnamed := typeName(n)
 	if unnamed != nil {
@@ -322,7 +376,7 @@ func (w *walk) name(m *contract.Type, n *types.Named) (reason, fix string) {
 		}
 		return "a type argument of " + n.Obj().Name() + " has no name.", "Declare a named type for " + label(unnamed) + " and use it as the type argument."
 	}
-	m.Name, m.Identity = name, identity
+	m.Name, m.Identity, m.Doc = name, identity, w.docs[n.Obj().Pos()]
 	if n.Obj().Pos().IsValid() {
 		m.Declaration = w.at(n.Obj().Pos())
 	}
@@ -529,7 +583,7 @@ func (w *walk) fields(st *types.Struct, path string, input bool, seen map[string
 			opt.optional = pointer || list && !readsText(f.Type())
 		}
 		model := w.model(f.Type(), f.Pos(), fieldPath, opt)
-		fields = append(fields, contract.Field{Name: name, Source: opt.source, Optional: opt.optional, Type: model})
+		fields = append(fields, contract.Field{Name: name, Source: opt.source, Optional: opt.optional, Type: model, Doc: w.docs[f.Pos()]})
 	}
 	return fields
 }

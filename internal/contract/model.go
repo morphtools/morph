@@ -41,6 +41,7 @@ type Type struct {
 	Kind           string   `json:"kind"` // Go scalar spelling (int is int64, uint is uint64), time, bytes, json, struct, slice, array, map or enum
 	Name           string   `json:"name,omitempty"`
 	Identity       string   `json:"identity,omitempty"`
+	Doc            string   `json:"doc,omitempty"` // Comment of a named model.
 	Nullable       bool     `json:"nullable,omitempty"`
 	Codec          string   `json:"codec,omitempty"` // bigint, date or base64
 	Text           bool     `json:"text,omitempty"`  // A full-range integer (JSON string option or URL bigint).
@@ -57,6 +58,7 @@ type Field struct {
 	Source   string `json:"source"`             // path, query or json
 	Optional bool   `json:"optional,omitempty"` // Optional pointers are not nullable.
 	Type     Type   `json:"type"`
+	Doc      string `json:"doc,omitempty"` // Comment above the field or at the end of its line.
 	// MinItems is 2 on a catch-all path field when a [name] route next to the catch-all takes
 	// every URL with one item. The TypeScript type then needs two or more items, or none when the
 	// catch-all is optional. Competitors of the operation has the routes.

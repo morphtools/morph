@@ -29,8 +29,10 @@ import (
 // snapshot polls module sources so newly created routes and imported models need no registration.
 // The first half hashes the sources. The second half hashes only the paths of generated files, so
 // a deleted route.go or client folder is generated again, but the watcher's own writes do not
-// count as a source change. The sources include the Next.js config and the paths of the page and
-// route files in the app folder, such as page.tsx: these routes can take URLs of an operation.
+// count as a source change. It also hashes the content of the OpenAPI document, so that the watcher
+// sees when the user edits the document, and when the user fixes it after MORPH303. The sources
+// include the Next.js config and the paths of the page and route files in the app folder, such as
+// page.tsx: these routes can take URLs of an operation.
 //
 // The walk skips node_modules, vendor and dot folders, such as .git or a copy of the app in
 // .claude/worktrees, except in the route trees and the client folder: they can be large, and a
@@ -116,6 +118,18 @@ func snapshot(root string, packages []string) ([]byte, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	// A config with an error is a source, so its fix starts a run.
+	if cfg, err := readConfig(root); err == nil && cfg.OpenAPI != "" {
+		// The error tells a missing document from a folder or another file that Morph cannot read. A
+		// refused link counts by its error, because the document behind it can be the same as the one
+		// that replaces the link.
+		var h fileHash
+		err := output.RefuseLink(root, cfg.OpenAPI)
+		if err == nil {
+			h, err = hashes.lookup(filepath.Join(root, filepath.FromSlash(cfg.OpenAPI)), false)
+		}
+		fmt.Fprintf(generated, "%s\x00%v\x00%v\x00%x\x00", cfg.OpenAPI, err, h.mode.Type(), h.sum)
 	}
 	for _, dir := range packages {
 		entries, err := os.ReadDir(dir)

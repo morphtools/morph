@@ -405,12 +405,11 @@ func TestSettleSeesRemovedOutput(t *testing.T) {
 	}
 }
 
-func TestWatchReportsRecovery(t *testing.T) {
-	root := rootApp(t)
-	write(t, root, "next.config.ts", "export default { basePath: process.env.BASE_PATH }")
-	write(t, root, "app/api/posts/list.go", listPosts)
-	write(t, root, "app/api/admin/middleware.go", "package route\nimport \"net/http\"\nfunc Middleware(next http.Handler) http.Handler { return next }\n")
-	logs := t.TempDir()
+// startWatch runs morph watch in root until the test ends. waitFor waits until a file of the app, or
+// stdout or stderr in the folder logs, contains text.
+func startWatch(t *testing.T, root string) (logs string, waitFor func(path, text string)) {
+	t.Helper()
+	logs = t.TempDir()
 	stdout, err := os.Create(filepath.Join(logs, "stdout"))
 	if err != nil {
 		t.Fatal(err)
@@ -432,7 +431,7 @@ func TestWatchReportsRecovery(t *testing.T) {
 		cmd.Process.Signal(syscall.SIGTERM)
 		cmd.Wait()
 	})
-	waitFor := func(path, text string) {
+	return logs, func(path, text string) {
 		t.Helper()
 		for until := time.Now().Add(20 * time.Second); time.Now().Before(until); time.Sleep(100 * time.Millisecond) {
 			if b, _ := os.ReadFile(filepath.Join(root, path)); strings.Contains(string(b), text) {
@@ -444,6 +443,16 @@ func TestWatchReportsRecovery(t *testing.T) {
 		}
 		t.Fatalf("watch did not write %q to %s", text, path)
 	}
+}
+
+func TestWatchReportsRecovery(t *testing.T) {
+	root := rootApp(t)
+	write(t, root, "next.config.ts", "export default { basePath: process.env.BASE_PATH }")
+	write(t, root, "app/api/posts/list.go", listPosts)
+	write(t, root, "app/api/admin/middleware.go", "package route\nimport \"net/http\"\nfunc Middleware(next http.Handler) http.Handler { return next }\n")
+	write(t, root, configFile, `{"openapi":"public/openapi.json"}`)
+	write(t, root, catchAllSource, catchAll)
+	logs, waitFor := startWatch(t, root)
 	waitFor("morph/operations.ts", "list")
 	broken := strings.Replace(listPosts, "bool", "int", 1)
 	write(t, root, "app/api/posts/list.go", broken)
@@ -458,7 +467,7 @@ func TestWatchReportsRecovery(t *testing.T) {
 	}
 	// The watcher prints a warning once, and it never asks to run morph generate.
 	b, _ := os.ReadFile(filepath.Join(logs, "stderr"))
-	if log := string(b); strings.Count(log, "Morph cannot read basePath") != 1 || strings.Count(log, "Middleware runs for no route") != 1 || strings.Contains(log, "morph generate") || strings.Count(log, "Bindings may be stale. Fix the errors and save to update them.") != 1 {
+	if log := string(b); strings.Count(log, "Morph cannot read basePath") != 1 || strings.Count(log, "Middleware runs for no route") != 1 || strings.Count(log, "is not in the OpenAPI document") != 1 || strings.Contains(log, "morph generate") || strings.Count(log, "Bindings may be stale. Fix the errors and save to update them.") != 1 {
 		t.Fatal(log)
 	}
 }

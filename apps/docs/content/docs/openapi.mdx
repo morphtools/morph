@@ -1,0 +1,350 @@
+---
+title: OpenAPI
+description: Write an OpenAPI document of your Go routes, keep it up to date, serve it, show it in an API reference and add descriptions with Go comments.
+---
+
+This page shows how to get an OpenAPI document of your Go routes and how to share it.
+
+The file paths on this page are for an app with a `src` folder. If the root of your app has an `app` or `pages` folder, remove `src/` from each path: `src/app/...` becomes `app/...`. The imports stay the same. See [Folder layout](/docs/installation#folder-layout).
+
+An OpenAPI document is one JSON file that describes an HTTP API: each URL, what you can send to it and what it sends back. [OpenAPI](https://www.openapis.org/) is a standard, so many tools can read the file. With it, you can:
+
+- show an API reference, a page where people read about each route and try it
+- generate a client in another language, such as Python or Swift
+- import all the routes into an HTTP client, such as Postman
+
+Morph writes the document from the same Go code as the TypeScript client. You do not write or edit it. The document uses OpenAPI 3.1.
+
+Your own app does not need the document. In TypeScript, keep using `api` from `@/morph`. It has the types and checks the data. The document is for people and tools that do not use this client. Morph writes it only if you ask for it.
+
+## Write it once
+
+```npm
+npx morph openapi
+```
+
+```text title="Output"
+openapi.json
+```
+
+The command writes `openapi.json` in the root of your app. It does not change other files, and the app does not need to run. If the document is already up to date, the command prints nothing.
+
+This is the document for the `GET` route of the [quick start](/docs/quick-start):
+
+```json title="openapi.json, shortened"
+{
+  "openapi": "3.1.0",
+  "info": { "title": "my-app", "version": "1.0.0" },
+  "servers": [{ "url": "/" }],
+  "paths": {
+    "/api/posts/{id}": {
+      "get": {
+        "operationId": "posts.byId",
+        "tags": ["posts"],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Post" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/MorphError" }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Post": {
+        "type": "object",
+        "properties": { "id": { "type": "string" }, "title": { "type": "string" } },
+        "required": ["id", "title"]
+      }
+    }
+  },
+  "x-morph": { "sha256": "ec5d42e103204345fdf1d1eac909c13d521f83437f84f71c601df7d16efdbd8c" }
+}
+```
+
+| Part | Content |
+| --- | --- |
+| `info` | The `name` and the `version` from `package.json`. Without them, `API` and `0.0.0` |
+| `servers` | The [base path](/docs/deployment#base-path) of the app, or `/` without one |
+| `paths` | Your routes. `[id]` is `{id}` |
+| `operationId` | The TypeScript name without `api.`: `api.posts.byId` is `posts.byId` |
+| `tags` | The same name without its last part. API references use it to group the routes |
+| `parameters` | The path and query fields of the input |
+| `requestBody` | The JSON fields of the input. A route without JSON fields does not have it |
+| `responses` | `200` is the result of the function. `default` is an error. A route with [`*morph.Context`](/docs/writing-routes#status-headers-and-cookies) also has `201` |
+| `components` | The Go types, with their TypeScript names. `$ref` points to an entry here |
+| `x-morph` | A checksum. It shows Morph that Morph wrote the file and that nobody edited it. Other tools ignore it |
+
+## Keep it up to date
+
+`npx morph openapi` writes the document only when you run it. To update it each time your routes change, add `openapi` to `morph.config.json`:
+
+```json title="morph.config.json"
+{
+  "basePath": "",
+  "adapters": [],
+  "openapi": "public/openapi.json"
+}
+```
+
+The value is the path of the document from the root of your app. It uses `/`, does not start with `/` and ends with `.json`. Morph creates missing folders. In an app with `src/app`, the path cannot start with `app/` or `pages/`, because Next.js does not serve `src/app` when the root of the app has one of these folders. [Serve it](#serve-it) helps you choose the path.
+
+Then run `npx morph generate`. If `npm run dev` is running, Morph does it for you when you save the file. From now on, the document is one of the generated files:
+
+| Command | What it does with the document |
+| --- | --- |
+| [`dev`](/docs/cli#dev), [`watch`](/docs/cli#watch) | Update it at the start and when you add, change or delete a route |
+| [`add`](/docs/cli#add) | Adds the new route to it |
+| [`generate`](/docs/cli#generate) | Updates it |
+| [`init`](/docs/cli#init), [`upgrade`](/docs/cli#upgrade) | Update it in their last step |
+| [`adapter add`, `adapter remove`](/docs/cli#adapter) | Update it with the other generated files |
+| [`openapi`](/docs/cli#openapi) | Updates only the document, at this path |
+| [`check`](/docs/cli#check) | Writes nothing. Fails with [`MORPH301`](#the-document-is-old) if the document is old or missing, and with [`MORPH303`](#morph-did-not-write-the-file) if the file is not from Morph or someone edited it |
+
+With `--dry-run`, `add`, `init` and `adapter` list the document if they would change it.
+
+- To remove a route from the document, delete its Go file. With `dev` or `watch`, the document changes at once. Otherwise, run `npx morph generate`.
+- If you delete the document while `dev` or `watch` runs, Morph writes it again. To stop that, first remove `openapi` from `morph.config.json`.
+- Commit the document with the other generated files.
+- The document has the `name` and the `version` of `package.json`. After you change one of them, for example for a release, run `npx morph generate` too. Otherwise `check` fails.
+- A formatter can format the document. Spaces, line breaks and the order of the keys do not count as a change.
+
+## Serve it
+
+To let other people or tools read the document from your app, put it at a URL. There are two ways. Both give the URL `/openapi.json`:
+
+| | In the `public` folder | With a `route.ts` |
+| --- | --- | --- |
+| Value of `openapi` | `public/openapi.json` | `src/app/openapi.json/document.json` |
+| Code that you write | None | A `route.ts` with two lines |
+| Who can read it | Everyone who can open your app | Everyone, or only the users that you allow in `route.ts` |
+| Use it when | The API is public | Only some users can see the API |
+
+Start with `public` if everyone can know your routes. Use only one of the two ways for a URL.
+
+### In the public folder
+
+Set `openapi` to `public/openapi.json`, as in the example above. Next.js serves each file in `public`, so you write no code. A request without a sign-in gets the document too.
+
+### With a route.ts
+
+Set `openapi` to a file in the folder of the route. The folder has the name `openapi.json`, because the folder gives the URL:
+
+```json title="morph.config.json"
+{
+  "basePath": "",
+  "adapters": [],
+  "openapi": "src/app/openapi.json/document.json"
+}
+```
+
+Write the `route.ts` yourself, next to the document. Morph does not write or change this file:
+
+```ts title="src/app/openapi.json/route.ts"
+import document from "./document.json";
+
+export const GET = () => Response.json(document);
+```
+
+You write this file once. When the document changes, the route sends the new one. To allow only some users, check the user in `GET` before you return the document.
+
+The import needs `resolveJsonModule` in `tsconfig.json`. Next.js sets it for you.
+
+<Callout type="warn" title="Do not use both ways for one URL">
+  If `public/openapi.json` and `src/app/openapi.json/route.ts` both exist, `next dev` answers `/openapi.json` with status 500. `next start` shows no error: it serves the file in `public` and does not run your `route.ts`. So a check of the user in `route.ts` does not run. When you change from `public` to a `route.ts`, change `openapi` in `morph.config.json` first. Then delete `public/openapi.json`.
+</Callout>
+
+### Production and base path
+
+The document must be there before you build and start the app. Commit it, or run `npx morph openapi` before `next build`. `next build` needs it for the import in `route.ts`, and `next start` does not find a file that you add to `public` while it runs.
+
+With a [base path](/docs/deployment#base-path) such as `/blog`, the URL is `/blog/openapi.json`. In the document, `/blog` is in `servers`, and `paths` does not repeat it.
+
+## Show it in an API reference
+
+An API reference is a page that shows the document to people. Many tools can make one. This example uses [Scalar](https://scalar.com/products/api-references/integrations/nextjs). Morph does not install or need it.
+
+First, [serve the document](#serve-it). Then install the package:
+
+```package-install
+npm install @scalar/nextjs-api-reference
+```
+
+Create a route for the page:
+
+```ts title="src/app/scalar/route.ts"
+import { ApiReference } from "@scalar/nextjs-api-reference";
+
+export const GET = ApiReference({ url: "/openapi.json" });
+```
+
+Start the app and open `http://localhost:3000/scalar`. When the document changes, reload the page.
+
+- The browser reads the document from `url`, so the user of the page must be able to read that URL.
+- With a base path such as `/blog`, write `url: "/blog/openapi.json"` and open `/blog/scalar`.
+- The page can send real requests to your routes. Keep the page in the same app as the routes. Morph rejects `POST`, `PUT`, `PATCH` and `DELETE` requests from a page on another site. See [Calls from other sites](/docs/authentication#calls-from-other-sites).
+
+## Descriptions
+
+The Go comments above your functions, fields and types become the descriptions in the document. This is `rename.go` of the quick start with comments, and with its own `ID` field in place of `PathParams`:
+
+```go title="src/app/api/posts/[id]/rename.go, shortened"
+type RenameInput struct {
+	// The post to rename.
+	ID string `path:"id"`
+	// The new title, as plain text.
+	Title string `json:"title"`
+}
+
+// Renames a post. The ID of the post stays the same.
+//
+// morph:PATCH
+func rename(r *http.Request, in RenameInput) (Post, error) {
+```
+
+```json title="The route in the document, shortened"
+{
+  "operationId": "posts.rename",
+  "summary": "Renames a post.",
+  "description": "Renames a post. The ID of the post stays the same.",
+  "parameters": [
+    {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The post to rename.",
+      "schema": { "type": "string" }
+    }
+  ],
+  "requestBody": {
+    "required": true,
+    "content": {
+      "application/json": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "title": { "type": "string", "description": "The new title, as plain text." }
+          },
+          "required": ["title"],
+          "additionalProperties": false
+        }
+      }
+    }
+  }
+}
+```
+
+| Comment | In the document |
+| --- | --- |
+| Above a route function | The `description` of the route. Its first sentence is also the `summary`, the short title in an API reference |
+| Above a path or query field, or at the end of its line | The `description` of the parameter |
+| Above a JSON field, or at the end of its line | The `description` of the field |
+| Above a struct such as `Post`, a named list, array or map such as `type Tags []string`, or a string type with `// morph:enum` | The `description` of the type in `components` |
+
+- **Path fields.** Morph writes `PathParams`, so you cannot add a comment to its fields. To describe `[id]`, replace `PathParams` with your own field, such as `` ID string `path:"id"` `` in the example. The TypeScript client does not change.
+- **First words.** Go comments often start with the name of the function, such as `byId returns a post.` The document shows this text as it is. Write `Returns a post.` instead.
+- **Morph comments.** Lines such as `// morph:PATCH` are not part of the description. Do not leave an empty line between the comment and the function, field or type.
+- **Input types.** The comment above an input type with path or query fields, such as `RenameInput`, is not in the document. Put the text above the function.
+- **Named types for a single value.** A string without `// morph:enum`, a number, a `bool` or a `[]byte` with its own name, such as `type Slug string` or `type Level int`, has no entry in `components`. The comment above such a type is not in the document. Put the text above each field that uses the type.
+
+The comment above a function is also in the TypeScript client, so your editor shows it at each call. [`npx morph routes --json`](/docs/cli#json-output) has all these comments, as `doc`.
+
+<Callout type="warn" title="These comments become public text">
+  Everyone who can read the document can read these comments. Do not put private notes, internal names or secrets in them. Put such notes inside the function. Morph does not read comments there.
+</Callout>
+
+## How Go types appear
+
+The document describes the JSON that goes over the network, not the TypeScript types. For example, a `time.Time` field with `morph:"date"` is a `Date` in TypeScript, but a string in the document.
+
+| Go | In the document |
+| --- | --- |
+| `string`, `uuid.UUID` and other text types | `string` |
+| `bool` | `boolean` |
+| `int8` to `int32`, `uint8` to `uint32` | `integer` with the smallest and the largest value of the Go type. `uint32` also has the format `int64`, because its values do not fit in a signed 32-bit integer |
+| `int`, `int64`, `uint`, `uint64` | `integer` with the format `int64`, up to 9007199254740991, which is 2^53-1 |
+| The same types with `,string`, or in a path or query field with `morph:"bigint"` | `string` with a `pattern` for whole numbers |
+| `float32`, `float64` | `number` |
+| `time.Time` | `string` with the format `date-time` |
+| `[]byte` | `string` with `contentEncoding: base64` |
+| `json.RawMessage` | `{}`, which means any JSON value |
+| String type with `// morph:enum` | `string` with the list of values in `enum` |
+| `[]T` | `array` |
+| `[3]T` | `array` with exactly 3 items |
+| `map[K]T` | `object` with `additionalProperties` for the values |
+| Struct | `object`. An input also has `additionalProperties: false`, because Morph rejects unknown fields |
+| Optional field: a pointer or a list in the query, or a JSON field with `omitempty` or `omitzero` | The type, without `null`. The field is not in the `required` list |
+| Any other `*T`, such as `` *string `json:"note"` `` or a `*Post` result | The type or `null`. A field is in the `required` list |
+
+A letter that OpenAPI does not allow in a type name becomes `-` and its Unicode code with six digits: `Café` is `Caf-0000E9`. See [Types](/docs/types) for all the rules.
+
+The document has the same rules as the TypeScript client, also in two places where the Go server is less strict. The server accepts `null` for a required list, map or `[]byte` in a request, but the document does not allow it. The server can also send an integer above 2^53-1, but the document does not allow a larger value. For IDs in JSON that can be larger, use `,string`, as [Integers](/docs/types#integers) shows.
+
+## What the document leaves out
+
+Morph writes only what it can read from your Go types and comments. A reader of the document does not see these parts of your API:
+
+| Not in the document | What the reader sees | What you can do |
+| --- | --- | --- |
+| Authentication | No sign that a route needs a sign-in or a header | Write it in the comment of the function |
+| The errors of a route, such as 404 with `NOT_FOUND` | One `default` response for all errors, with the fields `code`, `message` and sometimes `field` | Write the important codes in the comment of the function |
+| The rules in `Validate`, such as "the title must not be empty" | Only the type of the field, such as `string` | Write the rule in the comment of the field |
+| Routes in `[...slug]` and `[[...slug]]` folders | Nothing. The route is missing, because OpenAPI has no standard form for these URLs. The route still works, and the TypeScript client has it | Describe the route in your own docs |
+| `route.ts` files and Go routes that you wrote without Morph | Nothing. The route is missing | Describe the route in your own docs |
+
+A route with `*morph.Context` shows the statuses 200 and 201, also if your code sends only one of them.
+
+Each time a command makes the document, it prints a warning for each catch-all route:
+
+```text
+warning: GET /api/docs/[...slug] (docs.bySlug) is not in the OpenAPI document, because OpenAPI has no standard form for catch-all segments.
+```
+
+The warning does not change the exit code.
+
+## Problems
+
+### The document is old
+
+```text
+public/openapi.json:1:1 MORPH301 Generated output is stale.
+Run morph generate.
+```
+
+`npx morph check` prints this error if the document is missing, or if something changed after Morph wrote it: a route, a comment, `basePath` or `trailingSlash` in `morph.config.json`, or the `name` or `version` in `package.json`. Run `npx morph generate` and commit the result.
+
+### Morph did not write the file
+
+```text
+public/openapi.json:1:1 MORPH303 Morph did not write this file, or it was edited after Morph wrote it.
+Move or delete the file, or set another path in "openapi" in morph.config.json. Then run morph generate.
+```
+
+Morph never overwrites your own file. You get this error in three cases: the file is from you or another tool, someone edited the document, or a Git merge left conflict lines in it.
+
+1. Check whether the file has something that you need. If it does, move the file.
+2. If it does not, delete the file.
+3. If the error is in the terminal of a running `dev` or `watch`, there is nothing more to do: Morph generates again as soon as the file changes. Otherwise, run the command in the last sentence of the error. It is not the same for all commands:
+
+| The error comes from | Run |
+| --- | --- |
+| `generate`, `check`, or the start of `dev` or `watch` | `npx morph generate`. Then start `dev` or `watch` again |
+| `openapi` | `npx morph openapi` |
+| `add`, `init`, `upgrade`, `adapter add`, `adapter remove` | The same command again. The error then ends with `Then run the same command again.` |
+
+For the commands in the last row, `npx morph generate` does not always finish the work. After an error in `add`, the Go file of the new route does not exist, and `generate` does not create it. After an error in `adapter remove`, the package of the adapter is still installed. In `upgrade`, the error comes from its last step, which is `init`. The new release is already installed, and the second `upgrade` runs `init` again.
+
+Until you fix the error, Morph does not write the other generated files either, such as the TypeScript client. `add` writes nothing at all. `init`, `upgrade` and `adapter` keep the changes that they made before the error, such as the new `adapters` list in `morph.config.json`. The second run does the other steps. `dev` and `watch` stop if the error is there at the start. Later, they print the error and continue to run. They print it as soon as someone edits the document, not only after the next change of a route.
+
+### The old document is still there
+
+Morph never deletes a document. If you change the path in `openapi` or remove the option, the old file stays, and Morph does not update it. Delete it yourself. A file in `public` stays public until you delete it.
+
+Next, run code before your routes in [Middleware](/docs/middleware).

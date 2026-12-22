@@ -56,7 +56,7 @@ if (planned.length > 0) {
 	for (const release of planned) {
 		if (!release.newVersion.startsWith("0.")) {
 			errors.push(
-				`${release.name} would be released as ${release.newVersion}. Morph stays on 0.x: use "minor" for breaking changes and "patch" for the rest.`
+				`${release.name} would be released as ${release.newVersion}. Morph stays on 0.x: use "minor" for features and breaking changes, and "patch" for the rest.`
 			);
 		}
 	}

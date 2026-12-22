@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/morphtools/morph/internal/layout"
 	"github.com/morphtools/morph/internal/setup"
 )
 
@@ -17,6 +20,9 @@ var supportedAdapters = []string{"tanstack", "swr"}
 
 // configFile is the Morph config file in the app root.
 const configFile = "morph.config.json"
+
+// defaultDocument is where morph openapi writes the OpenAPI document without "openapi" in the config.
+const defaultDocument = "openapi.json"
 
 // basePathPattern matches the basePath values that morph.config.json accepts.
 var basePathPattern = regexp.MustCompile(`^(/[a-zA-Z0-9_-]+)*$`)
@@ -38,6 +44,9 @@ type appConfig struct {
 	TrailingSlash bool
 	// NoAgentFiles is "agentFiles": false. Then init and dev do not change AGENTS.md or CLAUDE.md.
 	NoAgentFiles bool
+	// OpenAPI is the path of the OpenAPI document, relative to the app root and with forward
+	// slashes. Without it, only morph openapi writes the document.
+	OpenAPI string
 }
 
 // stripBOM removes a UTF-8 byte order mark, which some Windows editors write and JSON rejects.
@@ -115,6 +124,17 @@ func readConfig(root string) (appConfig, error) {
 				return cfg, fmt.Errorf("%s: agentFiles must be true or false", configFile)
 			}
 			cfg.NoAgentFiles = !on
+		case "openapi":
+			const ext = ".json"
+			if json.Unmarshal(value, &cfg.OpenAPI) != nil || !fs.ValidPath(cfg.OpenAPI) || strings.Contains(cfg.OpenAPI, `\`) || path.Base(cfg.OpenAPI) == ext || !strings.HasSuffix(cfg.OpenAPI, ext) {
+				return cfg, fmt.Errorf("%s: openapi must be the path of a .json file in the app, such as public/openapi.json", configFile)
+			}
+			// The document would create the folder, and the app would then have the root layout.
+			// Some file systems ignore the case of a name.
+			folder, _, nested := strings.Cut(cfg.OpenAPI, "/")
+			if nested && (strings.EqualFold(folder, "app") || strings.EqualFold(folder, "pages")) && layout.Detect(root).App == "src/app" {
+				return cfg, fmt.Errorf(`%s: openapi must not be in %q, because Next.js does not serve src/app in an app with a root app or pages folder. Use a path such as "src/app/openapi.json/document.json" or "public/openapi.json"`, configFile, folder)
+			}
 		case "adapters":
 			if json.Unmarshal(value, &cfg.Adapters) != nil || cfg.Adapters == nil {
 				return cfg, fmt.Errorf("%s: adapters must be an array of names", configFile)

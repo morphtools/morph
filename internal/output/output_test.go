@@ -2,8 +2,11 @@ package output
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -358,4 +361,153 @@ func TestLinkedUnservedParents(t *testing.T) {
 	if err := CheckLinks(root); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// A JSON document has no comments, so its x-morph member protects it.
+func TestDocumentOwnership(t *testing.T) {
+	const name = "public/openapi.json"
+	body := []byte("{\n  \"openapi\": \"3.1.0\",\n  \"info\": {\n    \"title\": \"A & B\",\n    \"maximum\": 9007199254740991\n  }\n}\n")
+	put := func(t *testing.T, root string, data []byte) {
+		t.Helper()
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// generate writes the document for body in a new app and returns its content.
+	generate := func(t *testing.T) (root string, doc []byte) {
+		t.Helper()
+		root = t.TempDir()
+		change, err := PlanDocument(root, name, body)
+		if err != nil || change == nil || change.Path != name {
+			t.Fatal(change, err)
+		}
+		if err := Apply(root, []Change{*change}); err != nil {
+			t.Fatal(err)
+		}
+		doc, err = os.ReadFile(filepath.Join(root, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return root, doc
+	}
+	current := func(t *testing.T, root string) {
+		t.Helper()
+		if change, err := PlanDocument(root, name, body); err != nil || change != nil {
+			t.Fatal(change, err)
+		}
+	}
+	// foreign checks that Morph refuses data and does not change it.
+	foreign := func(t *testing.T, root string, data []byte) {
+		t.Helper()
+		put(t, root, data)
+		if change, err := PlanDocument(root, name, body); !errors.Is(err, ErrForeignDocument) || change != nil {
+			t.Errorf("%q: %v, %v", data, change, err)
+		}
+		if got, err := os.ReadFile(filepath.Join(root, name)); err != nil || !bytes.Equal(got, data) {
+			t.Errorf("%q changed to %q: %v", data, got, err)
+		}
+	}
+	compact := func(t *testing.T, doc []byte) []byte {
+		t.Helper()
+		var b bytes.Buffer
+		if err := json.Compact(&b, doc); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+
+	t.Run("new", func(t *testing.T) {
+		root, doc := generate(t)
+		// The bytes of body stay, and x-morph is the last member.
+		rest, ok := bytes.CutPrefix(doc, bytes.TrimSuffix(body, []byte("\n}\n")))
+		if !ok || !regexp.MustCompile(`^,\n  "x-morph": \{\n    "sha256": "[0-9a-f]{64}"\n  \}\n\}\n$`).Match(rest) || !json.Valid(doc) {
+			t.Fatalf("%s", doc)
+		}
+		current(t, root)
+	})
+	t.Run("formatted", func(t *testing.T) {
+		root, doc := generate(t)
+		put(t, root, compact(t, doc))
+		current(t, root)
+		put(t, root, bytes.ReplaceAll(doc, []byte("\n"), []byte("\r\n")))
+		current(t, root)
+		// Marshal of a map sorts the keys and escapes the ampersand.
+		var members map[string]any
+		if err := json.Unmarshal(doc, &members); err != nil {
+			t.Fatal(err)
+		}
+		sorted, err := json.Marshal(members)
+		if err != nil {
+			t.Fatal(err)
+		}
+		put(t, root, sorted)
+		current(t, root)
+	})
+	t.Run("stale", func(t *testing.T) {
+		root, doc := generate(t)
+		other := bytes.Replace(body, []byte("A & B"), []byte("C"), 1)
+		for _, old := range [][]byte{doc, compact(t, doc)} {
+			put(t, root, old)
+			change, err := PlanDocument(root, name, other)
+			if err != nil || change == nil || !bytes.Contains(change.Data, []byte(`"title": "C"`)) {
+				t.Fatal(change, err)
+			}
+		}
+	})
+	t.Run("edited", func(t *testing.T) {
+		root, doc := generate(t)
+		for _, edit := range [][2]string{
+			{"A & B", "Mine"},
+			{`"info": {`, `"mine": true, "info": {`},
+			{`"openapi": "3.1.0"`, `"openapi": "3.1.0", "openapi": "3.1.0"`},
+			{`"title"`, `"title": "A & B", "title"`},
+			{`"sha256": "`, `"sha256": "0`},
+			{`"sha256"`, `"note": "mine", "sha256"`},
+		} {
+			edited := bytes.Replace(doc, []byte(edit[0]), []byte(edit[1]), 1)
+			if bytes.Equal(edited, doc) {
+				t.Fatal("no edit for", edit[0])
+			}
+			foreign(t, root, edited)
+		}
+		foreign(t, root, append(bytes.Clone(doc), "{}"...))
+	})
+	t.Run("foreign", func(t *testing.T) {
+		root := t.TempDir()
+		for _, data := range []string{
+			`{"openapi":"3.1.0"}`, `[]`, ``, `not json`, `null`,
+			`{"x-morph":null}`, `{"x-morph":"mine"}`, `{"x-morph":{"sha256":1}}`,
+		} {
+			foreign(t, root, []byte(data))
+		}
+	})
+	t.Run("link", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.Mkdir(filepath.Join(root, "real"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("real", filepath.Join(root, "public")); err != nil {
+			t.Skip(err)
+		}
+		change, err := PlanDocument(root, name, body)
+		if _, ok := errors.AsType[*LinkError](err); !ok || change != nil {
+			t.Fatal(change, err)
+		}
+	})
+	// Only readable content can be foreign. Other problems keep their own error.
+	t.Run("unreadable", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, name), 0755); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{name, "../openapi.json"} {
+			if change, err := PlanDocument(root, name, body); err == nil || errors.Is(err, ErrForeignDocument) || change != nil {
+				t.Errorf("%s: %v, %v", name, change, err)
+			}
+		}
+	})
 }

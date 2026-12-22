@@ -49,7 +49,7 @@ function printReport(error, fix, code = "MORPH500") {
 			warnings: [],
 			error,
 		};
-	} else if (["add", "adapter", "generate", "routes", "check"].includes(args[0])) {
+	} else if (["add", "adapter", "generate", "routes", "openapi", "check"].includes(args[0])) {
 		// The same fields as a diagnostic of the Go CLI. An error without a location has empty ones.
 		const diagnostic = { source: "", line: 0, column: 0, code, message: error, fix };
 		report = { version: 1, operations: [], diagnostics: [diagnostic] };
@@ -321,7 +321,8 @@ function checkVersions() {
 // morph packages` without the launcher. Arguments after -- belong to next dev.
 const own = args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
 const wantsHelp = own.some((arg) => ["-h", "-help", "--help"].includes(arg));
-if (["add", "adapter", "generate", "routes", "check", "watch", "dev"].includes(args[0]) && !wantsHelp) checkVersions();
+if (["add", "adapter", "generate", "routes", "openapi", "check", "watch", "dev"].includes(args[0]) && !wantsHelp)
+	checkVersions();
 
 if (args[0] === "init" && !declared()) {
 	const work = hidingWorkspace();

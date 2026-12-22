@@ -4,6 +4,8 @@ package output
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -71,20 +73,8 @@ func Plan(root string, files map[string][]byte) ([]Change, error) {
 	var changes []Change
 	for name := range candidates {
 		path := filepath.Join(root, name)
-		for p := path; p != root; p = filepath.Dir(p) {
-			info, err := os.Lstat(p)
-			if os.IsNotExist(err) {
-				continue
-			}
-			if err != nil {
-				return nil, err
-			}
-			if info.Mode()&os.ModeSymlink != 0 {
-				return nil, &LinkError{
-					Problem: fmt.Sprintf("%s is a symbolic link, and Morph does not write generated files such as %s through a link", rel(root, p), name),
-					Fix:     "Replace the link with a regular folder or file.",
-				}
-			}
+		if err := RefuseLink(root, name); err != nil {
+			return nil, err
 		}
 		data, wanted := files[name]
 		old, err := os.ReadFile(path)
@@ -113,6 +103,91 @@ func Plan(root string, files map[string][]byte) ([]Change, error) {
 	}
 	sort.Slice(changes, func(i, j int) bool { return changes[i].Path < changes[j].Path })
 	return changes, nil
+}
+
+// ErrForeignDocument is a file in place of a generated JSON document that Morph does not replace.
+var ErrForeignDocument = errors.New("Morph did not write this file, or it was edited after Morph wrote it.")
+
+// PlanDocument returns the change that brings the JSON document name up to date, or nil when its
+// content is current. body is a nonempty object without x-morph. A file that Morph did not write,
+// or that was edited, gives ErrForeignDocument.
+//
+// JSON has no comments for Marker, so the last member of the document, x-morph, holds the checksum.
+// It covers the canonical JSON of the other members, so a formatter does not make the document
+// foreign or stale.
+func PlanDocument(root, name string, body []byte) (*Change, error) {
+	if !fs.ValidPath(name) {
+		return nil, fmt.Errorf("unsafe output path %q", name)
+	}
+	if err := RefuseLink(root, name); err != nil {
+		return nil, err
+	}
+	sum, _, err := checksum(body)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	old, err := os.ReadFile(filepath.Join(root, name))
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	if err == nil {
+		oldSum, recorded, err := checksum(old)
+		if err != nil || recorded != oldSum {
+			return nil, ErrForeignDocument
+		}
+		if oldSum == sum {
+			return nil, nil
+		}
+	}
+	const space = " \t\r\n"
+	members := bytes.TrimRight(bytes.TrimSuffix(bytes.TrimRight(body, space), []byte("}")), space)
+	return &Change{name, fmt.Appendf(nil, "%s,\n  \"x-morph\": {\n    \"sha256\": \"%s\"\n  }\n}\n", members, sum)}, nil
+}
+
+// checksum returns the hex SHA-256 of the canonical JSON (RFC 8785) of the object doc without
+// x-morph, and the checksum that x-morph records, or "" when x-morph is absent or has another form.
+// Invalid JSON and duplicate names are errors.
+func checksum(doc []byte) (sum, recorded string, err error) {
+	var members map[string]jsontext.Value
+	if err := jsonv2.Unmarshal(doc, &members); err != nil {
+		return "", "", err
+	}
+	var mark struct {
+		SHA256 string `json:"sha256"`
+	}
+	if value, ok := members["x-morph"]; ok && jsonv2.Unmarshal(value, &mark, jsonv2.RejectUnknownMembers(true)) == nil {
+		recorded = mark.SHA256
+	}
+	delete(members, "x-morph")
+	rest, err := jsonv2.Marshal(members)
+	if err != nil {
+		return "", "", err
+	}
+	canonical := jsontext.Value(rest)
+	if err := canonical.Canonicalize(); err != nil {
+		return "", "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(canonical)), recorded, nil
+}
+
+// RefuseLink returns a LinkError when name, or one of its parent folders in root, is a symbolic link.
+func RefuseLink(root, name string) error {
+	for p := filepath.Join(root, name); p != root; p = filepath.Dir(p) {
+		info, err := os.Lstat(p)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return &LinkError{
+				Problem: fmt.Sprintf("%s is a symbolic link, and Morph does not write generated files such as %s through a link", rel(root, p), name),
+				Fix:     "Replace the link with a regular folder or file.",
+			}
+		}
+	}
+	return nil
 }
 
 // LinkError is a symbolic link that Morph refuses because it can hide or change generated output.

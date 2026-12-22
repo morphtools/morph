@@ -12,6 +12,7 @@
 		"swr",
 		"validation-and-errors",
 		"standard-schema",
+		"openapi",
 		"middleware",
 		"authentication",
 		"types",

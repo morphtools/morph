@@ -437,6 +437,27 @@ h.ServeHTTP(w, r)
 
 Go cannot test a folder such as `[id]`. See [Limits](/docs/limits#go-tools).
 
+## Descriptions
+
+A normal Go comment describes a route, a type or a field:
+
+```go title="src/app/api/posts/[id]/rename.go, shortened"
+type RenameInput struct {
+	PathParams
+	// The new title, as plain text.
+	Title string `json:"title"`
+}
+
+// Renames a post. The ID of the post stays the same.
+//
+// morph:PATCH
+func rename(r *http.Request, in RenameInput) (Post, error) {
+```
+
+The comment above the function is also in the TypeScript client, so your editor shows it at each call. If you write an [OpenAPI document](/docs/openapi), all these comments are in it as descriptions. See [Descriptions](/docs/openapi#descriptions) for the rules, and for how to describe `[id]`.
+
+Everyone who can read the document can read these comments. Do not put private notes in them.
+
 ## Share types between folders
 
 Go cannot import a package from a folder such as `[id]`. Put shared types and code in a normal package. Routes in different folders can share one input type. Its exported TypeScript type has the path fields of the Go type: required, and `Array<string>` for a catch-all. If a path field needs another TypeScript type in one of the routes, such as an optional catch-all or a catch-all next to `[id]`, the client writes the input type of that route in full. So the exported type does not change when you add or remove other routes.
