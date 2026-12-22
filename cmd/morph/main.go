@@ -456,7 +456,8 @@ func (r *report) addBasePath(base string) {
 }
 
 // watchState is what the watcher keeps between generation runs. The watcher generates again
-// after each change, so its output never asks the user to run morph generate.
+// after each change, so its output does not ask the user to run morph generate. MORPH303 is the
+// exception, because the watcher does not poll the OpenAPI document.
 type watchState struct {
 	before      []byte                // The snapshot before this run, or nil for the first run.
 	warnings    []string              // The warnings of the last run.
@@ -723,11 +724,16 @@ func (r *report) runRoutes(root string, cfg appConfig, args []string, w *watchSt
 		change, err := output.PlanDocument(root, document, body)
 		if errors.Is(err, output.ErrForeignDocument) {
 			// The watcher does not poll the document, so there too the user runs the command.
+			next := rerun(args)
+			if args[0] == "add" || args[0] == "init" {
+				// morph generate creates no route and finishes no step of init or adapter.
+				next = "the same command again"
+			}
 			r.Diagnostics = append(r.Diagnostics, contract.Diagnostic{
 				Location: contract.Location{Source: document, Line: 1, Column: 1},
 				Code:     "MORPH303",
 				Message:  err.Error(),
-				Fix:      fmt.Sprintf(`Move or delete the file, or set another path in "openapi" in %s. Then run %s.`, configFile, rerun(args)),
+				Fix:      fmt.Sprintf(`Move or delete the file, or set another path in "openapi" in %s. Then run %s.`, configFile, next),
 			})
 			return nil
 		}

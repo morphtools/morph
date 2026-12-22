@@ -309,9 +309,11 @@ func applyAdapters(root string, a adapterArgs, skip []string, record func(string
 		record(configFile)
 		cfg.Adapters = adapters
 	}
-	args := []string{"init", "--dry-run"}
-	if !a.dryRun {
-		args = []string{"generate"}
+	// Generation is one step of the command, as in init, so an error asks for the same command again.
+	args := []string{"init"}
+	if a.dryRun {
+		args = append(args, "--dry-run")
+	} else {
 		if err := cfg.checkAdapters(); err != nil {
 			return err
 		}

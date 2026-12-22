@@ -193,6 +193,18 @@ func TestOpenAPIURLs(t *testing.T) {
 	}
 }
 
+// foreignDocument is the diagnostic of a document that Morph does not replace. next ends its fix.
+func foreignDocument(next string) contract.Diagnostic {
+	return contract.Diagnostic{
+		Location: contract.Location{Source: publicDocument, Line: 1, Column: 1},
+		Code:     "MORPH303",
+		Message:  "Morph did not write this file, or it was edited after Morph wrote it.",
+		Fix:      `Move or delete the file, or set another path in "openapi" in morph.config.json. Then run ` + next + ".",
+	}
+}
+
+const sameCommand = "the same command again"
+
 func TestOpenAPIForeignFile(t *testing.T) {
 	root := app(t)
 	const foreign = "{\"openapi\":\"3.1.0\"}\n"
@@ -210,16 +222,8 @@ func TestOpenAPIForeignFile(t *testing.T) {
 		if err := run(root, args, nil, &r); err != nil {
 			t.Fatal(args, err)
 		}
-		command := "morph generate"
-		if args[0] == "openapi" {
-			command = "morph openapi"
-		}
-		want := contract.Diagnostic{
-			Location: contract.Location{Source: publicDocument, Line: 1, Column: 1},
-			Code:     "MORPH303",
-			Message:  "Morph did not write this file, or it was edited after Morph wrote it.",
-			Fix:      `Move or delete the file, or set another path in "openapi" in morph.config.json. Then run ` + command + ".",
-		}
+		next := map[string]string{"add": sameCommand, "generate": "morph generate", "check": "morph generate", "openapi": "morph openapi"}
+		want := foreignDocument(next[args[0]])
 		if !slices.Equal(r.Diagnostics, []contract.Diagnostic{want}) || len(r.Changes)+len(r.Removed) != 0 {
 			t.Fatalf("%v: %+v", args, r)
 		}
@@ -227,6 +231,86 @@ func TestOpenAPIForeignFile(t *testing.T) {
 			t.Fatal(args, "wrote a file")
 		}
 	}
+}
+
+// morph generate does not finish the work of these commands, but the same command does.
+func TestOpenAPIForeignFileRetry(t *testing.T) {
+	const foreign = "{}\n"
+	const swr = `"@morphtools/swr":"0.1.0"`
+	packages := func(more string) string {
+		return `{"scripts":{"dev":"morph dev","build":"morph check && next build"},"dependencies":{"next":"16.5.1","@morphtools/core":"0.1.0","swr":"2.3.0"` + more + `}}`
+	}
+	setUp := func(t *testing.T, adapters, more string) string {
+		root := readyApp(t, app(t))
+		write(t, root, "package.json", packages(more))
+		write(t, root, "package-lock.json", "{}")
+		write(t, root, "src/app/api/posts/list.go", listPosts)
+		write(t, root, configFile, `{"openapi":"public/openapi.json","adapters":[`+adapters+`]}`)
+		invoke(t, root, "generate")
+		write(t, root, publicDocument, foreign)
+		return root
+	}
+	// retry runs the command with the foreign document, and again without it.
+	retry := func(t *testing.T, root string, command func() ([]contract.Diagnostic, error)) {
+		t.Helper()
+		if ds, err := command(); err != nil || !slices.Equal(ds, []contract.Diagnostic{foreignDocument(sameCommand)}) || read(t, root, publicDocument) != foreign {
+			t.Fatal(err, ds)
+		}
+		remove(t, root, publicDocument)
+		if ds, err := command(); err != nil || len(ds) != 0 || readDocument(t, root, publicDocument).Paths["/api/posts"] == nil {
+			t.Fatal(err, ds)
+		}
+		invoke(t, root, "check")
+	}
+
+	t.Run("add", func(t *testing.T) {
+		root := setUp(t, "", "")
+		retry(t, root, func() ([]contract.Diagnostic, error) {
+			var r report
+			err := run(root, []string{"add", "GET", "/users"}, nil, &r)
+			if created := exists(root, "src/app/api/users/list.go"); created != (len(r.Diagnostics) == 0) {
+				t.Fatal("created the Go file:", created)
+			}
+			return r.Diagnostics, err
+		})
+		if readDocument(t, root, publicDocument).Paths["/api/users"] == nil {
+			t.Fatal("the document does not have the route")
+		}
+	})
+	t.Run("init", func(t *testing.T) {
+		root := setUp(t, "", "")
+		remove(t, root, "src/morph")
+		retry(t, root, func() ([]contract.Diagnostic, error) {
+			r, err := setupApp(root, setupOptions{workspace: root, noAgentFiles: true})
+			return r.Diagnostics, err
+		})
+	})
+	t.Run("adapter add", func(t *testing.T) {
+		root := setUp(t, "", ","+swr)
+		retry(t, root, func() ([]contract.Diagnostic, error) {
+			r, _, err := runAdapter(root, adapterArgs{sub: "add", names: []string{"swr"}}, func(_, name string, args ...string) error {
+				t.Fatalf("unexpected command: %s %v", name, args)
+				return nil
+			})
+			return r.Diagnostics, err
+		})
+		if !exists(root, "src/morph/swr.ts") {
+			t.Fatal("no adapter file")
+		}
+	})
+	t.Run("adapter remove", func(t *testing.T) {
+		root := setUp(t, `"swr"`, ","+swr)
+		retry(t, root, func() ([]contract.Diagnostic, error) {
+			r, _, err := runAdapter(root, adapterArgs{sub: "remove", names: []string{"swr"}}, func(string, string, ...string) error {
+				write(t, root, "package.json", packages(""))
+				return nil
+			})
+			return r.Diagnostics, err
+		})
+		if exists(root, "src/morph/swr.ts") || strings.Contains(read(t, root, "package.json"), swr) {
+			t.Fatal("the adapter is still there")
+		}
+	})
 }
 
 func TestOpenAPIConfigErrors(t *testing.T) {
@@ -318,6 +402,15 @@ func TestOpenAPIAdapter(t *testing.T) {
 			t.Fatal(dryRun, err, r)
 		}
 	}
+	// remove also updates an old document.
+	before := read(t, root, publicDocument)
+	write(t, root, "app/api/users/list.go", listPosts)
+	var r report
+	err := applyAdapters(root, adapterArgs{sub: "remove", names: []string{"swr"}}, nil, func(string) {}, &r)
+	if err != nil || len(r.Diagnostics) != 0 || !slices.Contains(r.Changes, publicDocument) || !slices.Contains(r.Removed, "morph/swr.ts") || read(t, root, publicDocument) == before {
+		t.Fatal(err, r)
+	}
+	invoke(t, root, "check")
 }
 
 // Agents read the comments of the routes from routes --json.
