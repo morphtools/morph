@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { ogCard } from "@/lib/og";
 import { getPageImage, source } from "@/lib/source";
 
-/** The card has the logos of sponsors, so it is made again as often as the site reads them: every 12 hours. */
+/** The card has the largest sponsors, so it is made again as often as the site reads them: every 12 hours. */
 export const revalidate = 43200;
 
 export async function GET(_req: Request, props: { params: Promise<{ slug: string[] }> }) {
