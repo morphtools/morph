@@ -15,14 +15,19 @@ export type Sponsor = {
 };
 
 /** The tiers on GitHub Sponsors. */
-export type Tier = "special" | "partner" | "sponsor" | "backer" | "supporter";
+export type Tier = "premier" | "special" | "partner" | "sponsor" | "backer" | "supporter";
 
 /** What each tier costs and gives, highest first. A sponsor goes in the highest tier that their monthly amount reaches. */
 export const tiers: Record<Tier, { name: string; price: number; perk: string }> = {
+	premier: {
+		name: "Premier sponsor",
+		price: 1000,
+		perk: "Your logo in its own row, larger and above every other sponsor, and a private chat channel with the maintainer.",
+	},
 	special: {
 		name: "Special sponsor",
 		price: 500,
-		perk: "Your logo first, above every other sponsor, and in the sidebar of every docs page.",
+		perk: "A larger logo, above the partners, here and in the READMEs, and in the sidebar of every docs page.",
 	},
 	partner: {
 		name: "Partner",
@@ -40,8 +45,11 @@ export const tiers: Record<Tier, { name: string; price: number; perk: string }> 
  */
 export type Sponsors = Record<Tier | "notable" | "past", Sponsor[]>;
 
-/** The number of places each row shows. A place with no sponsor stays empty and links to GitHub Sponsors. */
-export const places = { special: 3, partner: 3, sponsor: 6, people: 16 };
+/**
+ * The number of places each row shows. A place with no sponsor stays empty and links to GitHub Sponsors.
+ * The premier row has no empty places, so it only shows when it has a sponsor.
+ */
+export const places = { premier: 0, special: 3, partner: 3, sponsor: 6, people: 16 };
 
 /** How many empty places a row needs after its sponsors, to reach its size. */
 export function emptyPlaces(filled: number, size: number) {

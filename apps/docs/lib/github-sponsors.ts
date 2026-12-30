@@ -20,6 +20,6 @@ export async function getSponsors(): Promise<Sponsors> {
 		return (await response.json()) as Sponsors;
 	} catch (error) {
 		console.error("Could not read the sponsors:", error);
-		return { special: [], partner: [], sponsor: [], backer: [], supporter: [], notable: [], past: [] };
+		return { premier: [], special: [], partner: [], sponsor: [], backer: [], supporter: [], notable: [], past: [] };
 	}
 }

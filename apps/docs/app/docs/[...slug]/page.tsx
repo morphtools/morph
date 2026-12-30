@@ -23,7 +23,14 @@ export default async function Page(props: { params: Promise<{ slug: string[] }> 
 		<DocsPage
 			toc={toc}
 			tableOfContent={{
-				footer: <DocsSponsors special={sponsors.special} partner={sponsors.partner} className="mt-8" />,
+				footer: (
+					<DocsSponsors
+						premier={sponsors.premier}
+						special={sponsors.special}
+						partner={sponsors.partner}
+						className="mt-8"
+					/>
+				),
 			}}
 		>
 			<JsonLd

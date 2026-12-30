@@ -7,11 +7,17 @@ import { emptyPlaces, places } from "@/lib/sponsors";
 import { cn } from "@/lib/utils";
 
 /**
- * Each tier has its own size and shape: special places are round on the Go side and square on the TypeScript side,
- * like the logo. Special places alternate the two colors of the logo. Past sponsors come last: in color for those who
- * gave $100 or more, small and grey for the others.
+ * Each tier has its own size and shape: premier and special places are round on the Go side and square on the TypeScript
+ * side, like the logo. Special places alternate the two colors of the logo. Past sponsors come last: in color for those
+ * who gave $100 or more, small and grey for the others.
  */
 const tiers = [
+	{
+		key: "premier",
+		size: places.premier,
+		className: "h-20 w-56 rounded-[2.5rem_6px_6px_2.5rem] sm:h-24 sm:w-74",
+		empty: "",
+	},
 	{
 		key: "special",
 		size: places.special,
@@ -47,6 +53,7 @@ export async function Sponsors() {
 			</a>
 			{tiers.map((tier) => {
 				const companies = sponsors[tier.key];
+				if (companies.length === 0 && tier.size === 0) return null;
 				return (
 					<div key={tier.key} className="flex flex-wrap justify-center gap-3">
 						{companies.map((company) => (
