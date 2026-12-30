@@ -32,36 +32,36 @@ export function wrap(text: string, maxChars: number): string[] {
 const drawable = ["image/svg+xml", "image/png", "image/jpeg"];
 
 /**
- * The logos of the premier and special sponsors, for the dark background of the card. A logo that cannot be read is
- * left out, because Satori would fail and the card with it.
+ * The premier and special sponsors, with their symbol as data. It is not the logo, which can already say "Sponsored by".
+ * A sponsor whose symbol cannot be read is left out, because Satori would fail and the card with it.
  */
-async function loadSponsorLogos() {
+async function loadLargestSponsors() {
 	const { premier, special } = await getSponsors();
-	const logos = await Promise.all(
-		[...premier, ...special].map(async ({ login, image, logo, logoDark }) => {
+	const sponsors = await Promise.all(
+		[...premier, ...special].map(async ({ login, name, image }) => {
 			try {
-				const response = await fetch(logoDark ?? logo ?? image);
+				const response = await fetch(image);
 				const type = response.headers.get("content-type")?.split(";")[0] ?? "";
 				if (!response.ok || !drawable.includes(type)) throw new Error(`HTTP ${response.status}, ${type}`);
 				const data = Buffer.from(await response.arrayBuffer()).toString("base64");
-				return [{ login, src: `data:${type};base64,${data}` }];
+				return [{ login, name, src: `data:${type};base64,${data}` }];
 			} catch (error) {
-				console.error(`Could not read the logo of ${login}:`, error);
+				console.error(`Could not read the symbol of ${login}:`, error);
 				return [];
 			}
 		})
 	);
-	return logos.flat();
+	return sponsors.flat();
 }
 
 /**
  * The social card of every page: a title, a description, a dashed rule, and the white Morph mark at the bottom, with
- * the logos of the premier and special sponsors or else the site address. A title array sets the title lines; a string
- * wraps.
+ * the premier and special sponsors or else the site address. More than three sponsors show without their names. A title
+ * array sets the title lines; a string wraps.
  */
 export async function ogCard({ title, description }: { title: string | string[]; description: string }) {
 	const titleLines = typeof title === "string" ? wrap(title, 23) : title.map((l) => l.replaceAll(" ", " "));
-	const [logos, fonts] = await Promise.all([loadSponsorLogos(), loadGeist()]);
+	const [sponsors, fonts] = await Promise.all([loadLargestSponsors(), loadGeist()]);
 	return new ImageResponse(
 		<div
 			style={{
@@ -107,18 +107,18 @@ export async function ogCard({ title, description }: { title: string | string[];
 						alignItems: "center",
 						gap: 28,
 						marginLeft: "auto",
-						fontSize: logos.length > 0 ? 24 : 32,
+						fontSize: sponsors.length > 0 ? 24 : 32,
 						color: "rgba(240,240,240,0.55)",
 					}}
 				>
-					{logos.length > 0 ? "Sponsored by" : "morphtools.dev"}
-					{logos.map(({ login, src }) => (
-						<img
-							key={login}
-							src={src}
-							alt=""
-							style={{ height: 48, maxWidth: Math.min(240, 520 / logos.length), objectFit: "contain" }}
-						/>
+					{sponsors.length > 0 ? "Sponsored by" : "morphtools.dev"}
+					{sponsors.map(({ login, name, src }) => (
+						<div key={login} style={{ display: "flex", alignItems: "center", gap: 12 }}>
+							<img src={src} alt="" width={44} height={44} style={{ borderRadius: 10, objectFit: "contain" }} />
+							{sponsors.length <= 3 && (
+								<span style={{ fontSize: 30, fontWeight: 600, color: "white" }}>{name.replaceAll(" ", "\u00a0")}</span>
+							)}
+						</div>
 					))}
 				</div>
 			</div>
