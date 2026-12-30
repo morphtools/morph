@@ -1,5 +1,6 @@
 import { ImageResponse } from "next/og";
 import { markPath } from "@/components/logo";
+import { getSponsors } from "@/lib/github-sponsors";
 import { loadGeist } from "@/lib/og-fonts";
 import { site } from "@/lib/site";
 
@@ -27,12 +28,40 @@ export function wrap(text: string, maxChars: number): string[] {
 	return lines.map((l) => l.replaceAll(" ", " "));
 }
 
+/** The image types that Satori draws. */
+const drawable = ["image/svg+xml", "image/png", "image/jpeg"];
+
 /**
- * The social card of every page: a title, a description, a dashed rule, and the white Morph mark
- * with the site address at the bottom. A title array sets the title lines; a string wraps.
+ * The logos of the premier and special sponsors, for the dark background of the card. A logo that cannot be read is
+ * left out, because Satori would fail and the card with it.
+ */
+async function loadSponsorLogos() {
+	const { premier, special } = await getSponsors();
+	const logos = await Promise.all(
+		[...premier, ...special].map(async ({ login, image, logo, logoDark }) => {
+			try {
+				const response = await fetch(logoDark ?? logo ?? image);
+				const type = response.headers.get("content-type")?.split(";")[0] ?? "";
+				if (!response.ok || !drawable.includes(type)) throw new Error(`HTTP ${response.status}, ${type}`);
+				const data = Buffer.from(await response.arrayBuffer()).toString("base64");
+				return [{ login, src: `data:${type};base64,${data}` }];
+			} catch (error) {
+				console.error(`Could not read the logo of ${login}:`, error);
+				return [];
+			}
+		})
+	);
+	return logos.flat();
+}
+
+/**
+ * The social card of every page: a title, a description, a dashed rule, and the white Morph mark at the bottom, with
+ * the logos of the premier and special sponsors or else the site address. A title array sets the title lines; a string
+ * wraps.
  */
 export async function ogCard({ title, description }: { title: string | string[]; description: string }) {
 	const titleLines = typeof title === "string" ? wrap(title, 23) : title.map((l) => l.replaceAll(" ", " "));
+	const [logos, fonts] = await Promise.all([loadSponsorLogos(), loadGeist()]);
 	return new ImageResponse(
 		<div
 			style={{
@@ -72,9 +101,28 @@ export async function ogCard({ title, description }: { title: string | string[];
 					<path d={markPath} fill="white" />
 				</svg>
 				<span style={{ fontSize: 56, fontWeight: 600 }}>{site.name}</span>
-				<span style={{ marginLeft: "auto", fontSize: 32, color: "rgba(240,240,240,0.55)" }}>morphtools.dev</span>
+				<div
+					style={{
+						display: "flex",
+						alignItems: "center",
+						gap: 28,
+						marginLeft: "auto",
+						fontSize: logos.length > 0 ? 24 : 32,
+						color: "rgba(240,240,240,0.55)",
+					}}
+				>
+					{logos.length > 0 ? "Sponsored by" : "morphtools.dev"}
+					{logos.map(({ login, src }) => (
+						<img
+							key={login}
+							src={src}
+							alt=""
+							style={{ height: 48, maxWidth: Math.min(240, 520 / logos.length), objectFit: "contain" }}
+						/>
+					))}
+				</div>
 			</div>
 		</div>,
-		{ ...ogSize, fonts: await loadGeist() }
+		{ ...ogSize, fonts }
 	);
 }

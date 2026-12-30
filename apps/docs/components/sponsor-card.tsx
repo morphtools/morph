@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { site } from "@/lib/site";
 import { type Sponsor, type Tier, tiers } from "@/lib/sponsors";
+import { cn } from "@/lib/utils";
 
 type Place = {
 	className?: string;
@@ -16,6 +17,18 @@ const since = new Intl.DateTimeFormat("en", { month: "short", year: "numeric", t
 /** The website without the protocol, "www." or the last slash. */
 function hostOf(url: string) {
 	return url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+}
+
+/** What a company shows in its place: the logo for the current theme, or the avatar when it has no logo. */
+export function SponsorLogo({ sponsor: { name, image, logo, logoDark } }: { sponsor: Sponsor }) {
+	if (!logo) return <img src={image} alt={name} className="max-h-[55%] max-w-[70%] rounded-[4px] object-contain" />;
+	const size = "max-h-[60%] max-w-[80%] object-contain";
+	return (
+		<>
+			<img src={logo} alt={name} className={cn(size, logoDark && "dark:hidden")} />
+			{logoDark && <img src={logoDark} alt={name} className={cn(size, "hidden dark:block")} />}
+		</>
+	);
 }
 
 /** A place with a sponsor. On hover it shows who the sponsor is, their tier and their website. */
@@ -54,6 +67,7 @@ export function SponsorPlace({
 						<p className="truncate text-xs text-muted-foreground">{status}</p>
 					</div>
 				</div>
+				{sponsor.tagline && <p>{sponsor.tagline}</p>}
 				{sponsor.description && <p className="line-clamp-3 text-muted-foreground">{sponsor.description}</p>}
 				<div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
 					{sponsor.website && (

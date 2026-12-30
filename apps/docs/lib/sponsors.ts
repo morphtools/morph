@@ -1,10 +1,18 @@
-/** One sponsor as the site shows it. The image is a logo or an avatar. */
+/** One sponsor as the site shows it, from sponsors-data. */
 export type Sponsor = {
 	login: string;
 	name: string;
 	url: string;
+	/** The GitHub avatar, or a symbol that the sponsor chose. */
 	image: string;
-	/** A short text about the sponsor: the GitHub bio, the organization description, or a tagline from an override. */
+	/** The full logo with the name in it. The dark one is for the dark theme. */
+	logo?: string;
+	logoDark?: string;
+	/** A few words for below the logo, for partners and higher. */
+	tagline?: string;
+	/** True when the name shows next to the avatar, as for backers. */
+	showName?: boolean;
+	/** A longer text about the sponsor, such as the GitHub bio or the organization description. */
 	description?: string;
 	/** The website the sponsor shows on GitHub. */
 	website?: string;
@@ -27,7 +35,7 @@ export const tiers: Record<Tier, { name: string; price: number; perk: string }> 
 	special: {
 		name: "Special sponsor",
 		price: 500,
-		perk: "A larger logo, above the partners, here and in the READMEs, and in the sidebar of every docs page.",
+		perk: "A larger logo, above the partners, here and in the READMEs, in the sidebar of every docs page, and on the social images of the site.",
 	},
 	partner: {
 		name: "Partner",
