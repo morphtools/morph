@@ -135,6 +135,10 @@ Morph is free and MIT licensed. Sponsors keep it maintained. [Become a sponsor](
 
 <!-- sponsors:start -->
 <p align="center">
+  <a href="https://github.com/sponsors/TheEdoRan"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/TheEdoRan/sponsors-data/main/generated/labels/sponsor-dark.svg"><img src="https://raw.githubusercontent.com/TheEdoRan/sponsors-data/main/generated/labels/sponsor-light.svg" alt="Sponsors" title="Sponsors"></picture></a><br>
+  <a href="https://neon.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/TheEdoRan/sponsors-data/main/generated/companies/neon-open-source-treasury.morph-dark.svg"><img src="https://raw.githubusercontent.com/TheEdoRan/sponsors-data/main/generated/companies/neon-open-source-treasury.morph-light.svg" alt="Neon" title="Neon"></picture></a>
+</p>
+<p align="center">
   <a href="https://github.com/sponsors/TheEdoRan"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/TheEdoRan/sponsors-data/main/generated/labels/supporter-dark.svg"><img src="https://raw.githubusercontent.com/TheEdoRan/sponsors-data/main/generated/labels/supporter-light.svg" alt="Supporters" title="Supporters"></picture></a><br>
   <a href="https://github.com/sponsors/TheEdoRan"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/TheEdoRan/sponsors-data/main/generated/morph/supporter-dark.svg"><img src="https://raw.githubusercontent.com/TheEdoRan/sponsors-data/main/generated/morph/supporter-light.svg" alt="Supporters" title="Supporters"></picture></a>
 </p>
