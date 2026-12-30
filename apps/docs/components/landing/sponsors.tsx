@@ -1,5 +1,5 @@
 import { Heart, Plus } from "lucide-react";
-import { EmptyPlace, SponsorPlace } from "@/components/sponsor-card";
+import { EmptyPlace, SponsorLogo, SponsorPlace } from "@/components/sponsor-card";
 import { buttonVariants } from "@/components/ui/button";
 import { getSponsors } from "@/lib/github-sponsors";
 import { site } from "@/lib/site";
@@ -55,23 +55,24 @@ export async function Sponsors() {
 				const companies = sponsors[tier.key];
 				if (companies.length === 0 && tier.size === 0) return null;
 				return (
-					<div key={tier.key} className="flex flex-wrap justify-center gap-3">
+					<div key={tier.key} className="flex flex-wrap items-start justify-center gap-3">
 						{companies.map((company) => (
-							<SponsorPlace
-								key={company.login}
-								sponsor={company}
-								tier={tier.key}
-								className={cn(
-									"grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] place-items-center border bg-card",
-									tier.className
+							// The place sets the width, so that a long tagline wraps below it.
+							<div key={company.login} className="flex w-min flex-col items-center gap-1.5">
+								<SponsorPlace
+									sponsor={company}
+									tier={tier.key}
+									className={cn(
+										"grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] place-items-center border bg-card",
+										tier.className
+									)}
+								>
+									<SponsorLogo sponsor={company} />
+								</SponsorPlace>
+								{tier.key !== "sponsor" && company.tagline && (
+									<p className="text-center text-xs text-balance text-muted-foreground">{company.tagline}</p>
 								)}
-							>
-								<img
-									src={company.image}
-									alt={company.name}
-									className="max-h-[55%] max-w-[70%] rounded-[4px] object-contain"
-								/>
-							</SponsorPlace>
+							</div>
 						))}
 						{Array.from({ length: emptyPlaces(companies.length, tier.size) }, (_, index) => (
 							<EmptyPlace
@@ -91,12 +92,18 @@ export async function Sponsors() {
 			})}
 			<div className="mt-1.5 flex flex-wrap items-center justify-center gap-2">
 				{people.map(({ person, backer }) => (
-					<SponsorPlace key={person.login} sponsor={person} tier={backer ? "backer" : "supporter"}>
+					<SponsorPlace
+						key={person.login}
+						sponsor={person}
+						tier={backer ? "backer" : "supporter"}
+						className="flex items-center gap-2"
+					>
 						<img
 							src={person.image}
-							alt={person.name}
+							alt={person.showName ? "" : person.name}
 							className={cn("rounded-full bg-muted", backer ? "size-8" : "size-6.5")}
 						/>
+						{person.showName && <span className="mr-1.5 max-w-48 truncate text-sm">{person.name}</span>}
 					</SponsorPlace>
 				))}
 				{Array.from({ length: emptyPlaces(people.length, places.people) }, (_, index) => (

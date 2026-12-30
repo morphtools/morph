@@ -2,7 +2,7 @@
 
 import { Heart, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
-import { EmptyPlace, SponsorPlace } from "@/components/sponsor-card";
+import { EmptyPlace, SponsorLogo, SponsorPlace } from "@/components/sponsor-card";
 import { site } from "@/lib/site";
 import { emptyPlaces, places, type Sponsor } from "@/lib/sponsors";
 import { cn } from "@/lib/utils";
@@ -68,11 +68,7 @@ export function DocsSponsors({
 					side="left"
 					className="bg-fd-card mt-3.5 grid h-26 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] place-items-center rounded-[3.25rem_6px_6px_3.25rem] border"
 				>
-					<img
-						src={company.image}
-						alt={company.name}
-						className="max-h-[55%] max-w-[70%] rounded-[4px] object-contain"
-					/>
+					<SponsorLogo sponsor={company} />
 				</SponsorPlace>
 			))}
 			{shown ? (
@@ -83,7 +79,7 @@ export function DocsSponsors({
 					side="left"
 					className={cn(slot, "bg-fd-card border")}
 				>
-					<img src={shown.image} alt={shown.name} className="max-h-[50%] max-w-[65%] rounded-[4px] object-contain" />
+					<SponsorLogo sponsor={shown} />
 				</SponsorPlace>
 			) : (
 				<EmptyPlace
@@ -118,13 +114,9 @@ export function DocsSponsors({
 						sponsor={company}
 						tier="partner"
 						side="left"
-						className="bg-fd-card grid h-8 place-items-center border odd:rounded-full even:rounded-[4px]"
+						className="bg-fd-card grid h-8 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] place-items-center border odd:rounded-full even:rounded-[4px]"
 					>
-						<img
-							src={company.image}
-							alt={company.name}
-							className="max-h-[55%] max-w-[70%] rounded-[3px] object-contain"
-						/>
+						<SponsorLogo sponsor={company} />
 					</SponsorPlace>
 				))}
 				{Array.from({ length: emptyPlaces(partner.length, places.partner) }, (_, index) => (
