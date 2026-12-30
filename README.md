@@ -133,14 +133,20 @@ With 100 concurrent clients, the Morph Go route served **2.30× as many requests
 
 Morph is free and MIT licensed. Sponsors keep it maintained. [Become a sponsor](https://github.com/sponsors/TheEdoRan) to claim a spot here, on [morphtools.dev](https://morphtools.dev) and in the sidebar of the docs.
 
+<!-- sponsors:start -->
 <p align="center">
-  <a href="https://github.com/sponsors/TheEdoRan">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/TheEdoRan/sponsors-data/main/generated/morph-dark.svg">
-      <img src="https://raw.githubusercontent.com/TheEdoRan/sponsors-data/main/generated/morph-light.svg" alt="Morph sponsors, with open spots for special sponsors, partners, sponsors, backers and supporters" width="800">
-    </picture>
-  </a>
+  <a href="https://github.com/sponsors/TheEdoRan"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/TheEdoRan/sponsors-data/main/generated/labels/supporter-dark.svg"><img src="https://raw.githubusercontent.com/TheEdoRan/sponsors-data/main/generated/labels/supporter-light.svg" alt="Supporters" title="Supporters"></picture></a><br>
+  <a href="https://github.com/sponsors/TheEdoRan"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/TheEdoRan/sponsors-data/main/generated/morph/supporter-dark.svg"><img src="https://raw.githubusercontent.com/TheEdoRan/sponsors-data/main/generated/morph/supporter-light.svg" alt="Supporters" title="Supporters"></picture></a>
 </p>
+<p align="center">
+  <a href="https://github.com/sponsors/TheEdoRan"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/TheEdoRan/sponsors-data/main/generated/labels/past-dark.svg"><img src="https://raw.githubusercontent.com/TheEdoRan/sponsors-data/main/generated/labels/past-light.svg" alt="Past sponsors" title="Past sponsors"></picture></a><br>
+  <a href="https://vercel.com/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/TheEdoRan/sponsors-data/main/generated/companies/vercel-dark.svg"><img src="https://raw.githubusercontent.com/TheEdoRan/sponsors-data/main/generated/companies/vercel-light.svg" alt="Vercel" title="Vercel"></picture></a><br>
+  <a href="https://github.com/sponsors/TheEdoRan"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/TheEdoRan/sponsors-data/main/generated/morph/past-dark.svg"><img src="https://raw.githubusercontent.com/TheEdoRan/sponsors-data/main/generated/morph/past-light.svg" alt="Past sponsors" title="Past sponsors"></picture></a>
+</p>
+<p align="center">
+  <a href="https://github.com/sponsors/TheEdoRan"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/TheEdoRan/sponsors-data/main/generated/button-dark.svg"><img src="https://raw.githubusercontent.com/TheEdoRan/sponsors-data/main/generated/button-light.svg" alt="Become a sponsor" title="Become a sponsor"></picture></a>
+</p>
+<!-- sponsors:end -->
 
 ## Documentation
 

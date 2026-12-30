@@ -1,0 +1,62 @@
+name: Update sponsors
+
+# Copies the sponsors section from TheEdoRan/sponsors-data into the README, between the two sponsors comments.
+# The images update on their own. The section changes only when a company joins or leaves, or when a link or a tier
+# changes. Then this workflow opens or updates one pull request, so that a person checks the new links.
+# GitHub does not run workflows for pull requests that GITHUB_TOKEN creates, so CI does not run on it.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * *" # daily, after sponsors-data updates at midnight UTC
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+
+jobs:
+  update:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Copy the sponsors section into the README
+        env:
+          BLOCK_URL: https://raw.githubusercontent.com/TheEdoRan/sponsors-data/main/generated/morph/readme.html
+          README: README.md
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/sponsors.html" "$BLOCK_URL"
+          node --input-type=module <<'EOF'
+          import { readFileSync, writeFileSync } from "node:fs";
+
+          const { README, RUNNER_TEMP } = process.env;
+          const [start, end] = ["<!-- sponsors:start -->", "<!-- sponsors:end -->"];
+          const block = readFileSync(`${RUNNER_TEMP}/sponsors.html`, "utf8").trim();
+          if (!block.startsWith("<p ") || block.includes("<!--")) throw new Error("The downloaded block is not valid.");
+
+          const readme = readFileSync(README, "utf8");
+          const parts = [readme.split(start), readme.split(end)];
+          if (parts.some((part) => part.length !== 2) || readme.indexOf(start) > readme.indexOf(end)) {
+            throw new Error(`${README} needs one ${start} and one ${end} after it.`);
+          }
+          writeFileSync(README, `${parts[0][0]}${start}\n${block}\n${end}${parts[1][1]}`);
+          EOF
+      - name: Open or update the pull request
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          sign-commits: true
+          branch: automation/update-sponsors
+          delete-branch: true
+          add-paths: |
+            README.md
+          commit-message: "docs(readme): update the sponsors"
+          title: "docs(readme): update the sponsors"
+          body: |
+            The sponsors section changed in [sponsors-data](https://github.com/TheEdoRan/sponsors-data). Check the new links before you merge.
