@@ -63,7 +63,14 @@ export default async function Layout({ children }: { children: ReactNode }) {
 			links={links}
 			sidebar={{
 				// Fumadocs hides the table of contents, which has the sponsors, below the xl breakpoint.
-				footer: <DocsSponsors special={sponsors.special} partner={sponsors.partner} className="mt-3 xl:hidden" />,
+				footer: (
+					<DocsSponsors
+						premier={sponsors.premier}
+						special={sponsors.special}
+						partner={sponsors.partner}
+						className="mt-3 xl:hidden"
+					/>
+				),
 			}}
 		>
 			{children}

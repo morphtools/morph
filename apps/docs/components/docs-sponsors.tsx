@@ -12,14 +12,16 @@ const interval = 6000;
 
 /**
  * The sponsors on each docs page: under the table of contents on wide screens, and at the bottom of the sidebar on the
- * others. One special sponsor shows at a time. With two or more, they take turns. With one or none, the place does not
- * change.
+ * others. Premier sponsors always show, above the others. One special sponsor shows at a time. With two or more, they
+ * take turns. With one or none, the place does not change.
  */
 export function DocsSponsors({
+	premier,
 	special,
 	partner,
 	className,
 }: {
+	premier: Sponsor[];
 	special: Sponsor[];
 	partner: Sponsor[];
 	className?: string;
@@ -58,6 +60,21 @@ export function DocsSponsors({
 				<Heart className="size-3.5 fill-current text-pink-500" aria-hidden="true" />
 				<span className="underline decoration-foreground/25 underline-offset-4">Sponsors</span>
 			</a>
+			{premier.map((company) => (
+				<SponsorPlace
+					key={company.login}
+					sponsor={company}
+					tier="premier"
+					side="left"
+					className="bg-fd-card mt-3.5 grid h-26 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] place-items-center rounded-[3.25rem_6px_6px_3.25rem] border"
+				>
+					<img
+						src={company.image}
+						alt={company.name}
+						className="max-h-[55%] max-w-[70%] rounded-[4px] object-contain"
+					/>
+				</SponsorPlace>
+			))}
 			{shown ? (
 				<SponsorPlace
 					key={shown.login}
